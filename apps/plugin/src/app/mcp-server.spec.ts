@@ -749,7 +749,7 @@ describe('the MCP server of the plugin', () => {
  * need no device. Each call waits for `wait` milliseconds, then gives `output`.
  */
 async function standInServer(
-    options: { wait?: number } = {}
+    options: { wait?: number; keepAlive?: number } = {}
 ): Promise<{ server: LocalMcpServer; port: number }> {
     const server = new LocalMcpServer({
         port: 0,
@@ -758,7 +758,8 @@ async function standInServer(
         operations: async () => {
             await Bun.sleep(options.wait ?? 0)
             return { output: 'done' }
-        }
+        },
+        ...(options.keepAlive === undefined ? {} : { keepAlive: options.keepAlive })
     })
     return { server, port: await server.start() }
 }
@@ -831,6 +832,82 @@ describe('the size limit of the MCP server of the plugin (issue 107)', () => {
             expect(larger.body).toBe(tooLargeAnswer())
             expect(notJson.status).toBe(400)
             expect(JSON.parse(notJson.body)).toMatchObject({ id: null, error: { code: -32_700 } })
+        } finally {
+            await server.stop()
+        }
+    })
+})
+
+describe('a long call of the MCP server of the plugin (issue 107)', () => {
+    test('gets its headers at once and white space until its JSON answer, so a client on Node fetch waits', async () => {
+        const { server, port } = await standInServer({ wait: 400, keepAlive: 50 })
+        try {
+            const started = Date.now()
+            const answer = await new Promise<{
+                status: number
+                headersAfter: number
+                chunks: string[]
+            }>((resolve, reject) => {
+                const outgoing = request(
+                    {
+                        host: '127.0.0.1',
+                        port,
+                        method: 'POST',
+                        path: '/mcp',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${KEY}`
+                        }
+                    },
+                    (incoming) => {
+                        const headersAfter = Date.now() - started
+                        const chunks: string[] = []
+                        incoming.on('data', (chunk: Buffer) => chunks.push(chunk.toString('utf8')))
+                        incoming.on('end', () => {
+                            resolve({ status: incoming.statusCode ?? 0, headersAfter, chunks })
+                        })
+                    }
+                )
+                outgoing.on('error', reject)
+                outgoing.end(
+                    JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: 4,
+                        method: 'tools/call',
+                        params: { name: 'status' }
+                    })
+                )
+            })
+
+            expect(answer.status).toBe(200)
+            expect(answer.headersAfter).toBeLessThan(300)
+            const body = answer.chunks.join('')
+            expect(body.slice(0, body.indexOf('{')).trim()).toBe('')
+            expect(body.indexOf('{')).toBeGreaterThan(1)
+            expect(JSON.parse(body)).toEqual({
+                jsonrpc: '2.0',
+                id: 4,
+                result: { content: [{ type: 'text', text: 'done' }], isError: false }
+            })
+        } finally {
+            await server.stop()
+        }
+    })
+
+    test('a short call gets its answer with no white space', async () => {
+        const { server, port } = await standInServer({ keepAlive: 5_000 })
+        try {
+            const answer = await send(port, {
+                body: JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 4,
+                    method: 'tools/call',
+                    params: { name: 'status' }
+                })
+            })
+
+            expect(answer.status).toBe(200)
+            expect(answer.body.startsWith('{')).toBe(true)
         } finally {
             await server.stop()
         }

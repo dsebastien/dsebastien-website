@@ -25,6 +25,15 @@ export const MCP_HOST = '127.0.0.1'
 const TRIES = 5
 const WAIT = 200
 
+/**
+ * After this time without an answer, a call gets its headers and one space,
+ * and one more space each time again until its answer (issue 107). A client
+ * on Node `fetch` stops waiting after 5 minutes without the headers, and
+ * after 5 minutes without a byte of the body; JSON allows white space before
+ * the answer.
+ */
+const KEEP_ALIVE = 15_000
+
 export interface McpServerOptions {
     /** The port, or 0 for a free port of the system (tests). */
     readonly port: number
@@ -33,6 +42,8 @@ export interface McpServerOptions {
     /** The version of the plugin, for `initialize`. */
     readonly version: string
     readonly operations: Operations
+    /** The time before the headers and between two spaces of a long call, in milliseconds (tests). */
+    readonly keepAlive?: number
 }
 
 /** True when the header holds the key, compared in a constant time. */
@@ -185,6 +196,28 @@ export class LocalMcpServer {
         })
     }
 
+    /**
+     * The answer, and while it does not come, the headers of a JSON answer
+     * and white space: a long call (a first publication) keeps its client.
+     */
+    async #keptAlive(
+        response: ServerResponse,
+        answered: Promise<string | undefined>
+    ): Promise<string | undefined> {
+        const every = this.options.keepAlive ?? KEEP_ALIVE
+        const timer = setInterval(() => {
+            if (!response.headersSent) {
+                response.writeHead(200, { 'Content-Type': 'application/json' })
+            }
+            response.write(' ')
+        }, every)
+        try {
+            return await answered
+        } finally {
+            clearInterval(timer)
+        }
+    }
+
     async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
         const port = String(this.#port)
         // A browser sends an Origin with every request that a page makes
@@ -241,12 +274,18 @@ export class LocalMcpServer {
             response.end(tooLargeAnswer())
             return
         }
-        const text = await answer(
+        const answered = answer(
             // A body that is not UTF-8 is a message that is not JSON.
             body ?? '\u0000',
             { name: SERVER_NAME, version: this.options.version },
             this.options.operations
         )
+        const text = await this.#keptAlive(response, answered)
+        if (response.headersSent) {
+            // Only a call waits so long: its answer has its id, so 200 holds.
+            response.end(text ?? '')
+            return
+        }
         if (text === undefined) {
             response.writeHead(202)
             response.end()
