@@ -71,9 +71,9 @@ test.describe('the layout', () => {
 })
 
 /**
- * The switch of the mode, found by its role and its name. When the header
- * groups its controls behind an "Appearance" button (a phone header), that
- * button opens first.
+ * The control that gives the next mode, found by its role and its name: the
+ * mode button of the header, or, on a phone (issue 138), the radio of that
+ * mode in the panel of the Appearance button, which opens first.
  */
 async function modeSwitch(
     page: Page,
@@ -81,9 +81,14 @@ async function modeSwitch(
 ): Promise<ReturnType<Page['getByRole']>> {
     const button = page.getByRole('button', { name: `Switch to the ${next} mode` })
     const appearance = page.getByRole('button', { name: 'Appearance' })
-    if (!(await button.isVisible()) && (await appearance.isVisible())) await appearance.click()
-    await expect(button).toBeVisible()
-    return button
+    if (await button.isVisible()) return button
+    await expect(appearance).toBeVisible()
+    await appearance.click()
+    const radio = page
+        .getByRole('group', { name: 'Mode' })
+        .getByRole('radio', { name: next === 'light' ? 'Light' : 'Dark' })
+    await expect(radio).toBeVisible()
+    return radio
 }
 
 test.describe('the switch of the mode', () => {
