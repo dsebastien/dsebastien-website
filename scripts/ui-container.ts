@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url'
 //
 // The container copies the files of the clone that git does not ignore (no
 // `node_modules` of this system), installs them for Linux, runs `bun run ui`
-// and copies back the reference images and the results (`.cache/ui/`). A
+// and copies back the reference images and the results (`.cache/ui/`), owned
+// by the user of the clone on Linux. A
 // guard test checks that the job `ui` of CI uses the same image.
 
 /** The image, by digest. Raise it with `@playwright/test`, in the same commit. */
@@ -36,6 +37,9 @@ rm -rf /src/apps/site/ui/__screenshots__ /src/.cache/ui
 cp -r apps/site/ui/__screenshots__ /src/apps/site/ui/ 2>/dev/null || true
 mkdir -p /src/.cache
 cp -r .cache/ui /src/.cache/ 2>/dev/null || true
+if [ -n "\${HOST_USER:-}" ]; then
+    chown -R "$HOST_USER" /src/apps/site/ui/__screenshots__ /src/.cache/ui 2>/dev/null || true
+fi
 exit $code`
 
 if (import.meta.main) {
@@ -63,6 +67,10 @@ if (import.meta.main) {
             `BUN_VERSION=${bun}`,
             '--env',
             'CI',
+            // On Linux the copies get the owner of the clone, not root.
+            ...(process.getuid === undefined || process.getgid === undefined
+                ? []
+                : ['--env', `HOST_USER=${String(process.getuid())}:${String(process.getgid())}`]),
             UI_CONTAINER_IMAGE,
             'bash',
             '-c',

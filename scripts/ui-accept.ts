@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util'
 // `apps/site/ui/__screenshots__`. Review the images with `git diff`, then
 // commit them.
 //
-//     bun run ui:accept [--run <id>]
+//     bun run ui:accept [--run <id> [--force]]
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const IMAGES = join(ROOT, 'apps', 'site', 'ui', '__screenshots__')
@@ -21,7 +21,7 @@ const ARTIFACT = 'ui-reference-images'
 
 const { values } = parseArgs({
     args: Bun.argv.slice(2),
-    options: { run: { type: 'string' } },
+    options: { run: { type: 'string' }, force: { type: 'boolean', default: false } },
     strict: true
 })
 
@@ -80,7 +80,19 @@ async function runOfHead(): Promise<string> {
     return String(id)
 }
 
-const run = values.run ?? (await runOfHead())
+/** Refuses a run of another commit than the one checked out, unless `--force`. */
+async function runOfOption(run: string): Promise<string> {
+    const sha = await output(['gh', 'run', 'view', run, '--json', 'headSha', '--jq', '.headSha'])
+    const head = await output(['git', 'rev-parse', 'HEAD'])
+    if (sha !== head && !values.force) {
+        throw new Error(
+            `run ${run} tested ${sha.slice(0, 7)}, not the commit checked out (${head.slice(0, 7)}): add --force to take its images anyway`
+        )
+    }
+    return run
+}
+
+const run = values.run === undefined ? await runOfHead() : await runOfOption(values.run)
 const download = join(ROOT, '.cache', 'ui', 'accept')
 await rm(download, { recursive: true, force: true })
 await mkdir(download, { recursive: true })

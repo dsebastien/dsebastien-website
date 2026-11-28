@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
@@ -46,7 +47,8 @@ async function backlinksPage(site: FixtureSite): Promise<string> {
     return link
 }
 
-const container = process.env['UI_CONTAINER'] === UI_CONTAINER_IMAGE
+// The name alone is not enough: the browsers of the image must be there too.
+const container = process.env['UI_CONTAINER'] === UI_CONTAINER_IMAGE && existsSync('/ms-playwright')
 if (!container) {
     console.error(
         'The screenshots are skipped: they are compared only in the pinned container image ' +
