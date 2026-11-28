@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
+import { UI_CONTAINER_IMAGE } from './ui-container.ts'
 
 // Acceptance criteria of issue 16: a CI workflow runs the type check, the lint,
 // the tests and the format check on each push, and fails when one fails. The
@@ -166,6 +167,46 @@ describe('CI workflow', () => {
         expect(rust).toBeGreaterThanOrEqual(0)
         expect(rust).toBeLessThan(budget)
         expect(steps[rust]?.['if']).toBe(onMain)
+    })
+
+    // The UI tests (issue 92): a job of their own, in the one pinned image that
+    // draws the reference images, which keeps the images of a failure.
+    test('runs the UI tests in a job of their own, in the pinned container image', async () => {
+        const jobs = readJobs(await readWorkflow())
+        const ui = jobs.filter((job) => readSteps(job).some((step) => step['run'] === 'bun run ui'))
+        expect(ui).toHaveLength(1)
+        const job = ui[0] ?? {}
+        const container = job['container']
+        expect(isRecord(container) ? container['image'] : undefined).toBe(UI_CONTAINER_IMAGE)
+        expect(UI_CONTAINER_IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/u)
+        const env = job['env']
+        expect(isRecord(env) ? env['UI_CONTAINER'] : undefined).toBe(UI_CONTAINER_IMAGE)
+        const steps = readSteps(job)
+        expect(steps.some((step) => step['run'] === 'bun run test')).toBe(false)
+        const uploads = steps.filter(
+            (step) =>
+                typeof step['uses'] === 'string' &&
+                step['uses'].startsWith('actions/upload-artifact@')
+        )
+        const names = uploads.map((step) => {
+            const options = step['with']
+            return isRecord(options) ? options['name'] : undefined
+        })
+        expect(names).toEqual(['ui-results', 'ui-reference-images'])
+        expect(uploads.every((step) => step['if'] !== undefined)).toBe(true)
+    })
+
+    test('pins the Playwright image of the version of @playwright/test', async () => {
+        const manifest: unknown = await Bun.file(
+            fileURLToPath(new URL('../package.json', import.meta.url))
+        ).json()
+        const development = isRecord(manifest) ? manifest['devDependencies'] : undefined
+        const version = isRecord(development) ? development['@playwright/test'] : undefined
+        expect(typeof version).toBe('string')
+        expect(UI_CONTAINER_IMAGE).toStartWith(
+            `mcr.microsoft.com/playwright:v${String(version)}-noble@`
+        )
+        expect(isRecord(development) ? development['playwright-core'] : undefined).toBe(version)
     })
 
     test('lets no job and no step fail without failing the run', async () => {
