@@ -52,15 +52,20 @@
         "commit:lint": "commitlint --edit",
         "corpus": "bun scripts/generate-corpus.ts",
         "corpus:published": "bun scripts/export-published.ts",
-        "parity:random": "bun scripts/random-parity.ts"
+        "parity:random": "bun scripts/random-parity.ts",
+        "ui": "bun scripts/ui-tests.ts",
+        "ui:docker": "bun scripts/ui-container.ts",
+        "ui:accept": "bun scripts/ui-accept.ts"
     },
     "devDependencies": {
+        "@axe-core/playwright": "4.14.1",
         "@commitlint/cli": "21.2.4",
         "@commitlint/config-conventional": "21.2.4",
         "@commitlint/types": "21.2.3",
         "@dsebastien-website/resolver": "workspace:*",
         "@dsebastien-website/testing": "workspace:*",
         "@eslint/js": "10.0.1",
+        "@playwright/test": "1.65.1",
         "@types/bun": "1.4.0",
         "@types/node": "24.10.1",
         "eslint": "10.15.0",

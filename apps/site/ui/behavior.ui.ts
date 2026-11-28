@@ -1,0 +1,294 @@
+import { expect, test, type Page } from '@playwright/test'
+import { PAGES, PAGE_TYPES, openPage, settle, statusOf, type PageType } from './pages.ts'
+
+// The behavior of the pages in real engines (issue 92): Chromium, WebKit and
+// Firefox, at the phone and the desktop size of their project. The fixture
+// site with the budget sample is built and served by `bun run ui`.
+
+/** What lies outside the screen on the side, or makes the page scroll sideways. A clipping or scrolling box checks its own content. */
+async function outsideTheScreen(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+        const width = document.documentElement.clientWidth
+        const found: string[] = []
+        if (document.documentElement.scrollWidth > width) {
+            found.push(`the page is ${String(document.documentElement.scrollWidth)} px wide`)
+        }
+        const name = (element: Element): string =>
+            `${element.tagName.toLowerCase()}${element.id === '' ? '' : `#${element.id}`}` +
+            (typeof element.className === 'string' && element.className !== ''
+                ? `.${element.className.split(/\s+/u).slice(0, 3).join('.')}`
+                : '')
+        for (const element of document.body.querySelectorAll('*')) {
+            const style = getComputedStyle(element)
+            if (style.display === 'none' || style.visibility === 'hidden') continue
+            const box = element.getBoundingClientRect()
+            if (box.width === 0 || box.height === 0) continue
+            let clipped = false
+            for (
+                let parent = element.parentElement;
+                parent !== null && parent !== document.body;
+                parent = parent.parentElement
+            ) {
+                if (getComputedStyle(parent).overflowX !== 'visible') {
+                    clipped = true
+                    break
+                }
+            }
+            if (clipped) continue
+            if (box.left < -1 || box.right > width + 1) {
+                found.push(
+                    `${name(element)} from ${String(Math.round(box.left))} to ${String(Math.round(box.right))} px`
+                )
+            }
+        }
+        return found
+    })
+}
+
+/** True when the element of the selector is in the screen. */
+async function inTheScreen(page: Page, selector: string): Promise<boolean> {
+    return page
+        .locator(selector)
+        .first()
+        .evaluate((element) => {
+            const box = element.getBoundingClientRect()
+            return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth
+        })
+}
+
+/** True when the project is a desktop size: its outline is a rail, not a folding block. */
+function isDesktop(projectName: string): boolean {
+    return projectName.endsWith('-desktop')
+}
+
+test.describe('the layout', () => {
+    for (const type of PAGE_TYPES) {
+        test(`${type}: no sideways scroll, nothing outside the screen`, async ({ page }) => {
+            await openPage(page, type, 'dark')
+            expect(await outsideTheScreen(page)).toEqual([])
+        })
+    }
+})
+
+/**
+ * The switch of the mode, found by its role and its name. When the header
+ * groups its controls behind an "Appearance" button (a phone header), that
+ * button opens first.
+ */
+async function modeSwitch(
+    page: Page,
+    next: 'light' | 'dark'
+): Promise<ReturnType<Page['getByRole']>> {
+    const button = page.getByRole('button', { name: `Switch to the ${next} mode` })
+    const appearance = page.getByRole('button', { name: 'Appearance' })
+    if (!(await button.isVisible()) && (await appearance.isVisible())) await appearance.click()
+    await expect(button).toBeVisible()
+    return button
+}
+
+test.describe('the switch of the mode', () => {
+    test('a click changes the mode, and the page keeps the choice', async ({ page }) => {
+        await openPage(page, 'short', 'dark')
+        const root = page.locator('html')
+        await expect(root).toHaveAttribute('data-theme', 'dark')
+        await (await modeSwitch(page, 'light')).click()
+        await expect(root).toHaveAttribute('data-theme', 'light')
+        expect(await page.evaluate(() => localStorage.getItem('mode'))).toBe('light')
+        // The choice wins over the mode of the system, also on another page.
+        await page.goto(PAGES.home)
+        await expect(root).toHaveAttribute('data-theme', 'light')
+        await (await modeSwitch(page, 'dark')).click()
+        await expect(root).toHaveAttribute('data-theme', 'dark')
+        await page.reload()
+        await expect(root).toHaveAttribute('data-theme', 'dark')
+    })
+
+    test('with no choice, the page follows the mode of the system', async ({ page }) => {
+        await openPage(page, 'short', 'light')
+        await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+        await page.emulateMedia({ colorScheme: 'dark' })
+        await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    })
+})
+
+test.describe('the properties panel', () => {
+    test('a click and the key p open and close it', async ({ page }) => {
+        await openPage(page, 'person', 'dark')
+        const panel = page.locator('[data-properties]')
+        const summary = panel.locator('> summary')
+        await expect(panel).not.toHaveAttribute('open')
+        await summary.click()
+        await expect(panel).toHaveAttribute('open', '')
+        await expect(panel.locator('dl')).toBeVisible()
+        await summary.click()
+        await expect(panel).not.toHaveAttribute('open')
+        await page.locator('h1').first().click()
+        await page.keyboard.press('p')
+        await expect(panel).toHaveAttribute('open', '')
+        await page.keyboard.press('p')
+        await expect(panel).not.toHaveAttribute('open')
+    })
+
+    test('it keeps no choice: it is closed at each load, and the old stored choice goes', async ({
+        page
+    }) => {
+        await openPage(page, 'person', 'dark')
+        await page.evaluate(() => {
+            localStorage.setItem('properties', 'open')
+        })
+        const panel = page.locator('[data-properties]')
+        await panel.locator('> summary').click()
+        await expect(panel).toHaveAttribute('open', '')
+        await page.reload()
+        await expect(panel).not.toHaveAttribute('open')
+        expect(await page.evaluate(() => localStorage.getItem('properties'))).toBeNull()
+    })
+})
+
+test.describe('the outline', () => {
+    test('it folds on a phone and is a rail on a desktop, and its link leads to the heading', async ({
+        page
+    }, info) => {
+        await openPage(page, 'long', 'dark')
+        let outline
+        if (isDesktop(info.project.name)) {
+            await expect(page.locator('[data-outline="fold"]')).toBeHidden()
+            outline = page.locator('[data-outline="rail"]')
+        } else {
+            await expect(page.locator('[data-outline="rail"]')).toBeHidden()
+            const fold = page.locator('[data-outline="fold"]')
+            await expect(fold).not.toHaveAttribute('open')
+            await fold.locator('> summary').click()
+            await expect(fold).toHaveAttribute('open', '')
+            outline = fold
+        }
+        const link = outline.locator('a').nth(2)
+        await expect(link).toBeVisible()
+        const href = await link.getAttribute('href')
+        expect(href).toMatch(/^#/u)
+        await link.click()
+        await expect(page).toHaveURL(
+            new RegExp(`${(href ?? '').replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'u')
+        )
+        const id = decodeURIComponent((href ?? '#').slice(1))
+        await expect.poll(() => inTheScreen(page, `[id="${id.replace(/"/gu, '\\"')}"]`)).toBe(true)
+    })
+})
+
+test.describe('the backlinks', () => {
+    test('a link of a backlink leads to the note that links here', async ({ page }) => {
+        await openPage(page, 'hub', 'dark')
+        const link = page.locator('[data-backlinks] a.link-control').first()
+        const href = await link.getAttribute('href')
+        expect(href).not.toBeNull()
+        await link.click()
+        await page.waitForURL((url) => url.pathname === new URL(href ?? '/', page.url()).pathname)
+        await expect(page.locator(`main a[href="${PAGES.hub}"]`).first()).toBeAttached()
+    })
+
+    test('the hub note leads to the page of all its backlinks', async ({ page }) => {
+        await openPage(page, 'hub', 'dark')
+        await page.locator(`a[href="${PAGES.backlinks}"]`).click()
+        await page.waitForURL((url) => url.pathname === PAGES.backlinks)
+        await expect(page.locator('main a.link-control')).toHaveCount(489)
+    })
+})
+
+test.describe('the header', () => {
+    test('the site name and the search are links with their names', async ({ page }) => {
+        await openPage(page, 'short', 'dark')
+        const header = page.getByRole('banner')
+        await expect(header.getByRole('link', { name: /Sébastien/u })).toHaveAttribute('href', '/')
+        await expect(header.getByRole('link', { name: 'Search' })).toBeVisible()
+    })
+})
+
+test.describe('the keyboard', () => {
+    // Safari, and so WebKit, leaves links out of the order of Tab unless the
+    // reader turns that setting on: the skip link and the site name are links.
+    test.skip(
+        ({ browserName }) => browserName === 'webkit',
+        'WebKit moves the focus with Tab to form controls only'
+    )
+
+    test('the skip link comes first, shows, and leads to the content', async ({ page }) => {
+        await openPage(page, 'short', 'dark')
+        await page.keyboard.press('Tab')
+        await expect(page.getByRole('link', { name: 'Skip to the content' })).toBeFocused()
+        expect(await inTheScreen(page, '.skip-link')).toBe(true)
+        await page.keyboard.press('Enter')
+        await expect(page).toHaveURL(/#content$/u)
+        await page.keyboard.press('Tab')
+        const inMain = await page.evaluate(() => document.activeElement?.closest('main') !== null)
+        expect(inMain).toBe(true)
+    })
+
+    test('the focus follows the order of the page: the skip link, the header, then the content', async ({
+        page
+    }) => {
+        await openPage(page, 'short', 'dark')
+        const order: string[] = []
+        for (let step = 0; step < 12; step += 1) {
+            await page.keyboard.press('Tab')
+            const place = await page.evaluate(() => {
+                const element = document.activeElement
+                if (element === null || element === document.body) return 'none'
+                if (element.closest('main') !== null) return 'content'
+                if (element.closest('header') !== null) return 'header'
+                return element.matches('.skip-link') ? 'skip link' : 'other'
+            })
+            order.push(place)
+            if (place === 'content') break
+        }
+        // The controls of the header may change (their number, a group): the
+        // order of the parts may not.
+        expect(order[0]).toBe('skip link')
+        expect(order.at(-1)).toBe('content')
+        expect(order.slice(1, -1).every((place) => place === 'header')).toBe(true)
+        expect(order.length).toBeGreaterThan(3)
+    })
+})
+
+test.describe('with no script', () => {
+    test.use({ javaScriptEnabled: false })
+
+    for (const type of [
+        'short',
+        'long',
+        'person',
+        'home',
+        'notFound'
+    ] as const satisfies readonly PageType[]) {
+        test(`${type}: the page reads, and its switches stay hidden`, async ({
+            page,
+            browserName
+        }) => {
+            const answer = await page.goto(PAGES[type])
+            expect(answer?.status()).toBe(statusOf(type))
+            await expect(page.locator('main')).toBeVisible()
+            await expect(page.locator('[data-mode-switch]')).toBeHidden()
+            await expect(page.locator('[data-design-switch]')).toBeHidden()
+            // Firefox runs no script of a test in a page with scripts off.
+            if (browserName !== 'firefox') {
+                await settle(page)
+                expect(await outsideTheScreen(page)).toEqual([])
+            }
+        })
+    }
+
+    test('the properties panel and the outline open with a click', async ({ page }, info) => {
+        await page.goto(PAGES.person)
+        const panel = page.locator('[data-properties]')
+        await panel.locator('> summary').click()
+        await expect(panel).toHaveAttribute('open', '')
+        await expect(panel.locator('dl')).toBeVisible()
+        await page.goto(PAGES.long)
+        if (isDesktop(info.project.name)) {
+            await expect(page.locator('[data-outline="rail"] a').first()).toBeVisible()
+        } else {
+            const fold = page.locator('[data-outline="fold"]')
+            await fold.locator('> summary').click()
+            await expect(fold.locator('a').first()).toBeVisible()
+        }
+    })
+})

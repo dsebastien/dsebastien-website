@@ -1318,7 +1318,7 @@ As few as possible, each as high as possible. Every automated test of this spec 
 | SEAM-05 | The built site of a fixture content store      | A content store made from the fixture vault, with a recorded store catalog and stats data                                    | The files of the output: the HTML of pages, the Markdown forms, the indexes, the feeds, the sitemaps, the structured data, the files for agents, the resolver map, the ads that a page holds, the stats pages                                                                  | MOD-06 to MOD-08, MOD-11, MOD-13 to MOD-15 |
 | SEAM-06 | The catalog contract                           | The store catalog: a recorded copy in the tests, the live one in the scheduled check                                         | The catalog matches the schema of the fields that the site reads                                                                                                                                                                                                               | MOD-12                                     |
 | SEAM-07 | The tools of the remote MCP server             | Calls of `search` and `execute` over the protocol, on fixture data                                                           | The answers, the limits, the errors for hostile scripts and for a used-up budget, no bulk access (MCP-06)                                                                                                                                                                      | MOD-10                                     |
-| SEAM-08 | The built fixture site in a browser            | The output of SEAM-05, opened in a real browser                                                                              | Only what exists in a browser: the analytics events that a page sends, the newsletter bar and dialog, the search, the command palette and the shortcuts, the switch of the mode, the video card, the page budgets, one screenshot per page type                                | MOD-13 to MOD-15                           |
+| SEAM-08 | The built fixture site in a browser            | The output of SEAM-05, opened in a real browser                                                                              | Only what exists in a browser: the analytics events that a page sends, the newsletter bar and dialog, the search, the command palette and the shortcuts, the switch of the mode, the video card, the page budgets, one screenshot per page type, size and mode (section 18.10) | MOD-13 to MOD-15                           |
 
 Rules:
 
@@ -1397,7 +1397,7 @@ Three facts are tested on the real vault before the design of the plugin is fina
 3. Build output: every written URL is canonical (URL-13), a link check, an HTML check, an accessibility check, unique titles and descriptions (IDX-04), the link walk of NAV-07 (SEAM-05).
 4. Each discovery file for agents (SEAM-05), Markdown on request (SEAM-04), and a recorded scanner run per release.
 5. The events that a page sends, the newsletter bar and dialog, the search, the command palette and the shortcuts (SEAM-08).
-6. One screenshot per page type, theme and mode (SEAM-08, sites item 307).
+6. One screenshot per page type, size and mode, in Chromium and WebKit, and the behavior and accessibility tests of the pages (SEAM-08, sites item 307, section 18.10).
 7. `astro check` joins the definition of done with the first Astro code.
 
 ### 18.9 Prior art
@@ -1407,6 +1407,19 @@ Three facts are tested on the real vault before the design of the plugin is fina
 3. The plugin template of the author loads a mock of the Obsidian module before the tests (tool TP3). The TypeScript implementation uses the same setup.
 4. The tests of the Ghost Publish plugin for `LINK` blocks give fixtures for the link card grammar (sites item 103).
 5. The command line program of the Obsidian Starter Kit plugin is the model for the tests of the Rust program.
+
+### 18.10 UI tests (issue 92)
+
+The suite `apps/site/ui/` opens the built fixture site with the budget sample (as `bun run site:fixture --sample` builds it, at a fixed time) in real engines, through SEAM-08. It runs outside `bun run test`, in the job `ui` of CI. `AGENTS.md` gives the commands.
+
+1. Tool: Playwright (`@playwright/test`, the version of `playwright-core`), with the browsers of Playwright: Chromium and WebKit (the engine of Safari on a phone) for the screenshots and the behavior, Firefox for the behavior and the scan only. The scan is axe (`@axe-core/playwright`): zero violations of WCAG 2.0, 2.1 and 2.2 at level A and AA. A rule that main breaks today is named as known in `accessibility.ui.ts`, with the reason, until its own ticket fixes it.
+2. The page types: the home page, a short note, the long note, the media note, the hub note, a person note with its properties panel open, a folder list, the page of the backlinks of the hub note, and the 404 page. The sizes: a phone (390 by 844), a tablet (820 by 1180) and a desktop (1280 by 800), at a pixel ratio of 1. Both modes, the default theme only (Aurora, R107).
+3. The behavior, at the phone and the desktop size: no sideways scroll and no element outside the screen on each page type; the switch of the mode and its stored choice; the properties panel (a click, the key `p`, no stored choice); the folding outline on a phone, the rail on a desktop, and a link of the outline; a link of a backlink and the page of all backlinks; the skip link and the order of the focus (not in WebKit: Safari leaves links out of the order of Tab by default); the pages with scripts off. The tests find a control by its role and its name, not by its place.
+4. The reference images are drawn and compared in one container image only: the Playwright image of the same version, pinned by digest (`scripts/ui-container.ts`, checked against the job by a guard test). Fonts and drawing differ between systems, so another system skips the screenshots and runs the rest. On a machine, Docker runs the same image (`bun run ui:docker`). With no Docker, the job `ui` draws the images of the tests that failed and keeps them as an artifact, which `bun run ui:accept` downloads.
+5. The reference images are PNG files in the repository, next to the suite (`apps/site/ui/__screenshots__/<engine>-<size>/`). A shot is the first screen of the page, so the long note costs no more than a short one; the photos and the videos of a note are a flat box of their place and size (their pixels are noise).
+6. Noise: animations and transitions off, the caret hidden, reduced motion, the network of the home hero (issue 81) hidden, a fixed clock and a fixed time of publication, the fonts and every image loaded before the shot.
+7. The allowed difference: 0.1 percent of the pixels of a shot (`maxDiffPixelRatio: 0.001`, with the default color threshold of Playwright). In one image, with the same browsers and fonts, the same commit draws the same pixels; the margin only takes the smoothing of a few edges. A part that moves, hides or changes size changes far more: a button of 40 by 40 px that moves is 3,200 px, 0.4 percent of the desktop shot, and a line of text that moves changes thousands of pixels.
+8. A failure keeps the report, the traces and the images of the difference as the artifact `ui-results`.
 
 ## 19. Migration and switch
 

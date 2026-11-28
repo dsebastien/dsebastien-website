@@ -1,0 +1,89 @@
+import { cp, mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+// Accepts the reference images of the UI tests (issue 92) that CI made in the
+// pinned container image, on a machine with no Docker. When a screenshot of
+// the job `ui` differs or has no reference image, the job draws the new
+// images of the failed tests and keeps the whole folder as the artifact
+// `ui-reference-images`. This command downloads that artifact of the run of
+// the commit that is checked out (or of `--run <id>`) into
+// `apps/site/ui/__screenshots__`. Review the images with `git diff`, then
+// commit them.
+//
+//     bun run ui:accept [--run <id>]
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const IMAGES = join(ROOT, 'apps', 'site', 'ui', '__screenshots__')
+const ARTIFACT = 'ui-reference-images'
+
+const { values } = parseArgs({
+    args: Bun.argv.slice(2),
+    options: { run: { type: 'string' } },
+    strict: true
+})
+
+/** The standard output of a command; it throws when the command fails. */
+async function output(command: string[]): Promise<string> {
+    const child = Bun.spawn(command, { cwd: ROOT, stdout: 'pipe', stderr: 'inherit' })
+    const text = await new Response(child.stdout).text()
+    if ((await child.exited) !== 0) throw new Error(`${command.join(' ')} failed`)
+    return text.trim()
+}
+
+async function runOfHead(): Promise<string> {
+    const branch = await output(['git', 'rev-parse', '--abbrev-ref', 'HEAD'])
+    const head = await output(['git', 'rev-parse', 'HEAD'])
+    const list: unknown = JSON.parse(
+        await output([
+            'gh',
+            'run',
+            'list',
+            '--workflow',
+            'ci.yml',
+            '--branch',
+            branch,
+            '--limit',
+            '20',
+            '--json',
+            'databaseId,headSha,status'
+        ])
+    )
+    const runs = Array.isArray(list) ? list : []
+    const run: unknown = runs.find(
+        (item: unknown) =>
+            typeof item === 'object' &&
+            item !== null &&
+            Reflect.get(item, 'headSha') === head &&
+            Reflect.get(item, 'status') === 'completed'
+    )
+    const id: unknown =
+        typeof run === 'object' && run !== null ? Reflect.get(run, 'databaseId') : undefined
+    if (typeof id !== 'number') {
+        throw new Error(
+            `no completed run of CI for ${head.slice(0, 7)} on ${branch}: push the commit and wait for the job "ui"`
+        )
+    }
+    return String(id)
+}
+
+const run = values.run ?? (await runOfHead())
+const download = join(ROOT, '.cache', 'ui', 'accept')
+await rm(download, { recursive: true, force: true })
+await mkdir(download, { recursive: true })
+await output(['gh', 'run', 'download', run, '--name', ARTIFACT, '--dir', download])
+await rm(IMAGES, { recursive: true, force: true })
+await cp(download, IMAGES, { recursive: true })
+await rm(download, { recursive: true, force: true })
+
+let count = 0
+let bytes = 0
+for (const file of await readdir(IMAGES, { recursive: true })) {
+    if (!file.endsWith('.png')) continue
+    count += 1
+    bytes += (await stat(join(IMAGES, file))).size
+}
+console.error(
+    `Accepted ${String(count)} reference images of run ${run} (${(bytes / 1_000_000).toFixed(1)} MB). Review them with git status and git diff, then commit them.`
+)
