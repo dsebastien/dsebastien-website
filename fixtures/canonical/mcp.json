@@ -1,5 +1,5 @@
 {
-    "about": "The shared cases of the MCP server of the publishing tool (issue 41). Both faces read them: apps/plugin/src/publishing/mcp.spec.ts and cli/src/mcp.rs. A case gives one message of the client: an object, or a text when the message is not valid JSON. The test answers it with the server info {\"name\": \"dsebastien-vault-publish\", \"version\": \"test\"} and with a stand-in for the operations: it records the call that the server makes, and gives the outcome of the case (operation: output, failure and deploy, or error). call is the call that the server must make, or null when it must make none. response is the answer that the server must give, or null when it must give none. In response, the text \"<instructions>\" stands for the instructions of mcp-tools.json, and \"<tools>\" for its list of tools.",
+    "about": "The shared cases of the MCP server of the publishing tool (issue 41). Both faces read them: apps/plugin/src/publishing/mcp.spec.ts and cli/src/mcp.rs. A case gives one message of the client: an object, or a text when the message is not valid JSON. The test answers it with the server info {\"name\": \"dsebastien-vault-publish\", \"version\": \"test\"} and with a stand-in for the operations: it records the call that the server makes, and gives the outcome of the case (operation: output, failure and deploy, or error). call is the call that the server must make, or null when it must make none. response is the answer that the server must give, or null when it must give none. In response, the text \"<instructions>\" stands for the instructions of mcp-tools.json, and \"<tools>\" for its list of tools. An error answer with the id null answers a message that is not a request (a notification, an answer of the client, or a message whose id cannot be read): the server of the plugin gives it with the status 400, as Streamable HTTP asks, and the mcp command as a line.",
     "cases": [
         {
             "name": "initialize with a version that the server knows gives that version",
@@ -111,6 +111,83 @@
             "request": { "jsonrpc": "2.0", "id": 5, "result": {} },
             "call": null,
             "response": null
+        },
+        {
+            "name": "an answer of the client with an error gets no answer",
+            "request": { "jsonrpc": "2.0", "id": 5, "error": { "code": -32601, "message": "no" } },
+            "call": null,
+            "response": null
+        },
+        {
+            "name": "an answer of the client with a result and an error is refused, with no id",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "result": {},
+                "error": { "code": -32601, "message": "no" }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": {
+                    "code": -32600,
+                    "message": "Invalid Request: an answer of the client holds an id and either a result or an error"
+                }
+            }
+        },
+        {
+            "name": "an answer of the client with no id is refused",
+            "request": { "jsonrpc": "2.0", "result": {} },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": {
+                    "code": -32600,
+                    "message": "Invalid Request: an answer of the client holds an id and either a result or an error"
+                }
+            }
+        },
+        {
+            "name": "an answer of the client of another version of JSON-RPC is refused, with no id",
+            "request": { "jsonrpc": "1.0", "id": 5, "result": {} },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32600, "message": "Invalid Request: jsonrpc must be \"2.0\"" }
+            }
+        },
+        {
+            "name": "a notification with a method that is not a text is refused, with no id",
+            "request": { "jsonrpc": "2.0", "method": 12 },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32600, "message": "Invalid Request: the method must be a text" }
+            }
+        },
+        {
+            "name": "a message with no method, no id and no result is refused",
+            "request": { "jsonrpc": "2.0" },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32600, "message": "Invalid Request: the method must be a text" }
+            }
+        },
+        {
+            "name": "a notification of another version of JSON-RPC is refused, with no id",
+            "request": { "jsonrpc": "1.0", "method": "notifications/initialized" },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32600, "message": "Invalid Request: jsonrpc must be \"2.0\"" }
+            }
         },
         {
             "name": "ping",

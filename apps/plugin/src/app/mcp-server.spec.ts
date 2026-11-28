@@ -742,3 +742,74 @@ describe('the MCP server of the plugin', () => {
         }
     }, 120_000)
 })
+
+/**
+ * A server with a stand-in for the operations: the tests of the transport
+ * need no device. Each call waits for `wait` milliseconds, then gives `output`.
+ */
+async function standInServer(
+    options: { wait?: number } = {}
+): Promise<{ server: LocalMcpServer; port: number }> {
+    const server = new LocalMcpServer({
+        port: 0,
+        key: () => KEY,
+        version: 'test',
+        operations: async () => {
+            await Bun.sleep(options.wait ?? 0)
+            return { output: 'done' }
+        }
+    })
+    return { server, port: await server.start() }
+}
+
+describe('the transport of the MCP server of the plugin (issue 107)', () => {
+    test('a valid notification or answer of the client gets 202, an invalid one 400 with a JSON-RPC error', async () => {
+        const { server, port } = await standInServer()
+        try {
+            const valid = [
+                { jsonrpc: '2.0', method: 'notifications/initialized' },
+                { jsonrpc: '2.0', id: 5, result: {} },
+                { jsonrpc: '2.0', id: 5, error: { code: -32_601, message: 'no' } }
+            ]
+            const invalid = [
+                { jsonrpc: '2.0', method: 12 },
+                { jsonrpc: '2.0' },
+                { jsonrpc: '1.0', method: 'notifications/initialized' },
+                { jsonrpc: '2.0', result: {} },
+                { jsonrpc: '2.0', id: 5, result: {}, error: { code: 1, message: 'no' } }
+            ]
+
+            for (const message of valid) {
+                const answer = await send(port, { body: JSON.stringify(message) })
+                expect(answer.status).toBe(202)
+                expect(answer.body).toBe('')
+            }
+            for (const message of invalid) {
+                const answer = await send(port, { body: JSON.stringify(message) })
+                expect(answer.status).toBe(400)
+                expect(answer.headers['content-type']).toBe('application/json')
+                expect(JSON.parse(answer.body)).toMatchObject({
+                    jsonrpc: '2.0',
+                    id: null,
+                    error: { code: -32_600 }
+                })
+            }
+        } finally {
+            await server.stop()
+        }
+    })
+
+    test('an error of a request with an id stays a JSON-RPC answer with the status 200', async () => {
+        const { server, port } = await standInServer()
+        try {
+            const answer = await send(port, {
+                body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/list' })
+            })
+
+            expect(answer.status).toBe(200)
+            expect(JSON.parse(answer.body)).toMatchObject({ id: 3, error: { code: -32_601 } })
+        } finally {
+            await server.stop()
+        }
+    })
+})

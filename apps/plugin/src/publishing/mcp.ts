@@ -390,23 +390,32 @@ export async function answer(
     }
     // `-0` comes back as `0`, as in the Rust face.
     const id: Id = hasId ? (rawId === 0 ? 0 : (rawId as string | number)) : null
+    const hasMethod = Object.hasOwn(value, 'method')
+    // An error of a message that is not a request (a notification, an answer
+    // of the client) names no id: its id is none, or one of the client's own.
+    // The server of the plugin answers it with the status 400 (issue 107).
+    const shown: Id = hasMethod ? id : null
     if (value['jsonrpc'] !== '2.0') {
-        return errorAnswer(id, INVALID_REQUEST, 'Invalid Request: jsonrpc must be "2.0"')
+        return errorAnswer(shown, INVALID_REQUEST, 'Invalid Request: jsonrpc must be "2.0"')
     }
     const method = value['method']
-    if (!Object.hasOwn(value, 'method')) {
-        // An answer of the client: the server asks nothing, so it reads none.
-        if (Object.hasOwn(value, 'result') || Object.hasOwn(value, 'error')) {
-            return undefined
+    if (!hasMethod) {
+        const result = Object.hasOwn(value, 'result')
+        const error = Object.hasOwn(value, 'error')
+        if (!result && !error) {
+            return errorAnswer(id, INVALID_REQUEST, 'Invalid Request: the method must be a text')
         }
-        return hasId
-            ? errorAnswer(id, INVALID_REQUEST, 'Invalid Request: the method must be a text')
-            : undefined
+        // An answer of the client: the server asks nothing, so it reads none.
+        return hasId && result !== error
+            ? undefined
+            : errorAnswer(
+                  null,
+                  INVALID_REQUEST,
+                  'Invalid Request: an answer of the client holds an id and either a result or an error'
+              )
     }
     if (typeof method !== 'string') {
-        return hasId
-            ? errorAnswer(id, INVALID_REQUEST, 'Invalid Request: the method must be a text')
-            : undefined
+        return errorAnswer(id, INVALID_REQUEST, 'Invalid Request: the method must be a text')
     }
     if (!hasId) {
         return undefined

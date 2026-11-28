@@ -500,33 +500,47 @@ pub fn answer(
         }
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        // An error of a message that is not a request (a notification, an
+        // answer of the client) names no id: its id is none, or one of the
+        // client's own. The server of the plugin answers it with the status
+        // 400 (issue 107).
+        let request = if object.contains_key("method") {
+            &shown
+        } else {
+            &Value::Null
+        };
         return Some(error_answer(
-            &shown,
+            request,
             INVALID_REQUEST,
             "Invalid Request: jsonrpc must be \"2.0\"",
         ));
     }
     let Some(method) = object.get("method") else {
+        let result = object.contains_key("result");
+        let error = object.contains_key("error");
+        if !result && !error {
+            return Some(error_answer(
+                &shown,
+                INVALID_REQUEST,
+                "Invalid Request: the method must be a text",
+            ));
+        }
         // An answer of the client: the server asks nothing, so it reads none.
-        if object.contains_key("result") || object.contains_key("error") {
+        if id.is_some() && result != error {
             return None;
         }
-        return id.map(|_| {
-            error_answer(
-                &shown,
-                INVALID_REQUEST,
-                "Invalid Request: the method must be a text",
-            )
-        });
+        return Some(error_answer(
+            &Value::Null,
+            INVALID_REQUEST,
+            "Invalid Request: an answer of the client holds an id and either a result or an error",
+        ));
     };
     let Some(method) = method.as_str() else {
-        return id.map(|_| {
-            error_answer(
-                &shown,
-                INVALID_REQUEST,
-                "Invalid Request: the method must be a text",
-            )
-        });
+        return Some(error_answer(
+            &shown,
+            INVALID_REQUEST,
+            "Invalid Request: the method must be a text",
+        ));
     };
     id?;
     let params = object.get("params");

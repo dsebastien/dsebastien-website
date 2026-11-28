@@ -91,6 +91,18 @@ function bodyOf(request: IncomingMessage): Promise<string | null | undefined> {
     })
 }
 
+/** True for an error answer with the id null: the answer of a message that is not a request. */
+function isUnnamedError(text: string): boolean {
+    const value: unknown = JSON.parse(text)
+    return (
+        typeof value === 'object' &&
+        value !== null &&
+        'error' in value &&
+        'id' in value &&
+        value.id === null
+    )
+}
+
 function wait(milliseconds: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
@@ -235,7 +247,13 @@ export class LocalMcpServer {
             response.end()
             return
         }
-        response.writeHead(200, { 'Content-Type': 'application/json' })
+        // An error with the id null answers a message that is not a request
+        // (a notification or an answer of the client that is not valid, or
+        // a message whose id cannot be read): Streamable HTTP asks for a 4xx
+        // status then (issue 107).
+        response.writeHead(isUnnamedError(text) ? 400 : 200, {
+            'Content-Type': 'application/json'
+        })
         response.end(text)
     }
 }
