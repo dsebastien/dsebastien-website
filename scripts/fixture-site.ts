@@ -90,14 +90,24 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
         })()
         return stopped
     }
-    options.signal?.addEventListener('abort', () => void stop())
+    // An abort stops the build at once; any other step ends first, and the
+    // check after it throws, so the folders go only once nothing writes in them.
+    options.signal?.addEventListener('abort', () => {
+        build?.kill()
+    })
+    const check = (): void => {
+        options.signal?.throwIfAborted()
+    }
 
     try {
         const vault = await copyFixtureVault(stores)
+        check()
         if (options.sample) {
             await writeBudgetSample(vault)
+            check()
         }
         const contentStore = await makeContentStoreCopy(stores)
+        check()
         const device = nodeDevice({
             noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
             vault,
@@ -105,13 +115,16 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
             attachmentStorage: stores.attachmentStorage
         })
         const queue = await status(device)
+        check()
         const planned = await plan(device, { include: queue.new })
+        check()
         const run = {
             time: options.time ?? new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z'),
             device: 'site-fixture',
             face: 'command-line'
         } as const
         const report = await publish(device, planned.id, run)
+        check()
         console.error(`Published ${String(queue.new.length)} invented notes of the fixture vault.`)
         for (const warning of report.warnings) {
             console.error(`  warning: ${warning.path}: ${warning.message}`)
@@ -126,10 +139,12 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
             `${JSON.stringify({ from: MOVED_NOTE.from, kind: 'note', time: run.time, to: MOVED_NOTE.to })}\n`
         )
         const second = await unpublish(device, [GONE_NOTE], run)
+        check()
         console.error(
             `Unpublished ${GONE_NOTE}, and moved ${String(second.moved.length)} note(s): ${second.moved.map((move) => `${move.from} to ${move.to}`).join(', ')}.`
         )
         const takenDown = await takedown(device, [TAKEN_DOWN_NOTE], run)
+        check()
         console.error(
             `Took down ${TAKEN_DOWN_NOTE}, and ${String(takenDown.attachmentsDeleted.length)} file(s) of the attachment storage.`
         )
@@ -137,7 +152,7 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
         // The output of the build shows its warnings, as a build of real notes
         // gives them after a takedown or an unpublish (R65). The notes are
         // invented: a build of real notes keeps its log private (the deploy log).
-        options.signal?.throwIfAborted()
+        check()
         const log = options.buildLog === false ? 'ignore' : 'inherit'
         build = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
             cwd: SITE,
@@ -147,13 +162,13 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
         })
         const built = await build.exited
         build = undefined
+        check()
         if (built !== 0) {
             throw new Error('the build of the site failed')
         }
 
-        options.signal?.throwIfAborted()
         await writeReleaseVariants(contentStore, stores.attachmentStorage, variants)
-        options.signal?.throwIfAborted()
+        check()
         server = await startServer({
             dist: outDir,
             port: options.port,
