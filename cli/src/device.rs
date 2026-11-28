@@ -792,6 +792,7 @@ impl ContentStore {
         own_lock: &dyn Fn() -> Result<(), String>,
     ) -> Result<Recovery, String> {
         self.check_root()?;
+        crash_point("recover");
         steal_point("recover", self);
         let now = self.head();
         if now.as_deref() == head {
@@ -1647,6 +1648,9 @@ impl ContentStore {
         content["host"] = json!(crate::host_name());
         content["system"] = json!(std::env::consts::OS);
         content["process"] = json!(std::process::id());
+        // The program of the run, apart from its face: the face
+        // `mcp-server` is the plugin or this program (issue 107).
+        content["program"] = json!("command-line-program");
         // A token that no other run has: two runs of one process, in the same
         // second, never hold the same text.
         content["token"] = json!(lock_token());

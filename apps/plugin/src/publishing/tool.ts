@@ -734,14 +734,26 @@ function publishedAttachments(
  * Computes a publication plan and stores it on the device. It writes nothing
  * into the content of the store, and nothing into the vault but the frozen
  * lists that the refresh of the device updates first (PUB-35, R71).
+ *
+ * @param run the run of the face, which the lock of a recovery names: every
+ * face gives it; a test or a script can leave it out
  */
-export async function plan(given: Device, selection: Selection): Promise<StoredPlan> {
+export async function plan(given: Device, selection: Selection, run?: Run): Promise<StoredPlan> {
     const device = forRun(given)
+    if (run !== undefined) {
+        checkRun(run)
+    }
     await refuseWhenLocked(device)
     // A publication that stopped halfway left files in the copy: they are put
     // back first, with the lock, so that no publication starts in the middle.
+    // The lock names the run, as the lock of a publication does, so the
+    // author can tell whether a restart came after it (issue 107).
     if ((await readJournal(device))?.step === 'write') {
-        await withLock(device, { command: 'plan' }, (ownLock) => recover(device, ownLock))
+        const holder: LockHolder =
+            run === undefined
+                ? { command: 'plan' }
+                : { command: 'plan', device: run.device, face: run.face, time: run.time }
+        await withLock(device, holder, (ownLock) => recover(device, ownLock))
     }
     const normal = normalSelection(selection)
     let computed = await recordFor(device, () => normal, 'try')

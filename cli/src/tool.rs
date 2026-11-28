@@ -772,8 +772,9 @@ fn refuse_unaccepted(current: &Computed, run: &Run) -> Result<(), String> {
 /// # Errors
 ///
 /// The selection cannot become a plan, or the plan cannot be stored.
-pub fn plan(device: &Device, selection: &Selection) -> Result<String, String> {
-    let (id, computed) = store_plan(device, &|_| selection.clone())?;
+pub fn plan(device: &Device, selection: &Selection, run: &Run) -> Result<String, String> {
+    check_run(run)?;
+    let (id, computed) = store_plan(device, &|_| selection.clone(), run)?;
     let paths = || computed.plan.publish().iter().chain(computed.plan.update());
     let not_refreshed = lists_not_refreshed(&computed.texts, paths());
     // Why each list is not refreshed, outside the record and outside the
@@ -800,15 +801,21 @@ pub fn plan(device: &Device, selection: &Selection) -> Result<String, String> {
 fn store_plan(
     device: &Device,
     selection: &dyn Fn(&Scan) -> Selection,
+    run: &Run,
 ) -> Result<(String, Computed), String> {
     refuse_when_locked(device)?;
     // A publication that stopped halfway left files in the copy: they are
     // put back first, with the lock, so that no publication starts in the
-    // middle.
+    // middle. The lock names the run, as the lock of a publication does, so
+    // the author can tell whether a restart came after it (issue 107).
     if matches!(read_journal(device)?, Some(RunJournal::Write { .. })) {
-        with_lock(device, &json!({ "command": "plan" }), |own_lock| {
-            recover(device, own_lock)
-        })?;
+        let holder = json!({
+            "command": "plan",
+            "device": run.device,
+            "face": run.face,
+            "time": run.time,
+        });
+        with_lock(device, &holder, |own_lock| recover(device, own_lock))?;
     }
     let computed = record_for(device, selection, Fetch::Try)?;
     Ok((store_record(device, &computed)?, computed))

@@ -16,8 +16,10 @@ import {
     lockHolderOf,
     nodeDevice,
     processRuns,
-    pullContentStore
+    pullContentStore,
+    THIS_LOAD
 } from './device.ts'
+import { plan } from '../tool.ts'
 
 // The pull of the copy of the content store (decision R67): the view of the
 // plugin offers it when another device published first. It runs exactly
@@ -231,9 +233,45 @@ describe('the lock of a check or a pull whose process ended (R81)', () => {
             command: 'plan',
             process: process.pid,
             host: hostname(),
-            system: SYSTEM
+            system: SYSTEM,
+            // The program and the load of the plugin, apart from the face (issue 107).
+            program: 'obsidian-plugin',
+            load: THIS_LOAD
         })
         await device.local.release(lock.text)
+    }, 60_000)
+
+    test('the lock of a plan that puts the copy back names its run (issue 107)', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUpLock(stores)
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        await writeFile(
+            join(copy, '.git', 'vault-publish', 'journal.json'),
+            `${JSON.stringify({ correctionOwed: false, head, paths: [], plan: '0123456789abcdef', step: 'write' })}\n`
+        )
+        const taken: string[] = []
+        const watched: Device = {
+            ...device,
+            local: {
+                ...device.local,
+                lock: async (holder) => {
+                    const lock = await device.local.lock(holder)
+                    taken.push(lock.text)
+                    return lock
+                }
+            }
+        }
+        const run = {
+            time: '2031-04-01T08:00:00Z',
+            device: 'garden-shed',
+            face: 'mcp-server'
+        } as const
+
+        await plan(watched, { include: [] }, run).catch(() => undefined)
+
+        expect(taken.map((text) => JSON.parse(text) as unknown)).toEqual([
+            expect.objectContaining({ command: 'plan', ...run, program: 'obsidian-plugin' })
+        ])
     }, 60_000)
 
     test('goes away by itself, also for a pull', async () => {

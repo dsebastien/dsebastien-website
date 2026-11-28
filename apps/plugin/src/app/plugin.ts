@@ -21,6 +21,7 @@ import {
     processRuns,
     pullContentStore,
     SYSTEM,
+    THIS_LOAD,
     vaultSealSource
 } from '../publishing/node/device.ts'
 import { JOURNAL_FOLDER } from '../publishing/renames.ts'
@@ -564,7 +565,9 @@ export class VaultPublishPlugin extends Plugin {
         const text = await this.center.lockText()
         const holder = lockState(text === undefined ? undefined : lockHolderOf(text), processRuns, {
             host: hostname(),
-            system: SYSTEM
+            system: SYSTEM,
+            process: process.pid,
+            load: THIS_LOAD
         })
         new ConfirmModal(
             this.app,

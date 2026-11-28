@@ -1925,4 +1925,60 @@ fn the_lock_names_the_computer_and_the_system_of_its_run() {
         .expect("hostname runs");
     assert_eq!(lock["host"], String::from_utf8_lossy(&host.stdout).trim());
     assert_eq!(lock["command"], "publish");
+    // The program of the run, apart from its face (issue 107).
+    assert_eq!(lock["program"], "command-line-program");
+}
+
+/// Issue 107, point 12: the lock that a plan takes to put the copy back holds
+/// the time, the device and the face of its run, as the lock of a
+/// publication, so the author can tell a restart after it.
+#[test]
+fn the_lock_of_a_plan_that_puts_the_copy_back_names_its_run() {
+    let setup = set_up();
+    let id = setup.plan(NOTE);
+    let crashed = program()
+        .arg("publish")
+        .arg("--vault")
+        .arg(&setup.vault)
+        .arg("--content-store")
+        .arg(&setup.copy)
+        .arg("--attachment-storage")
+        .arg(setup.stores.attachment_storage())
+        .arg("--no-deploy")
+        .args(["--plan", &id, "--time", TIME])
+        .env("DSEBASTIEN_VAULT_PUBLISH_TEST_CRASH", "write")
+        .output()
+        .expect("the program starts");
+    assert_eq!(crashed.status.code(), Some(99), "{}", errors_of(&crashed));
+    let unlocked = program()
+        .arg("unlock")
+        .arg("--content-store")
+        .arg(&setup.copy)
+        .output()
+        .expect("the program starts");
+    assert!(unlocked.status.success(), "{}", errors_of(&unlocked));
+
+    let planned = program()
+        .arg("plan")
+        .arg("--vault")
+        .arg(&setup.vault)
+        .arg("--content-store")
+        .arg(&setup.copy)
+        .args(["--include", NOTE])
+        .env("DSEBASTIEN_VAULT_PUBLISH_TEST_TIME", TIME)
+        .env("DSEBASTIEN_VAULT_PUBLISH_TEST_CRASH", "recover")
+        .output()
+        .expect("the program starts");
+    assert_eq!(planned.status.code(), Some(99), "{}", errors_of(&planned));
+
+    let lock: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(setup.copy.join(".git").join("vault-publish").join("lock"))
+            .expect("the lock exists"),
+    )
+    .expect("the lock is data");
+    assert_eq!(lock["command"], "plan");
+    assert_eq!(lock["time"], TIME);
+    assert_eq!(lock["face"], "command-line");
+    assert_eq!(lock["device"], lock["host"]);
+    assert_eq!(lock["program"], "command-line-program");
 }

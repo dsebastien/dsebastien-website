@@ -195,7 +195,16 @@ export type LockHolder =
           readonly face: string
           readonly time: string
       }
-    | { readonly command: 'plan' }
+    /**
+     * A plan that puts back a publication that stopped halfway, with the
+     * run of the face that gives one (issue 107).
+     */
+    | {
+          readonly command: 'plan'
+          readonly device?: string
+          readonly face?: string
+          readonly time?: string
+      }
     /** A face that fetches for a check, or pulls the copy (issue 39). */
     | { readonly command: 'check' | 'pull' }
 

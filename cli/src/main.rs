@@ -999,7 +999,12 @@ fn run_tool(
             remove,
             pair,
             accept,
-        } => tool::plan(device, &Selection::new(include, hold, remove, pair, accept)).map(done),
+        } => tool::plan(
+            device,
+            &Selection::new(include, hold, remove, pair, accept),
+            &run,
+        )
+        .map(done),
         mcp::Call::Publish { plan } => tool::publish(device, attachment_storage, plan, &run),
         mcp::Call::Unpublish { paths, accept } => {
             tool::unpublish(device, attachment_storage, paths, accept, &run)
@@ -1098,7 +1103,12 @@ fn unlock(content_store: &Path) -> Result<String, String> {
 
 /// A plan of the command line, with its warnings on the error output.
 fn run_plan(places: &Places, selection: &Selection) -> Result<String, String> {
-    let output = tool::plan(&device(places)?, selection)?;
+    let time = now();
+    let output = tool::plan(
+        &device(places)?,
+        selection,
+        &command_line_run(&time, &host_name()),
+    )?;
     warn_when_offline(&output);
     warn_when_configuration_changed(&output);
     warn_about_lists(&output);

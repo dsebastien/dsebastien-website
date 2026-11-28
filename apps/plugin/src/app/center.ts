@@ -1180,7 +1180,7 @@ export class PublicationCenter {
                 throw new Error('check the vault first')
             }
             const device = this.#device()
-            const stored = await plan(device, selectionOf(queue, choices))
+            const stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
             this.#set({ dryRun: stored })
             this.#log(
                 `Dry run: ${describePlan(stored.plan)}${stored.offline ? ' (no network: the last fetch)' : ''}`
@@ -1216,7 +1216,7 @@ export class PublicationCenter {
                 const device = this.#device()
                 let stored: StoredPlan
                 try {
-                    stored = await plan(device, selectionOf(queue, choices))
+                    stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
                 } catch (error) {
                     if (error instanceof SelectionError) {
                         throw new Error(
@@ -1503,6 +1503,15 @@ export class PublicationCenter {
         return { output: startedText(kind) }
     }
 
+    /** The run of a plan of the view, which the lock of a recovery names (issue 107). */
+    #pluginRun(): Run {
+        return {
+            time: canonicalTime(this.host.now()),
+            device: this.host.deviceName,
+            face: 'plugin'
+        }
+    }
+
     async #serve(call: Exclude<ToolCall, { tool: 'deploy' }>): Promise<ToolOutcome> {
         const device = this.#device()
         const run: Run = {
@@ -1524,13 +1533,17 @@ export class PublicationCenter {
                 // A plan can put back a publication that stopped halfway,
                 // which writes the copy: a takedown checks again first.
                 this.#fresh = false
-                const stored = await plan(device, {
-                    include: call.include,
-                    hold: call.hold,
-                    remove: call.remove,
-                    pair: call.pair,
-                    accept: call.accept ?? []
-                })
+                const stored = await plan(
+                    device,
+                    {
+                        include: call.include,
+                        hold: call.hold,
+                        remove: call.remove,
+                        pair: call.pair,
+                        accept: call.accept ?? []
+                    },
+                    run
+                )
                 this.#log(`Agent plan ${stored.id}: ${describePlan(stored.plan)}`)
                 this.#logLists(stored)
                 return outcomeOfPlan(stored)

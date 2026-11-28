@@ -72,6 +72,28 @@ describe('the confirmation of the removal of the lock', () => {
         )
     })
 
+    test('a lock of a previous load of the plugin in this process says that its run can still go on (issue 107)', () => {
+        const thisLoad = { ...computer, process: 41, load: 'b2' }
+        const plugin = { process: 41, ...here, program: 'obsidian-plugin' }
+
+        expect(lockState({ command: 'publish', ...plugin, load: 'a1' }, runs, thisLoad)).toBe(
+            'The lock was taken by a run of publish of a previous load of the plugin, in this Obsidian (the process 41): after a reload of the plugin that run can still go on, with no view that shows it. Wait for its end, or restart Obsidian, which stops it.'
+        )
+        // A run of this load, of another program, or with no load: as before.
+        expect(lockState({ command: 'publish', ...plugin, load: 'b2' }, runs, thisLoad)).toBe(
+            'The lock was taken by a run of publish of the plugin in the process 41, and a process with that number still runs here: that run can still hold it. Remove it only when you know that it stopped.'
+        )
+        expect(
+            lockState(
+                { command: 'publish', process: 41, ...here, program: 'command-line-program' },
+                runs,
+                thisLoad
+            )
+        ).toBe(
+            'The lock was taken by a run of publish of the command line program in the process 41, and a process with that number still runs here: that run can still hold it. Remove it only when you know that it stopped.'
+        )
+    })
+
     test('a lock that names no process, and no lock', () => {
         expect(lockState({}, runs, computer)).toBe(
             'The lock was taken by a run, and it names no process: the tool cannot tell whether that run still runs.'

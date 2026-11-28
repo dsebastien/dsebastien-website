@@ -1357,9 +1357,25 @@ export const SYSTEM: string =
     ({ win32: 'windows', darwin: 'macos' } as Record<string, string>)[process.platform] ??
     process.platform
 
+/**
+ * The program that this code runs in, as a lock names it: the Rust program
+ * writes `command-line-program`.
+ */
+export const PROGRAM = 'obsidian-plugin'
+
+/**
+ * A value of this load of the module, which no other load has: a reload of
+ * the plugin loads the module again, in the same process (issue 107).
+ */
+export const THIS_LOAD = randomUUID()
+
 /** What the text of a lock says of its run. */
 export interface LockHolder {
     readonly command?: string
+    /** The program of the run: `obsidian-plugin` or `command-line-program`. */
+    readonly program?: string
+    /** The load of the plugin that took the lock (`THIS_LOAD` of that load). */
+    readonly load?: string
     /** The number of the process of the run. */
     readonly process?: number
     /** The name of the computer of the run. */
@@ -1382,11 +1398,22 @@ export function lockHolderOf(text: string): LockHolder {
     const {
         command,
         host,
+        load,
         process: id,
+        program,
         system
-    } = value as { command?: unknown; host?: unknown; process?: unknown; system?: unknown }
+    } = value as {
+        command?: unknown
+        host?: unknown
+        load?: unknown
+        process?: unknown
+        program?: unknown
+        system?: unknown
+    }
     return {
         ...(typeof command === 'string' ? { command } : {}),
+        ...(typeof program === 'string' ? { program } : {}),
+        ...(typeof load === 'string' ? { load } : {}),
         ...(typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? { process: id } : {}),
         ...(typeof host === 'string' ? { host } : {}),
         ...(typeof system === 'string' ? { system } : {})
@@ -1511,7 +1538,14 @@ function folderLocalStore(contentStore: string): LocalStore {
             const text = toCanonicalJson({
                 ...holder,
                 host: hostname(),
+                // The load of this module: after a reload of the plugin, a
+                // run of the previous load can still hold the lock in this
+                // process (issue 107).
+                load: THIS_LOAD,
                 process: process.pid,
+                // The program of the run, apart from its face: the face
+                // `mcp-server` is this plugin or the Rust program (issue 107).
+                program: PROGRAM,
                 system: SYSTEM,
                 token: randomUUID()
             })

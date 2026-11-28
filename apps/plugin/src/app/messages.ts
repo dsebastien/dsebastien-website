@@ -47,6 +47,15 @@ export function isolateNames(text: string): string {
     )
 }
 
+/** The program of the plugin, as a lock names it (`PROGRAM` of `node/device.ts`). */
+const PLUGIN_PROGRAM = 'obsidian-plugin'
+
+/** The programs that a lock names, as a message names them. */
+const PROGRAM_NAMES: Readonly<Record<string, string>> = {
+    [PLUGIN_PROGRAM]: 'the plugin',
+    'command-line-program': 'the command line program'
+}
+
 /** The computer and the system of a run, as a lock names them. */
 export interface Computer {
     readonly host?: string
@@ -63,14 +72,37 @@ export interface Computer {
  * @param here the computer and the system of this run
  */
 export function lockState(
-    holder: (Computer & { readonly command?: string; readonly process?: number }) | undefined,
+    holder:
+        | (Computer & {
+              readonly command?: string
+              readonly process?: number
+              readonly program?: string
+              readonly load?: string
+          })
+        | undefined,
     runs: (id: number) => boolean,
-    here: Computer
+    here: Computer & { readonly process?: number; readonly load?: string }
 ): string {
     if (holder === undefined) {
         return 'There is no lock now.'
     }
-    const run = holder.command === undefined ? 'a run' : `a run of ${holder.command}`
+    const command = holder.command === undefined ? 'a run' : `a run of ${holder.command}`
+    // A run of a previous load of the plugin in this Obsidian: a reload
+    // leaves it running, and no view shows it (issue 107).
+    if (
+        holder.program === PLUGIN_PROGRAM &&
+        holder.process !== undefined &&
+        holder.process === here.process &&
+        holder.load !== undefined &&
+        here.load !== undefined &&
+        holder.load !== here.load &&
+        holder.host?.toLowerCase() === here.host?.toLowerCase() &&
+        holder.system === here.system
+    ) {
+        return `The lock was taken by ${command} of a previous load of the plugin, in this Obsidian (the process ${String(holder.process)}): after a reload of the plugin that run can still go on, with no view that shows it. Wait for its end, or restart Obsidian, which stops it.`
+    }
+    const program = PROGRAM_NAMES[holder.program ?? '']
+    const run = program === undefined ? command : `${command} of ${program}`
     if (holder.process === undefined) {
         return `The lock was taken by ${run}, and it names no process: the tool cannot tell whether that run still runs.`
     }
