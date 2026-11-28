@@ -341,6 +341,43 @@ function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : 'it failed'
 }
 
+/** The vault paths of a call, in the order of its arguments. */
+function pathsOfCall(call: ToolCall): readonly string[] {
+    switch (call.tool) {
+        case 'plan':
+            return [
+                ...call.include,
+                ...call.hold,
+                ...call.remove,
+                ...call.pair.flatMap((move) => [move.from, move.to]),
+                ...(call.accept ?? [])
+            ]
+        case 'unpublish':
+            return [...call.paths, ...(call.accept ?? [])]
+        case 'takedown':
+            return call.paths
+        case 'deny':
+        case 'allow':
+        case 'ignore':
+        case 'unignore':
+            return [call.path]
+        default:
+            return []
+    }
+}
+
+/**
+ * The error of a call, with the paths of the call that are not in the NFC
+ * form of Unicode (issue 107): such a path looks like the name of its file
+ * in the message, and the tool reads it as another one.
+ */
+function errorOfCall(message: string, call: ToolCall): string {
+    const other = [...new Set(pathsOfCall(call).filter((path) => path !== path.normalize('NFC')))]
+    return other.length === 0
+        ? message
+        : `${message}. A path of the call is not in the NFC form of Unicode, so it can look like another name: ${other.map((path) => `"${path}"`).join(', ')}. A vault path must match the name of its file letter by letter: give it in the form of that name, most often NFC`
+}
+
 function errorAnswer(id: Id, code: number, message: string): string {
     return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })
 }
@@ -407,7 +444,7 @@ async function callResult(id: Id, params: unknown, operations: Operations): Prom
         ]
         return resultAnswer(id, toolResult(texts, outcome.failure !== undefined))
     } catch (error) {
-        return resultAnswer(id, toolResult([messageOf(error)], true))
+        return resultAnswer(id, toolResult([errorOfCall(messageOf(error), call)], true))
     }
 }
 

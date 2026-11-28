@@ -11,6 +11,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value, json};
+use unicode_normalization::is_nfc;
 
 use crate::queue::Move;
 use crate::tool::Outcome;
@@ -418,6 +419,62 @@ fn initialize_result(params: Option<&Value>, info: &Info) -> Value {
     })
 }
 
+impl Call {
+    /// The vault paths of the call, in the order of its arguments.
+    fn paths(&self) -> Vec<&str> {
+        fn texts(list: &[String]) -> Vec<&str> {
+            list.iter().map(String::as_str).collect()
+        }
+        match self {
+            Self::Plan {
+                include,
+                hold,
+                remove,
+                pair,
+                accept,
+            } => {
+                let mut paths = texts(include);
+                paths.extend(texts(hold));
+                paths.extend(texts(remove));
+                for one in pair {
+                    paths.push(&one.from);
+                    paths.push(&one.to);
+                }
+                paths.extend(texts(accept));
+                paths
+            }
+            Self::Unpublish { paths, accept } => {
+                let mut all = texts(paths);
+                all.extend(texts(accept));
+                all
+            }
+            Self::Takedown { paths } => texts(paths),
+            Self::Edit { path, .. } => vec![path],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The error of a call, with the paths of the call that are not in the NFC
+/// form of Unicode (issue 107): such a path looks like the name of its file
+/// in the message, and the tool reads it as another one.
+fn error_of_call(message: &str, call: &Call) -> String {
+    let mut other: Vec<&str> = Vec::new();
+    for path in call.paths() {
+        if !is_nfc(path) && !other.contains(&path) {
+            other.push(path);
+        }
+    }
+    if other.is_empty() {
+        return message.to_owned();
+    }
+    let named: Vec<String> = other.iter().map(|path| format!("\"{path}\"")).collect();
+    format!(
+        "{message}. A path of the call is not in the NFC form of Unicode, so it can look like another name: {}. A vault path must match the name of its file letter by letter: give it in the form of that name, most often NFC",
+        named.join(", ")
+    )
+}
+
 fn call_result(
     id: &Value,
     params: Option<&Value>,
@@ -450,7 +507,7 @@ fn call_result(
             texts.extend(deploy.as_deref());
             tool_result(&texts, outcome.failure.is_some())
         }
-        Err(message) => tool_result(&[&message], true),
+        Err(message) => tool_result(&[&error_of_call(&message, &call)], true),
     };
     result_answer(id, &result)
 }

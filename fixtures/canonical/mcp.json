@@ -1575,6 +1575,102 @@
                     "isError": true
                 }
             }
+        },
+        {
+            "name": "an error of a call with a path that is not in the NFC form says so",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": { "name": "deny", "arguments": { "path": "Café" } }
+            },
+            "call": { "tool": "deny", "path": "Café" },
+            "operation": { "error": "\"Café\" is not a folder of the vault" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "\"Café\" is not a folder of the vault. A path of the call is not in the NFC form of Unicode, so it can look like another name: \"Café\". A vault path must match the name of its file letter by letter: give it in the form of that name, most often NFC"
+                        }
+                    ],
+                    "isError": true
+                }
+            }
+        },
+        {
+            "name": "an error of a plan names each path that is not in the NFC form, one time, in the order of the call",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": {
+                    "name": "plan",
+                    "arguments": {
+                        "include": ["10 Garden/Bean trellis.md", "Café/A.md"],
+                        "hold": ["Café/A.md"],
+                        "pair": [{ "from": "Café/B.md", "to": "10 Garden/B.md" }]
+                    }
+                }
+            },
+            "call": {
+                "tool": "plan",
+                "include": ["10 Garden/Bean trellis.md", "Café/A.md"],
+                "hold": ["Café/A.md"],
+                "remove": [],
+                "pair": [{ "from": "Café/B.md", "to": "10 Garden/B.md" }]
+            },
+            "operation": { "error": "\"Café/A.md\" is not a note of the vault" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "\"Café/A.md\" is not a note of the vault. A path of the call is not in the NFC form of Unicode, so it can look like another name: \"Café/A.md\", \"Café/B.md\". A vault path must match the name of its file letter by letter: give it in the form of that name, most often NFC"
+                        }
+                    ],
+                    "isError": true
+                }
+            }
+        },
+        {
+            "name": "an error of a call with paths in the NFC form only is the error alone",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": { "name": "takedown", "arguments": { "paths": ["Café/A.md"] } }
+            },
+            "call": { "tool": "takedown", "paths": ["Café/A.md"] },
+            "operation": { "error": "\"Café/A.md\" is not published" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "result": {
+                    "content": [{ "type": "text", "text": "\"Café/A.md\" is not published" }],
+                    "isError": true
+                }
+            }
+        },
+        {
+            "name": "a call with a path that is not in the NFC form that succeeds gives its output alone",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": { "name": "unpublish", "arguments": { "paths": ["Café/A.md"] } }
+            },
+            "call": { "tool": "unpublish", "paths": ["Café/A.md"] },
+            "operation": { "output": "{}\n" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "result": { "content": [{ "type": "text", "text": "{}\n" }], "isError": false }
+            }
         }
     ],
     "largestMessage": {
