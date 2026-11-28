@@ -927,11 +927,11 @@ mod tests {
 
         serve(input.as_bytes(), &mut output, &INFO, &mut operations).expect("it serves");
 
-        let pong = "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{}}";
+        let answered = "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{}}";
         assert_eq!(
             String::from_utf8(output).expect("the output is text"),
             format!(
-                "{pong}\n{too_large}\n{too_large}\n{pong}\n",
+                "{answered}\n{too_large}\n{too_large}\n{answered}\n",
                 too_large = too_large_answer()
             )
         );
