@@ -425,4 +425,131 @@ describe('the mobile rules (issue 91)', () => {
             await context.close()
         }
     }, 120_000)
+
+    // Issue 100, points 3 and 13: on a phone the controls of the header (the
+    // switch of the theme, the switch of the mode, the search link) are 44 px
+    // high, as the rows of the results; they stay on one line with the site
+    // name, which gives way with an ellipsis, and nothing goes past the edge.
+    // With a mouse on a wide screen they are 36 px, the look of the mockups.
+    test('the header keeps its controls whole on one line at 320 and 390 px', async () => {
+        for (const width of [320, 390]) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                for (const path of ['/', canonicalPath(WIDE), `${SEARCH_PATH}?q=garden`]) {
+                    await page.goto(path)
+                    await page.locator('[data-design-switch]:not([hidden])').waitFor()
+                    await page.locator('[data-mode-switch]:not([hidden])').waitFor()
+                    const header = await page.evaluate(HEADER_BOXES)
+                    const where = `${path} at ${String(width)} px`
+                    expect(
+                        header.controls.map((control) => control.name),
+                        where
+                    ).toEqual(['theme', 'mode', 'search'])
+                    expect(header.row.height, where).toBe(64)
+                    for (const control of header.controls) {
+                        expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
+                            44
+                        )
+                        expect(control.width, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
+                            44
+                        )
+                        expect(control.top, `${where}: ${control.name}`).toBeGreaterThanOrEqual(0)
+                        expect(control.bottom, `${where}: ${control.name}`).toBeLessThanOrEqual(64)
+                        expect(control.right, `${where}: ${control.name}`).toBeLessThanOrEqual(
+                            width
+                        )
+                    }
+                    expect(header.name.text, where).toBe('Sébastien’s Notes')
+                    expect(header.name.right, where).toBeLessThanOrEqual(
+                        header.controls[0]?.left ?? 0
+                    )
+                    expect(header.name.lines, where).toBe(1)
+                    expect(header.pageWidth, where).toBeLessThanOrEqual(width)
+                }
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+
+    test('the header keeps its controls at 36 px with a mouse on a wide screen', async () => {
+        if (browser === undefined || server === undefined) {
+            throw new Error('the site was not built or Chrome did not start')
+        }
+        const context = await browser.newContext({
+            viewport: { width: 1280, height: 800 },
+            colorScheme: 'dark',
+            baseURL: server.url
+        })
+        try {
+            const page = await context.newPage()
+            await page.goto('/')
+            await page.locator('[data-design-switch]:not([hidden])').waitFor()
+            await page.locator('[data-mode-switch]:not([hidden])').waitFor()
+            const header = await page.evaluate(HEADER_BOXES)
+            expect(header.controls.map((control) => [control.name, control.height])).toEqual([
+                ['theme', 36],
+                ['mode', 36],
+                ['search', 36]
+            ])
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
 })
+
+/** The boxes of the header of the page: its row, the site name, and each shown control. */
+function HEADER_BOXES(): {
+    row: { height: number }
+    name: { text: string; right: number; lines: number }
+    controls: {
+        name: string
+        top: number
+        bottom: number
+        left: number
+        right: number
+        width: number
+        height: number
+    }[]
+    pageWidth: number
+} {
+    const header = document.querySelector('.site-header')
+    const row = header?.firstElementChild
+    const name = row?.querySelector('a[href="/"] .display')
+    if (!(row instanceof HTMLElement) || !(name instanceof HTMLElement)) {
+        throw new Error('the header has no row or no site name')
+    }
+    const named: [string, string][] = [
+        ['theme', '[data-design-switch]'],
+        ['mode', '[data-mode-switch]'],
+        ['search', '[data-search-link]']
+    ]
+    const controls = []
+    for (const [label, selector] of named) {
+        const control = row.querySelector(selector)
+        if (!(control instanceof HTMLElement) || control.hidden) continue
+        const box = control.getBoundingClientRect()
+        controls.push({
+            name: label,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            width: box.width,
+            height: box.height
+        })
+    }
+    const box = name.getBoundingClientRect()
+    const lineHeight = parseFloat(getComputedStyle(name).lineHeight)
+    return {
+        row: { height: row.getBoundingClientRect().height },
+        name: {
+            text: name.textContent.trim(),
+            right: box.right,
+            lines: Math.round(box.height / lineHeight)
+        },
+        controls,
+        pageWidth: document.documentElement.scrollWidth
+    }
+}
