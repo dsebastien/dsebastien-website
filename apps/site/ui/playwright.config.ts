@@ -51,9 +51,11 @@ export default defineConfig({
     expect: {
         toHaveScreenshot: {
             // The same image, browsers and fonts draw the same pixels: this
-            // only absorbs the smoothing of a few edges. A part that moves, hides
-            // or changes size changes far more (section 18.10 of the spec v2).
-            maxDiffPixelRatio: 0.001,
+            // only absorbs a few pixels of smoothing. A part that moves by a few
+            // pixels, hides or changes size changes far more (section 18.10 of
+            // the spec v2).
+            maxDiffPixels: 20,
+            threshold: 0.05,
             animations: 'disabled',
             caret: 'hide',
             scale: 'css'
