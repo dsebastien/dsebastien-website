@@ -24,7 +24,7 @@ export interface PageFacts {
     readonly notePath?: string
     /** The mode of the page, when the page has the switch of the mode. */
     readonly mode?: 'dark' | 'light'
-    /** The theme of the page, when the page has the controls of the theme (DES-10). */
+    /** The theme of the page, when the page has the controls of the theme (DES-10): its command is left out. */
     readonly design?: Design
     /** True when the page has the properties panel of a note. */
     readonly properties: boolean
@@ -107,8 +107,8 @@ export function commandsOf(facts: PageFacts): Command[] {
         })
     }
     if (facts.design !== undefined) {
-        // Issue 138: a command per theme, at every size of the screen.
-        for (const design of DESIGNS) {
+        // Issue 138: a command per theme but the current one, at every size of the screen.
+        for (const design of DESIGNS.filter(({ name }) => name !== facts.design)) {
             commands.push({
                 id: `theme-${design.name}`,
                 title: `Theme: ${design.label}`,

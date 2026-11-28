@@ -42,7 +42,6 @@ describe('the commands of a page', () => {
             'library',
             'random',
             'mode',
-            'theme-aurora',
             'theme-signal',
             'copy-link',
             'markdown',
@@ -59,8 +58,7 @@ describe('the commands of a page', () => {
             'library',
             'random',
             'mode',
-            'theme-aurora',
-            'theme-signal'
+            'theme-aurora'
         ])
         const bare = commandsOf({ properties: false }).map((command) => command.id)
         expect(bare).not.toContain('mode')
@@ -68,11 +66,13 @@ describe('the commands of a page', () => {
     })
 
     // Issue 138: a command per theme (DES-10), at every size of the screen.
-    test('a command per theme names the theme that it gives', () => {
-        const titles = commandsOf(NOTE)
-            .filter((command) => command.id.startsWith('theme-'))
-            .map((command) => command.title)
-        expect(titles).toEqual(['Theme: Aurora', 'Theme: Signal'])
+    test('a command per theme names the theme that it gives, but the current theme', () => {
+        const titles = (facts: PageFacts): string[] =>
+            commandsOf(facts)
+                .filter((command) => command.id.startsWith('theme-'))
+                .map((command) => command.title)
+        expect(titles(NOTE)).toEqual(['Theme: Signal'])
+        expect(titles(PLAIN)).toEqual(['Theme: Aurora'])
     })
 
     test('the switch of the mode names the mode that it gives', () => {
@@ -101,7 +101,6 @@ describe('the commands of a page', () => {
             'go /-/library',
             'go /20+Library/Seed+catalogue',
             'mode',
-            'design aurora',
             'design signal',
             'copy https://notes.dsebastien.net/10+Garden/Rain+barrel',
             'go /-/md/10+Garden/Rain+barrel.md',
@@ -151,9 +150,10 @@ describe('the commands that a query finds', () => {
         expect(ids('home')).toEqual(['home'])
         expect(ids('GO HO')).toEqual(['home'])
         expect(ids('dark')).toEqual(['mode'])
-        expect(ids('thème')).toEqual(['mode', 'theme-aurora', 'theme-signal'])
+        expect(ids('thème')).toEqual(['mode', 'theme-signal'])
         expect(ids('signal')).toEqual(['theme-signal'])
-        expect(ids('appearance')).toEqual(['mode', 'theme-aurora', 'theme-signal'])
+        expect(ids('aurora')).toEqual([])
+        expect(ids('appearance')).toEqual(['mode', 'theme-signal'])
         expect(ids('copy')).toEqual(['copy-link'])
         expect(ids('recent')).toEqual(['recent-added', 'recent-updated'])
         expect(ids('md')).toEqual(['markdown'])

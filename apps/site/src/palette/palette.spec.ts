@@ -517,16 +517,16 @@ describe('the commands of the theme', () => {
         <fieldset><input type="radio" name="appearance-design" value="aurora" data-design-choice checked>
         <input type="radio" name="appearance-design" value="signal" data-design-choice></fieldset>`
 
-    test('a page with the switch of the theme offers a command per theme', async () => {
+    test('a page with the switch of the theme offers a command per other theme', async () => {
         document.querySelector('header')?.insertAdjacentHTML('beforeend', CHOICES)
         palette.open(null, '')
         await type('>theme')
-        expect(shown()).toEqual([
-            '# Commands',
-            'Switch to the light mode',
-            'Theme: Aurora',
-            'Theme: Signal'
-        ])
+        expect(shown()).toEqual(['# Commands', 'Switch to the light mode', 'Theme: Signal'])
+        palette.close()
+        document.documentElement.dataset['design'] = 'signal'
+        palette.open(null, '')
+        await type('>theme')
+        expect(shown()).toEqual(['# Commands', 'Switch to the light mode', 'Theme: Aurora'])
     })
 
     test('a page with no switch of the theme offers none', async () => {

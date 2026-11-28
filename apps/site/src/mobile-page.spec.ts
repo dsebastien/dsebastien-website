@@ -481,6 +481,35 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 120_000)
 
+    // Issue 138: on a phone the mode button is hidden, and the command of the
+    // palette that clicks it still switches the mode.
+    test('the palette switches the mode on a phone, where the mode button is hidden', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            await page.goto('/')
+            await page.locator('[data-appearance-button]').waitFor()
+            expect(await page.locator('[data-mode-switch]').isVisible()).toBe(false)
+            await page.locator('[data-search-link]').click()
+            const field = page.locator('dialog[open] input')
+            await field.waitFor()
+            await field.fill('>light')
+            await page.getByRole('option', { name: /Switch to the light mode/u }).waitFor()
+            await field.press('Enter')
+            await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+            expect(
+                await page.evaluate(() => [
+                    document.documentElement.dataset['theme'],
+                    localStorage.getItem('mode'),
+                    document.querySelector<HTMLInputElement>('[data-mode-choice][value="light"]')
+                        ?.checked
+                ])
+            ).toEqual(['light', 'light', true])
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
     test('the header keeps its controls at 36 px with a mouse on a wide screen', async () => {
         if (browser === undefined || server === undefined) {
             throw new Error('the site was not built or Chrome did not start')

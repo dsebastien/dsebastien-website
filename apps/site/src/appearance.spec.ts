@@ -75,7 +75,7 @@ function key(name: string): void {
 }
 
 beforeEach(() => {
-    window = new Window({ url: 'https://notes.dsebastien.net/' })
+    window = new Window({ url: 'https://notes.dsebastien.net/', width: 390, height: 844 })
     document = window.document as unknown as Document
 })
 
@@ -173,6 +173,38 @@ describe('the Appearance panel (issue 138)', () => {
         const button = one('[data-appearance-button]')
         button.click()
         button.click()
+        expect(one('[data-appearance-panel]').hidden).toBe(true)
+        expect(button.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    test('Escape closes it from anywhere in the page, and gives the focus back', () => {
+        load()
+        const button = one('[data-appearance-button]')
+        button.click()
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        key('Escape')
+        expect(one('[data-appearance-panel]').hidden).toBe(true)
+        expect(button.getAttribute('aria-expanded')).toBe('false')
+        expect(document.activeElement).toBe(button)
+    })
+
+    // WCAG 2.4.11: a panel that the focus left must not cover the focus.
+    test('the focus that leaves it to another control closes it, and stays there', () => {
+        load()
+        const button = one('[data-appearance-button]')
+        button.click()
+        const search = one('[data-search-link]')
+        search.focus()
+        expect(one('[data-appearance-panel]').hidden).toBe(true)
+        expect(button.getAttribute('aria-expanded')).toBe('false')
+        expect(document.activeElement).toBe(search)
+    })
+
+    test('a screen that becomes as wide as the small breakpoint closes it', () => {
+        load()
+        const button = one('[data-appearance-button]')
+        button.click()
+        window.happyDOM.setViewport({ width: 1024 })
         expect(one('[data-appearance-panel]').hidden).toBe(true)
         expect(button.getAttribute('aria-expanded')).toBe('false')
     })
