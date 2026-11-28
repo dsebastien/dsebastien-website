@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { request } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
@@ -82,7 +83,11 @@ interface Setup {
     readonly call: (tool: string, args?: unknown) => Promise<{ texts: string[]; isError: boolean }>
 }
 
-async function setUp(stores: TestStores, key: string | null = KEY): Promise<Setup> {
+async function setUp(
+    stores: TestStores,
+    key: string | null = KEY,
+    keepAlive?: number
+): Promise<Setup> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
     const device = nodeDevice({
@@ -102,7 +107,8 @@ async function setUp(stores: TestStores, key: string | null = KEY): Promise<Setu
         port: 0,
         key: () => key,
         version: 'test',
-        operations: (call) => center.serve(call)
+        operations: (call) => center.serve(call),
+        ...(keepAlive === undefined ? {} : { keepAlive })
     })
     const port = await server.start()
     let id = 0
@@ -816,13 +822,68 @@ describe('the transport of the MCP server of the plugin (issue 107)', () => {
     })
 })
 
+/** The line ends that the size limit does not count, from the shared file. */
+const LINE_ENDS = (
+    (await Bun.file(
+        fileURLToPath(new URL('../../../../fixtures/canonical/mcp.json', import.meta.url))
+    ).json()) as { largestMessage: { lineEnds: string[] } }
+).largestMessage.lineEnds
+
 describe('the size limit of the MCP server of the plugin (issue 107)', () => {
+    test('a Content-Length over the limit gets 413 at once, before the body', async () => {
+        const { server, port } = await standInServer()
+        try {
+            const answer = await new Promise<{ status: number; body: string }>(
+                (resolve, reject) => {
+                    const outgoing = request(
+                        {
+                            host: '127.0.0.1',
+                            port,
+                            method: 'POST',
+                            path: '/mcp',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${KEY}`,
+                                'Content-Length': String(LARGEST_MESSAGE + 3)
+                            }
+                        },
+                        (incoming) => {
+                            const chunks: Buffer[] = []
+                            incoming.on('data', (chunk: Buffer) => chunks.push(chunk))
+                            incoming.on('end', () => {
+                                resolve({
+                                    status: incoming.statusCode ?? 0,
+                                    body: Buffer.concat(chunks).toString('utf8')
+                                })
+                            })
+                        }
+                    )
+                    outgoing.on('error', reject)
+                    // The body never comes: the answer must not wait for it.
+                    outgoing.write('{')
+                }
+            )
+
+            expect(answer.status).toBe(413)
+            expect(answer.body).toBe(tooLargeAnswer())
+        } finally {
+            await server.stop()
+        }
+    })
+
     test('a body of 1 MiB is read, a larger one gets 413 with the JSON-RPC error of the Rust face', async () => {
         const { server, port } = await standInServer()
         try {
             const padded = `${PING}${' '.repeat(LARGEST_MESSAGE - PING.length)}`
+            // One line end at the end of a body is not counted, as in the Rust face.
+            for (const end of LINE_ENDS) {
+                const answer = await send(port, { body: `${padded}${end}` })
+                expect(answer.status, JSON.stringify(end)).toBe(200)
+            }
             const largest = await send(port, { body: padded })
             const larger = await send(port, { body: `${padded} ` })
+            const largerWithEnd = await send(port, { body: `${padded} \r\n` })
+            expect(largerWithEnd.status).toBe(413)
             const notJson = await send(port, { body: '{"jsonrpc": ' })
 
             expect(largest.status).toBe(200)
@@ -893,6 +954,65 @@ describe('a long call of the MCP server of the plugin (issue 107)', () => {
             await server.stop()
         }
     })
+
+    test('a client that leaves after the first space: the run ends and frees the lock', async () => {
+        await using stores = await makeTestStores()
+        const { server, port, call, center, device, copy } = await setUp(stores, KEY, 1)
+        try {
+            const planned = JSON.parse(
+                (await call('plan', { include: [NOTE] })).texts[0] ?? ''
+            ) as {
+                id: string
+            }
+            await new Promise<void>((resolve, reject) => {
+                const outgoing = request(
+                    {
+                        host: '127.0.0.1',
+                        port,
+                        method: 'POST',
+                        path: '/mcp',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${KEY}`
+                        }
+                    },
+                    (incoming) => {
+                        incoming.once('data', () => {
+                            // The client leaves after the first space.
+                            outgoing.destroy()
+                            resolve()
+                        })
+                    }
+                )
+                outgoing.on('error', () => undefined)
+                outgoing.on('close', () => {
+                    resolve()
+                })
+                outgoing.end(
+                    JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: 9,
+                        method: 'tools/call',
+                        params: { name: 'publish', arguments: { plan: planned.id } }
+                    })
+                )
+                setTimeout(() => {
+                    reject(new Error('no first space'))
+                }, 30_000)
+            })
+
+            for (let tries = 0; center.state.activity !== 'idle' && tries < 600; tries++) {
+                await Bun.sleep(50)
+            }
+            expect(center.state.activity).toBe('idle')
+            expect(await device.local.readLock()).toBeUndefined()
+            expect(await lastCommit(copy)).toContain(`Plan: ${planned.id}`)
+            // The server still answers.
+            expect((await send(port, { body: PING })).status).toBe(200)
+        } finally {
+            await server.stop()
+        }
+    }, 120_000)
 
     test('a short call gets its answer with no white space', async () => {
         const { server, port } = await standInServer({ keepAlive: 5_000 })

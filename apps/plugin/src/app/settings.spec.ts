@@ -12,6 +12,7 @@ import {
     MCP_SETTINGS_KEY,
     newKey,
     pullOptionsOf,
+    saveMcpEnabled,
     saveMcpSettings,
     saveSettings,
     SETTINGS_KEY
@@ -265,6 +266,17 @@ describe('the settings of the MCP server of a device (issue 41)', () => {
         // The port of the settings tab of the device wins.
         const kept = storage({ [MCP_SETTINGS_KEY]: { enabled: true, port: 30001 } })
         expect(loadMcpSettings(kept, 27127)).toEqual({ enabled: true, port: 30001 })
+    })
+
+    test('the toggle keeps no port that the device did not apply: the port of the vault stays a default (issue 107)', () => {
+        const fresh = storage()
+        saveMcpEnabled(fresh, false)
+        expect(fresh.values.get(MCP_SETTINGS_KEY)).toEqual({ enabled: false })
+        expect(loadMcpSettings(fresh, 27127)).toEqual({ enabled: false, port: 27127 })
+
+        const applied = storage({ [MCP_SETTINGS_KEY]: { enabled: true, port: 30001 } })
+        saveMcpEnabled(applied, false)
+        expect(applied.values.get(MCP_SETTINGS_KEY)).toEqual({ enabled: false, port: 30001 })
     })
 })
 

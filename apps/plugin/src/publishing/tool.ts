@@ -324,9 +324,13 @@ function forRun(device: Device): Device {
     return { ...device, vault: device.vault.forRun() }
 }
 
-/** What the lock of the device holds, for a message: one line. */
-function lockMessage(text: string): string {
-    return `a publication runs on this device, or one stopped halfway (the lock holds ${text.replace(/\s+/gu, ' ').trim()}). When no publication runs, remove the lock with the unlock command: the next plan, publish or takedown then puts the copy back`
+/**
+ * The error of a run that meets the lock of the device, with what the lock
+ * holds on one line, and when unlock may come (issue 107). The shared case is
+ * `lockError` of `fixtures/canonical/mcp.json`.
+ */
+export function lockMessage(text: string): string {
+    return `a publication runs on this device, or one stopped halfway (the lock holds ${text.replace(/\s+/gu, ' ').trim()}). Remove the lock with the unlock command only when no publication runs: after the author confirms that Obsidian and the command line program restarted after the time of the lock. The next plan, publish or takedown then puts the copy back`
 }
 
 /** Stops when the lock of the device is taken: the files of the copy can be half written. */

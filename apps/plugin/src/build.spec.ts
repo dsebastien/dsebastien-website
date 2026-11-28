@@ -532,6 +532,8 @@ describe('the built plugin', () => {
             expect(await settled(vaultPort, 'closed')).toBe('closed')
             toggle?.changed?.(true as never)
             expect(await settled(vaultPort, 200)).toBe(200)
+            // The toggle keeps no port: the port of the vault stays its default.
+            expect(storage.get('dsebastien-vault-publish-mcp')).toEqual({ enabled: true })
 
             portText?.changed?.(String(otherPort) as never)
             button(row('Port'), 'Apply').clicked?.()

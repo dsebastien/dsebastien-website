@@ -187,6 +187,20 @@ export function loadMcpSettings(
     }
 }
 
+/**
+ * Turns the MCP server on or off, and keeps the port only when the device
+ * applied one: the port of the vault (`mcpPortOfVault`) stays a default and
+ * never becomes a setting of the device (issue 107).
+ */
+export function saveMcpEnabled(storage: DeviceStorage, enabled: boolean): void {
+    const kept = storage.loadLocalStorage(MCP_SETTINGS_KEY)
+    const port =
+        typeof kept === 'object' && kept !== null
+            ? (kept as Record<string, unknown>)['port']
+            : undefined
+    storage.saveLocalStorage(MCP_SETTINGS_KEY, isPort(port) ? { enabled, port } : { enabled })
+}
+
 export function saveMcpSettings(storage: DeviceStorage, settings: McpSettings): void {
     storage.saveLocalStorage(MCP_SETTINGS_KEY, { enabled: settings.enabled, port: settings.port })
 }

@@ -906,6 +906,48 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_error_is_the_one_of_the_shared_file() {
+        let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
+        let shared = &all["lockError"];
+
+        assert_eq!(
+            json!(crate::tool::lock_message(
+                shared["lock"].as_str().expect("the case has a lock")
+            )),
+            shared["message"]
+        );
+    }
+
+    #[test]
+    fn a_line_of_the_largest_message_is_read_with_each_line_end_of_the_shared_file() {
+        let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
+        let ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        let largest = format!("{ping}{}", " ".repeat(LARGEST_MESSAGE - ping.len()));
+        for end in all["largestMessage"]["lineEnds"]
+            .as_array()
+            .expect("the case has the line ends")
+        {
+            let end = end.as_str().expect("a line end is a text");
+            let mut output = Vec::new();
+            let mut operations = |_: &Call| Err("no call".to_owned());
+
+            serve(
+                format!("{largest}{end}").as_bytes(),
+                &mut output,
+                &INFO,
+                &mut operations,
+            )
+            .expect("it serves");
+
+            assert_eq!(
+                String::from_utf8(output).expect("the output is text"),
+                "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{}}\n",
+                "the line end {end:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_largest_message_is_the_one_of_the_shared_file() {
         let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
         let shared = &all["largestMessage"];

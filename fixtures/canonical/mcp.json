@@ -1673,9 +1673,15 @@
             }
         }
     ],
+    "lockError": {
+        "about": "The error of a run that meets the lock of the device, on both faces (issue 107): the text of the lock on one line, then when unlock may come. apps/plugin/src/publishing/mcp.spec.ts and cli/src/mcp.rs compute it from lock.",
+        "lock": "{\n  \"command\": \"plan\",\n  \"time\": \"2031-04-01T08:00:00Z\"\n}\n",
+        "message": "a publication runs on this device, or one stopped halfway (the lock holds { \"command\": \"plan\", \"time\": \"2031-04-01T08:00:00Z\" }). Remove the lock with the unlock command only when no publication runs: after the author confirms that Obsidian and the command line program restarted after the time of the lock. The next plan, publish or takedown then puts the copy back"
+    },
     "largestMessage": {
-        "about": "The largest message that both faces read, in bytes of UTF-8 (issue 107): a body of the server of the plugin, a line of the mcp command without its line end. A larger message gets this answer, with the status 413 on HTTP.",
+        "about": "The largest message that both faces read, in bytes of UTF-8 (issue 107): a body of the server of the plugin, a line of the mcp command, each without one line end of lineEnds at its end (the same bytes on both faces). A larger message gets this answer, with the status 413 on HTTP.",
         "bytes": 1048576,
+        "lineEnds": ["", "\n", "\r\n"],
         "response": {
             "jsonrpc": "2.0",
             "id": null,

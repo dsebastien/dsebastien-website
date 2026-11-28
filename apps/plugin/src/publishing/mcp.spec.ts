@@ -15,6 +15,7 @@ import {
 } from './mcp.ts'
 import type { ToolCall, ToolOutcome } from './mcp.ts'
 import definitions from './mcp-tools.json'
+import { lockMessage } from './tool.ts'
 
 // The protocol of the MCP server of the publishing tool (issue 41, TOOL-03):
 // the shared cases that the Rust face reads too (`cli/src/mcp.rs`). The
@@ -42,7 +43,8 @@ interface FailureCase {
 
 const shared = (await Bun.file(CASES).json()) as {
     cases: Case[]
-    largestMessage: { bytes: number; response: unknown }
+    largestMessage: { bytes: number; lineEnds: string[]; response: unknown }
+    lockError: { lock: string; message: string }
     failures: { cases: FailureCase[] }
 }
 const cases = shared.cases
@@ -95,6 +97,12 @@ describe('the shared cases of the MCP server', () => {
             cases.flatMap((one) => (one.call === null ? [] : [(one.call as ToolCall).tool]))
         )
         expect([...called].sort()).toEqual([...TOOL_NAMES].sort())
+    })
+})
+
+describe('the error of a run that meets the lock (issue 107)', () => {
+    test('says that unlock comes only after a restart, as the Rust face', () => {
+        expect(lockMessage(shared.lockError.lock)).toBe(shared.lockError.message)
     })
 })
 

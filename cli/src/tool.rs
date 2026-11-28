@@ -237,10 +237,13 @@ fn refuse_when_behind(behind: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// What the lock of the device holds, for a message: one line.
-fn lock_message(text: &str) -> String {
+/// The error of a run that meets the lock of the device, with what the lock
+/// holds on one line, and when unlock may come (issue 107). The shared case
+/// is `lockError` of `fixtures/canonical/mcp.json`.
+#[must_use]
+pub fn lock_message(text: &str) -> String {
     format!(
-        "a publication runs on this device, or one stopped halfway (the lock holds {}). When no publication runs, remove the lock with the unlock command: the next plan, publish or takedown then puts the copy back",
+        "a publication runs on this device, or one stopped halfway (the lock holds {}). Remove the lock with the unlock command only when no publication runs: after the author confirms that Obsidian and the command line program restarted after the time of the lock. The next plan, publish or takedown then puts the copy back",
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     )
 }

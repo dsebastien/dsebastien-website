@@ -71,36 +71,54 @@ function sendText(
     response.end(text)
 }
 
+/** The most bytes that a body can hold: the largest message and one line end. */
+const LARGEST_BODY = LARGEST_MESSAGE + 2
+
 /**
  * The body of a request as text, `undefined` when it is larger than the
  * limit, or `null` when it is not UTF-8: a bad byte must never become
- * another character of a path (the Rust face refuses such a line too).
+ * another character of a path (the Rust face refuses such a line too). One
+ * line end at the end of the body (`\n` or `\r\n`) is not counted, as the
+ * Rust face does not count the line end of a line (issue 107). A
+ * `Content-Length` over the limit, or a body that passes it, gives
+ * `undefined` at once: the rest is not read.
  */
 function bodyOf(request: IncomingMessage): Promise<string | null | undefined> {
     return new Promise((resolve, reject) => {
+        const declared = Number(request.headers['content-length'] ?? 0)
+        if (declared > LARGEST_BODY) {
+            resolve(undefined)
+            return
+        }
         const chunks: Buffer[] = []
         let size = 0
-        let tooLarge = false
-        request.on('data', (chunk: Buffer) => {
+        const onData = (chunk: Buffer): void => {
             size += chunk.length
-            if (size > LARGEST_MESSAGE) {
-                tooLarge = true
-                chunks.length = 0
-            } else if (!tooLarge) {
-                chunks.push(chunk)
+            if (size > LARGEST_BODY) {
+                request.off('data', onData)
+                request.off('end', onEnd)
+                resolve(undefined)
+                return
             }
-        })
-        request.on('end', () => {
-            if (tooLarge) {
+            chunks.push(chunk)
+        }
+        const onEnd = (): void => {
+            let bytes = Buffer.concat(chunks)
+            if (bytes.at(-1) === 0x0a) {
+                bytes = bytes.subarray(0, bytes.at(-2) === 0x0d ? -2 : -1)
+            }
+            if (bytes.length > LARGEST_MESSAGE) {
                 resolve(undefined)
                 return
             }
             try {
-                resolve(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+                resolve(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
             } catch {
                 resolve(null)
             }
-        })
+        }
+        request.on('data', onData)
+        request.on('end', onEnd)
         request.on('error', reject)
     })
 }
@@ -269,8 +287,10 @@ export class LocalMcpServer {
         }
         const body = await bodyOf(request)
         if (body === undefined) {
-            // The answer of the Rust face to a line that is too long (issue 107).
-            response.writeHead(413, { 'Content-Type': 'application/json' })
+            // The answer of the Rust face to a line that is too long (issue
+            // 107), and no more of the request is read: the connection closes.
+            response.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' })
+            request.pause()
             response.end(tooLargeAnswer())
             return
         }

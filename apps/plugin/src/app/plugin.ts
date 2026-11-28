@@ -46,6 +46,7 @@ import {
     mcpPortOfVault,
     newKey,
     pullOptionsOf,
+    saveMcpEnabled,
     saveMcpSettings,
     saveSettings
 } from './settings.ts'
@@ -862,10 +863,7 @@ function mcpRows(plugin: VaultPublishPlugin, containerEl: HTMLElement): void {
     }
     running.setDesc(`It is ${plugin.mcpState}.`).addToggle((toggle) =>
         toggle.setValue(settings.enabled).onChange((enabled) => {
-            saveMcpSettings(plugin.app, {
-                ...loadMcpSettings(plugin.app, plugin.vaultMcpPort),
-                enabled
-            })
+            saveMcpEnabled(plugin.app, enabled)
             restart()
         })
     )
