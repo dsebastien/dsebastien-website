@@ -5,11 +5,12 @@ import { DESIGNS } from '../designs.ts'
 // select, so it works with the keyboard, a screen reader and a touch screen
 // as it is. It is hidden until its script runs (`designSwitchScript`), as the
 // switch of the mode, and it shows in the free space of the header, so
-// nothing moves.
+// nothing moves. Below the small breakpoint the Appearance panel holds the
+// theme in its place (issue 138).
 ---
 
 <select
-    class='button-quiet h-11 max-w-32 bg-surface text-base sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:text-sm'
+    class='button-quiet h-11 max-w-32 max-sm:hidden bg-surface text-base sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:text-sm'
     aria-label='Theme'
     data-design-switch
     hidden

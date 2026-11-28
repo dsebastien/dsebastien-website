@@ -427,10 +427,11 @@ describe('the mobile rules (issue 91)', () => {
     }, 120_000)
 
     // Issue 100, points 3 and 13: on a phone the controls of the header (the
-    // switch of the theme, the switch of the mode, the search link) are 44 px
-    // high, as the rows of the results; they stay on one line with the site
-    // name, which gives way with an ellipsis, and nothing goes past the edge.
-    // With a mouse on a wide screen they are 36 px, the look of the mockups.
+    // Appearance button of issue 138, the search link) are 44 px high, as the
+    // rows of the results; they stay on one line with the site name, which
+    // gives way with an ellipsis, and nothing goes past the edge. With a mouse
+    // on a wide screen the switch of the theme, the switch of the mode and the
+    // search link are 36 px, the look of the mockups.
     test('the header keeps its controls whole on one line at 320 and 390 px', async () => {
         for (const width of [320, 390]) {
             const context = await phone(width, 'dark')
@@ -438,14 +439,13 @@ describe('the mobile rules (issue 91)', () => {
                 const page = await context.newPage()
                 for (const path of ['/', canonicalPath(WIDE), `${SEARCH_PATH}?q=garden`]) {
                     await page.goto(path)
-                    await page.locator('[data-design-switch]:not([hidden])').waitFor()
-                    await page.locator('[data-mode-switch]:not([hidden])').waitFor()
+                    await page.locator('[data-appearance-button]').waitFor()
                     const header = await page.evaluate(HEADER_BOXES)
                     const where = `${path} at ${String(width)} px`
                     expect(
                         header.controls.map((control) => control.name),
                         where
-                    ).toEqual(['theme', 'mode', 'search'])
+                    ).toEqual(['appearance', 'search'])
                     expect(header.row.height, where).toBe(64)
                     for (const control of header.controls) {
                         expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
@@ -505,6 +505,67 @@ describe('the mobile rules (issue 91)', () => {
             await context.close()
         }
     }, 60_000)
+
+    // Issue 138: the panel opens under the header, inside the screen, with the
+    // focus on the current theme; a choice shows at once; Escape and a tap
+    // outside close it and give the focus back to the button.
+    test('the Appearance panel of a phone opens, chooses and closes', async () => {
+        for (const width of [320, 390]) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                await page.goto(canonicalPath(WIDE))
+                const button = page.getByRole('button', { name: 'Appearance' })
+                await button.waitFor()
+                const where = `${String(width)} px`
+                const focused = (): Promise<string | null | undefined> =>
+                    page.evaluate(() =>
+                        document.activeElement?.hasAttribute('data-appearance-button')
+                            ? 'button'
+                            : document.activeElement?.getAttribute('value')
+                    )
+                expect(await button.getAttribute('aria-expanded'), where).toBe('false')
+                await button.click()
+                const panel = page.locator('[data-appearance-panel]')
+                await panel.waitFor({ state: 'visible' })
+                expect(await button.getAttribute('aria-expanded'), where).toBe('true')
+                expect(await focused(), where).toBe('aurora')
+                const box = await panel.boundingBox()
+                expect(box?.x ?? -1, where).toBeGreaterThanOrEqual(0)
+                expect((box?.x ?? 0) + (box?.width ?? 0), where).toBeLessThanOrEqual(width)
+                expect(box?.y ?? 0, where).toBeGreaterThanOrEqual(64)
+                for (const name of ['Aurora', 'Signal', 'Dark', 'Light']) {
+                    const row = page.locator('.appearance-choice', { hasText: name })
+                    const height = (await row.boundingBox())?.height ?? 0
+                    expect(height, `${where}: ${name}`).toBeGreaterThanOrEqual(44)
+                }
+                await page.getByRole('radio', { name: 'Signal' }).click()
+                await page.getByRole('radio', { name: 'Light' }).click()
+                expect(
+                    await page.evaluate(() => [
+                        document.documentElement.dataset['design'],
+                        document.documentElement.dataset['theme'],
+                        localStorage.getItem('design'),
+                        localStorage.getItem('mode')
+                    ]),
+                    where
+                ).toEqual(['signal', 'light', 'signal', 'light'])
+                await page.keyboard.press('Escape')
+                await panel.waitFor({ state: 'hidden' })
+                expect(await button.getAttribute('aria-expanded'), where).toBe('false')
+                expect(await focused(), where).toBe('button')
+                await button.click()
+                await panel.waitFor({ state: 'visible' })
+                await page.mouse.click(10, 300)
+                await panel.waitFor({ state: 'hidden' })
+                expect(await focused(), where).toBe('button')
+                const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+                expect(pageWidth, where).toBeLessThanOrEqual(width)
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
 })
 
 /** The boxes of the header of the page: its row, the site name, and each shown control. */
@@ -529,6 +590,7 @@ function HEADER_BOXES(): {
         throw new Error('the header has no row or no site name')
     }
     const named: [string, string][] = [
+        ['appearance', '[data-appearance-button]'],
         ['theme', '[data-design-switch]'],
         ['mode', '[data-mode-switch]'],
         ['search', '[data-search-link]']
@@ -536,7 +598,8 @@ function HEADER_BOXES(): {
     const controls = []
     for (const [label, selector] of named) {
         const control = row.querySelector(selector)
-        if (!(control instanceof HTMLElement) || control.hidden) continue
+        // A control that its script did not show yet, or that the size of the screen hides.
+        if (!(control instanceof HTMLElement) || !control.checkVisibility()) continue
         const box = control.getBoundingClientRect()
         controls.push({
             name: label,

@@ -1,5 +1,6 @@
 ---
 import { SEARCH_PATH } from '@dsebastien-website/resolver'
+import AppearanceSwitch from './AppearanceSwitch.astro'
 import DesignSwitch from './DesignSwitch.astro'
 import ModeSwitch from './ModeSwitch.astro'
 import PaletteLoader from './PaletteLoader.astro'
@@ -22,9 +23,13 @@ import { SITE_NAME } from '../site.ts'
 // and the server error page keeps it (NAV-20). It has its own background, so
 // it shows the same in both modes. The site name is the name of the link.
 // The switch of the theme (DES-10, R107) comes before the switch of the
-// mode, hidden until its script runs, as that switch.
+// mode, hidden until its script runs, as that switch. On a phone, below the
+// small breakpoint, one Appearance button takes the place of both and opens a
+// small panel with the theme and the mode (issue 138); it comes first, hidden
+// until its script runs, as the switches. Tablet and desktop keep the two
+// switches. The palette has commands for both at every size.
 interface Props {
-    /** False on a page with no script: the switch and the palette need their scripts (NAV-20). */
+    /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
 }
 
@@ -43,6 +48,7 @@ const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '
             <span class='display truncate'>{SITE_NAME}</span>
         </a>
         <div class='ml-auto flex shrink-0 items-center gap-2'>
+            {modeSwitch && <AppearanceSwitch />}
             {modeSwitch && <DesignSwitch />}
             {modeSwitch && <ModeSwitch />}
             <a

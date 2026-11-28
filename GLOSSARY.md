@@ -312,6 +312,10 @@ _Avoid_: tag page, type hub (those are generated without an intro)
 A named set of visual values (colors, fonts, shapes). Each theme has a light and a dark mode.
 _Avoid_: mode (light and dark are modes of a theme)
 
+**Appearance panel**:
+The small panel that the Appearance button of the header opens on a phone, with the theme and the mode. On a wider screen the header has the theme select and the mode button instead.
+_Avoid_: settings, theme menu
+
 **Agent**:
 A program that reads or uses the site for a person: crawler, AI assistant, coding agent.
 _Avoid_: bot

@@ -39,6 +39,18 @@ export function designOf(asked: string | null, stored: string | null): Design {
 }
 
 /**
+ * Shows a theme on a page: the default theme is the page with no attribute,
+ * as the HTML and the CSS give it; another theme is the attribute
+ * `data-design` of the root. It is the text of a function of the page
+ * (`(design, page) => …`), as `SHOW_MODE`: the script of the head and the
+ * script of the switches run the same text.
+ */
+export const SHOW_DESIGN = `(design, page) => {
+        if (design === ${JSON.stringify(DEFAULT_DESIGN)}) delete page.documentElement.dataset.design
+        else page.documentElement.dataset.design = design
+    }`
+
+/**
  * The script of the head, before any style: a part of the script of the
  * mode (`modeScript`), so that a page keeps its count of inline scripts. It
  * shows the theme of `designOf()`, and stores a theme that the query asks
@@ -52,29 +64,40 @@ export const designScript = `{
         const stored = localStorage.getItem(${JSON.stringify(DESIGN_KEY)})
         if (asked !== null && names.includes(asked)) localStorage.setItem(${JSON.stringify(DESIGN_KEY)}, asked)
         const design = [asked, stored].find((name) => name !== null && names.includes(name)) ?? fallback
-        if (design !== fallback) document.documentElement.dataset.design = design
+        ;(${SHOW_DESIGN})(design, document)
     } catch {}
 }`
 
 /**
- * The script of the switch of the theme, at the end of the body, a part of
- * the script of the switch of the mode (`modeSwitchScript`): it shows the
- * switch with the current theme, and a change shows the new theme and stores
- * it. The script of the mode is not run again: a theme keeps the mode.
+ * The script of the controls of the theme, at the end of the body, a part of
+ * the script of the switch of the mode (`modeSwitchScript`). Its function
+ * `choose` is the one way to change the theme: the select of a tablet and a
+ * desktop, the radio group of the Appearance panel of a phone (issue 138) and
+ * the commands of the palette (which pick a choice of the panel) all go
+ * through it. It shows the theme, stores it, and marks it in every control.
+ * The script of the mode is not run again: a theme keeps the mode.
  */
 export const designSwitchScript = `{
     const root = document.documentElement
-    const fallback = ${JSON.stringify(DEFAULT_DESIGN)}
-    for (const select of document.querySelectorAll('[data-design-switch]')) {
-        select.value = root.dataset.design ?? fallback
+    const selects = document.querySelectorAll('[data-design-switch]')
+    const choices = document.querySelectorAll('[data-design-choice]')
+    const mark = (design) => {
+        for (const select of selects) select.value = design
+        for (const choice of choices) choice.checked = choice.value === design
+    }
+    const choose = (design) => {
+        ;(${SHOW_DESIGN})(design, document)
+        try {
+            localStorage.setItem(${JSON.stringify(DESIGN_KEY)}, design)
+        } catch {}
+        mark(design)
+    }
+    mark(root.dataset.design ?? ${JSON.stringify(DEFAULT_DESIGN)})
+    for (const select of selects) {
         select.hidden = false
-        select.addEventListener('change', () => {
-            const design = select.value
-            if (design === fallback) delete root.dataset.design
-            else root.dataset.design = design
-            try {
-                localStorage.setItem(${JSON.stringify(DESIGN_KEY)}, design)
-            } catch {}
-        })
+        select.addEventListener('change', () => choose(select.value))
+    }
+    for (const choice of choices) {
+        choice.addEventListener('change', () => choose(choice.value))
     }
 }`

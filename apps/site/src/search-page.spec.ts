@@ -281,10 +281,61 @@ describe('the ways to the search page', () => {
             element.children.some((child) => child === link)
         )
         const items = (row?.children ?? []).filter((child) => child.type === 'element')
-        // The switch of the theme (DES-10) is hidden in the same way, before it.
-        expect(items.map((item) => item.tagName)).toEqual(['select', 'button', 'a'])
+        // The switch of the theme (DES-10) is hidden in the same way, before
+        // it, and the Appearance button of a phone first (issue 138).
+        expect(items.map((item) => item.tagName)).toEqual(['div', 'select', 'button', 'a'])
+        expect(select('header [data-appearance]', page)?.properties['hidden']).toBe(true)
         expect(select('header [data-design-switch]', page)?.properties['hidden']).toBe(true)
         expect(select('header [data-mode-switch]', page)?.properties['hidden']).toBe(true)
+    })
+
+    // Issue 138: below the small breakpoint one Appearance button takes the
+    // place of the switch of the theme and of the mode; from it, the two switches.
+    test('a phone has one Appearance button with a panel of the theme and the mode', async () => {
+        const page = await served(canonicalPath(BARREL))
+        const classes = (selector: string): string[] => {
+            const value = select(selector, page)?.properties['className']
+            return Array.isArray(value) ? value.map(String) : []
+        }
+        expect(classes('header [data-appearance]')).toContain('sm:hidden')
+        expect(classes('header [data-design-switch]')).toContain('max-sm:hidden')
+        expect(classes('header [data-mode-switch]')).toContain('max-sm:hidden')
+
+        const button = select('header [data-appearance-button]', page)
+        expect(button?.tagName).toBe('button')
+        expect(button?.properties['type']).toBe('button')
+        expect(button?.properties['ariaLabel']).toBe('Appearance')
+        expect(button?.properties['ariaExpanded']).toBe('false')
+        expect(classes('header [data-appearance-button]')).toContain('h-11')
+        expect(classes('header [data-appearance-button]')).toContain('w-11')
+        expect(select('header [data-appearance-button] svg', page)).toBeDefined()
+
+        const panel = select('header [data-appearance-panel]', page)
+        expect(panel?.properties['hidden']).toBe(true)
+        expect(button?.properties['ariaControls']).toEqual([String(panel?.properties['id'])])
+        const group = (legend: string): string[][] => {
+            const fieldset = selectAll('header [data-appearance-panel] fieldset', page).find(
+                (element) =>
+                    select('legend', element)?.children.some(
+                        (child) => child.type === 'text' && child.value === legend
+                    )
+            )
+            return selectAll('input', fieldset ?? page).map((input) => [
+                String(input.properties['type']),
+                String(input.properties['name']),
+                String(input.properties['value'])
+            ])
+        }
+        expect(group('Theme')).toEqual([
+            ['radio', 'appearance-design', 'aurora'],
+            ['radio', 'appearance-design', 'signal']
+        ])
+        expect(group('Mode')).toEqual([
+            ['radio', 'appearance-mode', 'dark'],
+            ['radio', 'appearance-mode', 'light']
+        ])
+        expect(selectAll('header [data-design-choice]', page)).toHaveLength(2)
+        expect(selectAll('header [data-mode-choice]', page)).toHaveLength(2)
     })
 
     test('the style sheet keeps the space of the scroll bar from the first paint (CLS, R57)', async () => {

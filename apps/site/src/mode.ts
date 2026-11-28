@@ -3,6 +3,7 @@
 // states none. The page runs `modeScript` in its head, before any style, so
 // it never shows the wrong mode first.
 
+import { appearanceScript } from './appearance.ts'
 import { designScript, designSwitchScript } from './designs.ts'
 
 /** The key of the stored choice of the reader. */
@@ -63,10 +64,15 @@ export const modeScript = `{
 }`
 
 /**
- * The script of the switch of the mode, at the end of the body: it shows the
- * switch, a click changes the mode and stores the choice, and without a stored
- * choice the page follows a change of the mode of the system. It is one block,
- * so it declares no global name.
+ * The script of the controls of the mode, at the end of the body: it shows
+ * the mode button of a tablet and a desktop and the mode of the Appearance
+ * panel of a phone (issue 138). Its function `choose` is the one way to
+ * change the mode: the button, the radio group of the panel and the command
+ * of the palette (which clicks the button) all go through it. It shows the
+ * mode, stores the choice, and marks it in every control. Without a stored
+ * choice the page follows a change of the mode of the system. The script
+ * also holds the script of the theme (`designSwitchScript`) and of the panel
+ * (`appearanceScript`). It is one block, so it declares no global name.
  */
 export const modeSwitchScript = `{
     const root = document.documentElement
@@ -74,21 +80,27 @@ export const modeSwitchScript = `{
     const show = (mode) => (${SHOW_MODE})(mode, document)
     const current = () => (root.dataset.theme === 'light' ? 'light' : 'dark')
     const label = (mode) => (mode === 'dark' ? 'Switch to the light mode' : 'Switch to the dark mode')
-    show(current())
     const buttons = document.querySelectorAll('[data-mode-switch]')
+    const choices = document.querySelectorAll('[data-mode-choice]')
+    const mark = (mode) => {
+        for (const button of buttons) button.setAttribute('aria-label', label(mode))
+        for (const choice of choices) choice.checked = choice.value === mode
+    }
+    const choose = (mode) => {
+        show(mode)
+        try {
+            localStorage.setItem(key, mode)
+        } catch {}
+        mark(mode)
+    }
+    show(current())
+    mark(current())
     for (const button of buttons) {
-        button.setAttribute('aria-label', label(current()))
         button.hidden = false
-        button.addEventListener('click', () => {
-            const next = current() === 'dark' ? 'light' : 'dark'
-            show(next)
-            try {
-                localStorage.setItem(key, next)
-            } catch {}
-            for (const other of buttons) {
-                other.setAttribute('aria-label', label(next))
-            }
-        })
+        button.addEventListener('click', () => choose(current() === 'dark' ? 'light' : 'dark'))
+    }
+    for (const choice of choices) {
+        choice.addEventListener('change', () => choose(choice.value))
     }
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', (event) => {
         let stored = null
@@ -97,7 +109,9 @@ export const modeSwitchScript = `{
         } catch {}
         if (stored === null) {
             show(event.matches ? 'light' : 'dark')
+            mark(current())
         }
     })
     ;${designSwitchScript}
+    ;${appearanceScript}
 }`

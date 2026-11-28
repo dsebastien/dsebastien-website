@@ -240,6 +240,33 @@
         animation: strip-drift var(--duration-ambient) linear infinite alternate;
     }
 
+    /* The Appearance panel of a phone (issue 138): it hangs from the sticky
+       header, at its right edge, over the page, so it moves nothing. */
+    .appearance-panel {
+        @apply card absolute top-full right-4 mt-2 flex w-48 flex-col gap-3 p-3;
+    }
+
+    .appearance-group {
+        @apply flex flex-col;
+    }
+
+    .appearance-legend {
+        @apply mb-1 px-2 text-sm font-semibold text-muted;
+    }
+
+    /* A choice of the panel: a row of 44 px, for a finger; the checked one stands out. */
+    .appearance-choice {
+        @apply flex min-h-11 cursor-pointer items-center gap-3 rounded-control px-2 text-primary transition-colors has-checked:bg-surface-elevated has-checked:font-semibold;
+    }
+
+    .appearance-choice:hover {
+        @apply bg-surface-elevated;
+    }
+
+    .appearance-choice input {
+        @apply h-5 w-5 accent-secondary;
+    }
+
     /* The hero of the home page and the title band of a note page: the fills of the theme. */
     .hero {
         background: var(--hero-fill);

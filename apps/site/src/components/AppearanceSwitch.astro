@@ -1,0 +1,62 @@
+---
+import { DESIGNS } from '../designs.ts'
+import { APPEARANCE_PANEL_ID } from '../rendering/anchors.ts'
+
+// The Appearance button of a phone (issue 138): below the small breakpoint
+// it replaces the select of the theme (DES-10) and the mode button (MODE-01),
+// which keep their place from the small breakpoint. It opens a small panel
+// under the header with the theme and the mode, each a radio group, with the
+// current choice checked. It is hidden until its script runs
+// (`appearanceScript`), as the switches, and it shows in the free space of
+// the header, so nothing moves (CLS, R57). The panel hangs from the header
+// (the sticky header holds it), so it does not change the row.
+const MODES = [
+    { name: 'dark', label: 'Dark' },
+    { name: 'light', label: 'Light' }
+] as const
+const groups = [
+    { legend: 'Theme', name: 'appearance-design', attribute: 'data-design-choice', items: DESIGNS },
+    { legend: 'Mode', name: 'appearance-mode', attribute: 'data-mode-choice', items: MODES }
+]
+---
+
+<div class='sm:hidden' data-appearance hidden>
+    <button
+        type='button'
+        class='button-quiet h-11 w-11 p-0'
+        aria-label='Appearance'
+        aria-expanded='false'
+        aria-controls={APPEARANCE_PANEL_ID}
+        data-appearance-button
+    >
+        <svg
+            class='h-5 w-5'
+            viewBox='0 0 24 24'
+            fill='none'
+            stroke='currentColor'
+            stroke-width='2'
+            aria-hidden='true'
+        >
+            <circle cx='12' cy='12' r='9'></circle>
+            <path d='M12 3a9 9 0 0 0 0 18z' fill='currentColor'></path>
+        </svg>
+    </button>
+    <div id={APPEARANCE_PANEL_ID} class='appearance-panel' data-appearance-panel hidden>
+        {groups.map((group) => (
+            <fieldset class='appearance-group'>
+                <legend class='appearance-legend'>{group.legend}</legend>
+                {group.items.map((item) => (
+                    <label class='appearance-choice'>
+                        <input
+                            type='radio'
+                            name={group.name}
+                            value={item.name}
+                            {...{ [group.attribute]: '' }}
+                        />
+                        {item.label}
+                    </label>
+                ))}
+            </fieldset>
+        ))}
+    </div>
+</div>
