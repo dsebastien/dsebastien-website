@@ -10,9 +10,10 @@ import { brotliSize, FIRST_SEARCH_BROTLI } from '../apps/site/src/budgets.ts'
 import { createSearch } from '../apps/site/src/search/engine.ts'
 import { pagefindEngine } from '../apps/site/src/search/full-text.ts'
 import { createSession, type SearchView } from '../apps/site/src/search/session.ts'
+import { titleFilesOf } from '../apps/site/src/search/title-files.ts'
 import {
     foldedWords,
-    partFile,
+    partFileName,
     titleIndexOf,
     type TitleEntry,
     type TitleRow
@@ -21,6 +22,7 @@ import {
 /** The file of the keys of the title index. */
 interface TitleKeys {
     keys: Record<string, boolean>
+    parts: Record<string, string>
 }
 
 // The budget of the first search at full size (issue 51, R57, PERF-21): the
@@ -82,10 +84,20 @@ async function measureQuery(folder: string, query: string, typing: boolean): Pro
         return JSON.parse(new TextDecoder().decode(data)) as unknown
     }
     const fullText = join(folder, 'pagefind')
+    // The page reads the keys file one time, for the keys and the names of the parts.
+    let keysFile: Promise<TitleKeys> | undefined
+    const keysOf = (): Promise<TitleKeys> =>
+        (keysFile ??= read(join(folder, 'titles.json')) as Promise<TitleKeys>)
     const search = createSearch({
-        keys: async () => ((await read(join(folder, 'titles.json'))) as TitleKeys).keys,
-        part: async (key) =>
-            (await read(join(folder, 'titles', `${partFile(key)}.json`))) as TitleRow[],
+        keys: async () => (await keysOf()).keys,
+        part: async (key) => {
+            const hash = (await keysOf()).parts[key]
+            return hash === undefined
+                ? undefined
+                : ((await read(
+                      join(folder, 'titles', `${partFileName(key, hash)}.json`)
+                  )) as TitleRow[])
+        },
         fullText: async () => {
             bytes += wireSize(await readFile(join(fullText, 'pagefind.js')))
             return pagefindEngine(`${pathToFileURL(fullText).href}/`)()
@@ -201,14 +213,13 @@ async function main(): Promise<void> {
     await pagefind.close()
 
     // The files of the title index, as the build writes them.
-    const titles = titleIndexOf(entries)
-    const keysText = JSON.stringify({ v: 1, keys: titles.keys })
+    const titles = titleFilesOf(titleIndexOf(entries), [])
+    const keysText = titles.keys
     await writeFile(join(output, 'titles.json'), keysText)
     await mkdir(join(output, 'titles'))
     const partSize: number[] = []
-    for (const [key, rows] of titles.parts) {
-        const text = JSON.stringify(rows)
-        await writeFile(join(output, 'titles', `${partFile(key)}.json`), text)
+    for (const [name, text] of titles.parts) {
+        await writeFile(join(output, 'titles', `${name}.json`), text)
         partSize.push(brotliSize(new TextEncoder().encode(text)))
     }
     const frequent = [...counts]

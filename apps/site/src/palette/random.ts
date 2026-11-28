@@ -18,14 +18,16 @@ export async function randomNote(
     },
     chance: () => number = Math.random
 ): Promise<string | undefined> {
-    const keys = Object.entries(await sources.keys())
+    const read = await sources.keys()
+    const keys = Object.entries(read)
         .filter(([, complete]) => complete)
         .map(([key]) => key)
     const hidden = new Set(await sources.noindex())
     for (let tried = 0; tried < TRIES; tried += 1) {
         const key = keys[Math.floor(chance() * keys.length)]
         if (key === undefined) return undefined
-        const titles = (await sources.part(key)).filter(
+        // A part that is gone (a new publication) gives no note: the next try reads new keys.
+        const titles = ((await sources.part(key, read)) ?? []).filter(
             (row) => row.length === 3 && !hidden.has(row[1])
         )
         const row = titles[Math.floor(chance() * titles.length)]

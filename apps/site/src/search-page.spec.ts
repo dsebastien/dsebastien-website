@@ -22,7 +22,9 @@ import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET } from './budgets.ts'
 import { createSearch } from './search/engine.ts'
 import { pagefindEngine } from './search/full-text.ts'
-import { foldedWords, partFile, type TitleRow } from './search/titles.ts'
+import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
+import { siteSources } from './search/site-sources.ts'
+import { foldedWords, partFileName, type TitleRow } from './search/titles.ts'
 import { startServer } from '../server/serve.ts'
 
 // The search on the built site (issue 51, SRCH-01, SRCH-02, decision R63):
@@ -105,7 +107,15 @@ function searchOfOutput(): ReturnType<typeof createSearch> {
             const index = (await json('-/search/titles.json')) as { keys: Record<string, boolean> }
             return index.keys
         },
-        part: async (key) => (await json(`-/search/titles/${partFile(key)}.json`)) as TitleRow[],
+        part: async (key) => {
+            const { parts } = (await json('-/search/titles.json')) as {
+                parts: Record<string, string>
+            }
+            const hash = parts[key]
+            return hash === undefined
+                ? undefined
+                : ((await json(`-/search/titles/${partFileName(key, hash)}.json`)) as TitleRow[])
+        },
         fullText: pagefindEngine(pathToFileURL(join(dir, '-', 'search', 'pagefind')).href + '/')
     })
 }
@@ -469,6 +479,39 @@ describe('the title index (SRCH-02)', () => {
                 [...texts].some((one) => one.includes(text)),
                 text
             ).toBe(false)
+        }
+    })
+
+    // Issue 100, point 8: the keys file names each part by a hash, so an open
+    // page of an older build never reads a part of a newer one.
+    test('names each part by its key and a hash, as the keys file says, and no other file', async () => {
+        const { dir } = built()
+        const index = (await json('-/search/titles.json')) as {
+            v: number
+            keys: Record<string, boolean>
+            parts: Record<string, string>
+        }
+        expect(index.v).toBe(2)
+        expect(Object.keys(index.parts).sort()).toEqual(Object.keys(index.keys).sort())
+        const named = Object.entries(index.parts).map(
+            ([key, hash]) => `${partFileName(key, hash)}.json`
+        )
+        expect((await readdir(join(dir, '-', 'search', 'titles'))).sort()).toEqual(named.sort())
+        for (const name of named) expect(name).toMatch(/^[0-9a-f]+\.[0-9a-f]{8}\.json$/u)
+    })
+
+    test('reads its parts over the plain server with the code of the page', async () => {
+        const { dir } = built()
+        const server = await startServer({ dist: dir, port: 0 })
+        try {
+            const search = createSearch(
+                siteSources(`${server.url}${TITLES_FOLDER}`, `${server.url}${FULL_TEXT_BASE}`)
+            )
+            expect((await search.titles('water butt')).map((match) => match.aliasOf)).toEqual([
+                'Rain barrel'
+            ])
+        } finally {
+            await server.stop()
         }
     })
 })

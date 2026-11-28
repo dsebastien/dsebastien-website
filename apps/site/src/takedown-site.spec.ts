@@ -17,7 +17,7 @@ import { startServer, type Server } from '../server/serve.ts'
 import { createSearch, type Search } from './search/engine.ts'
 import { SITE_CHECKS_MODE } from './site-checks.ts'
 import { pagefindEngine } from './search/full-text.ts'
-import { partFile, type TitleRow } from './search/titles.ts'
+import { partFileName, type TitleRow } from './search/titles.ts'
 
 // A takedown on the built site (issue 38, TEST-16, PUB-82, PUB-83, URL-27,
 // URL-28): the tool publishes the fixture vault but one note, and the site is
@@ -104,7 +104,15 @@ async function build(
     const search = createSearch({
         keys: async () =>
             ((await json('-/search/titles.json')) as { keys: Record<string, boolean> }).keys,
-        part: async (key) => (await json(`-/search/titles/${partFile(key)}.json`)) as TitleRow[],
+        part: async (key) => {
+            const { parts } = (await json('-/search/titles.json')) as {
+                parts: Record<string, string>
+            }
+            const hash = parts[key]
+            return hash === undefined
+                ? undefined
+                : ((await json(`-/search/titles/${partFileName(key, hash)}.json`)) as TitleRow[])
+        },
         fullText: pagefindEngine(pathToFileURL(join(dir, '-', 'search', 'pagefind')).href + '/')
     })
     return { dir, exitCode, log, server, search }

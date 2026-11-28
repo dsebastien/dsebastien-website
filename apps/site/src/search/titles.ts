@@ -185,11 +185,19 @@ export function titleIndexOf(
     return { keys, parts }
 }
 
-/** The name of the file of a part, without its extension: the bytes of its key in UTF-8, in hexadecimal. */
+/** The key of a part in a file name: the bytes of the key in UTF-8, in hexadecimal. */
 export function partFile(key: string): string {
     return [...new TextEncoder().encode(key)]
         .map((byte) => byte.toString(16).padStart(2, '0'))
         .join('')
+}
+
+/**
+ * The file name of a part of one build, without its extension: its key in
+ * hexadecimal and the hash that the keys file gives it (issue 100, point 8).
+ */
+export function partFileName(key: string, hash: string): string {
+    return `${partFile(key)}.${hash}`
 }
 
 /**

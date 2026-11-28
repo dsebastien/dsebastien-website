@@ -40,8 +40,17 @@ export interface FullTextEngine {
 export interface SearchSources {
     /** The keys of the parts of the title index: `true` for a complete part. */
     keys(): Promise<Readonly<Record<string, boolean>>>
-    /** The rows of a part of the title index. */
-    part(key: string): Promise<readonly TitleRow[]>
+    /**
+     * The rows of a part of the title index, of the build of these keys (an
+     * answer of `keys()`; without them, of the keys read last). `undefined`
+     * when the part is gone: the keys are of an older build (issue 100,
+     * point 8), and the next call of `keys()` reads the keys of the build of
+     * today.
+     */
+    part(
+        key: string,
+        keys?: Readonly<Record<string, boolean>>
+    ): Promise<readonly TitleRow[] | undefined>
     /** The library of the full text, loaded. */
     fullText(): Promise<FullTextEngine>
 }
@@ -70,15 +79,33 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
 
 /** The search over these sources. */
 export function createSearch(sources: SearchSources): Search {
-    const keys = once(() => sources.keys())
-    const parts = new Map<string, () => Promise<readonly TitleRow[]>>()
-    const partOfKey = (key: string): Promise<readonly TitleRow[]> => {
-        let load = parts.get(key)
+    // The keys and the parts of one build. A part that is gone drops them
+    // both, one time for every query that read them: the queries that wait
+    // share the new read, and a query reads the keys again one time at most.
+    let build = {
+        keys: once(() => sources.keys()),
+        parts: new Map<string, Promise<readonly TitleRow[] | undefined>>()
+    }
+    const partOfKey = (
+        of: typeof build,
+        keys: Readonly<Record<string, boolean>>,
+        key: string
+    ): Promise<readonly TitleRow[] | undefined> => {
+        let load = of.parts.get(key)
         if (load === undefined) {
-            load = once(() => sources.part(key))
-            parts.set(key, load)
+            load = sources.part(key, keys).then(
+                (rows) => {
+                    if (rows === undefined) of.parts.delete(key)
+                    return rows
+                },
+                (error: unknown) => {
+                    of.parts.delete(key)
+                    throw error
+                }
+            )
+            of.parts.set(key, load)
         }
-        return load()
+        return load
     }
     const engine = once(() => sources.fullText())
     return {
@@ -86,8 +113,20 @@ export function createSearch(sources: SearchSources): Search {
             if (query.trim() === '') {
                 return []
             }
-            const part = partOf(query, await keys())
-            return part === undefined ? [] : matchTitles(query, await partOfKey(part.key))
+            for (let attempt = 0; ; attempt += 1) {
+                const of = build
+                const keys = await of.keys()
+                const part = partOf(query, keys)
+                if (part === undefined) return []
+                const rows = await partOfKey(of, keys, part.key)
+                if (rows !== undefined) return matchTitles(query, rows)
+                if (attempt > 0) {
+                    throw new Error('the title index changed again during the search')
+                }
+                if (build === of) {
+                    build = { keys: once(() => sources.keys()), parts: new Map() }
+                }
+            }
         },
         async fullText(query) {
             if (query.trim() === '') {

@@ -93,6 +93,84 @@ describe('the titles of the search', () => {
     })
 })
 
+// Issue 100, point 8: an open page keeps the keys of its build. After a new
+// publication its parts are gone (their names hold a hash), so a part that is
+// gone means that the keys are old: the search reads them again, one time.
+describe('the titles of the search after a new publication', () => {
+    const OLD = titleIndexOf(ENTRIES)
+    // A new build where "co" is split: the old keys would stop at its best rows.
+    const NEW = titleIndexOf(
+        [
+            ...ENTRIES,
+            ...Array.from({ length: 30 }, (_, index) => ({
+                path: `/Cover+${String(index)}`,
+                title: `Cover crop ${String(index)}`,
+                aliases: [],
+                type: ''
+            }))
+        ],
+        { partBytes: 600, rowsOfSplitPart: 3 }
+    )
+
+    /** Sources whose build changes after the first read of the keys. */
+    function republished(gone: (key: string) => boolean = () => true): {
+        sources: SearchSources
+        loaded: string[]
+    } {
+        const loaded: string[] = []
+        let index = OLD
+        let reads = 0
+        return {
+            loaded,
+            sources: {
+                keys: () => {
+                    loaded.push('keys')
+                    reads += 1
+                    const read = index.keys
+                    // The publication comes right after the first read.
+                    if (reads === 1) index = NEW
+                    return Promise.resolve(read)
+                },
+                part: (key) => {
+                    loaded.push(`part ${key}`)
+                    if (reads === 1 || gone(key)) return Promise.resolve(undefined)
+                    return Promise.resolve(index.parts.get(key) ?? [])
+                },
+                fullText: () => Promise.resolve({ search: () => Promise.resolve(empty) })
+            }
+        }
+    }
+
+    test('read the keys again after a part that is gone, and answer from the new build', async () => {
+        expect(NEW.keys['co']).toBe(false)
+        expect(NEW.keys['com']).toBe(true)
+        const { sources: from, loaded } = republished(() => false)
+        const search = createSearch(from)
+        const matches = await search.titles('comp')
+        expect(matches.map((match) => match.text)).toEqual(['Compost', 'Compost tea'])
+        expect(loaded).toEqual(['keys', 'part co', 'keys', 'part com'])
+        // The new keys stay: the next query reads no keys.
+        await search.titles('tomato')
+        expect(loaded).toEqual(['keys', 'part co', 'keys', 'part com', 'part to'])
+    })
+
+    test('read the keys again one time only when the new part is gone too', async () => {
+        const { sources: from, loaded } = republished()
+        const search = createSearch(from)
+        expect(await rejectionOf(search.titles('comp'))).toContain('title index')
+        expect(loaded).toEqual(['keys', 'part co', 'keys', 'part com'])
+    })
+
+    test('share one new read of the keys between the queries that wait', async () => {
+        const { sources: from, loaded } = republished(() => false)
+        const search = createSearch(from)
+        const [one, two] = await Promise.all([search.titles('comp'), search.titles('tomato')])
+        expect(one).toHaveLength(2)
+        expect(two.map((match) => match.text)).toEqual(['Tomato'])
+        expect(loaded.filter((item) => item === 'keys')).toHaveLength(2)
+    })
+})
+
 describe('the full text of the search', () => {
     test('loads at the first full-text search, one time', async () => {
         const asked: string[] = []
