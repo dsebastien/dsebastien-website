@@ -185,6 +185,36 @@ describe('the skill of the publishing tool (TOOL-04)', () => {
     test('has the name of its folder', () => {
         expect(text).toStartWith('---\nname: developassion-publish-notes\n')
     })
+
+    test('the skill, the instructions of the tools and the tool give one list of exceptions to a stop (issue 107)', async () => {
+        // Each exception is keyed on the first words of the message of the
+        // tool, as both faces write it.
+        const exceptions = [
+            'is stale',
+            'a publication stopped halfway on this device',
+            'a publication runs on this device, or one stopped halfway'
+        ]
+        const sources = await Promise.all(
+            ['./tool.ts', '../../../../cli/src/tool.rs'].map((file) =>
+                Bun.file(fileURLToPath(new URL(file, import.meta.url))).text()
+            )
+        )
+        for (const exception of exceptions) {
+            expect(text).toContain(exception)
+            expect(definitions.instructions).toContain(exception)
+            for (const source of sources) {
+                expect(source).toContain(exception)
+            }
+        }
+        expect(text).toContain('three exceptions')
+        expect(definitions.instructions).toContain('but in three cases')
+        expect(text).not.toContain('the one exception')
+        // The wait for a lock has a limit, and a lock that stays is the case for unlock.
+        expect(text).toContain('three times at most')
+        expect(definitions.instructions).toContain('three times at most')
+        const unlock = definitions.tools.find((tool) => tool.name === 'unlock')
+        expect(unlock?.description).toContain('restarted after the time of the lock')
+    })
 })
 
 describe('the failure texts of the tools, shared with the Rust face (issue 107)', () => {
