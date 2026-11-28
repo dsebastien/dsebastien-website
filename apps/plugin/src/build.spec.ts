@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -71,20 +71,110 @@ class StandInElement {
     setAttribute(name: string, value: string): void {
         this.attributes.set(name, value)
     }
+    createEl(_tag: string, options?: { text?: string }): StandInElement {
+        return this.createSpan(options)
+    }
 }
 const statusBar = new StandInElement()
+
+/** A control of a row of the settings tab: the test keeps its text and its handlers. */
+class StandInControl {
+    text = ''
+    value: unknown
+    changed: ((value: never) => unknown) | undefined
+    clicked: (() => unknown) | undefined
+    readonly inputEl = {}
+    setButtonText(text: string): this {
+        this.text = text
+        return this
+    }
+    setValue(value: unknown): this {
+        this.value = value
+        return this
+    }
+    setPlaceholder(): this {
+        return this
+    }
+    setDestructive(): this {
+        return this
+    }
+    setCta(): this {
+        return this
+    }
+    onChange(handler: (value: never) => unknown): this {
+        this.changed = handler
+        return this
+    }
+    onClick(handler: () => unknown): this {
+        this.clicked = handler
+        return this
+    }
+}
+
+/** The rows of the settings tab and of the dialogs, in the order that the plugin made them. */
+const rows: Setting[] = []
+
+/** A row of the settings of Obsidian: the test keeps its name and its controls. */
+class Setting {
+    name = ''
+    readonly controls: StandInControl[] = []
+    constructor() {
+        rows.push(this)
+    }
+    setName(name: string): this {
+        this.name = name
+        return this
+    }
+    setDesc(): this {
+        return this
+    }
+    setHeading(): this {
+        return this
+    }
+    #add(make: (control: StandInControl) => unknown): this {
+        const control = new StandInControl()
+        this.controls.push(control)
+        make(control)
+        return this
+    }
+    addText(make: (control: StandInControl) => unknown): this {
+        return this.#add(make)
+    }
+    addToggle(make: (control: StandInControl) => unknown): this {
+        return this.#add(make)
+    }
+    addButton(make: (control: StandInControl) => unknown): this {
+        return this.#add(make)
+    }
+}
+
+/** A settings tab: its rows go into an element of the test. */
+class PluginSettingTab {
+    readonly containerEl = new StandInElement()
+    constructor(readonly app: unknown) {}
+}
+
+/** A dialog: it opens at once, and its rows go into an element of the test. */
+class Modal {
+    readonly contentEl = new StandInElement()
+    constructor(readonly app: unknown) {}
+    setTitle(): void {}
+    open(): void {
+        ;(this as unknown as { onOpen?: () => void }).onOpen?.()
+    }
+    close(): void {
+        ;(this as unknown as { onClose?: () => void }).onClose?.()
+    }
+}
 
 /** The classes of Obsidian that the plugin extends: the test never makes one. */
 class StandIn {
     readonly standIn = true
 }
 class ItemView extends StandIn {}
-class Modal extends StandIn {}
 class FuzzySuggestModal extends StandIn {}
 class AbstractInputSuggest extends StandIn {}
 class Menu extends StandIn {}
-class Setting extends StandIn {}
-class PluginSettingTab extends StandIn {}
 function setIcon(): void {}
 
 /** A folder of the vault, for the check `instanceof TFolder` of the plugin. */
@@ -355,7 +445,144 @@ describe('the built plugin', () => {
         await Bun.sleep(50)
         expect(await ping().catch(() => 'stopped')).toBe('stopped')
     })
+
+    test('the settings tab turns the MCP server off and on, moves its port, makes a new key, and an agent status gives no notice (issue 107)', async () => {
+        const Loaded = (
+            createRequire(import.meta.url)(join(outputPath(), 'main.js')) as {
+                default: new (app: unknown, manifest: unknown) => Record<string, unknown>
+            }
+        ).default
+        // The default port of the vault comes from its .env file (issue 107).
+        const [vaultPort, otherPort] = [await freePort(), await freePort()]
+        const vault = await mkdtemp(join(outputPath(), 'settings-vault-'))
+        await writeFile(join(vault, '.env'), `VAULT_PUBLISH_MCP_PORT=${String(vaultPort)}\n`)
+        const storage = new Map<string, unknown>()
+        const secrets = new Map<string, string>()
+        const app = {
+            vault: {
+                configDir: '.obsidian',
+                adapter: {
+                    getBasePath: () => vault,
+                    exists: () => Promise.resolve(false),
+                    mkdir: () => Promise.resolve(),
+                    write: () => Promise.resolve(),
+                    append: () => Promise.resolve()
+                },
+                on: (name: string) => ({ name })
+            },
+            workspace: {
+                on: (name: string) => ({ name }),
+                getActiveFile: () => null,
+                onLayoutReady: () => undefined
+            },
+            plugins: { plugins: {} },
+            loadLocalStorage: (key: string) => storage.get(key) ?? null,
+            saveLocalStorage: (key: string, data: unknown) => storage.set(key, data),
+            secretStorage: {
+                getSecret: (id: string) => secrets.get(id) ?? null,
+                setSecret: (id: string, secret: string) => secrets.set(id, secret)
+            }
+        }
+        const plugin = new Loaded(app, { id: 'dsebastien-vault-publish', version: '0.0.0' })
+        await Reflect.apply(plugin['onload'] as () => Promise<void>, plugin, [])
+        const call = (port: number, body: unknown, key = secrets.get(MCP_KEY)) =>
+            fetch(`http://127.0.0.1:${String(port)}/mcp`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${String(key)}`
+                },
+                body: JSON.stringify(body)
+            })
+                .then((answer) => answer.status)
+                .catch(() => 'closed')
+        const ping = { jsonrpc: '2.0', id: 1, method: 'ping' }
+        /** The status of a ping once the server settled, after a restart. */
+        const settled = async (port: number, expected: number | string): Promise<unknown> => {
+            let status = await call(port, ping)
+            for (let tries = 0; status !== expected && tries < 100; tries++) {
+                await Bun.sleep(20)
+                status = await call(port, ping)
+            }
+            return status
+        }
+        try {
+            expect(await settled(vaultPort, 200)).toBe(200)
+            const tab = registered.get('addSettingTab')?.at(-1) as { display: () => void }
+            rows.length = 0
+            tab.display()
+            const row = (name: string): Setting => {
+                const found = rows.find((one) => one.name === name)
+                if (found === undefined) {
+                    throw new Error(`no row ${name}`)
+                }
+                return found
+            }
+            const button = (one: Setting, text: string): StandInControl => {
+                const found = one.controls.find((control) => control.text === text)
+                if (found === undefined) {
+                    throw new Error(`no button ${text}`)
+                }
+                return found
+            }
+            const [toggle] = row('Run the MCP server').controls
+            const [portText] = row('Port').controls
+
+            toggle?.changed?.(false as never)
+            expect(await settled(vaultPort, 'closed')).toBe('closed')
+            toggle?.changed?.(true as never)
+            expect(await settled(vaultPort, 200)).toBe(200)
+
+            portText?.changed?.(String(otherPort) as never)
+            button(row('Port'), 'Apply').clicked?.()
+            expect(await settled(otherPort, 200)).toBe(200)
+            expect(await call(vaultPort, ping)).toBe('closed')
+            expect(storage.get('dsebastien-vault-publish-mcp')).toEqual({
+                enabled: true,
+                port: otherPort
+            })
+
+            const oldKey = secrets.get(MCP_KEY)
+            button(row('Key'), 'Make a new key').clicked?.()
+            // The dialog of the confirmation: its button makes the key.
+            button(rows.at(-1) ?? row('Key'), 'Make a new key').clicked?.()
+            expect(secrets.get(MCP_KEY)).not.toBe(oldKey)
+            expect(await call(otherPort, ping, oldKey)).toBe(401)
+            expect(await call(otherPort, ping)).toBe(200)
+            expect(notices).toEqual(['Vault Publish: the MCP server has a new key'])
+
+            // A call of an agent that only reads gives no notice, also when it fails.
+            notices.length = 0
+            expect(
+                await call(otherPort, {
+                    jsonrpc: '2.0',
+                    id: 2,
+                    method: 'tools/call',
+                    params: { name: 'status' }
+                })
+            ).toBe(200)
+            expect(notices).toEqual([])
+        } finally {
+            Reflect.apply(plugin['onunload'] as () => void, plugin, [])
+            await Bun.sleep(50)
+        }
+    })
 })
+
+/** A port that no program holds now. */
+function freePort(): Promise<number> {
+    return new Promise((resolve) => {
+        const probe = createServer()
+        probe.listen(0, '127.0.0.1', () => {
+            const address = probe.address()
+            probe.close(() => {
+                resolve(typeof address === 'object' && address !== null ? address.port : 0)
+            })
+        })
+    })
+}
+
+const MCP_KEY = 'dsebastien-vault-publish-mcp-key'
 
 // A development build can copy itself into a vault, for a test by hand. The
 // template of the author reads the vault from OBSIDIAN_VAULT_LOCATION, which

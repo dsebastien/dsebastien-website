@@ -39,9 +39,11 @@ import {
     deviceOf,
     isPort,
     keyOf,
+    DEFAULT_MCP_PORT,
     loadMcpSettings,
     loadSettings,
     MCP_KEY_SECRET,
+    mcpPortOfVault,
     newKey,
     pullOptionsOf,
     saveMcpSettings,
@@ -115,6 +117,8 @@ export class VaultPublishPlugin extends Plugin {
     #restarting: Promise<void> = Promise.resolve()
     /** What the MCP server does now, for the settings tab. */
     mcpState = 'off'
+    /** The port of the MCP server when the device keeps none: the port of the vault (issue 107). */
+    vaultMcpPort = DEFAULT_MCP_PORT
 
     override onload(): void {
         const started = performance.now()
@@ -307,7 +311,16 @@ export class VaultPublishPlugin extends Plugin {
     async #restartMcp(): Promise<void> {
         await this.#mcp?.stop()
         this.#mcp = undefined
-        const settings = loadMcpSettings(this.app)
+        // The default port of this vault: a test vault sets its own in its
+        // .env file, so it and the real vault both start (issue 107).
+        let envFile: string | undefined
+        try {
+            envFile = await vaultSealSource(vaultFolder(this.app)).envFile()
+        } catch {
+            envFile = undefined
+        }
+        this.vaultMcpPort = mcpPortOfVault(envFile)
+        const settings = loadMcpSettings(this.app, this.vaultMcpPort)
         if (!settings.enabled) {
             this.mcpState = 'off'
             return
@@ -835,7 +848,7 @@ function deployRows(
 
 /** The rows of the MCP server in the settings tab. */
 function mcpRows(plugin: VaultPublishPlugin, containerEl: HTMLElement): void {
-    const settings = loadMcpSettings(plugin.app)
+    const settings = loadMcpSettings(plugin.app, plugin.vaultMcpPort)
     new Setting(containerEl).setName('MCP server').setHeading()
     containerEl.createEl('p', {
         text: 'An AI assistant on this computer can drive the publishing tool through this server: the same operations as the command line program (status, plan, publish, unpublish, takedown, unlock, guards, deny, allow, ignore, unignore, deploy). It listens on 127.0.0.1 only and refuses a request without the key of this device.'
@@ -849,7 +862,10 @@ function mcpRows(plugin: VaultPublishPlugin, containerEl: HTMLElement): void {
     }
     running.setDesc(`It is ${plugin.mcpState}.`).addToggle((toggle) =>
         toggle.setValue(settings.enabled).onChange((enabled) => {
-            saveMcpSettings(plugin.app, { ...loadMcpSettings(plugin.app), enabled })
+            saveMcpSettings(plugin.app, {
+                ...loadMcpSettings(plugin.app, plugin.vaultMcpPort),
+                enabled
+            })
             restart()
         })
     )
@@ -869,7 +885,10 @@ function mcpRows(plugin: VaultPublishPlugin, containerEl: HTMLElement): void {
                     new Notice(`Vault Publish: "${port}" is not a port from 1024 to 65535`)
                     return
                 }
-                saveMcpSettings(plugin.app, { ...loadMcpSettings(plugin.app), port: value })
+                saveMcpSettings(plugin.app, {
+                    ...loadMcpSettings(plugin.app, plugin.vaultMcpPort),
+                    port: value
+                })
                 restart()
             })
         )
@@ -906,7 +925,7 @@ function mcpRows(plugin: VaultPublishPlugin, containerEl: HTMLElement): void {
         .setDesc('Adds this server to Claude Code, with the port and the key of this device.')
         .addButton((button) =>
             button.setButtonText('Copy the command').onClick(() => {
-                const { port: current } = loadMcpSettings(plugin.app)
+                const { port: current } = loadMcpSettings(plugin.app, plugin.vaultMcpPort)
                 void navigator.clipboard.writeText(claudeCommandOf(current, plugin.mcpKey()))
                 new Notice('Copied the command for Claude Code: it holds the key')
             })

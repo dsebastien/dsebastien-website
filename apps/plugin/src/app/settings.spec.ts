@@ -7,6 +7,7 @@ import {
     keyOf,
     loadMcpSettings,
     loadSettings,
+    mcpPortOfVault,
     MCP_KEY_SECRET,
     MCP_SETTINGS_KEY,
     newKey,
@@ -245,6 +246,25 @@ describe('the settings of the MCP server of a device (issue 41)', () => {
                 port: 27126
             })
         }
+    })
+
+    test('take the default port of the vault from its .env file, so a test vault and the real vault differ (issue 107)', () => {
+        expect(mcpPortOfVault('VAULT_PUBLISH_MCP_PORT=27127')).toBe(27127)
+        expect(mcpPortOfVault('# a comment\nexport VAULT_PUBLISH_MCP_PORT = "30001"\n')).toBe(
+            30_001
+        )
+        for (const text of [
+            undefined,
+            '',
+            'VAULT_PUBLISH_MCP_PORT=80',
+            'VAULT_PUBLISH_MCP_PORT=port'
+        ]) {
+            expect(mcpPortOfVault(text), String(text)).toBe(27126)
+        }
+        expect(loadMcpSettings(storage(), 27127)).toEqual({ enabled: true, port: 27127 })
+        // The port of the settings tab of the device wins.
+        const kept = storage({ [MCP_SETTINGS_KEY]: { enabled: true, port: 30001 } })
+        expect(loadMcpSettings(kept, 27127)).toEqual({ enabled: true, port: 30001 })
     })
 })
 

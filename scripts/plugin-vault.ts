@@ -31,6 +31,9 @@ process.env['VAULT_PUBLISH_SEAL_KEY'] = testSealKey()
 // `VAULT_PUBLISH_DEV_VAULT=<vault> bun run dev:plugin`.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+/** The default port of the MCP server of a test vault: the real vault has 27126. */
+const TEST_VAULT_MCP_PORT = 27127
 const PLUGIN_ID = 'dsebastien-vault-publish'
 const STARTER_KIT_ID = 'obsidian-starter-kit'
 
@@ -80,8 +83,12 @@ if (values.corpus) {
     await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
 }
 // The plugin in Obsidian reads the seal key of the invented store from the
-// .env file of the test vault (R104).
-await writeFile(join(vault, '.env'), `VAULT_PUBLISH_SEAL_KEY=${testSealKey()}\n`)
+// .env file of the test vault (R104), and the default port of its MCP server:
+// not the port of the real vault, so both start (issue 107).
+await writeFile(
+    join(vault, '.env'),
+    `VAULT_PUBLISH_SEAL_KEY=${testSealKey()}\nVAULT_PUBLISH_MCP_PORT=${String(TEST_VAULT_MCP_PORT)}\n`
+)
 
 const plugins = join(vault, '.obsidian', 'plugins')
 await mkdir(plugins, { recursive: true })
@@ -129,6 +136,7 @@ process.stdout.write(`Test vault: ${vault}
 Settings of Vault Publish (this device):
     Copy of the content store: ${copy}
     Attachment storage: ${stores.attachmentStorage}
+    MCP server: http://127.0.0.1:${String(TEST_VAULT_MCP_PORT)}/mcp (VAULT_PUBLISH_MCP_PORT of the .env file of the vault)
 
 The content store itself: ${stores.contentStore}
 Remove it all with: rm -r '${stores.root}'

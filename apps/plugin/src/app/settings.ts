@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { nodeDevice } from '../publishing/node/device.ts'
 import { httpsMainSite } from '../publishing/node/main-site.ts'
 import type { Device, ListRefresh, NoteTypes, Vault } from '../publishing/ports.ts'
+import { envValue } from '../publishing/seal.ts'
 import type { DeviceStorage } from './rename-journal.ts'
 
 // The settings of a device (decision R67, ST6a of the tool study): the folder
@@ -144,13 +145,35 @@ export const DEFAULT_MCP_PORT = 27126
 /** The id of the key of the MCP server in the secret storage of Obsidian. */
 export const MCP_KEY_SECRET = 'dsebastien-vault-publish-mcp-key'
 
+/**
+ * The variable of the `.env` file at the root of the vault that gives the
+ * default port of the MCP server in that vault (issue 107): a test vault of
+ * `bun run plugin:vault` sets 27127, so it and the real vault both start.
+ */
+export const MCP_PORT_VARIABLE = 'VAULT_PUBLISH_MCP_PORT'
+
+/** The default port of the MCP server in a vault, from the text of its `.env` file: 27126 without a valid port. */
+export function mcpPortOfVault(envFile: string | undefined): number {
+    const value = envFile === undefined ? undefined : envValue(envFile, MCP_PORT_VARIABLE)
+    const port = value === undefined || !/^\d+$/u.test(value) ? undefined : Number(value)
+    return isPort(port) ? port : DEFAULT_MCP_PORT
+}
+
 /** True for a port that the server can take without the rights of the system. */
 export function isPort(value: unknown): value is number {
     return typeof value === 'number' && Number.isInteger(value) && value >= 1024 && value <= 65_535
 }
 
-/** The settings of the MCP server of this device. A value of another kind reads as the default. */
-export function loadMcpSettings(storage: DeviceStorage): McpSettings {
+/**
+ * The settings of the MCP server of this device. A value of another kind
+ * reads as the default.
+ *
+ * @param defaultPort the port when the device keeps none: the port of the vault (`mcpPortOfVault`)
+ */
+export function loadMcpSettings(
+    storage: DeviceStorage,
+    defaultPort: number = DEFAULT_MCP_PORT
+): McpSettings {
     const kept = storage.loadLocalStorage(MCP_SETTINGS_KEY)
     const field = (key: string): unknown =>
         typeof kept === 'object' && kept !== null
@@ -160,7 +183,7 @@ export function loadMcpSettings(storage: DeviceStorage): McpSettings {
     const port = field('port')
     return {
         enabled: typeof enabled === 'boolean' ? enabled : true,
-        port: isPort(port) ? port : DEFAULT_MCP_PORT
+        port: isPort(port) ? port : defaultPort
     }
 }
 
