@@ -557,6 +557,55 @@ pub fn answer(
     })
 }
 
+/// The largest message that both faces read, in bytes of UTF-8 (issue 107):
+/// a line without its line end here, a body in the server of the plugin.
+pub const LARGEST_MESSAGE: usize = 1024 * 1024;
+
+/// The answer to a message larger than `LARGEST_MESSAGE` (the server of the
+/// plugin gives it with the status 413).
+fn too_large_answer() -> String {
+    error_answer(
+        &Value::Null,
+        INVALID_REQUEST,
+        "Invalid Request: the message is larger than 1 MiB",
+    )
+}
+
+/// Reads one line into `bytes`, with its line end, but never more than
+/// `LARGEST_MESSAGE` and a carriage return: the rest of a longer line is
+/// read and dropped. `None` at the end of the input, else whether the line
+/// was larger than `LARGEST_MESSAGE` without its line end.
+fn read_line(input: &mut impl BufRead, bytes: &mut Vec<u8>) -> io::Result<Option<bool>> {
+    let mut read = 0;
+    let mut dropped = false;
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            break;
+        }
+        let end = buffer.iter().position(|byte| *byte == b'\n');
+        let part = &buffer[..end.map_or(buffer.len(), |at| at + 1)];
+        let room = (LARGEST_MESSAGE + 2).saturating_sub(bytes.len());
+        if part.len() > room {
+            dropped = true;
+        }
+        bytes.extend_from_slice(&part[..part.len().min(room)]);
+        let length = part.len();
+        read += length;
+        input.consume(length);
+        if end.is_some() {
+            break;
+        }
+    }
+    if read == 0 {
+        return Ok(None);
+    }
+    let content = bytes.strip_suffix(b"\n").map_or(bytes.as_slice(), |line| {
+        line.strip_suffix(b"\r").unwrap_or(line)
+    });
+    Ok(Some(dropped || content.len() > LARGEST_MESSAGE))
+}
+
 /// Serves the MCP server over a stream: one message of JSON per line in, one
 /// answer per line out. An empty line is skipped. It ends at the end of the
 /// input.
@@ -574,8 +623,14 @@ pub fn serve(
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        if input.read_until(b'\n', &mut bytes)? == 0 {
+        let Some(too_large) = read_line(&mut input, &mut bytes)? else {
             return Ok(());
+        };
+        if too_large {
+            output.write_all(too_large_answer().as_bytes())?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+            continue;
         }
         // A line that is not UTF-8 is one message that is not JSON: the
         // server answers it and goes on.
@@ -767,6 +822,38 @@ mod tests {
         assert_eq!(
             String::from_utf8(output).expect("the output is text"),
             "{\"error\":{\"code\":-32700,\"message\":\"Parse error: the message is not JSON\"},\"id\":null,\"jsonrpc\":\"2.0\"}\n{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{}}\n"
+        );
+    }
+
+    #[test]
+    fn the_largest_message_is_the_one_of_the_shared_file() {
+        let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
+        let shared = &all["largestMessage"];
+
+        assert_eq!(json!(LARGEST_MESSAGE), shared["bytes"]);
+        assert_eq!(
+            serde_json::from_str::<Value>(&too_large_answer()).expect("the answer is JSON"),
+            shared["response"]
+        );
+    }
+
+    #[test]
+    fn answers_a_line_larger_than_the_largest_message_and_goes_on() {
+        let ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        let largest = format!("{ping}{}", " ".repeat(LARGEST_MESSAGE - ping.len()));
+        let input = format!("{largest}\r\n{largest} \n{largest}  \r\n{ping}");
+        let mut output = Vec::new();
+        let mut operations = |_: &Call| Err("no call".to_owned());
+
+        serve(input.as_bytes(), &mut output, &INFO, &mut operations).expect("it serves");
+
+        let pong = "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{}}";
+        assert_eq!(
+            String::from_utf8(output).expect("the output is text"),
+            format!(
+                "{pong}\n{too_large}\n{too_large}\n{pong}\n",
+                too_large = too_large_answer()
+            )
         );
     }
 

@@ -1,7 +1,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import { answer, PROTOCOL_VERSIONS, SERVER_NAME } from '../publishing/mcp.ts'
+import {
+    answer,
+    LARGEST_MESSAGE,
+    PROTOCOL_VERSIONS,
+    SERVER_NAME,
+    tooLargeAnswer
+} from '../publishing/mcp.ts'
 import type { Operations } from '../publishing/mcp.ts'
 
 // The MCP server of the plugin (issue 41, TOOL-03, decision of the author
@@ -14,9 +20,6 @@ import type { Operations } from '../publishing/mcp.ts'
 
 /** The address that the server listens on: this computer only. */
 export const MCP_HOST = '127.0.0.1'
-
-/** The largest body of a request, in bytes. */
-const LARGEST_BODY = 1024 * 1024
 
 /** How many times a start tries a port that is in use, and the wait between two tries. */
 const TRIES = 5
@@ -69,7 +72,7 @@ function bodyOf(request: IncomingMessage): Promise<string | null | undefined> {
         let tooLarge = false
         request.on('data', (chunk: Buffer) => {
             size += chunk.length
-            if (size > LARGEST_BODY) {
+            if (size > LARGEST_MESSAGE) {
                 tooLarge = true
                 chunks.length = 0
             } else if (!tooLarge) {
@@ -233,7 +236,9 @@ export class LocalMcpServer {
         }
         const body = await bodyOf(request)
         if (body === undefined) {
-            sendText(response, 413, 'The body is larger than 1 MiB')
+            // The answer of the Rust face to a line that is too long (issue 107).
+            response.writeHead(413, { 'Content-Type': 'application/json' })
+            response.end(tooLargeAnswer())
             return
         }
         const text = await answer(

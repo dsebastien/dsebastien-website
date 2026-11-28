@@ -345,6 +345,18 @@ function errorAnswer(id: Id, code: number, message: string): string {
     return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })
 }
 
+/**
+ * The largest message that both faces read, in bytes of UTF-8 (issue 107): a
+ * body of the server of the plugin, a line of the `mcp` command without its
+ * line end. The transport refuses a larger one before it reads it all.
+ */
+export const LARGEST_MESSAGE = 1024 * 1024
+
+/** The answer to a message larger than `LARGEST_MESSAGE` (on HTTP with the status 413). */
+export function tooLargeAnswer(): string {
+    return errorAnswer(null, INVALID_REQUEST, 'Invalid Request: the message is larger than 1 MiB')
+}
+
 function resultAnswer(id: Id, result: unknown): string {
     return JSON.stringify({ jsonrpc: '2.0', id, result })
 }

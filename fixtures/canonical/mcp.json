@@ -1576,5 +1576,17 @@
                 }
             }
         }
-    ]
+    ],
+    "largestMessage": {
+        "about": "The largest message that both faces read, in bytes of UTF-8 (issue 107): a body of the server of the plugin, a line of the mcp command without its line end. A larger message gets this answer, with the status 413 on HTTP.",
+        "bytes": 1048576,
+        "response": {
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": {
+                "code": -32600,
+                "message": "Invalid Request: the message is larger than 1 MiB"
+            }
+        }
+    }
 }

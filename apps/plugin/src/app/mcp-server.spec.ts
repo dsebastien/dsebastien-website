@@ -15,6 +15,7 @@ import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
 import { guards, status } from '../publishing/tool.ts'
 import { toggleRow } from '../publishing/center.ts'
+import { LARGEST_MESSAGE, tooLargeAnswer } from '../publishing/mcp.ts'
 import { PublicationCenter } from './center.ts'
 import { LocalMcpServer } from './mcp-server.ts'
 
@@ -808,6 +809,28 @@ describe('the transport of the MCP server of the plugin (issue 107)', () => {
 
             expect(answer.status).toBe(200)
             expect(JSON.parse(answer.body)).toMatchObject({ id: 3, error: { code: -32_601 } })
+        } finally {
+            await server.stop()
+        }
+    })
+})
+
+describe('the size limit of the MCP server of the plugin (issue 107)', () => {
+    test('a body of 1 MiB is read, a larger one gets 413 with the JSON-RPC error of the Rust face', async () => {
+        const { server, port } = await standInServer()
+        try {
+            const padded = `${PING}${' '.repeat(LARGEST_MESSAGE - PING.length)}`
+            const largest = await send(port, { body: padded })
+            const larger = await send(port, { body: `${padded} ` })
+            const notJson = await send(port, { body: '{"jsonrpc": ' })
+
+            expect(largest.status).toBe(200)
+            expect(JSON.parse(largest.body)).toEqual({ jsonrpc: '2.0', id: 1, result: {} })
+            expect(larger.status).toBe(413)
+            expect(larger.headers['content-type']).toBe('application/json')
+            expect(larger.body).toBe(tooLargeAnswer())
+            expect(notJson.status).toBe(400)
+            expect(JSON.parse(notJson.body)).toMatchObject({ id: null, error: { code: -32_700 } })
         } finally {
             await server.stop()
         }

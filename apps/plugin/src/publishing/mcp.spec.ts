@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 import {
     answer,
+    LARGEST_MESSAGE,
     MCP_TOOLS,
     outcomeOfEdit,
     outcomeOfGuards,
     outcomeOfPublication,
     outcomeOfTakedown,
     PROTOCOL_VERSIONS,
+    tooLargeAnswer,
     toolCallOf,
     TOOL_NAMES
 } from './mcp.ts'
@@ -31,7 +33,11 @@ interface Case {
 
 // The file is test data of this repository. The cast is the boundary: a wrong
 // shape fails the tests that read it.
-const cases = ((await Bun.file(CASES).json()) as { cases: Case[] }).cases
+const shared = (await Bun.file(CASES).json()) as {
+    cases: Case[]
+    largestMessage: { bytes: number; response: unknown }
+}
+const cases = shared.cases
 
 const INFO = { name: 'dsebastien-vault-publish', version: 'test' }
 
@@ -81,6 +87,13 @@ describe('the shared cases of the MCP server', () => {
             cases.flatMap((one) => (one.call === null ? [] : [(one.call as ToolCall).tool]))
         )
         expect([...called].sort()).toEqual([...TOOL_NAMES].sort())
+    })
+})
+
+describe('the largest message (issue 107)', () => {
+    test('is the size of the shared file, with its answer', () => {
+        expect(LARGEST_MESSAGE).toBe(shared.largestMessage.bytes)
+        expect(JSON.parse(tooLargeAnswer())).toEqual(shared.largestMessage.response)
     })
 })
 
