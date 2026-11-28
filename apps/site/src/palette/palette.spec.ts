@@ -84,6 +84,7 @@ const actions: PageActions = {
         return Promise.resolve()
     },
     switchMode: () => done.push('mode'),
+    chooseDesign: (design) => done.push(`design ${design}`),
     toggleProperties: () => done.push('properties'),
     randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
 }
@@ -506,5 +507,46 @@ describe('the closing and the focus', () => {
         palette.open(null, '')
         expect(field().value).toBe('')
         expect(shown()[0]).toBe('# Commands')
+    })
+})
+
+// Issue 138: the commands of the theme (DES-10) choose through the controls
+// of the header, so the palette, the panel and the select share one function.
+describe('the commands of the theme', () => {
+    const CHOICES = `
+        <fieldset><input type="radio" name="appearance-design" value="aurora" data-design-choice checked>
+        <input type="radio" name="appearance-design" value="signal" data-design-choice></fieldset>`
+
+    test('a page with the switch of the theme offers a command per theme', async () => {
+        document.querySelector('header')?.insertAdjacentHTML('beforeend', CHOICES)
+        palette.open(null, '')
+        await type('>theme')
+        expect(shown()).toEqual([
+            '# Commands',
+            'Switch to the light mode',
+            'Theme: Aurora',
+            'Theme: Signal'
+        ])
+    })
+
+    test('a page with no switch of the theme offers none', async () => {
+        palette.open(null, '')
+        await type('>signal')
+        expect(shown()).toEqual([])
+    })
+
+    test('a command of a theme picks its choice in the header', async () => {
+        document.querySelector('header')?.insertAdjacentHTML('beforeend', CHOICES)
+        const picked: string[] = []
+        for (const choice of document.querySelectorAll<HTMLInputElement>('[data-design-choice]')) {
+            choice.addEventListener('change', () => picked.push(choice.value))
+        }
+        const own = createPalette(document, { search, timer })
+        own.open(null, '')
+        await type('>signal')
+        key({ key: 'Enter' })
+        await settle()
+        expect(picked).toEqual(['signal'])
+        expect(document.querySelector<HTMLInputElement>('[value="signal"]')?.checked).toBe(true)
     })
 })

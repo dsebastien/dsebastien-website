@@ -1,3 +1,4 @@
+import { DESIGNS, type Design } from '../designs.ts'
 import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
 import { foldedWords } from '../search/titles.ts'
 import {
@@ -23,6 +24,8 @@ export interface PageFacts {
     readonly notePath?: string
     /** The mode of the page, when the page has the switch of the mode. */
     readonly mode?: 'dark' | 'light'
+    /** The theme of the page, when the page has the controls of the theme (DES-10). */
+    readonly design?: Design
     /** True when the page has the properties panel of a note. */
     readonly properties: boolean
 }
@@ -34,6 +37,8 @@ export interface PageActions {
     /** Writes a text into the clipboard. */
     copy(text: string): Promise<void>
     switchMode(): void
+    /** Shows a theme and stores it, as the controls of the theme of the header do. */
+    chooseDesign(design: Design): void
     toggleProperties(): void
     /** The canonical path of a published note, picked by chance; `undefined` when none could be. */
     randomNote(): Promise<string | undefined>
@@ -94,12 +99,26 @@ export function commandsOf(facts: PageFacts): Command[] {
         commands.push({
             id: 'mode',
             title: facts.mode === 'dark' ? 'Switch to the light mode' : 'Switch to the dark mode',
-            keywords: ['theme', 'dark', 'light', 'colors'],
+            keywords: ['theme', 'dark', 'light', 'colors', 'appearance'],
             run: (actions) => {
                 actions.switchMode()
                 return undefined
             }
         })
+    }
+    if (facts.design !== undefined) {
+        // Issue 138: a command per theme, at every size of the screen.
+        for (const design of DESIGNS) {
+            commands.push({
+                id: `theme-${design.name}`,
+                title: `Theme: ${design.label}`,
+                keywords: ['design', 'look', 'appearance'],
+                run: (actions) => {
+                    actions.chooseDesign(design.name)
+                    return undefined
+                }
+            })
+        }
     }
     const { canonical, notePath } = facts
     if (canonical !== undefined) {

@@ -9,6 +9,7 @@ import {
     type PageActions,
     type PageFacts
 } from './commands.ts'
+import { designOf } from '../designs.ts'
 import { elementOf, type PaletteHandle } from './loader.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
@@ -125,10 +126,14 @@ function factsOf(document: Document): PageFacts {
             ? 'light'
             : 'dark'
         : undefined
+    const design = document.querySelector('[data-design-choice]')
+        ? designOf(null, document.documentElement.dataset['design'] ?? null)
+        : undefined
     return {
         ...(canonical === undefined ? {} : { canonical }),
         ...(notePath === undefined ? {} : { notePath }),
         ...(mode === undefined ? {} : { mode }),
+        ...(design === undefined ? {} : { design }),
         properties: document.querySelector('details[data-properties]') !== null
     }
 }
@@ -150,6 +155,11 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
         },
         switchMode: () => {
             document.querySelector<HTMLElement>('[data-mode-switch]')?.click()
+        },
+        // The choice of the panel of the header: its change runs the one
+        // function of the theme (`designSwitchScript`), which marks every control.
+        chooseDesign: (design) => {
+            document.querySelector<HTMLElement>(`[data-design-choice][value="${design}"]`)?.click()
         },
         toggleProperties: () => {
             const panel = document.querySelector<HTMLDetailsElement>('details[data-properties]')

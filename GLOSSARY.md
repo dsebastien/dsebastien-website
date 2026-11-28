@@ -274,7 +274,7 @@ The dialog that the search control of the header, `/` and `Ctrl+K` open on any p
 _Avoid_: search panel, quick switcher
 
 **Command**:
-An action of the command palette, such as going to the home page or switching the mode. The command registry lists them.
+An action of the command palette, such as going to the home page, switching the mode or choosing a theme. The command registry lists them.
 
 **Link card**:
 A link that shows as a card with the title, the source and a small image of its target.
