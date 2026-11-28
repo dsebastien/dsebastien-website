@@ -460,6 +460,14 @@ describe('the mobile rules (issue 91)', () => {
                             width
                         )
                     }
+                    // No control covers the next one.
+                    for (const [index, control] of header.controls.entries()) {
+                        const before = header.controls[index - 1]
+                        if (before === undefined) continue
+                        expect(control.left, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
+                            before.right
+                        )
+                    }
                     expect(header.name.text, where).toBe('Sébastien’s Notes')
                     expect(header.name.right, where).toBeLessThanOrEqual(
                         header.controls[0]?.left ?? 0

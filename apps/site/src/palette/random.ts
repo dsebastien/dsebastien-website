@@ -18,18 +18,31 @@ export async function randomNote(
     },
     chance: () => number = Math.random
 ): Promise<string | undefined> {
-    const read = await sources.keys()
-    const keys = Object.entries(read)
-        .filter(([, complete]) => complete)
-        .map(([key]) => key)
-    const hidden = new Set(await sources.noindex())
+    let read = await sources.keys()
+    const completeOf = (of: Readonly<Record<string, boolean>>): string[] =>
+        Object.entries(of)
+            .filter(([, complete]) => complete)
+            .map(([key]) => key)
+    let keys = completeOf(read)
+    let reread = false
+    let hidden = new Set(await sources.noindex())
     for (let tried = 0; tried < TRIES; tried += 1) {
         const key = keys[Math.floor(chance() * keys.length)]
         if (key === undefined) return undefined
-        // A part that is gone (a new publication) gives no note: the next try reads new keys.
-        const titles = ((await sources.part(key, read)) ?? []).filter(
-            (row) => row.length === 3 && !hidden.has(row[1])
-        )
+        const rows = await sources.part(key, read)
+        if (rows === undefined) {
+            // A part that is gone: a new publication. The keys of the new
+            // build, and the notes that it hides, are read one time, and the try
+            // starts again with them.
+            if (reread) return undefined
+            reread = true
+            read = await sources.keys()
+            keys = completeOf(read)
+            hidden = new Set(await sources.noindex())
+            tried -= 1
+            continue
+        }
+        const titles = rows.filter((row) => row.length === 3 && !hidden.has(row[1]))
         const row = titles[Math.floor(chance() * titles.length)]
         if (row !== undefined) return row[1]
     }

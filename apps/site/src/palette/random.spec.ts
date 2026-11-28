@@ -60,4 +60,40 @@ describe('a random note', () => {
         expect(await randomNote(sources({ se: false }), chances(0))).toBeUndefined()
         expect(await randomNote(sources({ al: true }), chances(0))).toBeUndefined()
     })
+
+    // Issue 100, point 8: after a new publication the parts of the old keys
+    // are gone; the note comes from the keys of the new build, read one time.
+    test('reads the keys again one time after a part that is gone', async () => {
+        const old = { ra: true }
+        const fresh = { co: true }
+        const reads: string[] = []
+        let first = true
+        const republished = {
+            keys: () => {
+                reads.push('keys')
+                const read = first ? old : fresh
+                first = false
+                return Promise.resolve(read)
+            },
+            part: (key: string, keys?: Readonly<Record<string, boolean>>) =>
+                Promise.resolve(keys === old ? undefined : PARTS[key]),
+            noindex: () => Promise.resolve([])
+        }
+        expect(await randomNote(republished, chances(0, 0))).toBe('/10+Garden/Compost+basics')
+        expect(reads).toEqual(['keys', 'keys'])
+    })
+
+    test('reads the keys again one time only when the new parts are gone too', async () => {
+        let reads = 0
+        const gone = {
+            keys: () => {
+                reads += 1
+                return Promise.resolve({ co: true })
+            },
+            part: () => Promise.resolve(undefined),
+            noindex: () => Promise.resolve([])
+        }
+        expect(await randomNote(gone, chances(0))).toBeUndefined()
+        expect(reads).toBe(2)
+    })
 })
