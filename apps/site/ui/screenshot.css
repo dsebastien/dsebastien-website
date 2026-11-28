@@ -1,6 +1,0 @@
-/* The style of every screenshot of the UI tests (issue 92). The network
-   behind the hero of the home page (issue 81) moves and draws from a random
-   seed: it is hidden, and its section keeps its size. */
-[data-network] {
-    visibility: hidden !important;
-}

@@ -8,7 +8,8 @@ import { parseArgs } from 'node:util'
 // the job `ui` differs or has no reference image, the job draws the new
 // images of the failed tests and keeps the whole folder as the artifact
 // `ui-reference-images`. This command downloads that artifact of the run of
-// the commit that is checked out (or of `--run <id>`) into
+// the commit that is checked out, once its job `ui` is done (or of
+// `--run <id>`), into
 // `apps/site/ui/__screenshots__`. Review the images with `git diff`, then
 // commit them.
 //
@@ -47,22 +48,33 @@ async function runOfHead(): Promise<string> {
             '--limit',
             '20',
             '--json',
-            'databaseId,headSha,status'
+            'databaseId,headSha'
         ])
     )
     const runs = Array.isArray(list) ? list : []
     const run: unknown = runs.find(
         (item: unknown) =>
-            typeof item === 'object' &&
-            item !== null &&
-            Reflect.get(item, 'headSha') === head &&
-            Reflect.get(item, 'status') === 'completed'
+            typeof item === 'object' && item !== null && Reflect.get(item, 'headSha') === head
     )
     const id: unknown =
         typeof run === 'object' && run !== null ? Reflect.get(run, 'databaseId') : undefined
     if (typeof id !== 'number') {
+        throw new Error(`no run of CI for ${head.slice(0, 7)} on ${branch}: push the commit first`)
+    }
+    // The other jobs may still run: only the job `ui` must be done.
+    const status = await output([
+        'gh',
+        'run',
+        'view',
+        String(id),
+        '--json',
+        'jobs',
+        '--jq',
+        '.jobs[] | select(.name == "ui") | .status'
+    ])
+    if (status !== 'completed') {
         throw new Error(
-            `no completed run of CI for ${head.slice(0, 7)} on ${branch}: push the commit and wait for the job "ui"`
+            `the job "ui" of run ${String(id)} is not done yet (${status || 'not started'})`
         )
     }
     return String(id)
