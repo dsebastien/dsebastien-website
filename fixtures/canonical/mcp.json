@@ -842,7 +842,7 @@
             "call": { "tool": "publish", "plan": "fedcba9876543210" },
             "operation": {
                 "output": "report",
-                "failure": "1 note of the plan was left out: the report says why"
+                "failure": "1 note of the plan was left out: \"10 Garden/Bean trellis.md\": the upload of an attachment failed"
             },
             "response": {
                 "jsonrpc": "2.0",
@@ -852,7 +852,7 @@
                         { "type": "text", "text": "report" },
                         {
                             "type": "text",
-                            "text": "1 note of the plan was left out: the report says why"
+                            "text": "1 note of the plan was left out: \"10 Garden/Bean trellis.md\": the upload of an attachment failed"
                         }
                     ],
                     "isError": true
@@ -1431,7 +1431,7 @@
             "call": { "tool": "publish", "plan": "fedcba9876543210" },
             "operation": {
                 "output": "report",
-                "failure": "1 note of the plan was left out: the report says why",
+                "failure": "1 note of the plan was left out: \"10 Garden/Bean trellis.md\": the upload of an attachment failed",
                 "deploy": "deployment"
             },
             "response": {
@@ -1442,7 +1442,7 @@
                         { "type": "text", "text": "report" },
                         {
                             "type": "text",
-                            "text": "1 note of the plan was left out: the report says why"
+                            "text": "1 note of the plan was left out: \"10 Garden/Bean trellis.md\": the upload of an attachment failed"
                         },
                         { "type": "text", "text": "deployment" }
                     ],
@@ -1684,5 +1684,54 @@
                 "message": "Invalid Request: the message is larger than 1 MiB"
             }
         }
+    },
+    "failures": {
+        "about": "The failure texts of the tools (issue 107): the second text of an isError result after a report. kind is publication (items are the list failed of the publication report, with path and reason) or takedown (items are the list storageWarnings of the takedown report, with path and message). failure is the text, or null when the report names no failure. Both faces compute it from the items: apps/plugin/src/publishing/mcp.spec.ts and cli/src/mcp.rs.",
+        "cases": [
+            {
+                "name": "a publication with no note left out is no failure",
+                "kind": "publication",
+                "items": [],
+                "failure": null
+            },
+            {
+                "name": "a publication that left one note out names it with its reason",
+                "kind": "publication",
+                "items": [
+                    {
+                        "path": "10 Garden/Bean trellis.md",
+                        "reason": "the upload of an attachment failed"
+                    }
+                ],
+                "failure": "1 note of the plan was left out: \"10 Garden/Bean trellis.md\": the upload of an attachment failed"
+            },
+            {
+                "name": "a publication that left notes out names each one in the order of the report",
+                "kind": "publication",
+                "items": [
+                    { "path": "20 Kitchen/Soup.md", "reason": "it cannot be read" },
+                    {
+                        "path": "10 Garden/Bean trellis.md",
+                        "reason": "the upload of an attachment failed"
+                    }
+                ],
+                "failure": "2 notes of the plan were left out: \"20 Kitchen/Soup.md\": it cannot be read; \"10 Garden/Bean trellis.md\": the upload of an attachment failed"
+            },
+            {
+                "name": "a takedown with no warning of the storage is no failure",
+                "kind": "takedown",
+                "items": [],
+                "failure": null
+            },
+            {
+                "name": "a takedown names each file of the storage that gave a warning, with its path",
+                "kind": "takedown",
+                "items": [
+                    { "path": "a1/b2c3.png", "message": "it cannot be deleted" },
+                    { "path": "notes/odd name", "message": "its name is not a key of the storage" }
+                ],
+                "failure": "the notes are taken down, but the attachment storage gave 2 warning(s), and a file that stays there can still be public: \"a1/b2c3.png\": it cannot be deleted; \"notes/odd name\": its name is not a key of the storage. Correct the storage, then run a takedown or a publication, which delete the files that no published note uses"
+            }
+        ]
     }
 }

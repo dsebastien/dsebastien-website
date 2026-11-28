@@ -2655,19 +2655,41 @@ fn report_of(
     }))?;
     Ok(Outcome {
         output,
-        // The failure names each note with its reason: a client can cut the
-        // middle of a long report (issue 41).
-        failure: match written.failed.len() {
-            0 => None,
-            1 => Some(format!(
-                "1 note of the plan was left out: {}",
-                listed(&written.failed, "reason")
-            )),
-            count => Some(format!(
-                "{count} notes of the plan were left out: {}",
-                listed(&written.failed, "reason")
-            )),
-        },
+        failure: publication_failure(&written.failed),
+    })
+}
+
+/// The failure of a publication, from the list `failed` of its report: each
+/// note with its reason, because a client can cut the middle of a long report
+/// (issue 41). `None` when no note was left out. The shared cases are the list
+/// `failures` of `fixtures/canonical/mcp.json` (issue 107).
+#[must_use]
+pub fn publication_failure(failed: &[Value]) -> Option<String> {
+    match failed.len() {
+        0 => None,
+        1 => Some(format!(
+            "1 note of the plan was left out: {}",
+            listed(failed, "reason")
+        )),
+        count => Some(format!(
+            "{count} notes of the plan were left out: {}",
+            listed(failed, "reason")
+        )),
+    }
+}
+
+/// The failure of a takedown, from the list `storageWarnings` of its report:
+/// each file of the storage with its warning. `None` when the storage gave
+/// none. The shared cases are the list `failures` of
+/// `fixtures/canonical/mcp.json` (issue 107).
+#[must_use]
+pub fn takedown_failure(storage_warnings: &[Value]) -> Option<String> {
+    let count = storage_warnings.len();
+    (count > 0).then(|| {
+        format!(
+            "the notes are taken down, but the attachment storage gave {count} warning(s), and a file that stays there can still be public: {}. Correct the storage, then run a takedown or a publication, which delete the files that no published note uses",
+            listed(storage_warnings, "message")
+        )
     })
 }
 
@@ -2972,7 +2994,7 @@ fn after_push(
     for list in [&mut storage_warnings, &mut warnings] {
         list.sort_by(|one, two| one["path"].as_str().cmp(&two["path"].as_str()));
     }
-    let count = storage_warnings.len();
+    let failure = takedown_failure(&storage_warnings);
     let output = canonical(&json!({
         "attachmentsDeleted": deleted,
         "propertyRemoved": property_removed,
@@ -2980,15 +3002,7 @@ fn after_push(
         "takenDown": named,
         "warnings": warnings,
     }))?;
-    Ok(Outcome {
-        output,
-        failure: (count > 0).then(|| {
-            format!(
-                "the notes are taken down, but the attachment storage gave {count} warning(s), and a file that stays there can still be public: {}. Correct the storage, then run a takedown or a publication, which delete the files that no published note uses",
-                listed(&storage_warnings, "message")
-            )
-        }),
-    })
+    Ok(Outcome { output, failure })
 }
 
 /// The warnings of the two cleanups of a takedown, each one time. A warning

@@ -33,9 +33,17 @@ interface Case {
 
 // The file is test data of this repository. The cast is the boundary: a wrong
 // shape fails the tests that read it.
+interface FailureCase {
+    readonly name: string
+    readonly kind: 'publication' | 'takedown'
+    readonly items: { path: string; reason?: string; message?: string }[]
+    readonly failure: string | null
+}
+
 const shared = (await Bun.file(CASES).json()) as {
     cases: Case[]
     largestMessage: { bytes: number; response: unknown }
+    failures: { cases: FailureCase[] }
 }
 const cases = shared.cases
 
@@ -179,15 +187,12 @@ describe('the skill of the publishing tool (TOOL-04)', () => {
     })
 })
 
-describe('the failure texts of the tools', () => {
+describe('the failure texts of the tools, shared with the Rust face (issue 107)', () => {
     const report = {
         attachmentsDeleted: [],
         attachmentsRemoved: [],
         attachmentsUploaded: [],
-        failed: [
-            { path: 'a.md', reason: 'the upload failed' },
-            { path: 'b.md', reason: 'it cannot be read' }
-        ],
+        failed: [],
         forcedRemoved: [],
         moved: [],
         originalsNotVerified: [],
@@ -200,29 +205,34 @@ describe('the failure texts of the tools', () => {
         warnings: []
     }
 
-    test('a publication names each note that was left out, with its reason', () => {
-        expect(outcomeOfPublication(report).failure).toBe(
-            '2 notes of the plan were left out: "a.md": the upload failed; "b.md": it cannot be read'
-        )
-        expect(
-            outcomeOfPublication({
-                ...report,
-                failed: [{ path: 'a.md', reason: 'the upload failed' }]
-            }).failure
-        ).toBe('1 note of the plan was left out: "a.md": the upload failed')
-        expect(outcomeOfPublication({ ...report, failed: [] }).failure).toBeUndefined()
+    test.each(shared.failures.cases.map((one) => [one.name, one] as const))('%s', (_name, one) => {
+        const failure =
+            one.kind === 'publication'
+                ? outcomeOfPublication({
+                      ...report,
+                      failed: one.items.map((item) => ({
+                          path: item.path,
+                          reason: item.reason ?? ''
+                      }))
+                  }).failure
+                : outcomeOfTakedown({
+                      attachmentsDeleted: [],
+                      propertyRemoved: [],
+                      storageWarnings: one.items.map((item) => ({
+                          path: item.path,
+                          message: item.message ?? ''
+                      })),
+                      takenDown: ['a.md'],
+                      warnings: []
+                  }).failure
+
+        expect(failure ?? null).toBe(one.failure)
     })
 
-    test('a takedown names each file of the storage that gave a warning', () => {
-        expect(
-            outcomeOfTakedown({
-                attachmentsDeleted: [],
-                propertyRemoved: [],
-                storageWarnings: [{ path: 'k1', message: 'it cannot be deleted' }],
-                takenDown: ['a.md'],
-                warnings: []
-            }).failure
-        ).toContain('can still be public: "k1": it cannot be deleted. Correct the storage')
+    test('the shared file has cases of both kinds', () => {
+        expect(new Set(shared.failures.cases.map((one) => one.kind))).toEqual(
+            new Set(['publication', 'takedown'])
+        )
     })
 })
 

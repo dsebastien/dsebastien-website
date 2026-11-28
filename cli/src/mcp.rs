@@ -883,6 +883,29 @@ mod tests {
     }
 
     #[test]
+    fn gives_the_failure_texts_of_the_shared_file() {
+        let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
+        let failures = all["failures"]["cases"]
+            .as_array()
+            .expect("the cases file has the failures");
+        assert!(failures.len() >= 4);
+        for case in failures {
+            let name = case["name"].as_str().expect("a case has a name");
+            let items = case["items"].as_array().expect("a case has items");
+            let failure = match case["kind"].as_str() {
+                Some("publication") => crate::tool::publication_failure(items),
+                Some("takedown") => crate::tool::takedown_failure(items),
+                other => panic!("the kind {other:?} of the case {name}"),
+            };
+            assert_eq!(
+                failure.map_or(Value::Null, Value::String),
+                case["failure"],
+                "the failure of the case {name}"
+            );
+        }
+    }
+
+    #[test]
     fn the_largest_message_is_the_one_of_the_shared_file() {
         let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
         let shared = &all["largestMessage"];
