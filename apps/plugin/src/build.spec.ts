@@ -295,12 +295,12 @@ describe('the built plugin', () => {
         expect(count('addRibbonIcon')).toBe(1)
         expect(count('loadData') + count('saveData')).toBe(0)
         // Obsidian reports every file as made while it loads the vault: the
-        // listeners of the edits wait for the layout.
-        expect([...listeners.keys()]).toEqual(['rename'])
+        // listeners of the edits wait for the layout (a delete only forgets a path).
+        expect([...listeners.keys()]).toEqual(['rename', 'delete'])
         for (const callback of layoutReady) {
             callback()
         }
-        expect([...listeners.keys()].sort()).toEqual(['create', 'modify', 'rename'])
+        expect([...listeners.keys()].sort()).toEqual(['create', 'delete', 'modify', 'rename'])
         expect([...workspaceListeners.keys()]).toEqual(['file-open'])
         // No check at the start of Obsidian (R67, PERF-06): the state of the
         // open note is unknown until the first check.
