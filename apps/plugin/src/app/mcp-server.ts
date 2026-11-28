@@ -123,6 +123,34 @@ function bodyOf(request: IncomingMessage): Promise<string | null | undefined> {
     })
 }
 
+/** How much of a body that is too large the server reads and drops, and for how long. */
+const DROPPED_BYTES = 4 * 1024 * 1024
+const DROP_TIME = 1000
+
+/**
+ * Reads and drops the rest of a request whose answer was sent, until its
+ * end, `DROPPED_BYTES` or `DROP_TIME`, then destroys its socket: no other
+ * request comes on it.
+ */
+function dropRest(request: IncomingMessage): void {
+    let dropped = 0
+    const stop = (): void => {
+        clearTimeout(timer)
+        request.off('data', onData)
+        request.destroy()
+    }
+    const onData = (chunk: Buffer): void => {
+        dropped += chunk.length
+        if (dropped > DROPPED_BYTES) {
+            stop()
+        }
+    }
+    const timer = setTimeout(stop, DROP_TIME)
+    request.on('data', onData)
+    request.once('end', stop)
+    request.resume()
+}
+
 /** True for an error answer with the id null: the answer of a message that is not a request. */
 function isUnnamedError(text: string): boolean {
     const value: unknown = JSON.parse(text)
@@ -288,10 +316,13 @@ export class LocalMcpServer {
         const body = await bodyOf(request)
         if (body === undefined) {
             // The answer of the Rust face to a line that is too long (issue
-            // 107), and no more of the request is read: the connection closes.
-            response.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' })
-            request.pause()
+            // 107), at once. The rest of the body is read and dropped, up
+            // to a bound, then the connection closes: a client that still
+            // writes gets the answer, not a reset (Node resets a socket
+            // that closes with bytes that were not read).
+            response.writeHead(413, { 'Content-Type': 'application/json' })
             response.end(tooLargeAnswer())
+            dropRest(request)
             return
         }
         const answered = answer(

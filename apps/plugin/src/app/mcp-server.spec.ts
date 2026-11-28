@@ -19,6 +19,7 @@ import { toggleRow } from '../publishing/center.ts'
 import { LARGEST_MESSAGE, tooLargeAnswer } from '../publishing/mcp.ts'
 import { PublicationCenter } from './center.ts'
 import { LocalMcpServer } from './mcp-server.ts'
+import { chunkedTooLarge } from './mcp-test-client.ts'
 
 // The MCP server of the plugin (issue 41, TOOL-03): an HTTP server on this
 // computer, at http://127.0.0.1:<port>/mcp, with a key. Each tool call goes
@@ -830,6 +831,18 @@ const LINE_ENDS = (
 ).largestMessage.lineEnds
 
 describe('the size limit of the MCP server of the plugin (issue 107)', () => {
+    test('a chunked body of 2 MiB with no Content-Length gets the 413 and its body, not a reset', async () => {
+        const { server, port } = await standInServer()
+        try {
+            expect(await chunkedTooLarge(port, KEY)).toEqual({
+                status: 413,
+                body: tooLargeAnswer()
+            })
+        } finally {
+            await server.stop()
+        }
+    })
+
     test('a Content-Length over the limit gets 413 at once, before the body', async () => {
         const { server, port } = await standInServer()
         try {
