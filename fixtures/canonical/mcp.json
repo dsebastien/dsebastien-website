@@ -291,6 +291,58 @@
             }
         },
         {
+            "name": "a text with a lone surrogate is no JSON",
+            "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": {\"a\": \"\\ud800\"}}",
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": "Parse error: the message is not JSON" }
+            }
+        },
+        {
+            "name": "a text with a lone low surrogate is no JSON",
+            "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": {\"a\": \"x\\udc00\"}}",
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": "Parse error: the message is not JSON" }
+            }
+        },
+        {
+            "name": "a key with a lone surrogate is no JSON",
+            "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": {\"\\ud800\": 1}}",
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": "Parse error: the message is not JSON" }
+            }
+        },
+        {
+            "name": "a surrogate pair is a character",
+            "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": {\"a\": \"\\ud83c\\udf31\"}}",
+            "call": null,
+            "response": { "jsonrpc": "2.0", "id": 1, "result": {} }
+        },
+        {
+            "name": "127 levels of nesting are read",
+            "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+            "call": null,
+            "response": { "jsonrpc": "2.0", "id": 1, "result": {} }
+        },
+        {
+            "name": "128 levels of nesting are no JSON",
+            "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\", \"params\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": "Parse error: the message is not JSON" }
+            }
+        },
+        {
             "name": "an argument that a double cannot hold is no JSON, and makes no call",
             "request": "{\"jsonrpc\": \"2.0\", \"id\": 40, \"method\": \"tools/call\", \"params\": {\"name\": \"plan\", \"arguments\": {\"include\": [-1e400]}}}",
             "call": null,

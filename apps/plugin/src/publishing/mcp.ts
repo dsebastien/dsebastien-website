@@ -117,6 +117,54 @@ function holdsInfinity(value: unknown): boolean {
     return false
 }
 
+/**
+ * The deepest nesting of arrays and objects that both faces read, with the
+ * message itself: the parser of the Rust face stops at 128 levels.
+ */
+const DEEPEST = 127
+
+/** True when the arrays and objects of the text nest deeper than `DEEPEST`, outside its strings. */
+function nestsTooDeep(text: string): boolean {
+    let depth = 0
+    let inString = false
+    for (let index = 0; index < text.length; index++) {
+        const char = text[index]
+        if (inString) {
+            if (char === '\\') {
+                index++
+            } else if (char === '"') {
+                inString = false
+            }
+        } else if (char === '"') {
+            inString = true
+        } else if (char === '[' || char === '{') {
+            depth++
+            if (depth > DEEPEST) {
+                return true
+            }
+        } else if (char === ']' || char === '}') {
+            depth--
+        }
+    }
+    return false
+}
+
+/**
+ * True when a text of the value (a key or a string) holds a lone surrogate,
+ * such as `"\ud800"`: it is no Unicode text, and the Rust face reads no JSON.
+ */
+function holdsLoneSurrogate(value: unknown): boolean {
+    if (typeof value === 'string') {
+        return !value.isWellFormed()
+    }
+    if (typeof value === 'object' && value !== null) {
+        return Object.entries(value).some(
+            ([key, item]) => !key.isWellFormed() || holdsLoneSurrogate(item)
+        )
+    }
+    return false
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -363,12 +411,17 @@ export async function answer(
 ): Promise<string | undefined> {
     let value: unknown
     try {
+        // More than 127 levels of nesting is no JSON for the Rust face.
+        if (nestsTooDeep(message)) {
+            throw new SyntaxError('too deep')
+        }
         value = JSON.parse(message)
     } catch {
         return errorAnswer(null, PARSE_ERROR, 'Parse error: the message is not JSON')
     }
-    // A number that a double cannot hold (1e400) is no JSON for the Rust face.
-    if (holdsInfinity(value)) {
+    // A number that a double cannot hold (1e400), and a lone surrogate in a
+    // text, are no JSON for the Rust face (issue 107).
+    if (holdsInfinity(value) || holdsLoneSurrogate(value)) {
         return errorAnswer(null, PARSE_ERROR, 'Parse error: the message is not JSON')
     }
     if (Array.isArray(value)) {
