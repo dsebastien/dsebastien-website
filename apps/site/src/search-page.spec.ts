@@ -287,8 +287,20 @@ describe('the ways to the search page', () => {
         )
         const items = (row?.children ?? []).filter((child) => child.type === 'element')
         // The switch of the theme (DES-10) is hidden in the same way, before
-        // it, and the Appearance button of a phone first (issue 138).
-        expect(items.map((item) => item.tagName)).toEqual(['div', 'select', 'button', 'a'])
+        // it, and the Appearance button of a phone first (issue 138). On a note
+        // page the toggle of the reader mode of a phone comes before them: the
+        // style sheet gives it its place before the first paint, from the mode
+        // that the head sets, and it is only invisible until its script runs (issue 4).
+        expect(items.map((item) => item.tagName)).toEqual([
+            'button',
+            'div',
+            'select',
+            'button',
+            'a'
+        ])
+        const toggle = select('header [data-reader-toggle="header"]', page)
+        expect(toggle?.properties['hidden']).toBeUndefined()
+        expect(toggle?.properties['className']).toContain('invisible')
         expect(select('header [data-appearance]', page)?.properties['hidden']).toBe(true)
         expect(select('header [data-design-switch]', page)?.properties['hidden']).toBe(true)
         expect(select('header [data-mode-switch]', page)?.properties['hidden']).toBe(true)
