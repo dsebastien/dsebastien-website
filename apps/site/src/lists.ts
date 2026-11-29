@@ -69,23 +69,40 @@ function tagsOfMarkup(markup: string): string[] {
  * tags too, as the search of Obsidian does.
  */
 export function tagsOfNote(tagsProperty: unknown, markup: string): Map<string, string> {
-    const list = Array.isArray(tagsProperty) ? tagsProperty : [tagsProperty]
     const tags = new Map<string, string>()
-    const texts = [
-        ...list.filter((item): item is string => typeof item === 'string'),
-        ...tagsOfMarkup(markup)
-    ]
-    for (const text of texts) {
-        const tag = tagOfText(text)
-        if (tag !== undefined) {
-            for (const [folded, written] of tagLevels(tag)) {
-                if (!tags.has(folded)) {
-                    tags.set(folded, written)
-                }
+    for (const tag of tagTextsOf(tagsProperty, markup)) {
+        for (const [folded, written] of tagLevels(tag)) {
+            if (!tags.has(folded)) {
+                tags.set(folded, written)
             }
         }
     }
     return tags
+}
+
+/**
+ * The tags that a note writes, without their parent levels: the folded form
+ * of each. The label of a related note names only such a tag (R116).
+ */
+export function writtenTagsOfNote(tagsProperty: unknown, markup: string): Set<string> {
+    const written = new Set<string>()
+    for (const tag of tagTextsOf(tagsProperty, markup)) {
+        const own = tagLevels(tag).at(-1)
+        if (own !== undefined) written.add(own[0])
+    }
+    return written
+}
+
+/** The tags of the `tags` property and of the text of a note, as they are written. */
+function tagTextsOf(tagsProperty: unknown, markup: string): string[] {
+    const list = Array.isArray(tagsProperty) ? tagsProperty : [tagsProperty]
+    return [
+        ...list.filter((item): item is string => typeof item === 'string'),
+        ...tagsOfMarkup(markup)
+    ].flatMap((text) => {
+        const tag = tagOfText(text)
+        return tag === undefined ? [] : [tag]
+    })
 }
 
 /** The notes of each tag, by the folded form of the tag, the tags in the order of their code points. */

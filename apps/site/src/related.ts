@@ -21,9 +21,11 @@ import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
 // notes. N is the number of published notes, and the direct weight is
 // 1 + ln(N), more than any one shared tag or note can weigh.
 //
-// A direct link gives the label of a note, else its strongest signal. The
-// list keeps a floor: the best note of each kind of label that has one gets a
-// place, then the highest totals fill the rest. A stub (fewer than
+// A direct link gives the label of a note, else its strongest signal; a tag
+// names the label only when both notes write it (a parent level keeps its
+// weight, and gives the label "Similar tags"). The list keeps a floor: the
+// best note of each label that has one gets a place, then the highest totals
+// fill the rest. A stub (fewer than
 // `STUB_WORDS` words of its own text) is never a related note, nor is the note
 // itself or a note that is not published. Ties go by the vault paths in the
 // order of their code points, so two builds give the same list.
@@ -47,20 +49,30 @@ export interface RelatedSource {
     readonly vaultPath: string
     /** The vault paths of the notes that it links to. */
     readonly links: readonly string[]
-    /** Its tags: the folded form of each tag, with the form that the note writes. */
+    /**
+     * Its tags with their parent levels: the folded form of each, with the
+     * form that the note writes.
+     */
     readonly tags: ReadonlyMap<string, string>
-    /** The number of words of its own text: the body without its headings and its embeds. */
+    /** The folded forms of the tags that the note writes itself, without the parent levels. */
+    readonly writtenTags: ReadonlySet<string>
+    /** The number of words of its own text (R116), at least up to `STUB_WORDS`. */
     readonly words: number
 }
 
-/** Why a note is a related note: its strongest signal. */
-export type RelatedSignal =
-    | 'links-here'
-    | 'linked-from-here'
-    | 'both-ways'
-    | 'same-tag'
-    | 'linked-from-same'
-    | 'links-to-same'
+/** The signals, by their labels, in the order of the floor. */
+const SIGNALS = [
+    'both-ways',
+    'links-here',
+    'linked-from-here',
+    'linked-from-same',
+    'links-to-same',
+    'same-tag',
+    'similar-tags'
+] as const
+
+/** Why a note is a related note: the signal of its label. */
+export type RelatedSignal = (typeof SIGNALS)[number]
 
 /** A related note of a note page. */
 export interface RelatedNote {
@@ -70,7 +82,7 @@ export interface RelatedNote {
     readonly why: string
 }
 
-/** The families of signals, in the order of the floor and of a tie of the label. */
+/** The families of weights, in the order of a tie of the label. */
 const FAMILIES = ['direct', 'cited', 'citing', 'tags'] as const
 type Family = (typeof FAMILIES)[number]
 
@@ -78,7 +90,7 @@ type Family = (typeof FAMILIES)[number]
 interface Scored {
     readonly id: number
     readonly total: number
-    readonly family: Family
+    readonly signal: RelatedSignal
 }
 
 /** The order of the list: the highest total first, then the vault paths. */
@@ -88,6 +100,7 @@ function order(one: Scored, two: Scored): number {
 
 const NONE: readonly number[] = []
 const NO_TAGS: ReadonlyMap<string, string> = new Map()
+const NO_WRITTEN: ReadonlySet<string> = new Set()
 const LINKS_HERE = 1
 const LINKED_FROM_HERE = 2
 
@@ -97,6 +110,7 @@ export class RelatedNotes {
     readonly #paths: readonly string[]
     readonly #ids = new Map<string, number>()
     readonly #tagsOf: ReadonlyMap<string, string>[] = []
+    readonly #writtenOf: ReadonlySet<string>[] = []
     readonly #stub: Uint8Array
     readonly #out: (readonly number[])[] = []
     readonly #in: number[][]
@@ -127,6 +141,7 @@ export class RelatedNotes {
             this.#stub[id] = (source?.words ?? 0) < STUB_WORDS ? 1 : 0
             const tags = source?.tags ?? NO_TAGS
             this.#tagsOf.push(tags)
+            this.#writtenOf.push(source?.writtenTags ?? NO_WRITTEN)
             const links = new Set<number>()
             for (const target of source?.links ?? []) {
                 const other = this.#ids.get(target)
@@ -214,9 +229,14 @@ export class RelatedNotes {
             const weight = this.#weight(tagged.length)
             if (weight === 0) continue
             const written = tags.get(tag) ?? tag
+            // Only a tag that both notes write can name the label: a parent
+            // level counts with its weight, but the page may never write it.
+            const named = (this.#writtenOf[self] ?? NO_WRITTEN).has(tag)
             for (const other of tagged) {
                 if (
                     this.#add(self, other, 'tags', weight) &&
+                    named &&
+                    (this.#writtenOf[other] ?? NO_WRITTEN).has(tag) &&
                     weight > (this.#tagWeight[other] ?? 0)
                 ) {
                     this.#tag[other] = written
@@ -230,19 +250,20 @@ export class RelatedNotes {
     }
 
     /**
-     * The notes of the list: the best note of each family (the floor), then
+     * The notes of the list: the best note of each label (the floor), then
      * the highest totals. Only the first notes by total and the best note of
-     * each family can get a place, so one pass finds them, with no sort of
+     * each label can get a place, so one pass finds them, with no sort of
      * every touched note.
      */
     #choose(): Scored[] {
-        const best = new Map<Family, Scored>()
+        const best = new Map<RelatedSignal, Scored>()
         const top: Scored[] = []
         for (const id of this.#touched) {
-            const entry: Scored = { id, total: this.#totalOf(id), family: this.#familyOf(id) }
-            if (entry.total <= 0) continue
-            const known = best.get(entry.family)
-            if (known === undefined || order(entry, known) < 0) best.set(entry.family, entry)
+            const total = this.#totalOf(id)
+            if (total <= 0) continue
+            const entry: Scored = { id, total, signal: this.#signalOf(id) }
+            const known = best.get(entry.signal)
+            if (known === undefined || order(entry, known) < 0) best.set(entry.signal, entry)
             const last = top[RELATED_ON_PAGE - 1]
             if (last === undefined || order(entry, last) < 0) {
                 top.push(entry)
@@ -251,8 +272,8 @@ export class RelatedNotes {
             }
         }
         const chosen = new Set<Scored>()
-        for (const family of FAMILIES) {
-            const first = best.get(family)
+        for (const signal of SIGNALS) {
+            const first = best.get(signal)
             if (first !== undefined && chosen.size < RELATED_ON_PAGE) chosen.add(first)
         }
         for (const entry of top) {
@@ -272,36 +293,44 @@ export class RelatedNotes {
     }
 
     /**
-     * The family of the label of a note: a direct link, as it is the plainest
+     * The signal of the label of a note: a direct link, as it is the plainest
      * reason, else the strongest family; a tie goes to the earlier family.
      */
-    #familyOf(id: number): Family {
+    #signalOf(id: number): RelatedSignal {
+        if ((this.#weights.direct[id] ?? 0) > 0) {
+            const links = this.#links[id] ?? 0
+            if (links === (LINKS_HERE | LINKED_FROM_HERE)) return 'both-ways'
+            return links === LINKS_HERE ? 'links-here' : 'linked-from-here'
+        }
         let best: Family = FAMILIES[0]
-        if ((this.#weights.direct[id] ?? 0) > 0) return best
         for (const family of FAMILIES) {
             if ((this.#weights[family][id] ?? 0) > (this.#weights[best][id] ?? 0)) best = family
         }
-        return best
+        if (best === 'cited') return 'linked-from-same'
+        if (best === 'citing') return 'links-to-same'
+        return (this.#tag[id] ?? '') === '' ? 'similar-tags' : 'same-tag'
     }
 
-    #noteOf({ id, family }: Scored): RelatedNote {
-        const vaultPath = this.#paths[id] ?? ''
-        switch (family) {
-            case 'direct': {
-                const links = this.#links[id] ?? 0
-                if (links === (LINKS_HERE | LINKED_FROM_HERE)) {
-                    return { vaultPath, signal: 'both-ways', why: 'Linked both ways' }
-                }
-                return links === LINKS_HERE
-                    ? { vaultPath, signal: 'links-here', why: 'Links here' }
-                    : { vaultPath, signal: 'linked-from-here', why: 'Linked from here' }
-            }
-            case 'cited':
-                return { vaultPath, signal: 'linked-from-same', why: 'Linked from the same notes' }
-            case 'citing':
-                return { vaultPath, signal: 'links-to-same', why: 'Links to the same notes' }
-            case 'tags':
-                return { vaultPath, signal: 'same-tag', why: `Same tag #${this.#tag[id] ?? ''}` }
+    #noteOf({ id, signal }: Scored): RelatedNote {
+        return { vaultPath: this.#paths[id] ?? '', signal, why: this.#whyOf(id, signal) }
+    }
+
+    #whyOf(id: number, signal: RelatedSignal): string {
+        switch (signal) {
+            case 'both-ways':
+                return 'Linked both ways'
+            case 'links-here':
+                return 'Links here'
+            case 'linked-from-here':
+                return 'Linked from here'
+            case 'linked-from-same':
+                return 'Linked from the same notes'
+            case 'links-to-same':
+                return 'Links to the same notes'
+            case 'same-tag':
+                return 'Same tag #' + (this.#tag[id] ?? '')
+            case 'similar-tags':
+                return 'Similar tags'
         }
     }
 

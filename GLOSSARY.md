@@ -25,7 +25,7 @@ _Avoid_: thumbnail, rendition, variant (alone: a variant is also another form of
 A note that has the name of its folder. It can be the home of that part of the site.
 
 **Stub**:
-A note with no text of the author, as a media note with the default status and no rating. A stub is never a related note.
+A note with fewer than 5 words of text of the author, not counting its headings, embeds, code, math and diagrams: for example a media note with only the default status and no rating. A stub is never a related note.
 
 **Cleaned note**:
 The form of a note that can be published: the note without its private parts. Every output of the site derives from it.

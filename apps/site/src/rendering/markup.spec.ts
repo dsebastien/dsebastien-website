@@ -177,6 +177,10 @@ describe('cards, names and diagrams', () => {
         )
     })
 
+    test('a heading "Related notes" never takes the id of the section of the related notes (R116)', async () => {
+        expect(await html('# Related notes')).toBe('<h1 id="related-notes-2">Related notes</h1>')
+    })
+
     test('a block id never is an id of the frame of the page (it keeps its ^) (issue 124)', async () => {
         expect(await html('A block. ^content')).toBe('<p id="^content">A block.</p>')
     })

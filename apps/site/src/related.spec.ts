@@ -18,7 +18,13 @@ function note(
     tags: readonly string[] = [],
     words = 100
 ): RelatedSource {
-    return { vaultPath, links, tags: new Map(tags.map((tag) => [tag, tag])), words }
+    return {
+        vaultPath,
+        links,
+        tags: new Map(tags.map((tag) => [tag, tag])),
+        writtenTags: new Set(tags),
+        words
+    }
 }
 
 /** The related notes of a note, as `path: why` lines. */
@@ -73,13 +79,33 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
                 tags: new Map([
                     ['moss', 'moss'],
                     ['fern/royal', 'Fern/Royal']
-                ])
+                ]),
+                writtenTags: new Set(['moss', 'fern/royal'])
             },
             note('b.md', [], ['moss', 'fern/royal']),
             note('c.md', [], ['moss']),
             ...quiet(5)
         ]
         expect(listOf(notes, 'a.md')[0]).toBe('b.md: Same tag #Fern/Royal')
+    })
+
+    test('a parent level counts, but only a tag that both notes write names the label', () => {
+        // Of 10 notes, a writes #fern/royal, d too, b writes #fern/king and c
+        // writes #fern: the level #fern is on a, b, c and d (ln(10/4)), and
+        // #fern/royal on a and d (ln(10/2)). d comes first; b and c share only
+        // #fern, which a does not write.
+        const notes = [
+            { ...note('a.md', [], ['fern', 'fern/royal']), writtenTags: new Set(['fern/royal']) },
+            { ...note('b.md', [], ['fern', 'fern/king']), writtenTags: new Set(['fern/king']) },
+            note('c.md', [], ['fern']),
+            { ...note('d.md', [], ['fern', 'fern/royal']), writtenTags: new Set(['fern/royal']) },
+            ...quiet(6)
+        ]
+        expect(listOf(notes, 'a.md')).toEqual([
+            'd.md: Same tag #fern/royal',
+            'b.md: Similar tags',
+            'c.md: Similar tags'
+        ])
     })
 
     test('a tag on more notes than the limit brings no related note', () => {
@@ -169,6 +195,25 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
             'b/3.md: Linked from here',
             'b/4.md: Linked from here',
             't.md: Same tag #fern'
+        ])
+    })
+
+    test('the floor is per label: six notes that link here leave a place to a note linked from here', () => {
+        // 7 notes link to a, and a links to x: all 8 weigh one direct link,
+        // and the paths of the 7 come first, but x keeps one place.
+        const linking = Array.from({ length: 7 }, (_, index) => `l/${String(index)}.md`)
+        const notes = [
+            note('a.md', ['x.md']),
+            note('x.md'),
+            ...linking.map((path) => note(path, ['a.md']))
+        ]
+        expect(listOf(notes, 'a.md')).toEqual([
+            'l/0.md: Links here',
+            'l/1.md: Links here',
+            'l/2.md: Links here',
+            'l/3.md: Links here',
+            'l/4.md: Links here',
+            'x.md: Linked from here'
         ])
     })
 

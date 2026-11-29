@@ -1,5 +1,6 @@
 ---
 import type { ShownRelated } from '../published-site.ts'
+import { RELATED_NOTES_ID } from '../rendering/anchors.ts'
 import { typeFamilyOf } from '../type-labels.ts'
 
 // The related notes of a note page (PAGE-10, issue 13, R116): each note with
@@ -13,8 +14,10 @@ interface Props {
 const { notes } = Astro.props
 ---
 
-<section class='mt-12 max-w-[72ch]' aria-label='Related notes' data-related>
-    <h2 class='section-title'>Related notes</h2>
+<section class='mt-12 max-w-[72ch]' aria-labelledby={RELATED_NOTES_ID} data-related>
+    <h2 id={RELATED_NOTES_ID} class='section-title'>
+        Related notes
+    </h2>
     <ul class='grid gap-3 sm:grid-cols-2'>
         {notes.map((note) => (
             <li data-related-note={note.signal}>

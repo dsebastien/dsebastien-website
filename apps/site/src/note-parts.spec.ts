@@ -458,6 +458,10 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
         expect(related).toBeGreaterThan(source.indexOf('data-reader-end'))
         expect(related).toBeLessThan(source.indexOf('data-backlinks'))
         expect(textOf(select('[data-related] h2', pageOf(ADA)) ?? undefined)).toBe('Related notes')
+        const section = select('[data-related]', pageOf(ADA))
+        const title = String(section?.properties['ariaLabelledBy'])
+        expect(section?.properties['ariaLabel']).toBeUndefined()
+        expect(select('[data-related] h2', pageOf(ADA))?.properties['id']).toBe(title)
         expect(select('[data-pagefind-body] [data-related]', pageOf(ADA))).toBeUndefined()
     })
 

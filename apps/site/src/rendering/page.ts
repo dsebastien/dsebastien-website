@@ -530,6 +530,24 @@ function imageAttributes(image: NonNullable<LinkPreview['image']>): Element['pro
     }
 }
 
+/** The word breaks of Unicode, for the own words of a note. */
+const WORDS = new Intl.Segmenter('und', { granularity: 'word' })
+
+/** The elements whose text is not counted as own words: headings, link cards, code, math, diagrams. */
+const NOT_OWN_WORDS: ReadonlySet<string> = new Set([
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    MARK.cards,
+    'pre',
+    'code',
+    'math',
+    'svg'
+])
+
 /** The pages of the notes of one build. */
 export class SitePages {
     readonly #notes = new Map<string, SiteNote>()
@@ -672,22 +690,25 @@ export class SitePages {
 
     /**
      * The number of words of the own text of a published note: the words of
-     * its markup without its headings, its embeds and its link cards. A link
-     * counts with its text. The related notes read it to leave out a stub
-     * (R116).
+     * its markup without its headings, its embeds, its link cards, its code
+     * and its math and diagrams. A link counts with its text. A word is a
+     * word of the Unicode word breaks, so a text in Chinese, Japanese or
+     * Korean, with no spaces, has its words too. The count stops at `limit`:
+     * the related notes read it to leave out a stub (R116), and need no more.
      */
-    ownWords(vaultPath: string): number {
+    ownWords(vaultPath: string, limit = Number.POSITIVE_INFINITY): number {
         let words = 0
         const visit = (nodes: readonly (Root['children'][number] | ElementContent)[]): void => {
             for (const node of nodes) {
+                if (words >= limit) return
                 if (node.type === 'text') {
-                    words += node.value
-                        .split(/\s+/u)
-                        .filter((word) => /[\p{L}\p{N}]/u.test(word)).length
+                    for (const segment of WORDS.segment(node.value)) {
+                        if (segment.isWordLike === true) words += 1
+                        if (words >= limit) return
+                    }
                 } else if (node.type === 'element') {
                     const skipped =
-                        /^h[1-6]$/u.test(node.tagName) ||
-                        node.tagName === MARK.cards ||
+                        NOT_OWN_WORDS.has(node.tagName) ||
                         (node.tagName === MARK.link && node.properties['dataEmbed'] !== undefined)
                     if (!skipped) visit(node.children)
                 }

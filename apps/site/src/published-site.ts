@@ -23,7 +23,7 @@ import {
     type NoteList
 } from './generated-pages.ts'
 import { newestDay, topicsOf, type Linked, type SiteStats } from './home.ts'
-import { isSystemTag, refuseTagsThatTakePagePaths, tagsOfNote } from './lists.ts'
+import { isSystemTag, refuseTagsThatTakePagePaths, tagsOfNote, writtenTagsOfNote } from './lists.ts'
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
 import { NoteProperties } from './note-properties.ts'
@@ -37,7 +37,7 @@ import {
     type PostProperties
 } from '../../plugin/src/publishing/originals.ts'
 import { lastUpdateOf, recentListsOf } from './recent.ts'
-import { RelatedNotes, type RelatedSignal } from './related.ts'
+import { RelatedNotes, STUB_WORDS, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
 import type { LinkPreview, PreviewTarget } from './link-previews/previews.ts'
@@ -432,7 +432,8 @@ async function read(): Promise<PublishedSite> {
         return new RelatedNotes(
             notes.map((note) => {
                 const markup = entries.get(note.vaultPath)?.rendered?.html ?? ''
-                const tags = tagsOfNote(properties.get(note.vaultPath)?.['tags'], markup)
+                const property = properties.get(note.vaultPath)?.['tags']
+                const tags = tagsOfNote(property, markup)
                 for (const tag of [...tags.keys()]) {
                     if (isSystemTag(tag)) tags.delete(tag)
                 }
@@ -440,7 +441,8 @@ async function read(): Promise<PublishedSite> {
                     vaultPath: note.vaultPath,
                     links: linksOf.get(note.vaultPath) ?? [],
                     tags,
-                    words: pages.ownWords(note.vaultPath)
+                    writtenTags: writtenTagsOfNote(property, markup),
+                    words: pages.ownWords(note.vaultPath, STUB_WORDS)
                 }
             })
         )

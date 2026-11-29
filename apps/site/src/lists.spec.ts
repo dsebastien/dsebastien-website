@@ -8,7 +8,8 @@ import {
     notesByTag,
     pagesOf,
     refuseTagsThatTakePagePaths,
-    tagsOfNote
+    tagsOfNote,
+    writtenTagsOfNote
 } from './lists.ts'
 
 describe('the order of a list', () => {
@@ -139,6 +140,14 @@ describe('the tags of a note', () => {
         expect([
             ...tagsOfNote([], '<div><a class="tag" href="/-/tags/foo">#bar</a></div>')
         ]).toEqual([])
+    })
+
+    test('that the note writes are its tags without their parent levels, by their folded forms', () => {
+        const markup =
+            '<p><a class="tag" href="' + tagPath('Garden/Herbs') + '">#Garden/Herbs</a></p>'
+        expect([
+            ...writtenTagsOfNote(['type/media/movie', '#Topic', 'not a tag!'], markup)
+        ]).toEqual(['type/media/movie', 'topic', 'garden/herbs'])
     })
 
     test('read a tags property of one text', () => {

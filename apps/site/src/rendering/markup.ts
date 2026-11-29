@@ -38,7 +38,7 @@ import { VIDEO_HOSTS } from '../link-previews/video.ts'
  * (`tagOfText` in `tags.ts`), and of `tagPath()` of the resolver, with the
  * `foldedForm()` and `smallLetters()` that it uses.
  */
-export const MARKUP_VERSION = 11
+export const MARKUP_VERSION = 12
 
 /**
  * The packages that write the markup, with their versions from the site

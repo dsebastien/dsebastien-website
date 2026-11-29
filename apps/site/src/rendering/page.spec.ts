@@ -1297,6 +1297,34 @@ describe('own words of a note (R116)', () => {
         ])
         // "Water the rain barrel now." and "one, two": 7 words.
         expect(pages.ownWords('Self.md')).toBe(7)
+        // With a limit, it stops counting there: a stub needs no more.
+        expect(pages.ownWords('Self.md', 3)).toBe(3)
+    })
+
+    test('counts each Han, Kana and Hangul word of a text with no spaces', () => {
+        const pages = new SitePages([
+            note(
+                'Self.md',
+                '<h1 id="self">Self</h1><p>日本の庭は静かです。</p><p>정원은 조용합니다</p>'
+            )
+        ])
+        // 日本 の 庭 は 静か です, and 정원은 조용합니다: 5 words at least, so no stub.
+        expect(pages.ownWords('Self.md')).toBeGreaterThanOrEqual(5)
+    })
+
+    test('does not count code, math and diagrams', () => {
+        const pages = new SitePages([
+            note(
+                'Self.md',
+                [
+                    '<p>Two words <code>and inline code here</code></p>',
+                    '<pre><code>const a = 1 + 2 + three + four</code></pre>',
+                    '<p><math><mi>x</mi><mo>=</mo><mi>y</mi><mi>z</mi><mi>w</mi></math></p>',
+                    '<div class="mermaid"><svg><text>a b c d e f</text></svg></div>'
+                ].join('\n')
+            )
+        ])
+        expect(pages.ownWords('Self.md')).toBe(2)
     })
 
     test('a note with only a heading and an image has no words of its own', () => {
