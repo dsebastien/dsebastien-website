@@ -1054,7 +1054,7 @@ fn the_plan_names_the_folders_of_a_change_of_the_configuration() {
     );
     assert!(
         errors_of(&output).contains(&format!(
-            "\"{FOLDER}\" joined the deny list; \"80 Templates\" left the deny list; \"30 People\" joined the noindex folders"
+            "edits of the tool. The net change of the folders since the last publication, the edits of the tool included: \"{FOLDER}\" joined the deny list; \"80 Templates\" left the deny list; \"30 People\" joined the noindex folders"
         )),
         "{}",
         errors_of(&output)

@@ -804,10 +804,13 @@ fn warn_when_configuration_changed(plan: &str) {
     .collect();
     if parts.is_empty() {
         eprintln!(
-            "{start}: no folder of the deny list or of the noindex folders changed (configurationFolders)"
+            "{start}. The net change of the folders since the last publication, the edits of the tool included: none (configurationFolders)"
         );
     } else {
-        eprintln!("{start}: {} (configurationFolders)", parts.join("; "));
+        eprintln!(
+            "{start}. The net change of the folders since the last publication, the edits of the tool included: {} (configurationFolders)",
+            parts.join("; ")
+        );
     }
 }
 

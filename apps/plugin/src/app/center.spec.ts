@@ -2145,7 +2145,7 @@ describe('the line of a change of the configuration (R117)', () => {
                 noindexRemoved: ['Old']
             })
         ).toBe(
-            'configuration.json changed since the last publication, and not only through the edits of the tool: "Private" joined the deny list; "Mixed", "Notes" joined the noindex folders; "Old" left the noindex folders'
+            'configuration.json changed since the last publication, and not only through the edits of the tool. The net change of the folders since the last publication, the edits of the tool included: "Private" joined the deny list; "Mixed", "Notes" joined the noindex folders; "Old" left the noindex folders'
         )
         expect(configurationChangeText(undefined)).toContain('read the deny list')
     })

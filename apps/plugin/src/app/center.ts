@@ -330,8 +330,8 @@ export function configurationChangeText(folders: ConfigurationFolders | undefine
         .filter(([, paths]) => paths.length > 0)
         .map(([what, paths]) => `${paths.map((path) => `"${path}"`).join(', ')} ${what}`)
     return parts.length === 0
-        ? `${start}: no folder of the deny list or of the noindex folders changed`
-        : `${start}: ${parts.join('; ')}`
+        ? `${start}. The net change of the folders since the last publication, the edits of the tool included: none`
+        : `${start}. The net change of the folders since the last publication, the edits of the tool included: ${parts.join('; ')}`
 }
 
 /** The live address of a note. */
