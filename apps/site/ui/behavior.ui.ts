@@ -480,7 +480,7 @@ test.describe('the graph', () => {
                 header: box('header')?.bottom ?? 0,
                 canvas: box('[data-graph-canvas]'),
                 bar: box('.graph-bar'),
-                width: document.documentElement.clientWidth,
+                width: Math.round(box('main')?.width ?? 0),
                 height: innerHeight
             }
         })
