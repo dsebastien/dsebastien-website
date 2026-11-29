@@ -12,9 +12,10 @@ import { SITE_NAME } from './site.ts'
 // with more than `LLMS_PART_ENTRIES` notes has numbered parts:
 // `/-/llms/types/<name>.2.txt` (a dot is in no type name). An entry gives the
 // title, the Markdown URL, the description of the page and the date of the
-// last update (R85) of a note, never its text (R16, AGENT-10). Only the notes
-// that the sitemaps list are in an index: no noindex note (R85, R103) and no
-// note whose canonical link names the main site (R90).
+// last update (R85) of a note, and the post that its canonical link names when
+// the main site publishes it (R90), never its text (R16, AGENT-10). Every
+// published note with a page is in an index: a noindex note too (R85, R103),
+// and a note whose original is on the main site (IDX-14, OPEN-22).
 
 /** The path of the main file. */
 export const LLMS_PATH = '/llms.txt'
@@ -39,6 +40,8 @@ export interface LlmsNote {
     readonly description: string
     /** The day of its last update (R85): `2031-03-05`. */
     readonly updated?: string | undefined
+    /** The verified post on the main site that its canonical link names (IDX-11). */
+    readonly original?: string | undefined
 }
 
 /** The group of an index: a note type, or the notes with no type. */
@@ -188,21 +191,25 @@ function nameOf(index: LlmsIndex): string {
 
 /** The text of one file of an index. */
 export function llmsIndexText(index: LlmsIndex, origin: string): string {
-    const notes = `${count(index.total)} ${index.total === 1 ? 'note' : 'notes'}`
+    const notes = `${count(index.total)} published ${index.total === 1 ? 'note' : 'notes'}`
     const which =
         index.kind === 'other'
             ? `The ${notes} with no note type on ${SITE_NAME}`
             : `The ${notes} of the type ${index.label} on ${SITE_NAME}`
     const page = index.kind === 'other' ? 'The page of the list' : 'The page of the type'
     const lines = index.entries.map((note) => {
-        const date = note.updated === undefined ? '' : ` (updated ${note.updated})`
+        const facts = [
+            ...(note.updated === undefined ? [] : [`updated ${note.updated}`]),
+            ...(note.original === undefined ? [] : [`original: ${note.original}`])
+        ]
+        const after = facts.length === 0 ? '' : ` (${facts.join('; ')})`
         const url = new URL(markdownPath(note.vaultPath), origin).href
-        return `- ${link(note.title, url)}: ${oneLine(note.description)}${date}`
+        return `- ${link(note.title, url)}: ${oneLine(note.description)}${after}`
     })
     return [
         `# ${nameOf(index)}`,
         '',
-        `> ${which} that search engines index, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description and the date of its last update.`,
+        `> ${which}, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description, the date of its last update, and the URL of its original when the main site publishes it.`,
         '',
         `${page}: ${new URL(pageOf(index), origin).href}`,
         '',
@@ -233,7 +240,7 @@ export function llmsText(site: LlmsSite, origin: string): string {
         '',
         `> ${oneLine(site.summary)}`,
         '',
-        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list the notes that search engines index, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each.`,
+        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.`,
         '',
         ...section(
             'Entry points',

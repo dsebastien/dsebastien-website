@@ -24,9 +24,8 @@ import type { NoteType } from '../../plugin/src/publishing/note-types.ts'
 // verified at publication. The build reads only that, and opens no
 // connection (IDX-12). Without a verified post, the note is noindex
 // (IDX-13). Either way it leaves the sitemaps, and so IndexNow, which hold
-// only URLs that name themselves, and the indexes of `llms.txt`, which hold
-// the notes of the sitemaps (R110); it stays in the feeds (IDX-14). The
-// note is still served under its own path.
+// only URLs that name themselves; it stays in the feeds and in `llms.txt`
+// (IDX-14). The note is still served under its own path.
 
 /** The key of the property. */
 export const NOINDEX_PROPERTY = 'publish_noindex'

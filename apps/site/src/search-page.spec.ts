@@ -704,8 +704,8 @@ describe('the noindex folders of the configuration', () => {
         }
     })
 
-    // Issue 10 (R110): the files for agents hold the notes of the sitemaps only.
-    test('a note under one, a noindex note and a note of the main site leave the files for agents', async () => {
+    // Issue 10 (R110, R85, IDX-14): the files for agents hold every published note.
+    test('a note under one, a noindex note and a note of the main site stay in the files for agents', async () => {
         const dir = built().dir
         const names = [
             'llms.txt',
@@ -719,9 +719,10 @@ describe('the noindex folders of the configuration', () => {
         ).join('\n')
         expect(texts).toContain(markdownPath(BARREL))
         for (const path of [...IN_NOINDEX_FOLDER, NOINDEX, ...NOT_VERIFIED]) {
-            expect(texts, path).not.toContain(markdownPath(path))
-            expect(texts, path).not.toContain(`${canonicalPath(path)})`)
+            expect(texts, path).toContain(`${markdownPath(path)})`)
         }
+        // No post is verified here: no entry names an original.
+        expect(texts).not.toContain('original: ')
     })
 
     test('the build warns about a folder that covers no published note', () => {

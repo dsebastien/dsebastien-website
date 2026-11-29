@@ -696,13 +696,17 @@ describe('the files for agents of the fixture vault', () => {
         )
     })
 
-    test('leave out a noindex note and every note whose original is on the main site', async () => {
+    // R85, IDX-14, OPEN-22: a noindex note and a note of the main site stay listed.
+    test('list a noindex note, and a note of the main site with its verified original', async () => {
         const all = [...(await agentFiles()).values()].join('\n')
         for (const path of [JOURNAL, NEWS, NOINDEX]) {
-            expect(all, path).not.toContain(markdownUrl(path))
-            expect(all, path).not.toContain(new URL(canonicalPath(path), SITE_ORIGIN).href)
+            expect(all, path).toContain(`](${markdownUrl(path)}): `)
         }
-        expect(all).not.toContain(POST)
+        const journal = all.split('\n').find((line) => line.includes(`](${markdownUrl(JOURNAL)})`))
+        expect(journal?.endsWith(`original: ${POST})`)).toBe(true)
+        expect(journal).toMatch(/(?:\(|; )original: /u)
+        const news = all.split('\n').find((line) => line.includes(`](${markdownUrl(NEWS)})`))
+        expect(news).not.toContain('original: ')
     })
 
     test('are served as text', () => {

@@ -94,7 +94,14 @@ describe('the text of an index', () => {
                     title: 'The Lantern Keeper',
                     description: 'A film about a lighthouse.'
                 }),
-                note('20 Library/No date.md', 'movies', { updated: undefined })
+                note('20 Library/No date.md', 'movies', { updated: undefined }),
+                note('20 Library/Posted.md', 'movies', {
+                    original: 'https://www.example/posted/'
+                }),
+                note('20 Library/Posted, no date.md', 'movies', {
+                    updated: undefined,
+                    original: 'https://www.example/no-date/'
+                })
             ],
             new Map([['movies', 'Movies']])
         )
@@ -103,19 +110,23 @@ describe('the text of an index', () => {
             [
                 '# Movies',
                 '',
-                '> The 2 notes of the type Movies on Sébastien’s Notes that search engines index, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description and the date of its last update.',
+                '> The 4 published notes of the type Movies on Sébastien’s Notes, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description, the date of its last update, and the URL of its original when the main site publishes it.',
                 '',
                 'The page of the type: https://notes.example/-/types/movies',
                 '',
                 '## Notes',
                 '',
                 '- [No date](https://notes.example/-/md/20+Library/No+date.md): About 20 Library/No date.md.',
+                '- [Posted, no date](https://notes.example/-/md/20+Library/Posted%2C+no+date.md): About 20 Library/Posted, no date.md. (original: https://www.example/no-date/)',
+                '- [Posted](https://notes.example/-/md/20+Library/Posted.md): About 20 Library/Posted.md. (updated 2031-03-05; original: https://www.example/posted/)',
                 '- [The Lantern Keeper](https://notes.example/-/md/20+Library/The+Lantern+Keeper+(2019).md): A film about a lighthouse. (updated 2031-03-05)',
                 ''
             ].join('\n')
         )
         expect(llmsLinksOf(llmsIndexText(index, ORIGIN))).toEqual([
             'https://notes.example/-/md/20+Library/No+date.md',
+            'https://notes.example/-/md/20+Library/Posted%2C+no+date.md',
+            'https://notes.example/-/md/20+Library/Posted.md',
             'https://notes.example/-/md/20+Library/The+Lantern+Keeper+(2019).md'
         ])
     })
@@ -182,7 +193,7 @@ describe('llms.txt', () => {
                 '',
                 '> Connected notes.',
                 '',
-                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. The indexes below list the notes that search engines index, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each.',
+                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.',
                 '',
                 '## Entry points',
                 '',

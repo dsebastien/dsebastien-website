@@ -281,15 +281,17 @@ async function read(): Promise<PublishedSite> {
         ...draft.recentLists
     ]
     const taken = generatedTexts(draftLists)
-    // The indexes for agents (issue 10, R110): the notes that the sitemaps
-    // list, by the note type of their title band, as the type hubs group them.
-    const inLlms = notes.filter((note) => signalsOfNote(note).inSitemaps)
+    // The indexes for agents (issue 10, R110): every published note with a
+    // page, noindex or not (R85, R103, IDX-14), by the note type of its title
+    // band, as the type hubs group them, with the post that its canonical
+    // link names (IDX-11).
     const llmsNotesOf = (
         entry: (note: PublishedNote) => Pick<LlmsNote, 'title' | 'description' | 'updated'>
     ): LlmsNote[] =>
-        inLlms.map((note) => ({
+        notes.map((note) => ({
             vaultPath: note.vaultPath,
             type: raw.get(note.vaultPath)?.type,
+            original: signalsOfNote(note).original,
             ...entry(note)
         }))
     const llmsIndexPaths = llmsIndexesOf(
