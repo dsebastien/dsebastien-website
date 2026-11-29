@@ -14,7 +14,8 @@
 // click on plain text), a link of the sheet or a focus that leaves it closes
 // it, and the focus goes back to the button (with no scroll) unless it went
 // to another control. A screen as wide as the breakpoint and the reader mode,
-// when it turns on (the key `r`, the palette), close it too.
+// when it turns on (the key `r`, the palette), close it too; the reader mode
+// gives a focus that was in the sheet to its toggle, as it can hide the button.
 
 /**
  * The script of the sheets, a part of the script of the controls of the
@@ -68,7 +69,11 @@ export const noteSheetsScript = `{
             if (!inside(event.target)) close()
         })
         new MutationObserver(() => {
-            if (document.documentElement.dataset.reader === 'on') close()
+            if (document.documentElement.dataset.reader !== 'on' || !isOpen()) return
+            // The mode can hide the button: the focus goes to its toggle instead.
+            const focused = sheet.contains(document.activeElement)
+            close(false)
+            if (focused) document.querySelector('[data-reader-toggle="band"]')?.focus({ preventScroll: true })
         }).observe(document.documentElement, { attributeFilter: ['data-reader'] })
         wide.addEventListener('change', (event) => {
             if (event.matches) close(false)

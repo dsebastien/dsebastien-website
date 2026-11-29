@@ -99,6 +99,7 @@ class FakePage {
     readonly summary = this.sheet.add(new FakeNode('summary', this))
     readonly link = this.sheet.add(new FakeNode('a', this))
     readonly outside = this.body.add(new FakeNode('p', this))
+    readonly readerToggle = this.body.add(new FakeNode('button', this))
     readonly root = { dataset: {} as Record<string, string> }
     observer: (() => void) | undefined
 
@@ -108,7 +109,8 @@ class FakePage {
         this.button.dataset = { sheetButton: 'outline' }
         const document = {
             body: this.body,
-            querySelector: () => null,
+            querySelector: (selector: string) =>
+                selector === '[data-reader-toggle="band"]' ? this.readerToggle : null,
             querySelectorAll: (selector: string) =>
                 selector === '[data-sheet-button]' ? [this.button] : [],
             getElementById: (id: string) => (id === 'outline-sheet' ? this.sheet : null),
@@ -258,5 +260,24 @@ describe('a sheet of a phone', () => {
         expect(page.button.getAttribute('aria-expanded')).toBe('false')
         page.reader(false)
         expect(page.isOpen).toBe(false)
+    })
+
+    test('gives the focus to the toggle of the reader mode when that mode closes it with the focus inside', () => {
+        const page = new FakePage()
+        page.button.click()
+        page.reader(true)
+
+        expect(page.active).toBe(page.readerToggle)
+        expect(page.readerToggle.focused).toEqual({ preventScroll: true })
+    })
+
+    test('leaves the focus where it is when the reader mode closes it with the focus outside', () => {
+        const page = new FakePage()
+        page.button.click()
+        page.outside.focus()
+        page.reader(true)
+
+        expect(page.isOpen).toBe(false)
+        expect(page.active).toBe(page.outside)
     })
 })
