@@ -1,8 +1,8 @@
 import { DESIGNS, type Design } from '../designs.ts'
-import { LOCAL_GRAPH_SHORTCUT } from '../graph/local-loader.ts'
+import { LOCAL_GRAPH_SHORTCUT } from '../graph/shortcut.ts'
 import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
 import { READER_SHORTCUT } from '../reader.ts'
-import { foldedWords } from '../search/titles.ts'
+import { foldedWords } from '../search/folded-words.ts'
 import {
     GRAPH,
     HOME,

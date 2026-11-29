@@ -1,5 +1,8 @@
 import { compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { isShownProperty, type PropertyFilter } from '../property-filter.ts'
+import { foldedWords } from './folded-words.ts'
+
+export { foldedWords }
 
 // The title index of the search (SRCH-02, decision R63): the display titles
 // and the aliases of the published notes, which answer before the full text
@@ -30,19 +33,6 @@ export interface TitleMatch {
 
 /** The most titles that a query shows. */
 export const TITLES_SHOWN = 10
-
-/**
- * The words of a text as the search compares them: without accents, in
- * small letters, cut at every character that is not a letter or a digit.
- */
-export function foldedWords(text: string): string[] {
-    return text
-        .normalize('NFKD')
-        .replace(/\p{M}/gu, '')
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter((word) => word !== '')
-}
 
 /** How well a row answers the words of a query: 0 is best, `undefined` is no match. */
 function rankOf(row: readonly string[], query: readonly string[]): number | undefined {

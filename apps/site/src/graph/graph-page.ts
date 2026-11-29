@@ -1,4 +1,4 @@
-import { foldedWords } from '../search/titles.ts'
+import { foldedWords } from '../search/folded-words.ts'
 import { showCard, startCard } from './card.ts'
 import {
     decodeEdges,

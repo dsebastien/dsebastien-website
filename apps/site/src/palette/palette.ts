@@ -10,7 +10,6 @@ import {
     type PageFacts
 } from './commands.ts'
 import { designOf } from '../designs.ts'
-import { toggleLocalGraph } from '../graph/local-loader.ts'
 import { elementOf, type PaletteHandle } from './loader.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
@@ -187,9 +186,13 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             if (panel.open) panel.scrollIntoView({ block: 'nearest' })
         },
         // After the palette closed, as the properties: the sheet of a phone takes the focus.
+        // The loader comes with the script of the note page, so the first
+        // opening of the palette does not load it (R57).
         toggleLocalGraph: () => {
-            setTimeout(() => {
-                toggleLocalGraph(document)
+            void import('../graph/local-loader.ts').then(({ toggleLocalGraph }) => {
+                setTimeout(() => {
+                    toggleLocalGraph(document)
+                })
             })
         },
         graph: (action) => {
