@@ -291,13 +291,19 @@ describe('the ways to the search page', () => {
         // page the toggle of the reader mode of a phone comes before them: the
         // style sheet gives it its place before the first paint, from the mode
         // that the head sets, and it is only invisible until its script runs (issue 4).
+        // The graph button (issue 52) is a plain link that always shows, after
+        // the switches: the row grows to the left, so it moves no more than the link.
         expect(items.map((item) => item.tagName)).toEqual([
             'button',
             'div',
             'select',
             'button',
+            'a',
             'a'
         ])
+        expect(items.at(-2)?.properties['dataGraphLink']).toBeDefined()
+        expect(items.at(-2)?.properties['hidden']).toBeUndefined()
+        expect(items.at(-1)).toBe(link)
         const toggle = select('header [data-reader-toggle="header"]', page)
         expect(toggle?.properties['hidden']).toBeUndefined()
         expect(toggle?.properties['className']).toContain('invisible')
