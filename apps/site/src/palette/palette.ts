@@ -135,7 +135,7 @@ function factsOf(document: Document): PageFacts {
         ...(mode === undefined ? {} : { mode }),
         ...(design === undefined ? {} : { design }),
         properties: document.querySelector('details[data-properties]') !== null,
-        ...(document.querySelector('[data-reader-toggle]') === null
+        ...(document.querySelector('[data-reader-toggle="band"]') === null
             ? {}
             : { reader: document.documentElement.dataset['reader'] === 'on' })
     }
@@ -172,7 +172,7 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
         },
         // The toggle of the title band: its click runs the one function of the reader mode.
         toggleReader: () => {
-            document.querySelector<HTMLElement>('[data-reader-toggle]')?.click()
+            document.querySelector<HTMLElement>('[data-reader-toggle="band"]')?.click()
         },
         randomNote: () => randomNote(sources)
     }
