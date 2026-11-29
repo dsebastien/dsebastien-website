@@ -549,14 +549,26 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             }
         }
     })
-    dialog.addEventListener('close', () => {
-        // The browser fires this event as a later task: when the palette is
-        // open again by then, the focus and the class stay with it.
+    // The end of an opening: the class goes and the focus goes back to the
+    // opener, or out of the hidden field when there is none. The browser fires
+    // the close event as a later task and leaves the focus in the field until
+    // then: a `/` typed in that time was text of a field for the loader, and
+    // opened nothing. So `close()` ends the opening at once, and the event
+    // ends a closing of the browser (the back gesture of a phone). When the
+    // palette is open again by the time of the event, the focus and the class
+    // stay with it.
+    const ended = (): void => {
         if (dialog.open) return
         document.documentElement.classList.remove('palette-open')
-        if (opener?.isConnected === true) opener.focus()
+        if (opener?.isConnected === true) {
+            opener.focus()
+        } else if (dialog.contains(document.activeElement)) {
+            input.blur()
+            close.blur()
+        }
         opener = null
-    })
+    }
+    dialog.addEventListener('close', ended)
 
     const palette: Palette = {
         open(from, typed) {
@@ -578,7 +590,9 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             }
         },
         close() {
-            if (dialog.open) dialog.close()
+            if (!dialog.open) return
+            dialog.close()
+            ended()
         }
     }
     return palette

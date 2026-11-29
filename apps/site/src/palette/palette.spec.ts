@@ -440,6 +440,31 @@ describe('the closing and the focus', () => {
         expect(document.documentElement.classList.contains('palette-open')).toBe(true)
     })
 
+    test('the focus leaves the field at the closing, before the close event', () => {
+        // A browser fires the close event as a later task, and leaves the focus
+        // in the hidden field until then: a `/` typed in that time was text of
+        // a field for the loader, and opened nothing. The fake holds the event back.
+        const opener = document.querySelector<HTMLElement>('[data-palette]')
+        palette.open(null, '')
+        const later: Event[] = []
+        const shown = dialog()
+        const dispatch = shown.dispatchEvent.bind(shown)
+        shown.dispatchEvent = (event) => {
+            if (event.type !== 'close') return dispatch(event)
+            later.push(event)
+            return true
+        }
+        palette.close()
+        expect(later).toHaveLength(1)
+        expect(document.activeElement).not.toBe(field())
+        expect(document.documentElement.classList.contains('palette-open')).toBe(false)
+
+        opener?.focus()
+        palette.open(opener, '')
+        palette.close()
+        expect(document.activeElement).toBe(opener)
+    })
+
     test('a click on the backdrop closes it; a click in the panel or a drag out of it does not', async () => {
         const press = (target: Element): void => {
             target.dispatchEvent(
