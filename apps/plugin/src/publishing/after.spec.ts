@@ -9,7 +9,7 @@ import {
     sealHead,
     type TestStores
 } from '@dsebastien-website/testing'
-import { refreshAfterRun, SeenNotes, seeingVault } from './after.ts'
+import { OLDER_NOT_REFRESHED, refreshAfterRun, SeenNotes, seeingVault } from './after.ts'
 import { queryNamesProperty } from './frozen.ts'
 import { nodeDevice } from './node/device.ts'
 import type { Device, ListRefresh, RefreshResult, Vault } from './ports.ts'
@@ -175,15 +175,25 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         expect((await status(device)).olderThanPublished).toEqual([PUBLIC_LIST])
         calls.length = 0
 
-        // Without the check after the run, the manifest tells it; with it, its queue.
-        expect((await refreshAfterRun(device)).listsRefreshed).toEqual([])
+        const held = [{ path: PUBLIC_LIST, message: OLDER_NOT_REFRESHED }]
+        // Without the check after the run, the manifest tells it.
+        const alone = await refreshAfterRun(device)
+        expect(alone.listsRefreshed).toEqual([])
+        expect(alone.refreshProblems).toEqual(held)
+        // With the queue of the check.
         const seen = new SeenNotes()
         const checked = await status({ ...device, vault: seeingVault(device.vault, seen) })
         expect(seen.candidates.has(PUBLIC_LIST)).toBe(true)
-        expect(
-            (await refreshAfterRun(device, { seen, older: checked.olderThanPublished }))
-                .listsRefreshed
-        ).toEqual([])
+        const withCheck = await refreshAfterRun(device, {
+            seen,
+            older: checked.olderThanPublished
+        })
+        expect(withCheck.listsRefreshed).toEqual([])
+        expect(withCheck.refreshProblems).toEqual(held)
+        // A check that is older than the text: the text read before the call tells it too.
+        const stale = await refreshAfterRun(device, { seen, older: [] })
+        expect(stale.listsRefreshed).toEqual([])
+        expect(stale.refreshProblems).toEqual(held)
 
         expect(calls).toEqual([])
         expect(await readFile(join(vault, PUBLIC_LIST), 'utf8')).toBe(older)

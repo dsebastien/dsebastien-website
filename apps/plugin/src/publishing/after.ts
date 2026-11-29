@@ -50,24 +50,30 @@ export class SeenNotes {
     }
 }
 
+/** The reason of a note that the refresh leaves out because it is older than the published version (R108). */
+export const OLDER_NOT_REFRESHED = 'older than the published version, not refreshed'
+
 /**
  * The test of a note that is older than the published version, for the
- * refresh (R108): the list of the check after the run, or the manifest.
+ * refresh (R108): it is in the list of the check after the run, or a
+ * published entry with another source keeps the fingerprint of the text read
+ * just before the call, at any path. A check can be older than that text: the
+ * refresh waits for the index, and a sync can bring the older text meanwhile.
  */
 async function olderTest(
     device: Device,
     configuration: Configuration,
     check: CheckAfterRun | undefined
 ): Promise<(path: string, text: string) => boolean> {
-    if (check !== undefined) {
-        const older = new Set(check.older)
-        return (path) => older.has(path)
-    }
+    const older = new Set(check?.older ?? [])
     const ignored = configuration.fingerprintIgnoredProperties
     const published = [...(await readManifest(device.store)).values()].filter(
         (entry) => entry.state === 'published'
     )
-    return (_path, text) => {
+    return (path, text) => {
+        if (older.has(path)) {
+            return true
+        }
         const fingerprint = fingerprintOf(text, ignored)
         const source = contentHash(sourceOf(text))
         return published.some(
@@ -179,10 +185,14 @@ export async function notesToRefreshAfter(
         if (
             text !== undefined &&
             readsPublication(text) &&
-            guardOf(path, text, configuration) === undefined &&
-            !isOlder(path, text)
+            guardOf(path, text, configuration) === undefined
         ) {
-            paths.push(path)
+            if (isOlder(path, text)) {
+                // Named in the report, with its reason (rule 10 of the frozen lists).
+                problems.push({ path, message: OLDER_NOT_REFRESHED })
+            } else {
+                paths.push(path)
+            }
         }
     }
     return { paths: sortByCodePoint(paths), problems }
