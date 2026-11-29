@@ -670,6 +670,33 @@ export class SitePages {
         return this.#backlinks.get(vaultPath) ?? []
     }
 
+    /**
+     * The number of words of the own text of a published note: the words of
+     * its markup without its headings, its embeds and its link cards. A link
+     * counts with its text. The related notes read it to leave out a stub
+     * (R116).
+     */
+    ownWords(vaultPath: string): number {
+        let words = 0
+        const visit = (nodes: readonly (Root['children'][number] | ElementContent)[]): void => {
+            for (const node of nodes) {
+                if (node.type === 'text') {
+                    words += node.value
+                        .split(/\s+/u)
+                        .filter((word) => /[\p{L}\p{N}]/u.test(word)).length
+                } else if (node.type === 'element') {
+                    const skipped =
+                        /^h[1-6]$/u.test(node.tagName) ||
+                        node.tagName === MARK.cards ||
+                        (node.tagName === MARK.link && node.properties['dataEmbed'] !== undefined)
+                    if (!skipped) visit(node.children)
+                }
+            }
+        }
+        visit(this.#published(vaultPath).tree.children)
+        return words
+    }
+
     #readBacklinks(): Map<string, Backlink[]> {
         const all = new Map<string, Backlink[]>()
         for (const vaultPath of this.#notes.keys()) {

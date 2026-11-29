@@ -13,6 +13,7 @@ import {
     makeTestStores,
     type TestStores
 } from '@dsebastien-website/testing'
+import { canonicalPath } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 
@@ -395,6 +396,98 @@ describe('backlinks of a note page (PAGE-03)', () => {
         expect(Object.keys(map.pages).filter((path) => path.startsWith('/-/backlinks/'))).toEqual(
             []
         )
+    })
+})
+
+describe('related notes of a note page (PAGE-10, R116)', () => {
+    const relatedOf = (vaultPath: string): string[][] =>
+        selectAll('[data-related] [data-related-note]', pageOf(vaultPath)).map((item) => {
+            const link = select('a', item)
+            const badge = select('.badge', item)
+            return [
+                textOf(select('a > span', item) ?? undefined),
+                String(link?.properties['href']),
+                textOf(badge ?? undefined),
+                String(badge?.properties['dataTypeFamily']),
+                textOf(select('[data-related-why]', item) ?? undefined)
+            ]
+        })
+
+    test('a stub is never a related note, but its own page has related notes', () => {
+        // The two films name Ada Quillfeather in a property; The Lantern Keeper
+        // is a stub (no text of the author), so the page of Ada names the other film only.
+        expect(relatedOf(ADA)).toEqual([
+            [
+                'The Quiet Orchard (2021)',
+                '/20+Library/20.01+Films/The+Quiet+Orchard+(2021)',
+                'Movie',
+                'screen',
+                'Links here'
+            ]
+        ])
+        expect(relatedOf(ORCHARD)).toEqual([
+            [
+                'Ada Quillfeather',
+                '/30+People/Ada+Quillfeather',
+                'Person',
+                'people',
+                'Linked from here'
+            ]
+        ])
+        expect(relatedOf(FILM)).toEqual([
+            [
+                'Ada Quillfeather',
+                '/30+People/Ada+Quillfeather',
+                'Person',
+                'people',
+                'Linked from here'
+            ],
+            [
+                'The Quiet Orchard (2021)',
+                '/20+Library/20.01+Films/The+Quiet+Orchard+(2021)',
+                'Movie',
+                'screen',
+                'Links to the same notes'
+            ]
+        ])
+    })
+
+    test('come after the text and before the ad and the backlinks, with a title', () => {
+        const source = sources.get(ADA) ?? ''
+        const related = source.indexOf('data-related')
+        expect(related).toBeGreaterThan(source.indexOf('data-reader-end'))
+        expect(related).toBeLessThan(source.indexOf('data-backlinks'))
+        expect(textOf(select('[data-related] h2', pageOf(ADA)) ?? undefined)).toBe('Related notes')
+        expect(select('[data-pagefind-body] [data-related]', pageOf(ADA))).toBeUndefined()
+    })
+
+    test('on every page: 6 at most, each to the page of another published note, with a label', () => {
+        // A note whose original is on the main site leads to its page on this site too.
+        const paths = new Set([...pages.keys()].map((vaultPath) => canonicalPath(vaultPath)))
+        let shown = 0
+        for (const [vaultPath, page] of pages) {
+            const items = selectAll('[data-related] [data-related-note]', page)
+            expect(items.length, vaultPath).toBeLessThanOrEqual(6)
+            shown += items.length
+            for (const item of items) {
+                const href = String(select('a', item)?.properties['href'])
+                expect(paths.has(href), href).toBe(true)
+                expect(href, vaultPath).not.toBe(canonicalPath(vaultPath))
+                expect(textOf(select('[data-related-why]', item) ?? undefined)).not.toBe('')
+                expect(select('script', item)).toBeUndefined()
+            }
+            expect(textOf(select('[data-related]', page) ?? undefined)).not.toContain('Winter plan')
+        }
+        expect(shown).toBeGreaterThan(pages.size)
+    })
+
+    test('a section with no note is not on the page', () => {
+        for (const page of pages.values()) {
+            const section = select('[data-related]', page)
+            if (section !== undefined) {
+                expect(selectAll('[data-related-note]', section).length).toBeGreaterThan(0)
+            }
+        }
     })
 })
 

@@ -25,7 +25,7 @@ import {
 import { newestDay, topicsOf, type Linked, type SiteStats } from './home.ts'
 import { isSystemTag, refuseTagsThatTakePagePaths, tagsOfNote } from './lists.ts'
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
-import { noteHeader, type NoteHeader } from './note-header.ts'
+import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
 import { NoteProperties } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
 import { propertyLinksOf } from './properties.ts'
@@ -37,6 +37,7 @@ import {
     type PostProperties
 } from '../../plugin/src/publishing/originals.ts'
 import { lastUpdateOf, recentListsOf } from './recent.ts'
+import { RelatedNotes, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
 import type { LinkPreview, PreviewTarget } from './link-previews/previews.ts'
@@ -54,6 +55,18 @@ import { titleIndexOf, type TitleIndex } from './search/titles.ts'
 // pages share one (IDX-04; a description that is still shared is a warning,
 // R102). The note pages, the generated pages and the resolver map all read
 // this one object.
+
+/** A related note of a note page, as the page shows it (PAGE-10, R116). */
+export interface ShownRelated {
+    /** The canonical path of its page on this site. */
+    readonly path: string
+    /** Its title, as the lists and the backlinks show it. */
+    readonly title: string
+    readonly type?: NoteTypeBadge | undefined
+    readonly signal: RelatedSignal
+    /** The short label of the reason why it is there. */
+    readonly why: string
+}
 
 /** The published notes of a build. */
 export interface PublishedSite {
@@ -105,6 +118,8 @@ export interface PublishedSite {
     readonly noindexPaths: readonly string[]
     /** The backlinks of a published note, in the order of a page (R59). */
     backlinksOf(vaultPath: string): readonly ShownBacklink[]
+    /** The related notes of a published note, strongest first (PAGE-10, R116). */
+    relatedOf(vaultPath: string): readonly ShownRelated[]
     /** The notes with more backlinks than a note page holds: each has a page with all of them. */
     notesWithBacklinksPage(): readonly PublishedNote[]
     /** The products of the ad at the end of a published note, from the store catalog: none for no ad (AD-01). */
@@ -403,6 +418,45 @@ async function read(): Promise<PublishedSite> {
             const header = headerOf(path)
             return { title: header.title, updated: header.updated.datetime }
         })
+    // The related notes (PAGE-10, R116): the link index of the build, the tags
+    // of each note but the tags of the system, and the words of its own text.
+    // The indexes are made one time, at the first page that asks, and the
+    // list of a note at its page.
+    const makeRelated = (): RelatedNotes => {
+        const linksOf = new Map<string, string[]>(notes.map((note) => [note.vaultPath, []]))
+        for (const note of notes) {
+            for (const backlink of pages.backlinks(note.vaultPath)) {
+                linksOf.get(backlink.vaultPath)?.push(note.vaultPath)
+            }
+        }
+        return new RelatedNotes(
+            notes.map((note) => {
+                const markup = entries.get(note.vaultPath)?.rendered?.html ?? ''
+                const tags = tagsOfNote(properties.get(note.vaultPath)?.['tags'], markup)
+                for (const tag of [...tags.keys()]) {
+                    if (isSystemTag(tag)) tags.delete(tag)
+                }
+                return {
+                    vaultPath: note.vaultPath,
+                    links: linksOf.get(note.vaultPath) ?? [],
+                    tags,
+                    words: pages.ownWords(note.vaultPath)
+                }
+            })
+        )
+    }
+    let related: RelatedNotes | undefined
+    const relatedOf = (vaultPath: string): readonly ShownRelated[] =>
+        (related ??= makeRelated()).of(vaultPath).map((item) => {
+            const header = headerOf(item.vaultPath)
+            return {
+                path: noteOf(item.vaultPath).path,
+                title: header.title,
+                type: header.type,
+                signal: item.signal,
+                why: item.why
+            }
+        })
     return {
         notes,
         removed,
@@ -459,6 +513,7 @@ async function read(): Promise<PublishedSite> {
             .map((note) => note.path)
             .sort(compareCodePoints),
         backlinksOf,
+        relatedOf,
         notesWithBacklinksPage: () =>
             notes.filter((note) => pages.backlinks(note.vaultPath).length > BACKLINKS_ON_PAGE),
         adOf: (vaultPath) => {

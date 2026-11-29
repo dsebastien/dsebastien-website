@@ -245,6 +245,13 @@ describe('build of a content store with one published note', () => {
         expect(text).not.toContain('type/note')
     })
 
+    // The notes that the note links to are not published (PAGE-10, R116).
+    test('has no related notes section when no other published note is related', async () => {
+        const html = await readOutput(NOTE_FILE)
+        expect(html).not.toContain('data-related')
+        expect(html).not.toContain('Related notes')
+    })
+
     // The vault has more than 40 files. Only what the content store holds is built.
     test('makes no page for a note that is not published', async () => {
         expect(await readdir(join(outputPath(), '-', 'note'))).toEqual([`${NOTE_ID}.html`])

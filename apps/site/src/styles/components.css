@@ -1012,8 +1012,8 @@
 /* Out of the layers, so that the reader mode wins over the utilities of the
    markup (`max-w-[72ch]` of the text). In the reader mode, the site header,
    the title, the dates, the text with its images and the outline stay
-   (R109): the footer, the type badge, the properties, the backlinks, the ad
-   and the newsletter bar leave, and the line at the end of the text shows. */
+   (R109): the footer, the type badge, the properties, the backlinks, the
+   related notes, the ad and the newsletter bar leave, and the line at the end of the text shows. */
 :root[data-reader] {
     --reader-size: 1.125rem;
     --reader-leading: 1.75;
@@ -1026,6 +1026,7 @@
         [data-type-badge],
         .note-properties,
         [data-backlinks],
+        [data-related],
         [data-ad],
         [data-newsletter]
     ) {

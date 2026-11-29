@@ -1,0 +1,35 @@
+---
+import type { ShownRelated } from '../published-site.ts'
+import { typeFamilyOf } from '../type-labels.ts'
+
+// The related notes of a note page (PAGE-10, issue 13, R116): each note with
+// its title, its type badge in the color of its family (R112) and the short
+// label of why it is there. Plain HTML with no script; each card is a link of
+// 44 px at least on a touch screen.
+interface Props {
+    notes: readonly ShownRelated[]
+}
+
+const { notes } = Astro.props
+---
+
+<section class='mt-12 max-w-[72ch]' aria-label='Related notes' data-related>
+    <h2 class='section-title'>Related notes</h2>
+    <ul class='grid gap-3 sm:grid-cols-2'>
+        {notes.map((note) => (
+            <li data-related-note={note.signal}>
+                <a class='card-link h-full' href={note.path}>
+                    <span class='block font-semibold break-words'>{note.title}</span>
+                    <span class='mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>
+                        {note.type !== undefined && (
+                            <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
+                                {note.type.one}
+                            </span>
+                        )}
+                        <span data-related-why>{note.why}</span>
+                    </span>
+                </a>
+            </li>
+        ))}
+    </ul>
+</section>

@@ -193,6 +193,7 @@ test.describe('the reader mode', () => {
         await expect(root).toHaveAttribute('data-reader', 'on')
         await expect(page.locator('[data-properties]')).toBeHidden()
         await expect(page.locator('[data-backlinks]')).toBeHidden()
+        await expect(page.locator('[data-related]')).toBeHidden()
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')

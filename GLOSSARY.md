@@ -25,7 +25,7 @@ _Avoid_: thumbnail, rendition, variant (alone: a variant is also another form of
 A note that has the name of its folder. It can be the home of that part of the site.
 
 **Stub**:
-A media note with the default status, no rating and no text of the author.
+A note with no text of the author, as a media note with the default status and no rating. A stub is never a related note.
 
 **Cleaned note**:
 The form of a note that can be published: the note without its private parts. Every output of the site derives from it.
@@ -244,6 +244,10 @@ The path prefix under which every generated page lives, so that a generated page
 
 **Backlink**:
 A published note that links to a note. The page of the note names it, with the sentence around its link.
+
+**Related note**:
+A published note that the page of a note names after its text, so that the reader can go on: a note that links to it or that it links to, a note with a rare tag in common, or a note linked from the same notes or that links to the same notes. Each says why it is there.
+_Avoid_: similar note, recommendation
 
 **Link index**:
 What the build knows about the links between the published notes: for a note, where its links lead, and its backlinks.

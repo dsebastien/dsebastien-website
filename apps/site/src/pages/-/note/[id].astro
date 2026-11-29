@@ -17,6 +17,7 @@ import Outline from '../../../components/Outline.astro'
 import Properties from '../../../components/Properties.astro'
 import ReaderPanel from '../../../components/ReaderPanel.astro'
 import ReaderToggle from '../../../components/ReaderToggle.astro'
+import RelatedNotes from '../../../components/RelatedNotes.astro'
 import Page from '../../../layouts/Page.astro'
 import { propertiesOf } from '../../../properties.ts'
 import { videoPlayerScript } from '../../../link-previews/player.ts'
@@ -70,6 +71,8 @@ const properties = propertiesOf(data, (linkPath, fragment) =>
 // The note page holds the first backlinks only (PAGE-03, PERF-20, PERF-26).
 const backlinks = site.backlinksOf(note.vaultPath)
 const shown = backlinks.slice(0, BACKLINKS_ON_PAGE)
+// The related notes, before the ad (PAGE-10, D26, R116).
+const related = site.relatedOf(note.vaultPath)
 // The ad at the end of the note, from the store catalog (AD-01).
 const ad = site.adOf(note.vaultPath)
 // A note that also exists on the main site names the post there as its
@@ -342,6 +345,7 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                 Thanks for reading. <a href={newsletterLink}>Get the newsletter</a> or{' '}
                 <a href={storeLink}>visit the store</a>.
             </p>
+            {related.length > 0 && <RelatedNotes notes={related} />}
             {ad.length > 0 && <Ad products={ad} page={note.vaultPath} />}
             {backlinks.length > 0 && (
                 <section

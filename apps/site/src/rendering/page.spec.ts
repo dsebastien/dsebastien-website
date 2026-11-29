@@ -1278,3 +1278,34 @@ describe('backlinks of a note', () => {
         expect(() => new SitePages([BARREL]).backlinks('Frost dates.md')).toThrow('not published')
     })
 })
+
+describe('own words of a note (R116)', () => {
+    test('counts the words of the text, links included, but not its headings and its embeds', () => {
+        const pages = new SitePages([
+            note(
+                'Self.md',
+                [
+                    '<h1 id="self">Self with a long heading</h1>',
+                    '<h2 id="notes">Notes</h2>',
+                    '<p>Water the <note-link data-link="Rain%20barrel">rain barrel</note-link> now.</p>',
+                    '<p><note-link data-link="plan.png" data-embed="">a garden plan</note-link></p>',
+                    '<ul><li>one, two</li></ul>'
+                ].join('\n'),
+                LINKS
+            ),
+            BARREL
+        ])
+        // "Water the rain barrel now." and "one, two": 7 words.
+        expect(pages.ownWords('Self.md')).toBe(7)
+    })
+
+    test('a note with only a heading and an image has no words of its own', () => {
+        const pages = new SitePages([
+            note(
+                'Self.md',
+                '<h1 id="self">Self</h1>\n<p><note-link data-link="cover.jpg" data-embed="">cover</note-link></p>\n<h2 id="notes">Notes</h2>'
+            )
+        ])
+        expect(pages.ownWords('Self.md')).toBe(0)
+    })
+})
