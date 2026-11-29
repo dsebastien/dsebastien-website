@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
+import { LLMS_FOLDER, llmsLinksOf, LLMS_PATH } from './llms.ts'
 import { readPageSignals, signalFindings, type PageSignals } from './search-signals.ts'
 import { locsOf, SITEMAP_INDEX_PATH } from './sitemaps.ts'
 
@@ -19,6 +20,9 @@ import { locsOf, SITEMAP_INDEX_PATH } from './sitemaps.ts'
 // cause them alone, and a removal must never block a build. The
 // tests build in the strict mode (`SITE_CHECKS=strict`), where every finding
 // stops the build, so a change of the code that breaks a rule is caught.
+// Every link of the files for agents (`llms.ts`) leads to a page or a file
+// of the site with no redirect (URL-13), else the build stops: those files
+// are made from the same notes, so a removal cannot break them.
 
 /** The name of the variable of the environment that gives the mode of the checks. */
 export const SITE_CHECKS_MODE = 'SITE_CHECKS'
@@ -187,6 +191,34 @@ export function judgeFindings(
     }
 }
 
+/**
+ * The links of the files for agents that do not answer 200 at once (URL-13):
+ * a link to another origin, a redirect or no page.
+ *
+ * @param texts the text of each file for agents, by its file
+ */
+export function agentFileFindings(
+    texts: ReadonlyMap<string, string>,
+    origin: string,
+    map: ResolverMap
+): string[] {
+    const stops: string[] = []
+    for (const [file, text] of texts) {
+        for (const link of llmsLinksOf(text)) {
+            const url = URL.parse(link)
+            if (url?.origin !== origin) {
+                stops.push(`${file} links to "${link}", which is not on the site`)
+                continue
+            }
+            const resolution = resolve(url.pathname, map)
+            if (resolution.kind !== 'page' && resolution.kind !== 'file') {
+                stops.push(`${file} links to "${link}", which answers ${resolution.kind}`)
+            }
+        }
+    }
+    return stops
+}
+
 /** Where a link of a page leads, through the resolver, after one redirect at most. */
 export function fileOfLink(link: string, map: ResolverMap): LinkTarget {
     if (!link.startsWith('/') || link.startsWith('//')) {
@@ -263,6 +295,14 @@ export function siteChecks(): AstroIntegration {
                     const name = new URL(url).pathname.slice(1)
                     sitemaps.set(name, locsOf(await readFile(join(output, name), 'utf8')))
                 }
+                // The files for agents (issue 10).
+                const agentFiles = new Map<string, string>()
+                for (const path of Object.keys(map.files ?? {})) {
+                    if (path === LLMS_PATH || path.startsWith(LLMS_FOLDER)) {
+                        const name = path.slice(1)
+                        agentFiles.set(name, await readFile(join(output, name), 'utf8'))
+                    }
+                }
                 // The "not found" page is no path of the map, but a reader follows its links.
                 if (map.notFound !== undefined) {
                     pages.set(
@@ -280,6 +320,7 @@ export function siteChecks(): AstroIntegration {
                     stops: [
                         ...found.stops,
                         ...sitemapStops,
+                        ...agentFileFindings(agentFiles, new URL(SITE_ORIGIN).origin, map),
                         ...signalFindings(signals, new URL(SITE_ORIGIN).origin, map, sitemaps)
                     ],
                     warnings: found.warnings

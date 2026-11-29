@@ -66,6 +66,12 @@ export interface SiteFiles {
      * is one reserved root name (URL-09).
      */
     readonly root?: Readonly<Record<string, SiteFile>>
+    /**
+     * The files under the prefix of the generated pages that are no page, by
+     * their paths (issue 10): the indexes for agents. No path is a page or
+     * the Markdown of a note.
+     */
+    readonly generated?: Readonly<Record<string, SiteFile>>
     /** The file of the page of a note, from its vault path. */
     page(path: string): string
     /** The file of the Markdown of a note, from its vault path. */
@@ -326,6 +332,12 @@ export function resolverMapOf(
         pages[path] = files.page(note.path)
         siteFiles[markdownPath(note.path)] = { file: files.markdown(note.path), type: 'markdown' }
         fold(note.path.slice(0, -'.md'.length), path)
+    }
+    for (const [path, file] of Object.entries(files.generated ?? {})) {
+        if (!path.startsWith(GENERATED) || path in pages || path in siteFiles) {
+            throw new Error(`"${path}" is not the path of another generated file`)
+        }
+        siteFiles[path] = file
     }
     // A note and a folder with the same text: the note wins (URL-16).
     for (const folder of foldersOf(ordered)) {

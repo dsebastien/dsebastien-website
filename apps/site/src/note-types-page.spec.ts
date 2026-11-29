@@ -13,7 +13,13 @@ import {
     makeTestStores,
     type TestStores
 } from '@dsebastien-website/testing'
-import { canonicalPath, resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
+import {
+    canonicalPath,
+    markdownPath,
+    resolve,
+    SITE_ORIGIN,
+    type ResolverMap
+} from '@dsebastien-website/resolver'
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { SITE_NAME } from './site.ts'
@@ -47,6 +53,8 @@ const JOURNAL = '40 Writing/Why I keep a garden journal.md'
 const POST = 'https://www.dsebastien.net/why-i-keep-a-garden-journal/'
 /** A news post without the URL of its post. */
 const NEWS = '40 Writing/Garden news, week 12.md'
+/** The note with `publish_noindex: true` (R85). */
+const NOINDEX = '10 Garden/Seed swap draft.md'
 /** The notes of the first publication whose original is not verified (IDX-13). */
 let notVerified: string[] = []
 
@@ -625,5 +633,85 @@ describe('the sitemaps of the fixture vault', () => {
         expect(texts).toContain(
             '<url><loc>https://notes.dsebastien.net/10+Garden/Bean+trellis</loc><lastmod>2031-03-05</lastmod></url>'
         )
+    })
+})
+
+// Issue 10 (AGENT-04, R110): `/llms.txt` and one index per note type for
+// agents, with the notes that the sitemaps list only.
+describe('the files for agents of the fixture vault', () => {
+    /** The text of each file for agents, by its path on the site. */
+    async function agentFiles(): Promise<Map<string, string>> {
+        if (map === undefined || outDir === undefined) {
+            throw new Error('the site was not built')
+        }
+        const folder = outDir
+        const files = new Map<string, string>()
+        for (const [path, file] of Object.entries(map.files ?? {})) {
+            if (path === '/llms.txt' || path.startsWith('/-/llms/')) {
+                expect(file.type, path).toBe('text')
+                files.set(path, await readFile(join(folder, file.file), 'utf8'))
+            }
+        }
+        return files
+    }
+
+    const markdownUrl = (path: string): string => new URL(markdownPath(path), SITE_ORIGIN).href
+
+    test('name the site, its entry points, the Markdown form and each index', async () => {
+        const files = await agentFiles()
+        const main = files.get('/llms.txt') ?? ''
+        expect(main.startsWith(`# ${SITE_NAME}\n\n> `)).toBe(true)
+        expect(main).toContain('`https://notes.dsebastien.net/-/md/<path>.md`')
+        expect(main).toContain('`Accept: text/markdown`')
+        for (const path of [
+            '/',
+            '/-/search',
+            '/-/library',
+            '/-/recent/added',
+            '/-/recent/updated'
+        ]) {
+            expect(main, path).toContain(`](${new URL(path, SITE_ORIGIN).href})`)
+        }
+        const indexes = [...files.keys()].filter((path) => path !== '/llms.txt')
+        expect(indexes).toContain('/-/llms/types/movies.txt')
+        for (const path of indexes) {
+            expect(main, path).toContain(`](${new URL(path, SITE_ORIGIN).href})`)
+        }
+    })
+
+    test('give the title, the Markdown URL, the description of the page and the date of a note', async () => {
+        const files = await agentFiles()
+        const movies = files.get('/-/llms/types/movies.txt') ?? ''
+        expect(movies.startsWith('# Movies\n')).toBe(true)
+        expect(movies).toContain(
+            'The page of the type: https://notes.dsebastien.net/-/types/movies\n'
+        )
+        const description = metaOf(noteOf(FILM), 'description')
+        expect(description).toBeDefined()
+        expect(movies).toContain(
+            `](${markdownUrl(FILM)}): ${description ?? ''} (updated 2031-03-09)\n`
+        )
+        expect([...files.values()].join('\n')).toMatch(
+            /\/Bean\+trellis\.md\): [^\n]* \(updated 2031-03-05\)\n/u
+        )
+    })
+
+    test('leave out a noindex note and every note whose original is on the main site', async () => {
+        const all = [...(await agentFiles()).values()].join('\n')
+        for (const path of [JOURNAL, NEWS, NOINDEX]) {
+            expect(all, path).not.toContain(markdownUrl(path))
+            expect(all, path).not.toContain(new URL(canonicalPath(path), SITE_ORIGIN).href)
+        }
+        expect(all).not.toContain(POST)
+    })
+
+    test('are served as text', () => {
+        if (map === undefined) throw new Error('the site was not built')
+        expect(resolve('/llms.txt', map)).toEqual({ kind: 'file', file: 'llms.txt', type: 'text' })
+        expect(resolve('/-/llms/types/movies.txt', map)).toEqual({
+            kind: 'file',
+            file: '-/llms/types/movies.txt',
+            type: 'text'
+        })
     })
 })

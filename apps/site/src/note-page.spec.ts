@@ -263,6 +263,12 @@ describe('build of a content store with one published note', () => {
                 '/sitemap-permanent.xml': { file: 'sitemap-permanent.xml', type: 'xml' },
                 '/sitemap-generated.xml': { file: 'sitemap-generated.xml', type: 'xml' },
                 [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' },
+                // The files for agents (issue 10).
+                '/llms.txt': { file: 'llms.txt', type: 'text' },
+                '/-/llms/types/permanent-notes.txt': {
+                    file: '-/llms/types/permanent-notes.txt',
+                    type: 'text'
+                },
                 [`/-/md${NOTE_URL}.md`]: { file: `-/md/${NOTE_ID}.md`, type: 'markdown' }
             },
             attachments: {},

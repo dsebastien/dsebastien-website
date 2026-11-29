@@ -1,0 +1,210 @@
+import { describe, expect, test } from 'bun:test'
+import {
+    LLMS_PART_ENTRIES,
+    LLMS_PATH,
+    llmsIndexesOf,
+    llmsIndexPath,
+    llmsIndexText,
+    llmsLinksOf,
+    llmsText,
+    type LlmsNote
+} from './llms.ts'
+
+const ORIGIN = 'https://notes.example'
+
+function note(vaultPath: string, type?: string, extra: Partial<LlmsNote> = {}): LlmsNote {
+    return {
+        vaultPath,
+        ...(type === undefined ? {} : { type: { name: type, many: `${type} label` } }),
+        title: vaultPath.slice(vaultPath.lastIndexOf('/') + 1, -'.md'.length),
+        description: `About ${vaultPath}.`,
+        updated: '2031-03-05',
+        ...extra
+    }
+}
+
+describe('the path of an index for agents', () => {
+    test('follows the type hub under /-/llms/, with the number of a later part after a dot', () => {
+        expect(llmsIndexPath({ kind: 'type', key: 'movies' }, 1)).toBe('/-/llms/types/movies.txt')
+        expect(llmsIndexPath({ kind: 'type', key: 'movies' }, 2)).toBe('/-/llms/types/movies.2.txt')
+        expect(llmsIndexPath({ kind: 'other', key: 'other' }, 1)).toBe('/-/llms/other.txt')
+        expect(llmsIndexPath({ kind: 'other', key: 'other' }, 3)).toBe('/-/llms/other.3.txt')
+    })
+
+    test('refuses a name that is not the canonical name of a note type', () => {
+        expect(() => llmsIndexPath({ kind: 'type', key: '../x' }, 1)).toThrow()
+        expect(() => llmsIndexPath({ kind: 'type', key: 'movies' }, 0)).toThrow()
+    })
+})
+
+describe('the indexes for agents', () => {
+    test('give one index per note type in the order of the names, then the notes with no type', () => {
+        const indexes = llmsIndexesOf(
+            [note('B/Two.md', 'movies'), note('A/One.md', 'books'), note('C/Three.md')],
+            new Map([['movies', 'Movies']])
+        )
+        expect(indexes.map((index) => [index.path, index.label, index.entries.length])).toEqual([
+            ['/-/llms/types/books.txt', 'books label', 1],
+            ['/-/llms/types/movies.txt', 'Movies', 1],
+            ['/-/llms/other.txt', 'Other notes', 1]
+        ])
+    })
+
+    test('sort the entries by their vault paths, in the order of the code points', () => {
+        const [index] = llmsIndexesOf(
+            ['b.md', 'B.md', 'a b.md', 'é.md', 'a.md'].map((path) => note(path, 'movies')),
+            new Map()
+        )
+        expect(index?.entries.map((entry) => entry.vaultPath)).toEqual([
+            'B.md',
+            'a b.md',
+            'a.md',
+            'b.md',
+            'é.md'
+        ])
+    })
+
+    test(`split a type into parts of at most ${String(LLMS_PART_ENTRIES)} entries`, () => {
+        const notes = Array.from({ length: 2 * LLMS_PART_ENTRIES + 1 }, (_, index) =>
+            note(`N/${String(index).padStart(5, '0')}.md`, 'quotes')
+        )
+        const indexes = llmsIndexesOf(notes, new Map())
+        expect(
+            indexes.map((index) => [index.path, index.part, index.parts, index.entries.length])
+        ).toEqual([
+            ['/-/llms/types/quotes.txt', 1, 3, LLMS_PART_ENTRIES],
+            ['/-/llms/types/quotes.2.txt', 2, 3, LLMS_PART_ENTRIES],
+            ['/-/llms/types/quotes.3.txt', 3, 3, 1]
+        ])
+        expect(indexes[1]?.entries[0]?.vaultPath).toBe(
+            `N/${String(LLMS_PART_ENTRIES).padStart(5, '0')}.md`
+        )
+    })
+
+    test('give no index when there is no note', () => {
+        expect(llmsIndexesOf([], new Map())).toEqual([])
+    })
+})
+
+describe('the text of an index', () => {
+    test('lists the title, the Markdown URL, the description and the date of each note', () => {
+        const [index] = llmsIndexesOf(
+            [
+                note('20 Library/The Lantern Keeper (2019).md', 'movies', {
+                    title: 'The Lantern Keeper',
+                    description: 'A film about a lighthouse.'
+                }),
+                note('20 Library/No date.md', 'movies', { updated: undefined })
+            ],
+            new Map([['movies', 'Movies']])
+        )
+        if (index === undefined) throw new Error('no index')
+        expect(llmsIndexText(index, ORIGIN)).toBe(
+            [
+                '# Movies',
+                '',
+                '> The 2 notes of the type Movies on Sébastien’s Notes that search engines index, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description and the date of its last update.',
+                '',
+                'The page of the type: https://notes.example/-/types/movies',
+                '',
+                '## Notes',
+                '',
+                '- [No date](https://notes.example/-/md/20+Library/No+date.md): About 20 Library/No date.md.',
+                '- [The Lantern Keeper](https://notes.example/-/md/20+Library/The+Lantern+Keeper+(2019).md): A film about a lighthouse. (updated 2031-03-05)',
+                ''
+            ].join('\n')
+        )
+        expect(llmsLinksOf(llmsIndexText(index, ORIGIN))).toEqual([
+            'https://notes.example/-/md/20+Library/No+date.md',
+            'https://notes.example/-/md/20+Library/The+Lantern+Keeper+(2019).md'
+        ])
+    })
+
+    test('names the part and keeps a title, a description and a link on one line each', () => {
+        const notes = Array.from({ length: LLMS_PART_ENTRIES + 1 }, (_, index) =>
+            note(`N/${String(index).padStart(5, '0')}.md`)
+        )
+        notes.push(
+            note('N/x.md', undefined, {
+                title: 'A [bracket]\nand a line',
+                description: 'Two\n  lines.'
+            }),
+            note('N/Open (paren.md')
+        )
+        const [, second] = llmsIndexesOf(notes, new Map())
+        if (second === undefined) throw new Error('no second part')
+        const text = llmsIndexText(second, ORIGIN)
+        expect(text.split('\n')[0]).toBe('# Other notes, part 2 of 2')
+        expect(text).toContain('The page of the list: https://notes.example/-/other\n')
+        expect(text).toContain(
+            '- [A \\[bracket\\] and a line](https://notes.example/-/md/N/x.md): Two lines. (updated 2031-03-05)'
+        )
+        expect(text).toContain('- [Open (paren](<https://notes.example/-/md/N/Open+(paren.md>):')
+        expect(llmsLinksOf(text)).toContain('https://notes.example/-/md/N/Open+(paren.md')
+        expect(llmsLinksOf(text)).toContain('https://notes.example/-/md/N/x.md')
+    })
+})
+
+describe('llms.txt', () => {
+    const indexes = llmsIndexesOf(
+        [
+            ...Array.from({ length: LLMS_PART_ENTRIES + 1 }, (_, index) =>
+                note(`Q/${String(index).padStart(5, '0')}.md`, 'quotes')
+            ),
+            note('M/Film.md', 'movies')
+        ],
+        new Map([
+            ['movies', 'Movies'],
+            ['quotes', 'Quotes']
+        ])
+    )
+    const text = llmsText(
+        {
+            summary: 'Connected notes.',
+            entryPoints: [
+                { title: 'Home', path: '/', description: 'The home page.' },
+                { title: 'Search', path: '/-/search', description: 'Search the notes.' }
+            ],
+            typeHubs: [{ title: 'Movies', path: '/-/types/movies', description: 'The movies.' }],
+            indexes
+        },
+        ORIGIN
+    )
+
+    test('is at the root of the site', () => {
+        expect(LLMS_PATH).toBe('/llms.txt')
+    })
+
+    test('has the name of the site, the summary, the Markdown forms, then the links', () => {
+        expect(text).toBe(
+            [
+                '# Sébastien’s Notes',
+                '',
+                '> Connected notes.',
+                '',
+                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. The indexes below list the notes that search engines index, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each.',
+                '',
+                '## Entry points',
+                '',
+                '- [Home](https://notes.example/): The home page.',
+                '- [Search](https://notes.example/-/search): Search the notes.',
+                '',
+                '## Note types',
+                '',
+                '- [Movies](https://notes.example/-/types/movies): The movies.',
+                '',
+                '## Indexes by note type',
+                '',
+                '- [Movies](https://notes.example/-/llms/types/movies.txt): 1 note',
+                '- [Quotes, part 1 of 2](https://notes.example/-/llms/types/quotes.txt): notes 1 to 1,000 of 1,001',
+                '- [Quotes, part 2 of 2](https://notes.example/-/llms/types/quotes.2.txt): notes 1,001 to 1,001 of 1,001',
+                ''
+            ].join('\n')
+        )
+    })
+
+    test('links only to the origin of the site', () => {
+        expect(llmsLinksOf(text).every((link) => link.startsWith(`${ORIGIN}/`))).toBe(true)
+        expect(llmsLinksOf(text)).toHaveLength(6)
+    })
+})

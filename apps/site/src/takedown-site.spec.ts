@@ -296,6 +296,28 @@ describe('a takedown on the built site', () => {
         expect((await get(after, canonicalPath(EMBEDS))).status).toBe(200)
     })
 
+    // Issue 10: the first build listed the notes in the files for agents.
+    test('leaves the notes in no file for agents, which listed them before', async () => {
+        const agentFiles = async (build: Build | undefined): Promise<string> => {
+            const dir = ready(build).dir
+            const names = (await readdir(join(dir, '-', 'llms'), { recursive: true }))
+                .filter((name) => name.endsWith('.txt'))
+                .map((name) => join('-', 'llms', name))
+            const texts = await Promise.all(
+                ['llms.txt', ...names].map((name) => readFile(join(dir, name), 'utf8'))
+            )
+            return texts.join('\n')
+        }
+        const first = await agentFiles(before)
+        const second = await agentFiles(after)
+        expect(second).toContain('/-/md/')
+        for (const path of [COMPOST, BARREL]) {
+            expect(first, path).toContain(`${markdownPath(path)})`)
+            expect(second, path).not.toContain(markdownPath(path))
+        }
+        expect(second).not.toContain(markdownPath(SOUND))
+    })
+
     test('leaves the note in no search index', async () => {
         const search = ready(after).search
         expect((await search.titles('compost basics')).map((row) => row.path)).not.toContain(

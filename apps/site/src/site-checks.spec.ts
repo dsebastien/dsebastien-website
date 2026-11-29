@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { goneKey, type ResolverMap } from '@dsebastien-website/resolver'
 import {
+    agentFileFindings,
     fileOfLink,
     hrefOfAddress,
     judgeFindings,
@@ -298,5 +299,42 @@ describe('the address that a raw link of a note leads to (issue 98)', () => {
         for (const address of ['/Thyme', '/Sage', '/Basil', '//garden.example/', 'Mint']) {
             expect(hrefOfAddress(address, map), address).toBeUndefined()
         }
+    })
+})
+
+// URL-13, issue 10: every link of the files for agents leads to a page or a
+// file of the site, with no redirect.
+describe('the links of the files for agents', () => {
+    const map: ResolverMap = {
+        pages: { '/': 'index.html', '/Mint': '-/note/m.html' },
+        files: {
+            '/llms.txt': { file: 'llms.txt', type: 'text' },
+            '/-/md/Mint.md': { file: '-/md/m.md', type: 'markdown' }
+        },
+        folded: { mint: '/Mint' },
+        notFound: '404.html'
+    }
+
+    test('find nothing when each link answers 200', () => {
+        const text =
+            '- [Home](https://notes.example/): x\n- [Mint](https://notes.example/-/md/Mint.md): y\n'
+        expect(
+            agentFileFindings(new Map([['llms.txt', text]]), 'https://notes.example', map)
+        ).toEqual([])
+    })
+
+    test('stop a link to another host, to a redirect and to no page', () => {
+        const text = [
+            '- [A](https://example.invalid/Mint): x',
+            '- [B](https://notes.example/mint): x',
+            '- [C](https://notes.example/-/md/Basil.md): x'
+        ].join('\n')
+        expect(
+            agentFileFindings(new Map([['-/llms/other.txt', text]]), 'https://notes.example', map)
+        ).toEqual([
+            '-/llms/other.txt links to "https://example.invalid/Mint", which is not on the site',
+            '-/llms/other.txt links to "https://notes.example/mint", which answers redirect',
+            '-/llms/other.txt links to "https://notes.example/-/md/Basil.md", which answers not-found'
+        ])
     })
 })

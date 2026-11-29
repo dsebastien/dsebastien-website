@@ -17,6 +17,7 @@ import {
 import type { PublishedNote, RemovedNote } from './content-store.ts'
 import type { NoteList } from './generated-pages.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
+import { LLMS_PATH } from './llms.ts'
 import { SITEMAP_INDEX_PATH, sitemapGroupsOf, sitemapPath } from './sitemaps.ts'
 
 // The files of the build, by what they are, and the resolver map that leads
@@ -38,8 +39,15 @@ export function choiceId(paths: readonly string[]): string {
     return shortHash(paths.join('\n'))
 }
 
-/** The files of the build for these published notes. */
-export function siteFilesOf(notes: readonly PublishedNote[]): SiteFiles {
+/**
+ * The files of the build for these published notes.
+ *
+ * @param llmsIndexes the paths of the indexes for agents under `/-/llms/` (issue 10)
+ */
+export function siteFilesOf(
+    notes: readonly PublishedNote[],
+    llmsIndexes: readonly string[] = []
+): SiteFiles {
     const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
     const noteOf = (path: string): PublishedNote => {
         const note = byPath.get(path)
@@ -55,6 +63,9 @@ export function siteFilesOf(notes: readonly PublishedNote[]): SiteFiles {
         robots: 'robots.txt',
         icon: 'favicon.ico',
         root: rootFilesOf(notes),
+        generated: Object.fromEntries(
+            llmsIndexes.map((path) => [path, { file: path.slice(1), type: 'text' as const }])
+        ),
         page: (path) => noteOf(path).file,
         markdown: (path) => noteOf(path).markdownFile,
         folder: (path) => `-/folder/${folderId(path)}.html`,
@@ -62,11 +73,15 @@ export function siteFilesOf(notes: readonly PublishedNote[]): SiteFiles {
     }
 }
 
-/** The other files at the root of the site (issue 54): the sitemaps and the IndexNow key file. */
+/**
+ * The other files at the root of the site: the sitemaps and the IndexNow key
+ * file (issue 54), and `llms.txt` (issue 10).
+ */
 export function rootFilesOf(notes: readonly PublishedNote[]): Record<string, SiteFile> {
     const files: Record<string, SiteFile> = {
         [SITEMAP_INDEX_PATH]: { file: SITEMAP_INDEX_PATH.slice(1), type: 'xml' },
-        [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' }
+        [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' },
+        [LLMS_PATH]: { file: LLMS_PATH.slice(1), type: 'text' }
     }
     for (const group of sitemapGroupsOf(notes.map((note) => note.noteType?.name))) {
         files[sitemapPath(group)] = { file: sitemapPath(group).slice(1), type: 'xml' }
@@ -116,12 +131,14 @@ export const SEARCH_FILE = '-/search.html'
  *
  * @param withBacklinksPage the notes that have a page with every backlink
  * @param lists the type hubs and the tag pages
+ * @param llmsIndexes the paths of the indexes for agents (issue 10)
  */
 export function resolverMapFor(
     notes: readonly PublishedNote[],
     withBacklinksPage: readonly PublishedNote[] = [],
     lists: readonly NoteList[] = [],
-    removed: readonly RemovedNote[] = []
+    removed: readonly RemovedNote[] = [],
+    llmsIndexes: readonly string[] = []
 ): ResolverMap {
     const attachments: Record<string, string> = {}
     for (const note of notes) {
@@ -142,7 +159,7 @@ export function resolverMapFor(
     }
     return resolverMapOf(
         siteNotesOf(notes),
-        siteFilesOf(notes),
+        siteFilesOf(notes, llmsIndexes),
         attachments,
         generated,
         removed.map((note) => ({

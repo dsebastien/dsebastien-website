@@ -1,0 +1,255 @@
+import { markdownPath, otherNotesPath, typeHubPath } from '@dsebastien-website/resolver'
+import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { count } from './generated-pages.ts'
+import { SITE_NAME } from './site.ts'
+
+// The files for agents (AGENT-04, issue 10, decision R110), in the format of
+// llmstxt.org: `/llms.txt` at the root (a reserved root name, URL-09) names
+// the site, the entry points, the Markdown forms of a note (URL-10, URL-11)
+// and one index per note type under `/-/llms/` (URL-08). The index of a type
+// is at `/-/llms/types/<name>.txt`, beside its hub `/-/types/<name>`; the
+// notes with no type are at `/-/llms/other.txt`, beside `/-/other`. A type
+// with more than `LLMS_PART_ENTRIES` notes has numbered parts:
+// `/-/llms/types/<name>.2.txt` (a dot is in no type name). An entry gives the
+// title, the Markdown URL, the description of the page and the date of the
+// last update (R85) of a note, never its text (R16, AGENT-10). Only the notes
+// that the sitemaps list are in an index: no noindex note (R85, R103) and no
+// note whose canonical link names the main site (R90).
+
+/** The path of the main file. */
+export const LLMS_PATH = '/llms.txt'
+
+/** The folder of the indexes by note type. */
+export const LLMS_FOLDER = '/-/llms/'
+
+/** The most entries of one file of an index. */
+export const LLMS_PART_ENTRIES = 1000
+
+/** The label of the index of the notes with no note type, as its list names it. */
+const OTHER_LABEL = 'Other notes'
+
+/** A note of an index. */
+export interface LlmsNote {
+    readonly vaultPath: string
+    /** The note type of the note: its canonical name and its plural label. */
+    readonly type?: { readonly name: string; readonly many: string } | undefined
+    /** The title of the note, as its title band shows it. */
+    readonly title: string
+    /** The description of its page (IDX-05). */
+    readonly description: string
+    /** The day of its last update (R85): `2031-03-05`. */
+    readonly updated?: string | undefined
+}
+
+/** The group of an index: a note type, or the notes with no type. */
+export interface LlmsGroup {
+    readonly kind: 'type' | 'other'
+    /** The canonical name of the note type, or `other`. */
+    readonly key: string
+}
+
+/** One file of an index. */
+export interface LlmsIndex extends LlmsGroup {
+    /** The plural label of the note type, as its hub names it. */
+    readonly label: string
+    readonly path: string
+    /** The number of the part, from 1. */
+    readonly part: number
+    /** The number of parts of the index. */
+    readonly parts: number
+    /** The number of notes of the whole index. */
+    readonly total: number
+    /** The number of the first entry of the part in the whole index, from 1. */
+    readonly start: number
+    /** The notes of the part, in the order of their vault paths. */
+    readonly entries: readonly LlmsNote[]
+}
+
+/** A link of `/llms.txt` to a page. */
+export interface LlmsLink {
+    readonly title: string
+    readonly path: string
+    readonly description: string
+}
+
+/** What `/llms.txt` names. */
+export interface LlmsSite {
+    /** What the site is, in one sentence. */
+    readonly summary: string
+    /** The home page, the search, the library and the recent lists. */
+    readonly entryPoints: readonly LlmsLink[]
+    /** The type hubs that search engines index. */
+    readonly typeHubs: readonly LlmsLink[]
+    readonly indexes: readonly LlmsIndex[]
+}
+
+function partSuffix(part: number): string {
+    if (!Number.isSafeInteger(part) || part < 1) {
+        throw new Error(`${String(part)} is not the number of a part`)
+    }
+    return part === 1 ? '' : `.${String(part)}`
+}
+
+/** The path of a part of an index, from 1. */
+export function llmsIndexPath(group: LlmsGroup, part: number): string {
+    if (group.kind === 'other') {
+        return `${LLMS_FOLDER}other${partSuffix(part)}.txt`
+    }
+    // The rule of the name of a type hub refuses a name that is no type name.
+    const hub = typeHubPath(group.key, 1)
+    return `${LLMS_FOLDER}${hub.slice('/-/'.length)}${partSuffix(part)}.txt`
+}
+
+/** The page of the group of an index: its type hub, or the list of the notes with no type. */
+function pageOf(group: LlmsGroup): string {
+    return group.kind === 'other' ? otherNotesPath(1) : typeHubPath(group.key, 1)
+}
+
+/**
+ * The files of the indexes of these notes: one index per note type, in the
+ * order of the names of the types, then the notes with no type; the entries
+ * of each in the order of their vault paths, cut into parts.
+ *
+ * @param labels the plural label of each type hub, by the name of the type
+ */
+export function llmsIndexesOf(
+    notes: readonly LlmsNote[],
+    labels: ReadonlyMap<string, string>
+): LlmsIndex[] {
+    const groups = new Map<string, { group: LlmsGroup; label: string; notes: LlmsNote[] }>()
+    for (const note of notes) {
+        const key = note.type?.name
+        const id = key === undefined ? '' : `type:${key}`
+        const group = groups.get(id) ?? {
+            group: key === undefined ? { kind: 'other', key: 'other' } : { kind: 'type', key },
+            label: key === undefined ? OTHER_LABEL : (labels.get(key) ?? note.type?.many ?? key),
+            notes: []
+        }
+        group.notes.push(note)
+        groups.set(id, group)
+    }
+    const ordered = [...groups.values()].sort(
+        (one, two) =>
+            Number(one.group.kind === 'other') - Number(two.group.kind === 'other') ||
+            compareCodePoints(one.group.key, two.group.key)
+    )
+    return ordered.flatMap(({ group, label, notes: listed }) => {
+        const sorted = [...listed].sort((one, two) =>
+            compareCodePoints(one.vaultPath, two.vaultPath)
+        )
+        const parts = Math.ceil(sorted.length / LLMS_PART_ENTRIES)
+        return Array.from({ length: parts }, (_, index) => ({
+            ...group,
+            label,
+            path: llmsIndexPath(group, index + 1),
+            part: index + 1,
+            parts,
+            total: sorted.length,
+            start: index * LLMS_PART_ENTRIES + 1,
+            entries: sorted.slice(index * LLMS_PART_ENTRIES, (index + 1) * LLMS_PART_ENTRIES)
+        }))
+    })
+}
+
+/** A text on one line. */
+function oneLine(text: string): string {
+    return text.replace(/\s+/gu, ' ').trim()
+}
+
+/** A text as the label of a Markdown link. */
+function linkText(text: string): string {
+    return oneLine(text).replace(/[\\[\]]/gu, (sign) => `\\${sign}`)
+}
+
+/** True when each `)` of a URL closes a `(` before it: Markdown then reads it as written. */
+function balanced(url: string): boolean {
+    let open = 0
+    for (const sign of url) {
+        if (sign === '(') open += 1
+        if (sign === ')') {
+            if (open === 0) return false
+            open -= 1
+        }
+    }
+    return open === 0
+}
+
+/** A Markdown link. A URL with a parenthesis that is not closed is written between `<` and `>`. */
+function link(title: string, url: string): string {
+    return `[${linkText(title)}](${balanced(url) ? url : `<${url}>`})`
+}
+
+/** The name of a file of an index. */
+function nameOf(index: LlmsIndex): string {
+    return index.parts === 1
+        ? index.label
+        : `${index.label}, part ${String(index.part)} of ${String(index.parts)}`
+}
+
+/** The text of one file of an index. */
+export function llmsIndexText(index: LlmsIndex, origin: string): string {
+    const notes = `${count(index.total)} ${index.total === 1 ? 'note' : 'notes'}`
+    const which =
+        index.kind === 'other'
+            ? `The ${notes} with no note type on ${SITE_NAME}`
+            : `The ${notes} of the type ${index.label} on ${SITE_NAME}`
+    const page = index.kind === 'other' ? 'The page of the list' : 'The page of the type'
+    const lines = index.entries.map((note) => {
+        const date = note.updated === undefined ? '' : ` (updated ${note.updated})`
+        const url = new URL(markdownPath(note.vaultPath), origin).href
+        return `- ${link(note.title, url)}: ${oneLine(note.description)}${date}`
+    })
+    return [
+        `# ${nameOf(index)}`,
+        '',
+        `> ${which} that search engines index, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description and the date of its last update.`,
+        '',
+        `${page}: ${new URL(pageOf(index), origin).href}`,
+        '',
+        '## Notes',
+        '',
+        ...lines,
+        ''
+    ].join('\n')
+}
+
+function linkLine(item: LlmsLink, origin: string): string {
+    return `- ${link(item.title, new URL(item.path, origin).href)}: ${oneLine(item.description)}`
+}
+
+/** The text of `/llms.txt`. */
+export function llmsText(site: LlmsSite, origin: string): string {
+    const indexes = site.indexes.map((index) => {
+        const what =
+            index.parts === 1
+                ? `${count(index.total)} ${index.total === 1 ? 'note' : 'notes'}`
+                : `notes ${count(index.start)} to ${count(index.start + index.entries.length - 1)} of ${count(index.total)}`
+        return `- ${link(nameOf(index), new URL(index.path, origin).href)}: ${what}`
+    })
+    const section = (title: string, lines: readonly string[]): string[] =>
+        lines.length === 0 ? [] : [`## ${title}`, '', ...lines, '']
+    return [
+        `# ${SITE_NAME}`,
+        '',
+        `> ${oneLine(site.summary)}`,
+        '',
+        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list the notes that search engines index, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each.`,
+        '',
+        ...section(
+            'Entry points',
+            site.entryPoints.map((item) => linkLine(item, origin))
+        ),
+        ...section(
+            'Note types',
+            site.typeHubs.map((item) => linkLine(item, origin))
+        ),
+        ...section('Indexes by note type', indexes)
+    ].join('\n')
+}
+
+/** The URLs of the Markdown links of a file for agents, as written. */
+export function llmsLinksOf(text: string): string[] {
+    return [...text.matchAll(/\]\((?:<([^>\n]*)>|([^\s()]*(?:\([^\s()]*\)[^\s()]*)*))\)/gu)].map(
+        (match) => match[1] ?? match[2] ?? ''
+    )
+}

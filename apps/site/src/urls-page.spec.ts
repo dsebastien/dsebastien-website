@@ -352,6 +352,37 @@ describe.each(HOSTS)('the icons of the site on %s', (host: Host) => {
     })
 })
 
+// Issue 10: the files for agents answer as plain text, checked again at each
+// use as the sitemaps are, and a cache keeps them until a tag changes (URL-18).
+describe.each(HOSTS)('the files for agents on %s', (host: Host) => {
+    test('answer as plain text with the cache time of the sitemaps', async () => {
+        const main = await get('/llms.txt', {}, host)
+        const text = await main.text()
+        const index = /\]\((https:\/\/notes\.dsebastien\.net\/-\/llms\/[^)]+)\)/u.exec(text)?.[1]
+        expect(index).toBeDefined()
+        const answers = await Promise.all(
+            ['/llms.txt', new URL(index ?? '/').pathname, '/sitemap.xml'].map(async (path) => {
+                const response = await get(path, {}, host)
+                return [
+                    response.status,
+                    response.headers.get('content-type')?.split(';')[0],
+                    response.headers.get('cache-control')
+                ]
+            })
+        )
+        const cache = 'public, max-age=0, must-revalidate'
+        expect(answers).toEqual([
+            [200, 'text/plain', cache],
+            [200, 'text/plain', cache],
+            [200, 'application/xml', cache]
+        ])
+        expect(main.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+        expect(
+            await checkNotModified('/llms.txt', (asked, headers = {}) => get(asked, headers, host))
+        ).toEqual([])
+    })
+})
+
 // HOST-02: the command that checks a host by its address runs the same
 // table. Here the host is the plain local server.
 describe('the command that checks a host', () => {

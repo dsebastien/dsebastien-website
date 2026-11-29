@@ -231,6 +231,41 @@ describe('resolver map with generated pages', () => {
             ).toThrow('another file at the root')
         }
     })
+
+    // Issue 10: the indexes for agents live under the prefix of the generated pages.
+    test('a generated file under the prefix is found at its path only, in its letter case', () => {
+        const map = resolverMapOf(notes, {
+            ...files,
+            generated: {
+                '/-/llms/types/movies.txt': { file: '-/llms/types/movies.txt', type: 'text' }
+            }
+        })
+        expect(resolve('/-/llms/types/movies.txt', map)).toEqual({
+            kind: 'file',
+            file: '-/llms/types/movies.txt',
+            type: 'text'
+        })
+        expect(resolve('/-/llms/types/Movies.txt', map).kind).toBe('not-found')
+        expect(resolve('/-/llms/types/movies.txt/', map).kind).toBe('not-found')
+    })
+
+    test('a generated file outside the prefix, or over a page or the Markdown of a note, is refused', () => {
+        for (const path of [
+            '/llms/a.txt',
+            '-/llms/a.txt',
+            '/-/library',
+            '/-/md/Garden/Rain+barrel.md'
+        ]) {
+            expect(() =>
+                resolverMapOf(
+                    notes,
+                    { ...files, generated: { [path]: { file: 'x', type: 'text' } } },
+                    {},
+                    { '/-/library': 'library.html' }
+                )
+            ).toThrow('generated file')
+        }
+    })
 })
 
 // The addresses of an unpublished note are gone (410), but a published note,

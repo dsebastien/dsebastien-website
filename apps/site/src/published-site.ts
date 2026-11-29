@@ -1,4 +1,4 @@
-import type { ResolverMap } from '@dsebastien-website/resolver'
+import { SEARCH_PATH, type ResolverMap } from '@dsebastien-website/resolver'
 import { getCollection } from 'astro:content'
 import { storeCatalog } from './ads/build-catalog.ts'
 import type { Product } from './ads/catalog.ts'
@@ -14,6 +14,7 @@ import {
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
 import {
     generatedTexts,
+    HOME,
     libraryOf,
     otherNotesOf,
     tagListsOf,
@@ -23,6 +24,7 @@ import {
 } from './generated-pages.ts'
 import { newestDay, topicsOf, type Linked, type SiteStats } from './home.ts'
 import { isSystemTag, refuseTagsThatTakePagePaths, tagsOfNote } from './lists.ts'
+import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader } from './note-header.ts'
 import { NoteProperties } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
@@ -109,6 +111,10 @@ export interface PublishedSite {
     adOf(vaultPath: string): readonly Product[]
     /** The entries of each sitemap file, by group (IDX-30, issue 54). */
     readonly sitemaps: ReadonlyMap<string, readonly SitemapEntry[]>
+    /** What `/llms.txt` and the indexes for agents name (AGENT-04, issue 10, R110). */
+    readonly llms: LlmsSite
+    /** The paths of the indexes for agents, in the order of `llms.indexes`: the resolver map names them. */
+    readonly llmsIndexPaths: readonly string[]
 }
 
 async function read(): Promise<PublishedSite> {
@@ -275,11 +281,27 @@ async function read(): Promise<PublishedSite> {
         ...draft.recentLists
     ]
     const taken = generatedTexts(draftLists)
+    // The indexes for agents (issue 10, R110): the notes that the sitemaps
+    // list, by the note type of their title band, as the type hubs group them.
+    const inLlms = notes.filter((note) => signalsOfNote(note).inSitemaps)
+    const llmsNotesOf = (
+        entry: (note: PublishedNote) => Pick<LlmsNote, 'title' | 'description' | 'updated'>
+    ): LlmsNote[] =>
+        inLlms.map((note) => ({
+            vaultPath: note.vaultPath,
+            type: raw.get(note.vaultPath)?.type,
+            ...entry(note)
+        }))
+    const llmsIndexPaths = llmsIndexesOf(
+        llmsNotesOf(() => ({ title: '', description: '' })),
+        new Map()
+    ).map((index) => index.path)
     made.map = resolverMapFor(
         notes,
         notes.filter((note) => pages.backlinks(note.vaultPath).length > BACKLINKS_ON_PAGE),
         draftLists,
-        removed
+        removed,
+        llmsIndexPaths
     )
     const titles = uniqueTitles(
         notes.map((note) => {
@@ -317,6 +339,54 @@ async function read(): Promise<PublishedSite> {
         taken.descriptions
     )
     const lists = listsOf((note) => headers.get(note.vaultPath)?.title ?? note.title)
+    // The date of the last update of a note (IDX-32, R85): the sitemaps and the indexes for agents.
+    const lastmodOf = (note: PublishedNote): string | undefined =>
+        lastUpdateOf({
+            lastPublished: note.lastPublished,
+            updated: properties.get(note.vaultPath)?.['updated']
+        })
+    const library = libraryOf(lists.typeHubs)
+    const llmsIndexes = llmsIndexesOf(
+        llmsNotesOf((note) => ({
+            title: headers.get(note.vaultPath)?.title ?? note.title,
+            description: descriptions.get(note.vaultPath) ?? '',
+            updated: lastmodOf(note)?.slice(0, 'YYYY-MM-DD'.length)
+        })),
+        new Map(lists.typeHubs.map((hub) => [hub.key, hub.label]))
+    )
+    if (llmsIndexes.map((index) => index.path).join('\n') !== llmsIndexPaths.join('\n')) {
+        throw new Error('the indexes for agents do not have the paths of the resolver map')
+    }
+    const firstPageOf = (list: NoteList | undefined): LlmsLink[] => {
+        const page = list?.pages[0]
+        return list === undefined || page === undefined
+            ? []
+            : [{ title: list.label, path: page.path, description: page.description }]
+    }
+    const llms: LlmsSite = {
+        summary: HOME.description,
+        entryPoints: [
+            {
+                title: 'Home',
+                path: '/',
+                description: 'The home page: the entry points by topic and the newest notes.'
+            },
+            {
+                title: 'Search',
+                path: SEARCH_PATH,
+                description:
+                    'Search the titles and the text of the notes. A query in the address starts a search: `/-/search?q=<words>`.'
+            },
+            { title: 'Library', path: library.path, description: library.description },
+            ...['added', 'updated'].flatMap((key) =>
+                firstPageOf(
+                    lists.recentLists.find((list) => list.kind === 'recent' && list.key === key)
+                )
+            )
+        ],
+        typeHubs: lists.typeHubs.filter((hub) => hub.indexed).flatMap(firstPageOf),
+        indexes: llmsIndexes
+    }
     const headerOf = (vaultPath: string): NoteHeader => {
         noteOf(vaultPath)
         const header = headers.get(vaultPath)
@@ -404,26 +474,22 @@ async function read(): Promise<PublishedSite> {
             )
         },
         sitemaps: sitemapEntriesOf({
-            notes: notes.map((note) => {
-                const noteProperties = properties.get(note.vaultPath) ?? {}
-                return {
-                    path: note.path,
-                    noteType: note.noteType?.name,
-                    indexable: signalsOfNote(note).inSitemaps,
-                    lastmod: lastUpdateOf({
-                        lastPublished: note.lastPublished,
-                        updated: noteProperties['updated']
-                    })
-                }
-            }),
+            notes: notes.map((note) => ({
+                path: note.path,
+                noteType: note.noteType?.name,
+                indexable: signalsOfNote(note).inSitemaps,
+                lastmod: lastmodOf(note)
+            })),
             lists: [
                 ...lists.typeHubs,
                 ...(lists.otherNotes === undefined ? [] : [lists.otherNotes]),
                 ...lists.tagLists,
                 ...lists.recentLists
             ],
-            library: libraryOf(lists.typeHubs)
-        })
+            library
+        }),
+        llms,
+        llmsIndexPaths
     }
 }
 

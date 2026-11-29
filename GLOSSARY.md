@@ -320,5 +320,9 @@ _Avoid_: settings, theme menu
 A program that reads or uses the site for a person: crawler, AI assistant, coding agent.
 _Avoid_: bot
 
+**Index for agents**:
+A text file of the build for agents (issue 10, R110): `llms.txt` at the root, which names the site and its entry points, and one file per note type under `/-/llms/`, with the title, the Markdown URL, the description and the date of each note that the sitemaps list. It holds no text of a note.
+_Avoid_: full-text file, topic pack (those are bulk outputs, R16)
+
 **Switch gate**:
 The conditions that must be true before the notes domain moves to the new site.

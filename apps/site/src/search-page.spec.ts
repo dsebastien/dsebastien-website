@@ -16,7 +16,12 @@ import {
     makeTestStores,
     type TestStores
 } from '@dsebastien-website/testing'
-import { canonicalPath, resolve, type ResolverMap } from '@dsebastien-website/resolver'
+import {
+    canonicalPath,
+    markdownPath,
+    resolve,
+    type ResolverMap
+} from '@dsebastien-website/resolver'
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET } from './budgets.ts'
@@ -696,6 +701,26 @@ describe('the noindex folders of the configuration', () => {
         expect(sitemaps).toContain(encodeURI(canonicalPath(BARREL)))
         for (const path of IN_NOINDEX_FOLDER) {
             expect(sitemaps).not.toContain(encodeURI(canonicalPath(path)))
+        }
+    })
+
+    // Issue 10 (R110): the files for agents hold the notes of the sitemaps only.
+    test('a note under one, a noindex note and a note of the main site leave the files for agents', async () => {
+        const dir = built().dir
+        const names = [
+            'llms.txt',
+            ...(await readdir(join(dir, '-', 'llms'), { recursive: true }))
+                .filter((name) => name.endsWith('.txt'))
+                .map((name) => join('-', 'llms', name))
+        ]
+        expect(names.length).toBeGreaterThan(2)
+        const texts = (
+            await Promise.all(names.map((name) => readFile(join(dir, name), 'utf8')))
+        ).join('\n')
+        expect(texts).toContain(markdownPath(BARREL))
+        for (const path of [...IN_NOINDEX_FOLDER, NOINDEX, ...NOT_VERIFIED]) {
+            expect(texts, path).not.toContain(markdownPath(path))
+            expect(texts, path).not.toContain(`${canonicalPath(path)})`)
         }
     })
 

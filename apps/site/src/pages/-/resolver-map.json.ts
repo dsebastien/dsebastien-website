@@ -19,7 +19,8 @@ export const GET: APIRoute = async () => {
             ...site.tagLists,
             ...site.recentLists
         ],
-        site.removed
+        site.removed,
+        site.llmsIndexPaths
     )
     const { map, dropped, kept } = applyRedirectList(base, await readRedirectList())
     const counts = [
