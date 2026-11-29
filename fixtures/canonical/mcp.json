@@ -1102,6 +1102,61 @@
             }
         },
         {
+            "name": "noindex a folder (R114)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 106,
+                "method": "tools/call",
+                "params": { "name": "noindex", "arguments": { "path": "40 Writing" } }
+            },
+            "call": { "tool": "noindex", "path": "40 Writing" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 106,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "index a folder (R114)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 107,
+                "method": "tools/call",
+                "params": { "name": "index", "arguments": { "path": "40 Writing" } }
+            },
+            "call": { "tool": "index", "path": "40 Writing" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 107,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "index with no path (R114)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 108,
+                "method": "tools/call",
+                "params": { "name": "index", "arguments": {} }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 108,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "index needs the argument \"path\": the vault path of the folder"
+                        }
+                    ],
+                    "isError": true
+                }
+            }
+        },
+        {
             "name": "deny with no path",
             "request": {
                 "jsonrpc": "2.0",

@@ -189,6 +189,8 @@ fn initializes_and_lists_the_tools_of_the_commands() {
             "allow",
             "ignore",
             "unignore",
+            "noindex",
+            "index",
             "unlock",
             "confirm_store_state",
             "deploy"

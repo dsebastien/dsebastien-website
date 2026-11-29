@@ -363,7 +363,8 @@ enum Command {
         deploy: DeployAfterPush,
     },
 
-    /// Writes the guards: the deny list (`denyList`), the open proposals that
+    /// Writes the guards: the deny list (`denyList`), the noindex folders
+    /// (`noindexFolders`), the open proposals that
     /// wait for the author (`proposals`), and the edits of the guards since
     /// the last publication (`edits`). It reads no network, and it also works
     /// when a deny list entry names no folder, which stops every
@@ -425,11 +426,33 @@ enum Command {
         edit: EditArguments,
     },
 
+    /// Adds a folder to the noindex folders of the configuration (R103,
+    /// R114): its notes stay published, and the next deploy marks them
+    /// `noindex`. It applies at once: it publishes nothing and takes nothing
+    /// away. The edit is logged in `edits.json` of the content store, with
+    /// `configuration.json`, in one commit that is pushed. It writes the event
+    /// (`edit`).
+    Noindex {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Removes a folder from the noindex folders of the configuration (R114):
+    /// the next deploy lets its notes be indexed. From the command line it
+    /// applies at once; the MCP tool `index` is only a proposal, which the
+    /// author confirms in the view of the plugin. The edit is logged in
+    /// `edits.json` of the content store, with `configuration.json`, in one
+    /// commit that is pushed. It writes the event (`edit`).
+    Index {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
     /// Serves the MCP server of the tool over the standard input and output,
     /// one message of JSON per line, until the input ends (TOOL-03). Its tools
     /// are the commands of this program, with the same output: status, plan,
     /// publish, unpublish, takedown, guards, deny, allow, ignore, unignore,
-    /// confirm-state (as `confirm_store_state`) and unlock. The places of this
+    /// noindex, index, confirm-state (as `confirm_store_state`) and unlock. The places of this
     /// device are
     /// given here, one time. A run takes the time of the clock and the name
     /// of the device, and its face is "mcp-server". Errors of the program go
@@ -1206,15 +1229,19 @@ impl From<Outcome> for Ran {
     }
 }
 
+/// Writes the publication queue, with the warnings of a copy that is behind
+/// and of a takedown that waits for a deploy.
+fn run_status(places: &Places) -> Result<String, String> {
+    let output = tool::status(&device(places)?)?;
+    warn_when_behind(&output);
+    warn_when_takedown_waits(&places.folders.content_store);
+    Ok(output)
+}
+
 fn run(command: Command) -> Result<Ran, String> {
     let done = |output: String| Ran::from(Outcome::of(output));
     match command {
-        Command::Status { places } => {
-            let output = tool::status(&device(&places)?)?;
-            warn_when_behind(&output);
-            warn_when_takedown_waits(&places.folders.content_store);
-            Ok(done(output))
-        }
+        Command::Status { places } => run_status(&places).map(done),
         Command::Plan {
             places,
             include,
@@ -1269,6 +1296,8 @@ fn run(command: Command) -> Result<Ran, String> {
         Command::Allow { edit } => run_edit("allow", edit).map(Ran::from),
         Command::Ignore { edit } => run_edit("ignore", edit).map(Ran::from),
         Command::Unignore { edit } => run_edit("unignore", edit).map(Ran::from),
+        Command::Noindex { edit } => run_edit("noindex", edit).map(Ran::from),
+        Command::Index { edit } => run_edit("index", edit).map(Ran::from),
         Command::Mcp {
             places,
             attachment_storage,

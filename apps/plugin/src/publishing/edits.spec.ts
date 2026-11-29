@@ -4,6 +4,8 @@ import {
     editsText,
     eventId,
     eventsSince,
+    isAlwaysProposed,
+    isNoindexEdit,
     logAfterPublication,
     makeEvent,
     NO_EDITS,
@@ -227,7 +229,7 @@ describe('the strict read of edits.json', () => {
         [
             'an action that does not exist',
             textOf({ edits: [{ ...DENY, action: 'delete' }], published: 0 }),
-            'which is not deny, allow, ignore or unignore'
+            'which is not deny, allow, ignore, unignore, noindex or index'
         ],
         [
             'a face that does not exist',
@@ -306,6 +308,46 @@ describe('the strict read of edits.json', () => {
             'has a list "affects", which only a proposal and a confirmation of a deny have'
         ],
         [
+            'an index of an agent that applied (R114)',
+            textOf({
+                edits: [
+                    makeEvent({ ...ALLOW, action: 'index', face: 'mcp-server', state: 'applied' })
+                ],
+                published: 0
+            }),
+            'is an index that applied from the face mcp-server, but an index of an agent is always a proposal'
+        ],
+        [
+            'a list removes on a proposal of an index (R114)',
+            textOf({
+                edits: [
+                    makeEvent({
+                        ...ALLOW,
+                        action: 'index',
+                        face: 'mcp-server',
+                        removes: ['Locked/a.md']
+                    })
+                ],
+                published: 0
+            }),
+            'has a list "removes", which an edit of the noindex folders never has'
+        ],
+        [
+            'a list affects on a noindex (R114)',
+            textOf({
+                edits: [
+                    makeEvent({ ...PROPOSAL, action: 'noindex', removes: [], affects: ['a.md'] })
+                ],
+                published: 0
+            }),
+            'has a list "affects", which only a proposal and a confirmation of a deny have'
+        ],
+        [
+            'a noindex of a path that is not a vault path (R114)',
+            textOf({ edits: [{ ...DENY, action: 'noindex', path: 'Archive/' }], published: 0 }),
+            'has a path that is not the vault path'
+        ],
+        [
             'a list affects that is not sorted',
             textOf({ edits: [{ ...PROPOSAL, affects: ['b.md', 'a.md'] }], published: 0 }),
             'has a list "affects" that is not vault paths, each one time, sorted'
@@ -319,6 +361,52 @@ describe('the strict read of edits.json', () => {
         }
         expect(message).toContain('edits.json')
         expect(message).toContain(says)
+    })
+})
+
+describe('the edits of the noindex folders (R114)', () => {
+    const at = { device: 'garden-shed', path: 'Archive', time: '2031-06-01T12:00:00Z' } as const
+    test('a noindex applies from every face, and an index applies from the command line and the author', () => {
+        const events = [
+            makeEvent({ ...at, action: 'noindex', face: 'mcp-server', state: 'applied' }),
+            makeEvent({ ...at, action: 'index', face: 'command-line', state: 'applied' }),
+            makeEvent({ ...at, action: 'noindex', face: 'plugin', state: 'applied' }),
+            makeEvent({ ...at, action: 'index', face: 'plugin', state: 'applied' })
+        ]
+        const log: EditsLog = { edits: events, published: 0 }
+        expect(parseEdits(editsText(log))).toEqual(log)
+    })
+
+    test('an index of an agent is a proposal that the author confirms', () => {
+        const proposal = makeEvent({
+            ...at,
+            action: 'index',
+            face: 'mcp-server',
+            state: 'proposed'
+        })
+        const confirmed = makeEvent({
+            ...at,
+            action: 'index',
+            face: 'plugin',
+            proposal: proposal.id,
+            state: 'confirmed'
+        })
+        const log: EditsLog = { edits: [proposal, confirmed], published: 0 }
+        expect(parseEdits(editsText(log))).toEqual(log)
+        expect(openProposals(log)).toEqual([])
+    })
+
+    test('the kinds of the actions', () => {
+        expect(isAlwaysProposed('index', 'mcp-server')).toBe(true)
+        expect(isAlwaysProposed('index', 'command-line')).toBe(false)
+        expect(isAlwaysProposed('index', 'plugin')).toBe(false)
+        expect(isAlwaysProposed('noindex', 'mcp-server')).toBe(false)
+        expect(isAlwaysProposed('allow', 'plugin')).toBe(true)
+        expect(isAlwaysProposed('unignore', 'command-line')).toBe(true)
+        expect(isAlwaysProposed('deny', 'mcp-server')).toBe(false)
+        expect(isNoindexEdit('noindex')).toBe(true)
+        expect(isNoindexEdit('index')).toBe(true)
+        expect(isNoindexEdit('deny')).toBe(false)
     })
 })
 

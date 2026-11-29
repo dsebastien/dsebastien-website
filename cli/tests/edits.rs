@@ -644,7 +644,12 @@ fn guards_and_an_edit_work_when_a_deny_list_entry_names_no_folder() {
     assert!(guards.status.success(), "{}", errors_of(&guards));
     assert_eq!(
         json_of(&guards),
-        json!({ "denyList": ["80 Templates", "90 Locked Shed"], "edits": [], "proposals": [] })
+        json!({
+            "denyList": ["80 Templates", "90 Locked Shed"],
+            "edits": [],
+            "noindexFolders": [],
+            "proposals": []
+        })
     );
     assert!(allow.status.success(), "{}", errors_of(&allow));
     assert_eq!(json_of(&allow)["edit"]["state"], "proposed");
@@ -664,7 +669,7 @@ fn guards_read_no_network_and_write_nothing() {
     assert!(output.status.success(), "{}", errors_of(&output));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\"\n  ],\n  \"edits\": [],\n  \"proposals\": []\n}\n"
+        "{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\"\n  ],\n  \"edits\": [],\n  \"noindexFolders\": [],\n  \"proposals\": []\n}\n"
     );
     assert_eq!(setup.state(), before);
     assert!(!setup.local_file("lock").exists());
@@ -938,6 +943,82 @@ fn a_number_with_a_fraction_or_an_exponent_in_the_configuration_stops_a_deny() {
             "{{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\",\n    \"{FOLDER}\"\n  ],\n  \"most\": -9007199254740991,\n  \"note\": \"1.5e3\",\n  \"version\": -3,\n  \"zero\": 0\n}}\n"
         )
     );
+}
+
+/// R114: the command line program applies a noindex and an index at once,
+/// keeps every other key of the configuration, and refuses a number that the
+/// two implementations would write with other bytes before any write.
+#[test]
+fn the_noindex_folders_change_at_once_from_the_command_line() {
+    let setup = set_up();
+    setup.commit_file(
+        "configuration.json",
+        "{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"version\": 2}
+",
+    );
+
+    let added = setup.edit("noindex", FOLDER);
+    assert!(added.status.success(), "{}", errors_of(&added));
+    assert_eq!(json_of(&added)["edit"]["state"], "applied");
+    assert_eq!(
+        read(&setup.copy.join("configuration.json")),
+        format!(
+            "{{
+  \"denyList\": [
+    \"80 Templates\",
+    \"90 Locked Shed\"
+  ],
+  \"noindexFolders\": [
+    \"{FOLDER}\"
+  ],
+  \"version\": 2
+}}
+"
+        )
+    );
+    assert_refused(
+        &setup.edit("noindex", FOLDER),
+        "already in the noindex folders",
+    );
+    assert_refused(
+        &setup.edit("noindex", "No such folder"),
+        "is not a folder of the vault",
+    );
+
+    let removed = setup.edit("index", FOLDER);
+    assert!(removed.status.success(), "{}", errors_of(&removed));
+    assert_eq!(json_of(&removed)["edit"]["state"], "applied");
+    assert_eq!(
+        read(&setup.copy.join("configuration.json")),
+        "{
+  \"denyList\": [
+    \"80 Templates\",
+    \"90 Locked Shed\"
+  ],
+  \"noindexFolders\": [],
+  \"version\": 2
+}
+"
+    );
+    assert_refused(
+        &setup.edit("index", FOLDER),
+        "is not an entry of the noindex folders",
+    );
+
+    for (action, list) in [("noindex", "[]"), ("index", "[\"Kept\"]")] {
+        setup.commit_file(
+            "configuration.json",
+            &format!(
+                "{{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"noindexFolders\": {list}, \"version\": 1.0}}
+"
+            ),
+        );
+        let before = setup.state();
+        let path = if action == "noindex" { FOLDER } else { "Kept" };
+
+        assert_refused(&setup.edit(action, path), "is not a whole number");
+        assert_eq!(setup.state(), before);
+    }
 }
 
 /// Writes a line of the rename journal of another device into the vault.

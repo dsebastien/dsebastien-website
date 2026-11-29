@@ -18,6 +18,7 @@ import { contentHash } from './hash.ts'
 import { nodeDevice } from './node/device.ts'
 import type { Device } from './ports.ts'
 import {
+    changeStoreSetting,
     confirmProposal,
     edit,
     guards,
@@ -25,6 +26,7 @@ import {
     publish,
     rejectProposal,
     reviewProposal,
+    reviewStoreSetting,
     status,
     unlock,
     unpublish
@@ -52,6 +54,7 @@ const CONFIGURATION = '{\n  "denyList": [\n    "Locked"\n  ]\n}\n'
 const WITH_PRIVATE = '{\n  "denyList": [\n    "Locked",\n    "Private"\n  ]\n}\n'
 
 const AGENT: Run = { time: '2031-06-01T09:00:00Z', device: 'garden-shed', face: 'mcp-server' }
+const PROGRAM: Run = { time: '2031-06-01T09:30:00Z', device: 'garden-shed', face: 'command-line' }
 const AUTHOR: Run = { time: '2031-06-01T10:00:00Z', device: 'garden-shed', face: 'plugin' }
 
 interface Setup {
@@ -853,6 +856,229 @@ describe('the reads and the configuration of an edit', () => {
     }, 60_000)
 })
 
+describe('the edits of the noindex folders (R114)', () => {
+    const NOINDEX = '{"denyList": ["Locked"], "version": 2}'
+
+    test('a noindex of an agent applies at once, and keeps every other key of the configuration', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores, NOINDEX)
+        await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
+
+        const event = await edit(device, { action: 'noindex', path: 'Notes' }, AGENT)
+
+        expect(event).toMatchObject({ action: 'noindex', path: 'Notes', state: 'applied' })
+        expect(event.removes).toBeUndefined()
+        expect(await inStore(stores, 'configuration.json')).toBe(
+            '{\n  "denyList": [\n    "Locked"\n  ],\n  "noindexFolders": [\n    "Notes"\n  ],\n  "version": 2\n}\n'
+        )
+        const seal = await sealOfCommit(copy)
+        expect(await git(copy, 'log', '-1', '--format=%B')).toBe(
+            `Edit: noindex (applied)\n\nDevice: garden-shed\nFace: mcp-server\nPlan: ${event.id}\nSeal: ${seal}`
+        )
+        // A noindex publishes nothing: the published note stays as it is.
+        expect((await status(device)).unchanged).toEqual(['Notes/Public.md'])
+        expect((await guards(device)).noindexFolders).toEqual(['Notes'])
+    }, 60_000)
+
+    test('an index of an agent is a proposal, which the author confirms', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(
+            stores,
+            '{"denyList": ["Locked"], "noindexFolders": ["Notes", "Mixed"]}'
+        )
+
+        const proposal = await edit(device, { action: 'index', path: 'Notes' }, AGENT)
+
+        expect(proposal.state).toBe('proposed')
+        expect((await guards(device)).noindexFolders).toEqual(['Notes', 'Mixed'])
+        const review = await reviewProposal(device, proposal.id)
+        expect(review).toMatchObject({ removes: [], affects: [], opens: [] })
+        await confirmProposal(
+            device,
+            { proposal: proposal.id, removes: [], affects: [], opens: [] },
+            AUTHOR
+        )
+        expect((await guards(device)).noindexFolders).toEqual(['Mixed'])
+        expect((await guards(device)).proposals).toEqual([])
+    }, 60_000)
+
+    test('the command line program applies an index at once', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(
+            stores,
+            '{"denyList": ["Locked"], "noindexFolders": ["Notes"]}'
+        )
+
+        const event = await edit(device, { action: 'index', path: 'Notes' }, PROGRAM)
+
+        expect(event.state).toBe('applied')
+        expect(await inStore(stores, 'configuration.json')).toBe(
+            '{\n  "denyList": [\n    "Locked"\n  ],\n  "noindexFolders": []\n}\n'
+        )
+    }, 60_000)
+
+    test.each([
+        ['noindex', AGENT],
+        ['index', PROGRAM]
+    ] as const)(
+        'a configuration with an inexact number stops a %s, and writes nothing',
+        async (action, run) => {
+            await using stores = await makeTestStores()
+            const { copy, device } = await setUp(
+                stores,
+                '{"denyList": ["Locked"], "noindexFolders": ["Mixed"], "version": 1.0}'
+            )
+            const path = action === 'noindex' ? 'Notes' : 'Mixed'
+
+            expect(await rejectionOf(edit(device, { action, path }, run))).toContain(
+                'is not a whole number'
+            )
+            expect(await textOf(join(copy, 'edits.json'))).toBeNull()
+        },
+        60_000
+    )
+})
+
+describe('the settings of the content store, from the publication center (R114)', () => {
+    test('a deny of the author that takes notes away names them, and writes the proposal and its confirmation in one commit', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
+        const commits = Number(await git(copy, 'rev-list', '--count', 'HEAD'))
+
+        const review = await reviewStoreSetting(device, { action: 'deny', path: 'Notes' })
+        expect(review).toMatchObject({
+            action: 'deny',
+            path: 'Notes',
+            removes: ['Notes/Public.md'],
+            affects: []
+        })
+        const events = await changeStoreSetting(device, review, AUTHOR)
+
+        expect(events.map((event) => event.state)).toEqual(['proposed', 'confirmed'])
+        expect(events[1]?.proposal).toBe(events[0]?.id)
+        expect(events[1]?.removes).toEqual(['Notes/Public.md'])
+        expect(Number(await git(copy, 'rev-list', '--count', 'HEAD'))).toBe(commits + 1)
+        expect(await git(copy, 'log', '-1', '--format=%s')).toBe('Edit: deny (confirmed)')
+        expect((await guards(device)).denyList).toEqual(['Locked', 'Notes'])
+        expect((await guards(device)).proposals).toEqual([])
+        // The removal follows the rules of a publication (rule 4): the next plan takes it.
+        expect((await plan(device, { include: [] })).plan.forcedRemove).toEqual(['Notes/Public.md'])
+    }, 120_000)
+
+    test('a change whose lists changed since the dialog applies nothing', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        const review = await reviewStoreSetting(device, { action: 'deny', path: 'Notes' })
+        expect(review.removes).toEqual([])
+        await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
+        const head = await git(copy, 'rev-parse', 'HEAD')
+
+        expect(await rejectionOf(changeStoreSetting(device, review, AUTHOR))).toContain(
+            'open the dialog'
+        )
+        expect(await git(copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect((await guards(device)).denyList).toEqual(['Locked'])
+    }, 120_000)
+
+    test('the author applies at once a deny that takes nothing away, a noindex and an index', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(stores)
+
+        for (const request of [
+            { action: 'deny', path: 'Private' },
+            { action: 'noindex', path: 'Notes' },
+            { action: 'noindex', path: 'Mixed' },
+            { action: 'index', path: 'Notes' }
+        ] as const) {
+            const events = await changeStoreSetting(
+                device,
+                await reviewStoreSetting(device, request),
+                AUTHOR
+            )
+            expect(events.map((event) => [event.action, event.state, event.face])).toEqual([
+                [request.action, 'applied', 'plugin']
+            ])
+        }
+        const { denyList, noindexFolders } = await guards(device)
+        expect(denyList).toEqual(['Locked', 'Private'])
+        expect(noindexFolders).toEqual(['Mixed'])
+    }, 120_000)
+
+    test('an allow of the author names what the folder opens, and applies with its confirmation', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(stores)
+
+        const review = await reviewStoreSetting(device, { action: 'allow', path: 'Locked' })
+        expect(review).toMatchObject({ opens: [], candidates: 1, inside: [] })
+        const events = await changeStoreSetting(device, review, AUTHOR)
+
+        expect(events.map((event) => event.state)).toEqual(['proposed', 'confirmed'])
+        expect((await guards(device)).denyList).toEqual([])
+    }, 60_000)
+
+    test('the review refuses what the edit refuses', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(stores)
+
+        expect(
+            await rejectionOf(reviewStoreSetting(device, { action: 'noindex', path: 'Nowhere' }))
+        ).toContain('is not a folder of the vault')
+        expect(
+            await rejectionOf(reviewStoreSetting(device, { action: 'index', path: 'Notes' }))
+        ).toContain('is not an entry of the noindex folders')
+        // A setting is a folder: an edit of a note is no setting.
+        expect(
+            await rejectionOf(
+                reviewStoreSetting(device, { action: 'ignore', path: 'Notes/Draft.md' })
+            )
+        ).toContain('is not a setting of the content store')
+        // An open proposal of an agent: the author decides it first.
+        await edit(device, { action: 'allow', path: 'Locked' }, AGENT)
+        expect(
+            await rejectionOf(reviewStoreSetting(device, { action: 'allow', path: 'Locked' }))
+        ).toContain('an open proposal')
+    }, 60_000)
+
+    test('only the face plugin changes a setting from the center', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(stores)
+        const review = await reviewStoreSetting(device, { action: 'noindex', path: 'Notes' })
+
+        for (const run of [AGENT, PROGRAM]) {
+            expect(await rejectionOf(changeStoreSetting(device, review, run))).toContain(
+                'only the author'
+            )
+        }
+        expect((await guards(device)).noindexFolders).toEqual([])
+    }, 60_000)
+
+    test('a change stops when the copy is behind the content store, as a publication does', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        const review = await reviewStoreSetting(device, { action: 'noindex', path: 'Notes' })
+        // Another device pushes first.
+        await makeContentStoreCopy(stores, 'other')
+
+        const message = await rejectionOf(changeStoreSetting(device, review, AUTHOR))
+
+        expect(message).toContain('behind the content store')
+        expect(await textOf(join(copy, 'configuration.json'))).toBe(CONFIGURATION)
+    }, 60_000)
+
+    test('a change stops on a state of the content store that no tool sealed (rule 21)', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        const review = await reviewStoreSetting(device, { action: 'noindex', path: 'Notes' })
+        await writeFile(join(copy, 'configuration.json'), '{"denyList": []}')
+        await git(copy, 'commit', '--quiet', '--all', '--message', 'An edit by hand')
+        await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
+
+        expect(await rejectionOf(changeStoreSetting(device, review, AUTHOR))).toContain('seal')
+        expect(await inStore(stores, 'edits.json')).toBeNull()
+    }, 60_000)
+})
+
 describe('the plan and the edits', () => {
     test('a new event makes a stored plan stale, and the new plan shows it', async () => {
         await using stores = await makeTestStores()
@@ -930,6 +1156,7 @@ describe('the decisions of the author', () => {
         expect(await guards(device)).toEqual({
             denyList: ['Locked'],
             edits: [proposal, rejected],
+            noindexFolders: [],
             proposals: []
         })
         // A decided proposal cannot be decided again.

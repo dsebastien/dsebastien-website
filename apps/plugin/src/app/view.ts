@@ -15,7 +15,8 @@ import {
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import type { PublicationPlan } from '../publishing/plan.ts'
-import type { ProposalReview } from '../publishing/tool.ts'
+import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
+import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
 import { addressOf } from './center.ts'
 import type { PublicationCenter, Report } from './center.ts'
@@ -77,7 +78,9 @@ const ACTION_TEXT: Record<EditAction, string> = {
     deny: 'Deny the folder',
     allow: 'Allow the folder',
     ignore: 'Ignore the note',
-    unignore: 'Stop ignoring the note'
+    unignore: 'Stop ignoring the note',
+    noindex: 'Mark the folder noindex',
+    index: 'Let the folder be indexed'
 }
 
 /**
@@ -738,6 +741,9 @@ export class PublicationCenterView extends ItemView {
         const { center } = this.host
         const { queue, choices } = center.state
         if (queue === undefined) {
+            // A check that a deny list entry stops still shows the settings,
+            // so the author can correct the entry (PUB-91).
+            this.#renderSettings()
             return
         }
         if (queue.renamed.length > 0) {
@@ -793,6 +799,7 @@ export class PublicationCenterView extends ItemView {
             }
         }
         this.#renderProposals(queue.proposals)
+        this.#renderSettings()
         const guarded = center.plan()?.guardedAttachments ?? []
         if (guarded.length > 0) {
             const box = this.#section(
@@ -901,6 +908,102 @@ export class PublicationCenterView extends ItemView {
                 text: `and ${(proposals.length - SECTION_LINES).toLocaleString()} more: decide these first`
             })
         }
+    }
+
+    /**
+     * The settings of the content store (R114): the deny list and the noindex
+     * folders, each folder with a button that removes it, and a button per
+     * list that adds a folder picked from the folders of the vault. Every
+     * change opens a dialog that says what it does, computed now.
+     */
+    #renderSettings(): void {
+        const { center } = this.host
+        const { settings } = center.state
+        if (settings === undefined) {
+            return
+        }
+        const busy = center.state.activity !== 'idle'
+        const box = this.#section(
+            this.#sections,
+            'settings',
+            'Settings of the content store',
+            'vault-publish-moves vault-publish-settings'
+        )
+        const list = (
+            title: string,
+            folders: readonly string[],
+            remove: StoreSettingAction,
+            add: StoreSettingAction,
+            addText: string
+        ): void => {
+            box.createEl('p', { cls: 'vault-publish-settings-title', text: title })
+            if (folders.length === 0) {
+                box.createDiv({ cls: 'vault-publish-busy', text: 'No folder.' })
+            }
+            for (const folder of folders) {
+                const line = box.createDiv({ cls: 'vault-publish-proposal' })
+                line.createSpan({
+                    cls: 'vault-publish-event vault-publish-name',
+                    text: folder,
+                    attr: { dir: 'auto' }
+                })
+                const button = line
+                    .createSpan({ cls: 'vault-publish-proposal-actions' })
+                    .createEl('button', {
+                        text: 'Remove',
+                        attr: {
+                            'aria-label': `${ACTION_TEXT[remove]} ${isolated(folder)}`,
+                            'data-focus': `${remove}\n${folder}`
+                        }
+                    })
+                button.disabled = busy
+                button.addEventListener('click', () => {
+                    this.#changeSetting(remove, folder)
+                })
+            }
+            const adding = box
+                .createDiv({ cls: 'vault-publish-proposal-actions' })
+                .createEl('button', { text: addText, attr: { 'data-focus': `${add}\n` } })
+            adding.disabled = busy
+            adding.addEventListener('click', () => {
+                const listed = new Set(folders)
+                const candidates = this.app.vault
+                    .getAllFolders(false)
+                    .map((folder) => folder.path)
+                    .filter((path) => !listed.has(path))
+                    .sort((one, two) => one.localeCompare(two))
+                new FolderModal(this.app, addText, candidates, (folder) => {
+                    this.#changeSetting(add, folder)
+                }).open()
+            })
+        }
+        list(
+            'Never published (the deny list): no note of these folders can be published.',
+            settings.denyList,
+            'allow',
+            'deny',
+            'Add a folder to the deny list…'
+        )
+        list(
+            'Not indexed (the noindex folders): their notes stay published, and the next deploy asks search engines not to index them.',
+            settings.noindexFolders,
+            'index',
+            'noindex',
+            'Add a folder to the noindex folders…'
+        )
+    }
+
+    /** Opens the dialog of a change of a setting, with what it does now. */
+    #changeSetting(action: StoreSettingAction, path: string): void {
+        const { center } = this.host
+        void center.reviewSetting({ action, path }).then((review) => {
+            if (review === undefined) {
+                return
+            }
+            new ConfirmProposalModal(this.app, review, () => {
+                void center.changeSetting(review)
+            }).open()
+        })
     }
 
     #renderFooter(): void {
@@ -1281,7 +1384,8 @@ export class TakedownModal extends Modal {
 export class ConfirmProposalModal extends Modal {
     constructor(
         app: App,
-        private readonly review: ProposalReview,
+        /** The review of a proposal, or of a change of a setting of the content store (R114). */
+        private readonly review: ProposalReview | StoreSettingReview,
         private readonly confirm: () => void
     ) {
         super(app)
@@ -1298,11 +1402,27 @@ export class ConfirmProposalModal extends Modal {
     }
 
     override onOpen(): void {
-        const { proposal, removes, affects } = this.review
-        this.setTitle('Confirm this edit of the guards?')
+        const { removes, affects } = this.review
         const { contentEl } = this
-        eventLine(contentEl.createEl('p'), proposal)
-        if (proposal.action === 'allow') {
+        const action = 'proposal' in this.review ? this.review.proposal.action : this.review.action
+        if ('proposal' in this.review) {
+            this.setTitle('Confirm this edit of the guards?')
+            eventLine(contentEl.createEl('p'), this.review.proposal)
+        } else {
+            this.setTitle('Change this setting of the content store?')
+            const line = contentEl.createEl('p', { text: `${ACTION_TEXT[action]} ` })
+            line.createSpan({
+                cls: 'vault-publish-name',
+                text: this.review.path,
+                attr: { dir: 'auto' }
+            })
+            line.appendText('. The change is a commit of the copy of the content store, pushed.')
+        }
+        if (action === 'noindex' || action === 'index') {
+            contentEl.createEl('p', {
+                text: `This publishes nothing and takes nothing away: the next deploy ${action === 'noindex' ? 'marks the published notes of the folder noindex' : 'lets search engines index the published notes of the folder again, unless another signal says noindex'}.`
+            })
+        } else if (action === 'allow') {
             const { opens, candidates } = this.review
             contentEl.createEl('p', {
                 text: `${candidates === 1 ? '1 note of this folder becomes a candidate' : `${candidates.toLocaleString()} notes of this folder become candidates`}: ${candidates === 1 ? 'it shows' : 'they show'} in the list New, and a new note is published only when a plan includes it.`
@@ -1331,7 +1451,7 @@ export class ConfirmProposalModal extends Modal {
                 })
                 this.#paths(linkingCandidates)
             }
-        } else if (proposal.action === 'unignore') {
+        } else if (action === 'unignore') {
             contentEl.createEl('p', {
                 text: 'The note becomes a candidate: it shows in the list New. Nothing is published until a plan includes it.'
             })
@@ -1380,6 +1500,31 @@ export class ConfirmProposalModal extends Modal {
 
     override onClose(): void {
         this.contentEl.empty()
+    }
+}
+
+/** The choice of a folder of the vault for a setting of the content store (R114): no typed path. */
+class FolderModal extends FuzzySuggestModal<string> {
+    constructor(
+        app: App,
+        placeholder: string,
+        private readonly folders: readonly string[],
+        private readonly choose: (folder: string) => void
+    ) {
+        super(app)
+        this.setPlaceholder(placeholder)
+    }
+
+    getItems(): string[] {
+        return [...this.folders]
+    }
+
+    getItemText(item: string): string {
+        return item
+    }
+
+    onChooseItem(item: string): void {
+        this.choose(item)
     }
 }
 

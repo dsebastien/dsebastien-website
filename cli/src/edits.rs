@@ -20,8 +20,9 @@ use crate::tool::{FACES, is_canonical_time, is_one_line};
 pub const EDITS_FILE: &str = "edits.json";
 
 /// The edits of the guards. `deny` and `ignore` make the tool stricter,
-/// `allow` and `unignore` make it looser.
-pub const ACTIONS: [&str; 4] = ["deny", "allow", "ignore", "unignore"];
+/// `allow` and `unignore` make it looser. `noindex` and `index` edit the
+/// noindex folders (R114): they change the signals of the next deploy only.
+pub const ACTIONS: [&str; 6] = ["deny", "allow", "ignore", "unignore", "noindex", "index"];
 
 /// The states of an event.
 const STATES: [&str; 4] = ["applied", "proposed", "confirmed", "rejected"];
@@ -31,10 +32,17 @@ const EVENT_KEYS: [&str; 10] = [
     "action", "affects", "device", "face", "id", "path", "proposal", "removes", "state", "time",
 ];
 
-/// True when the action makes the guards looser: it is always a proposal
-/// (R69, decision 1).
-pub fn is_looser(action: &str) -> bool {
-    action == "allow" || action == "unignore"
+/// True when the action is always a proposal from this face: an `allow` and
+/// an `unignore` from every face (R69, decision 1), and an `index` of an
+/// agent, the face `mcp-server` (R114, decision 2).
+pub fn is_always_proposed(action: &str, face: &str) -> bool {
+    action == "allow" || action == "unignore" || (action == "index" && face == "mcp-server")
+}
+
+/// True when the action edits the list `noindexFolders` of the configuration
+/// (R114).
+pub fn is_noindex_edit(action: &str) -> bool {
+    action == "noindex" || action == "index"
 }
 
 /// True when the action names a note, not a folder.
@@ -249,10 +257,16 @@ fn text_of<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 /// The list `removes` of an event: vault paths, sorted, each one time, of a
 /// proposed or a confirmed edit. No key is an empty list. `Err` with the
 /// reason.
-fn removes_of(value: Option<&Value>, state: &str) -> Result<Vec<String>, String> {
+fn removes_of(value: Option<&Value>, action: &str, state: &str) -> Result<Vec<String>, String> {
     let Some(list) = value else {
         return Ok(Vec::new());
     };
+    // A change of the noindex folders takes no entry away (R114).
+    if is_noindex_edit(action) {
+        return Err(
+            "has a list \"removes\", which an edit of the noindex folders never has".to_owned(),
+        );
+    }
     if state != "proposed" && state != "confirmed" {
         return Err(
             "has a list \"removes\", which only a proposal and a confirmation have".to_owned(),
@@ -296,6 +310,18 @@ fn paths_of(list: &Value, key: &str) -> Result<Vec<String>, String> {
         })
 }
 
+/// The reason that refuses an event that applied, but is always a proposal
+/// from its face.
+fn always_proposed(action: &str, face: &str) -> String {
+    if action == "index" {
+        format!(
+            "is an index that applied from the face {face}, but an index of an agent is always a proposal"
+        )
+    } else {
+        format!("is an {action} that applied, but such an edit is always a proposal")
+    }
+}
+
 /// Reads one event strictly. `Err` with the reason.
 fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let wrong = |what: &str| format!("the event {} {what}", place + 1);
@@ -319,7 +345,7 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let id = required("id")?;
     if !ACTIONS.contains(&action) {
         return Err(wrong(&format!(
-            "has the action \"{action}\", which is not deny, allow, ignore or unignore"
+            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex or index"
         )));
     }
     if !STATES.contains(&state) {
@@ -350,10 +376,8 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
             "has a time that is not a real date and time in UTC, to the second",
         ));
     }
-    if state == "applied" && is_looser(action) {
-        return Err(wrong(&format!(
-            "is an {action} that applied, but such an edit is always a proposal"
-        )));
+    if state == "applied" && is_always_proposed(action, face) {
+        return Err(wrong(&always_proposed(action, face)));
     }
     let decision = state == "confirmed" || state == "rejected";
     // Only the author decides a proposal, in the view (rule 7).
@@ -374,7 +398,7 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
             ));
         }
     };
-    let removes = removes_of(object.get("removes"), state).map_err(|why| wrong(&why))?;
+    let removes = removes_of(object.get("removes"), action, state).map_err(|why| wrong(&why))?;
     let affects = affects_of(object.get("affects"), action, state).map_err(|why| wrong(&why))?;
     if !is_event_id(id) {
         return Err(wrong("has no id of 16 small hexadecimal digits"));
@@ -869,5 +893,66 @@ mod tests {
         ] {
             refusal(&text);
         }
+    }
+
+    #[test]
+    fn the_edits_of_the_noindex_folders_are_read_as_decision_r114_says() {
+        let at = |action, face, state| {
+            Event::new(EventFacts {
+                face,
+                ..facts(action, "Archive", state, "2031-06-01T12:00:00Z")
+            })
+            .expect("the event has an id")
+        };
+        // A noindex applies from every face; an index from the command line
+        // program and the author.
+        let applied = vec![
+            at("noindex", "mcp-server", "applied"),
+            at("index", "command-line", "applied"),
+            at("noindex", "plugin", "applied"),
+            at("index", "plugin", "applied"),
+        ];
+        let log = log_of(applied, 0);
+        let text = log.text().expect("the log has a canonical form");
+        assert_eq!(parse_edits(Some(&text)), Ok(log));
+        // An index of an agent is a proposal that the author confirms.
+        let proposed = at("index", "mcp-server", "proposed");
+        let confirmed = decision(&proposed, "confirmed", "2031-06-01T13:00:00Z");
+        let log = log_of(vec![proposed, confirmed], 0);
+        let text = log.text().expect("the log has a canonical form");
+        assert_eq!(
+            parse_edits(Some(&text)).map(|log| log.open_proposals()),
+            Ok(Vec::new())
+        );
+        let value = |event: &Event| event_value(event).expect("data");
+        assert!(
+            refusal(&text_with(&[value(&at("index", "mcp-server", "applied"))], 0)).contains(
+                "is an index that applied from the face mcp-server, but an index of an agent is always a proposal"
+            )
+        );
+        let with_removes = Event::new(EventFacts {
+            removes: vec!["Archive/a.md".to_owned()],
+            face: "mcp-server",
+            ..facts("index", "Archive", "proposed", "2031-06-01T12:00:00Z")
+        })
+        .expect("the event has an id");
+        assert!(
+            refusal(&text_with(&[value(&with_removes)], 0))
+                .contains("has a list \"removes\", which an edit of the noindex folders never has")
+        );
+        let with_affects = Event::new(EventFacts {
+            affects: vec!["a.md".to_owned()],
+            ..facts("noindex", "Archive", "proposed", "2031-06-01T12:00:00Z")
+        })
+        .expect("the event has an id");
+        assert!(refusal(&text_with(&[value(&with_affects)], 0)).contains("\"affects\""));
+        assert!(is_always_proposed("index", "mcp-server"));
+        assert!(!is_always_proposed("index", "command-line"));
+        assert!(!is_always_proposed("index", "plugin"));
+        assert!(!is_always_proposed("noindex", "mcp-server"));
+        assert!(is_always_proposed("allow", "plugin"));
+        assert!(is_always_proposed("unignore", "command-line"));
+        assert!(!is_always_proposed("deny", "mcp-server"));
+        assert!(is_noindex_edit("index") && is_noindex_edit("noindex") && !is_noindex_edit("deny"));
     }
 }

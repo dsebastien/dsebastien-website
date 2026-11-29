@@ -16,7 +16,7 @@ import {
     EDITS_FILE,
     editsText,
     eventsSince,
-    isLooser,
+    isAlwaysProposed,
     makeEvent,
     openProposals,
     configurationChanged,
@@ -2545,6 +2545,8 @@ export type GuardsReport = {
     readonly denyList: readonly string[]
     /** The events since the last publication, as the plan shows them. */
     readonly edits: readonly EditEvent[]
+    /** The noindex folders of the configuration, in their order (R103, R114). */
+    readonly noindexFolders: readonly string[]
     /** The open proposals, as the queue shows them. */
     readonly proposals: readonly EditEvent[]
 }
@@ -2566,6 +2568,7 @@ export async function guards(given: Device): Promise<GuardsReport> {
     return {
         denyList: configuration.denyList,
         edits: eventsSince(log),
+        noindexFolders: configuration.noindexFolders,
         proposals: openProposals(log)
     }
 }
@@ -2627,7 +2630,7 @@ function isOutsideVault(path: string): boolean {
 function checkAction(action: string): void {
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
         throw new Error(
-            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore and unignore`
+            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex and index`
         )
     }
 }
@@ -2947,6 +2950,21 @@ async function checkEdit(
         if (!denyList.includes(path)) {
             throw new Error(`"${path}" is not an entry of the deny list`)
         }
+    } else if (action === 'noindex') {
+        // The rules of a deny, on the list of the noindex folders (R114).
+        if (context.configuration.noindexFolders.includes(path)) {
+            throw new Error(`"${path}" is already in the noindex folders`)
+        }
+        if (isOutsideVault(path) || !(await device.vault.hasFolder(path))) {
+            throw new Error(
+                `"${path}" is not a folder of the vault, with exactly that name (letter case and Unicode form)`
+            )
+        }
+        refuseInexactNumbers(context.configurationText)
+    } else if (action === 'index') {
+        if (!context.configuration.noindexFolders.includes(path)) {
+            throw new Error(`"${path}" is not an entry of the noindex folders`)
+        }
     } else {
         checked = {
             removes: [],
@@ -3027,8 +3045,12 @@ async function checkNoteEdit(
     return { before: text, after }
 }
 
-/** The configuration with another deny list, in the canonical form, with every other key of the file kept. */
-function configurationWith(text: string, denyList: readonly string[]): string {
+/** The configuration with another list of folders, in the canonical form, with every other key of the file kept. */
+function configurationWith(
+    text: string,
+    key: 'denyList' | 'noindexFolders',
+    folders: readonly string[]
+): string {
     // Also for an allow: TypeScript cannot tell 1.0 from 1 (rule 8).
     refuseInexactNumbers(text)
     const value = parseJson(text)
@@ -3036,7 +3058,7 @@ function configurationWith(text: string, denyList: readonly string[]): string {
         throw new Error(`${CONFIGURATION_FILE} is not an object`)
     }
     try {
-        return toCanonicalJson({ ...(value as Record<string, CanonicalValue>), denyList })
+        return toCanonicalJson({ ...(value as Record<string, CanonicalValue>), [key]: folders })
     } catch (error) {
         throw new Error(
             `${CONFIGURATION_FILE} cannot be written in the canonical form: ${messageOf(error)}`,
@@ -3155,6 +3177,39 @@ async function commitEvent(
 }
 
 /**
+ * The configuration after an edit of a list of folders that applies, or
+ * `undefined` for an edit of a note. A folder goes at the end of its list
+ * (rule 8).
+ */
+function configurationAfter(context: EditContext, event: EditEvent): string | undefined {
+    const { denyList, noindexFolders } = context.configuration
+    const without = (folders: readonly string[]) => folders.filter((one) => one !== event.path)
+    switch (event.action) {
+        case 'deny':
+            return configurationWith(context.configurationText, 'denyList', [
+                ...denyList,
+                event.path
+            ])
+        case 'allow':
+            return configurationWith(context.configurationText, 'denyList', without(denyList))
+        case 'noindex':
+            return configurationWith(context.configurationText, 'noindexFolders', [
+                ...noindexFolders,
+                event.path
+            ])
+        case 'index':
+            return configurationWith(
+                context.configurationText,
+                'noindexFolders',
+                without(noindexFolders)
+            )
+        case 'ignore':
+        case 'unignore':
+            return undefined
+    }
+}
+
+/**
  * Applies an event: the property of a note first for an `ignore` (a
  * stricter guard is safe, rule 6), then the commit of the event with the
  * configuration for a `deny` or an `allow`, then the removal of the
@@ -3170,17 +3225,7 @@ async function applyEvent(
     ownLock: () => Promise<void>
 ): Promise<void> {
     const applies = event.state === 'applied' || event.state === 'confirmed'
-    const { denyList } = context.configuration
-    const configuration = !applies
-        ? undefined
-        : event.action === 'deny'
-          ? configurationWith(context.configurationText, [...denyList, event.path])
-          : event.action === 'allow'
-            ? configurationWith(
-                  context.configurationText,
-                  denyList.filter((folder) => folder !== event.path)
-              )
-            : undefined
+    const configuration = applies ? configurationAfter(context, event) : undefined
     const note = checked.note
     const propertyFirst = applies && event.action === 'ignore' && note !== undefined
     if (propertyFirst) {
@@ -3233,7 +3278,9 @@ export async function edit(given: Device, request: EditRequest, run: Run): Promi
         // A deny that takes an attachment away from a published note needs
         // the author too (R69, review round 2).
         const proposed =
-            isLooser(request.action) || checked.removes.length > 0 || checked.affects.length > 0
+            isAlwaysProposed(request.action, run.face) ||
+            checked.removes.length > 0 ||
+            checked.affects.length > 0
         const event = makeEvent({
             action: request.action,
             affects: proposed ? checked.affects : [],
@@ -3392,6 +3439,139 @@ export async function rejectProposal(given: Device, id: string, run: Run): Promi
         })
         await applyEvent(device, context, event, { removes: [], affects: [] }, run, owed, ownLock)
         return event
+    })
+}
+
+/** The edits of the settings of the content store that the publication center makes (R114): the two lists of folders. */
+export const STORE_SETTING_ACTIONS = ['deny', 'allow', 'noindex', 'index'] as const
+export type StoreSettingAction = (typeof STORE_SETTING_ACTIONS)[number]
+
+/**
+ * A change of a setting of the content store, as its dialog shows it (R114):
+ * the edit, and the lists of a review of a proposal (rules 7 and 11). A
+ * change of the noindex folders has empty lists: it publishes nothing and
+ * takes nothing away.
+ */
+export type StoreSettingReview = Omit<ProposalReview, 'proposal'> & {
+    readonly action: StoreSettingAction
+    readonly path: string
+}
+
+function checkStoreSetting(request: EditRequest): asserts request is EditRequest & {
+    readonly action: StoreSettingAction
+} {
+    if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
+        throw new Error(
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow) and the noindex folders (noindex, index)`
+        )
+    }
+}
+
+/**
+ * What a change of a setting of the content store would do now, for the
+ * dialog of the publication center (R114): the checks of rule 3 of "The edits
+ * of the guards" (an open proposal with the same action and path stops it
+ * too), and the lists `removes` and `affects` of a `deny`, and what an
+ * `allow` opens (rule 11). It reads no network, takes no lock and writes
+ * nothing; it stops while the lock of the device is taken or a run stopped
+ * halfway, as `status` does.
+ */
+export async function reviewStoreSetting(
+    given: Device,
+    request: EditRequest
+): Promise<StoreSettingReview> {
+    checkStoreSetting(request)
+    const device = forRun(given)
+    await refuseWhenLocked(device)
+    if ((await readJournal(device))?.step === 'write') {
+        throw new Error(
+            'a run stopped halfway on this device. The review of a change writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
+        )
+    }
+    await device.store.verify('none')
+    const context = await editContext(device)
+    const checked = await checkEdit(device, context, request.action, request.path, true)
+    const opened =
+        request.action === 'allow'
+            ? await allowOpens(device, context, request.path)
+            : { opens: [], candidates: 0, inside: [], linkingCandidates: [] }
+    return {
+        action: request.action,
+        path: request.path,
+        removes: checked.removes,
+        affects: checked.affects,
+        ...opened
+    }
+}
+
+/**
+ * The author changes a setting of the content store in the publication
+ * center (R114). It is an edit of the guards from the face `plugin`, with the
+ * lock, the fetch, the refusal of a copy that is behind, and the check of the
+ * seal (rule 21). An edit that would apply alone (a `deny` that takes nothing
+ * away, a `noindex`, an `index`) applies. Else (an `allow`, a `deny` that
+ * takes entries or attachments away) the author confirms it in the dialog:
+ * the proposal and its confirmation go into one commit, as `confirmProposal`
+ * writes them, and the lists must be the ones that the dialog showed, else
+ * nothing is applied. The forced removals of a `deny` follow the rules of a
+ * publication: the next publication takes them (rule 4). The result is the
+ * events, in the order of the log.
+ */
+export async function changeStoreSetting(
+    given: Device,
+    review: StoreSettingReview,
+    run: Run
+): Promise<readonly EditEvent[]> {
+    const request = { action: review.action, path: review.path }
+    checkStoreSetting(request)
+    const device = forRun(given)
+    checkRun(run)
+    checkAuthor(run)
+    return await withLock(device, editHolder(run), async (ownLock) => {
+        const owed = await prepareEdit(device, ownLock)
+        const context = await editContext(device)
+        const checked = await checkEdit(device, context, request.action, request.path, true)
+        const { opens } =
+            request.action === 'allow'
+                ? await allowOpens(device, context, request.path)
+                : { opens: [] }
+        if (
+            !sameList(review.opens, opens) ||
+            !sameList(review.removes, checked.removes) ||
+            !sameList(review.affects, checked.affects)
+        ) {
+            throw new Error(
+                `what the change does changed since the dialog showed it (now: ${listText(checked.removes)} leave; ${listText(checked.affects)} lose an attachment; ${listText(opens)} would link to a file of the folder), so nothing is applied: open the dialog again`
+            )
+        }
+        const fields = {
+            action: request.action,
+            device: run.device,
+            face: run.face,
+            path: request.path,
+            time: run.time
+        }
+        const alone =
+            !isAlwaysProposed(request.action, run.face) &&
+            checked.removes.length === 0 &&
+            checked.affects.length === 0
+        if (alone) {
+            const event = makeEvent({ ...fields, state: 'applied' })
+            await applyEvent(device, context, event, checked, run, owed, ownLock)
+            return [event]
+        }
+        const lists = { removes: checked.removes, affects: checked.affects }
+        const proposal = makeEvent({ ...fields, ...lists, state: 'proposed' })
+        const confirmed = makeEvent({
+            ...fields,
+            ...lists,
+            proposal: proposal.id,
+            state: 'confirmed'
+        })
+        // One commit holds both events: the log has the proposal before its confirmation.
+        const withProposal = { ...context, log: withEvent(context.log, proposal) }
+        await applyEvent(device, withProposal, confirmed, checked, run, owed, ownLock)
+        return [proposal, confirmed]
     })
 }
 

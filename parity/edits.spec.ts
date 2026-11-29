@@ -307,6 +307,98 @@ describe('parity of the edits of the guards', () => {
     }, 300_000)
 })
 
+// R114: the edits of the noindex folders. Both implementations apply them
+// from the command line, refuse the same ones, and write the same events and
+// the same configuration.json and edits.json.
+describe('parity of the edits of the noindex folders (R114)', () => {
+    const NOINDEX_EDITS: readonly {
+        action: EditAction
+        path: string
+        time: string
+        refused?: string
+    }[] = [
+        { action: 'noindex', path: '10 Garden', time: '2031-04-02T08:00:00Z' },
+        {
+            action: 'noindex',
+            path: '10 Garden',
+            time: '2031-04-02T08:01:00Z',
+            refused: 'already in the noindex folders'
+        },
+        {
+            action: 'noindex',
+            path: '10 Garden/Nowhere',
+            time: '2031-04-02T08:02:00Z',
+            refused: 'is not a folder of the vault'
+        },
+        { action: 'noindex', path: '40 Writing', time: '2031-04-02T08:03:00Z' },
+        {
+            action: 'index',
+            path: '30 People',
+            time: '2031-04-02T08:04:00Z',
+            refused: 'is not an entry of the noindex folders'
+        },
+        { action: 'index', path: '10 Garden', time: '2031-04-02T08:05:00Z' }
+    ]
+
+    test('both write the same events, files, queue, plan and guards', async () => {
+        const outcome = async (toolOf: (vault: string, copy: string) => Tool): Promise<Outcome> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = toolOf(vault, copy)
+            await tool.publish([PUBLISHED, WRITING], '2031-04-01T08:00:00Z')
+            const events: string[] = []
+            for (const { action, path, time, refused } of NOINDEX_EDITS) {
+                events.push(await tool.edit(action, path, time, refused))
+            }
+            const text = (path: string): Promise<string> => readFile(path, 'utf8')
+            return {
+                events,
+                guards: await tool.guards(),
+                status: await tool.status(),
+                plan: await tool.plan(),
+                files: {
+                    'configuration.json': await text(join(copy, 'configuration.json')),
+                    'edits.json': await text(join(copy, 'edits.json'))
+                }
+            }
+        }
+        const fromTypeScript = await outcome(typescriptTool)
+        const fromRust = await outcome(rustTool)
+
+        expect(fromRust).toEqual(fromTypeScript)
+        const states = fromTypeScript.events.map((event) =>
+            event.startsWith('refused: ')
+                ? event
+                : (JSON.parse(event) as { edit: { state: string } }).edit.state
+        )
+        expect(states).toEqual([
+            'applied',
+            'refused: already in the noindex folders',
+            'refused: is not a folder of the vault',
+            'applied',
+            'refused: is not an entry of the noindex folders',
+            'applied'
+        ])
+        expect(fromTypeScript.files['configuration.json']).toBe(
+            toCanonicalJson({
+                denyList: ['80 Templates', '90 Locked Shed'],
+                noindexFolders: ['40 Writing']
+            })
+        )
+        // A change of the noindex folders publishes nothing and takes nothing away.
+        const planned = JSON.parse(fromTypeScript.plan) as {
+            edits: unknown[]
+            forcedRemove: unknown[]
+            update: unknown[]
+        }
+        expect(planned.edits).toHaveLength(3)
+        expect(planned.forcedRemove).toEqual([])
+        expect(planned.update).toEqual([])
+        expect(JSON.parse(fromTypeScript.guards)).toMatchObject({ noindexFolders: ['40 Writing'] })
+    }, 300_000)
+})
+
 async function git(cwd: string, ...args: string[]): Promise<void> {
     const child = Bun.spawn(['git', ...args], { cwd, env: gitEnvironment(), stderr: 'pipe' })
     const errors = await new Response(child.stderr).text()

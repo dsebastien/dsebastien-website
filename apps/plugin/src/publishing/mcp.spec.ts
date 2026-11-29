@@ -128,6 +128,8 @@ describe('the tools of the MCP server', () => {
             'deploy',
             'guards',
             'ignore',
+            'index',
+            'noindex',
             'plan',
             'publish',
             'status',
@@ -144,7 +146,7 @@ describe('the tools of the MCP server', () => {
                 ? { plan: '0123456789abcdef' }
                 : name === 'unpublish' || name === 'takedown'
                   ? { paths: ['a.md'] }
-                  : name === 'deny' || name === 'allow' || name === 'ignore' || name === 'unignore'
+                  : ['deny', 'allow', 'ignore', 'unignore', 'noindex', 'index'].includes(name)
                     ? { path: 'a.md' }
                     : name === 'confirm_store_state'
                       ? { head: '1'.repeat(40) }
@@ -286,8 +288,15 @@ describe('the output of the tools of the guards (issue 42)', () => {
     } as const
 
     test('guards gives the deny list, the edits and the proposals, as the command writes them', () => {
-        expect(outcomeOfGuards({ denyList: ['Private'], edits: [event], proposals: [] })).toEqual({
-            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "proposals": []\n}\n`
+        expect(
+            outcomeOfGuards({
+                denyList: ['Private'],
+                edits: [event],
+                noindexFolders: ['Archive'],
+                proposals: []
+            })
+        ).toEqual({
+            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
         })
     })
 

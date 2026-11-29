@@ -14,8 +14,12 @@ import type { Face } from './run.ts'
 /** The path of the log in the content store. */
 export const EDITS_FILE = 'edits.json'
 
-/** The edits of the guards: two that make the guards stricter, two that make them looser. */
-export const EDIT_ACTIONS = ['deny', 'allow', 'ignore', 'unignore'] as const
+/**
+ * The edits of the guards: two that make the guards stricter, two that make
+ * them looser, and the two edits of the noindex folders (R114), which change
+ * the signals of the next deploy only.
+ */
+export const EDIT_ACTIONS = ['deny', 'allow', 'ignore', 'unignore', 'noindex', 'index'] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
 /** The states of an event. */
@@ -31,7 +35,7 @@ export type EditEvent = {
     readonly face: Face
     /** 16 small hexadecimal digits of the SHA-256 of the event without `id`, in the canonical form. */
     readonly id: string
-    /** The folder (`deny`, `allow`) or the vault path of the note (`ignore`, `unignore`). */
+    /** The folder (`deny`, `allow`, `noindex`, `index`) or the vault path of the note (`ignore`, `unignore`). */
     readonly path: string
     /** For `confirmed` and `rejected`: the id of the proposal. */
     readonly proposal?: string
@@ -66,9 +70,20 @@ export type EditsLog = {
 /** The log of a content store without `edits.json`. */
 export const NO_EDITS: EditsLog = { edits: [], published: 0 }
 
-/** True for an edit that makes the guards looser: always a proposal (R69, decision 1). */
-export function isLooser(action: EditAction): boolean {
-    return action === 'allow' || action === 'unignore'
+/**
+ * True for an edit that is always a proposal from this face: an `allow` and
+ * an `unignore` from every face (R69, decision 1), and an `index` of an agent,
+ * the face `mcp-server` (R114, decision 2).
+ */
+export function isAlwaysProposed(action: EditAction, face: Face): boolean {
+    return (
+        action === 'allow' || action === 'unignore' || (action === 'index' && face === 'mcp-server')
+    )
+}
+
+/** True for an edit of the list `noindexFolders` of the configuration (R114). */
+export function isNoindexEdit(action: EditAction): boolean {
+    return action === 'noindex' || action === 'index'
 }
 
 /** True for an edit of a note (the ignore property), false for an edit of the deny list. */
@@ -268,7 +283,9 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     const time = required('time')
     const id = required('id')
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
-        return refuse(`has the action "${action}", which is not deny, allow, ignore or unignore`)
+        return refuse(
+            `has the action "${action}", which is not deny, allow, ignore, unignore, noindex or index`
+        )
     }
     if (!(EDIT_STATES as readonly string[]).includes(state)) {
         return refuse(
@@ -289,8 +306,12 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     if (!isCanonicalTime(time)) {
         return refuse('has a time that is not a real date and time in UTC, to the second')
     }
-    if (status === 'applied' && isLooser(edit)) {
-        return refuse(`is an ${edit} that applied, but such an edit is always a proposal`)
+    if (status === 'applied' && isAlwaysProposed(edit, face)) {
+        return refuse(
+            edit === 'index'
+                ? `is an index that applied from the face ${face}, but an index of an agent is always a proposal`
+                : `is an ${edit} that applied, but such an edit is always a proposal`
+        )
     }
     const decision = status === 'confirmed' || status === 'rejected'
     // Only the author decides a proposal, in the view (rule 7).
@@ -310,6 +331,10 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
         return refuse('has a "proposal" that is not the id of a proposal it decides')
     }
     const listed = status === 'proposed' || status === 'confirmed'
+    // A change of the noindex folders takes no entry away (R114).
+    if (isNoindexEdit(edit) && item['removes'] !== undefined) {
+        return refuse('has a list "removes", which an edit of the noindex folders never has')
+    }
     const removes = pathListOf(
         item['removes'],
         'removes',

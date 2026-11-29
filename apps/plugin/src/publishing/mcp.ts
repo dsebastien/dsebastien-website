@@ -33,6 +33,8 @@ export const TOOL_NAMES = [
     'allow',
     'ignore',
     'unignore',
+    'noindex',
+    'index',
     'unlock',
     'confirm_store_state',
     'deploy'
@@ -189,6 +191,8 @@ const ARGUMENTS: Record<ToolName, readonly string[]> = {
     allow: ['path'],
     ignore: ['path'],
     unignore: ['path'],
+    noindex: ['path'],
+    index: ['path'],
     unlock: [],
     confirm_store_state: ['head'],
     deploy: ['last', 'takedown']
@@ -294,7 +298,9 @@ export function toolCallOf(name: string, args: unknown): ToolCall {
         case 'deny':
         case 'allow':
         case 'ignore':
-        case 'unignore': {
+        case 'unignore':
+        case 'noindex':
+        case 'index': {
             const path = given['path']
             if (typeof path !== 'string') {
                 throw new ArgumentError(
@@ -360,6 +366,8 @@ function pathsOfCall(call: ToolCall): readonly string[] {
         case 'allow':
         case 'ignore':
         case 'unignore':
+        case 'noindex':
+        case 'index':
             return [call.path]
         default:
             return []

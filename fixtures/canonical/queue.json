@@ -11040,6 +11040,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "noindexFolders": [],
                         "proposals": []
                     }
                 },
@@ -11505,6 +11506,7 @@
                                 "id": "956359ea1ea6f305"
                             }
                         ],
+                        "noindexFolders": [],
                         "proposals": [
                             {
                                 "action": "ignore",
@@ -11623,6 +11625,7 @@
                     "guards": {
                         "denyList": ["Locked", "Private", "Mixed"],
                         "edits": [],
+                        "noindexFolders": [],
                         "proposals": [
                             {
                                 "action": "ignore",
@@ -11644,6 +11647,230 @@
                                 "id": "84fa641ca7d4af9c"
                             }
                         ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "the edits of the noindex folders (R114)",
+            "denyList": ["Locked"],
+            "vault": {
+                "Notes/Public.md": "Public\n",
+                "Archive/Old.md": "Old\n",
+                "Locked/Secret.md": "Secret\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "two notes go live",
+                    "selection": {
+                        "include": ["Archive/Old.md", "Notes/Public.md"]
+                    },
+                    "time": "2031-06-01T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Archive/Old.md", "Notes/Public.md"],
+                        "published": ["Archive/Old.md", "Notes/Public.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "no noindex folder yet",
+                    "guards": {
+                        "denyList": ["Locked"],
+                        "edits": [],
+                        "noindexFolders": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a noindex of an agent applies at once, also on a folder with a published note: it takes nothing away",
+                    "action": "noindex",
+                    "path": "Archive",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "noindex",
+                        "path": "Archive",
+                        "state": "applied",
+                        "face": "mcp-server",
+                        "time": "2031-06-01T09:00:00Z",
+                        "device": "garden-shed",
+                        "id": "5d1068b665c2f501"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a folder that the noindex folders already name",
+                    "action": "noindex",
+                    "path": "Archive",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "already in the noindex folders"
+                },
+                {
+                    "do": "edit",
+                    "why": "a folder that the vault does not have",
+                    "action": "noindex",
+                    "path": "Nowhere",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "is not a folder of the vault"
+                },
+                {
+                    "do": "edit",
+                    "why": "a folder that is not a noindex folder",
+                    "action": "index",
+                    "path": "Notes",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "is not an entry of the noindex folders"
+                },
+                {
+                    "do": "edit",
+                    "why": "an index of an agent is only proposed",
+                    "action": "index",
+                    "path": "Archive",
+                    "time": "2031-06-01T10:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "index",
+                        "path": "Archive",
+                        "state": "proposed",
+                        "face": "mcp-server",
+                        "time": "2031-06-01T10:00:00Z",
+                        "device": "garden-shed",
+                        "id": "abecaa75a20fb1c1"
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the proposal leaves the configuration as it is",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"noindexFolders\": [\n    \"Archive\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "the same edit of the command line program waits for the open proposal",
+                    "action": "index",
+                    "path": "Archive",
+                    "time": "2031-06-01T10:30:00Z",
+                    "face": "command-line",
+                    "refused": true,
+                    "says": "an open proposal"
+                },
+                {
+                    "do": "edit",
+                    "why": "a noindex of the command line program applies at once",
+                    "action": "noindex",
+                    "path": "Notes",
+                    "time": "2031-06-01T11:00:00Z",
+                    "face": "command-line",
+                    "event": {
+                        "action": "noindex",
+                        "path": "Notes",
+                        "state": "applied",
+                        "face": "command-line",
+                        "time": "2031-06-01T11:00:00Z",
+                        "device": "garden-shed",
+                        "id": "81b3d8cde1cb22f3"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "an index of the command line program applies at once",
+                    "action": "index",
+                    "path": "Notes",
+                    "time": "2031-06-01T12:00:00Z",
+                    "face": "command-line",
+                    "event": {
+                        "action": "index",
+                        "path": "Notes",
+                        "state": "applied",
+                        "face": "command-line",
+                        "time": "2031-06-01T12:00:00Z",
+                        "device": "garden-shed",
+                        "id": "452e1a09da04854a"
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "the noindex folders, the events and the open proposal",
+                    "guards": {
+                        "denyList": ["Locked"],
+                        "edits": [
+                            {
+                                "action": "noindex",
+                                "path": "Archive",
+                                "state": "applied",
+                                "face": "mcp-server",
+                                "time": "2031-06-01T09:00:00Z",
+                                "device": "garden-shed",
+                                "id": "5d1068b665c2f501"
+                            },
+                            {
+                                "action": "index",
+                                "path": "Archive",
+                                "state": "proposed",
+                                "face": "mcp-server",
+                                "time": "2031-06-01T10:00:00Z",
+                                "device": "garden-shed",
+                                "id": "abecaa75a20fb1c1"
+                            },
+                            {
+                                "action": "noindex",
+                                "path": "Notes",
+                                "state": "applied",
+                                "face": "command-line",
+                                "time": "2031-06-01T11:00:00Z",
+                                "device": "garden-shed",
+                                "id": "81b3d8cde1cb22f3"
+                            },
+                            {
+                                "action": "index",
+                                "path": "Notes",
+                                "state": "applied",
+                                "face": "command-line",
+                                "time": "2031-06-01T12:00:00Z",
+                                "device": "garden-shed",
+                                "id": "452e1a09da04854a"
+                            }
+                        ],
+                        "noindexFolders": ["Archive"],
+                        "proposals": [
+                            {
+                                "action": "index",
+                                "path": "Archive",
+                                "state": "proposed",
+                                "face": "mcp-server",
+                                "time": "2031-06-01T10:00:00Z",
+                                "device": "garden-shed",
+                                "id": "abecaa75a20fb1c1"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the folder that the command line program added and removed is gone, and the proposal changed nothing",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"noindexFolders\": [\n    \"Archive\"\n  ]\n}\n"
                     }
                 }
             ]

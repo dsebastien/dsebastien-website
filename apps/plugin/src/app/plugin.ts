@@ -852,7 +852,7 @@ function mcpRows(plugin: VaultPublishPlugin, containerEl: HTMLElement): void {
     const settings = loadMcpSettings(plugin.app, plugin.vaultMcpPort)
     new Setting(containerEl).setName('MCP server').setHeading()
     containerEl.createEl('p', {
-        text: 'An AI assistant on this computer can drive the publishing tool through this server: the same operations as the command line program (status, plan, publish, unpublish, takedown, unlock, guards, deny, allow, ignore, unignore, deploy). It listens on 127.0.0.1 only and refuses a request without the key of this device.'
+        text: 'An AI assistant on this computer can drive the publishing tool through this server: the same operations as the command line program (status, plan, publish, unpublish, takedown, unlock, guards, deny, allow, ignore, unignore, noindex, index, deploy). It listens on 127.0.0.1 only and refuses a request without the key of this device.'
     })
     const running = new Setting(containerEl).setName('Run the MCP server')
     const restart = (): void => {

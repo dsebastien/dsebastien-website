@@ -144,6 +144,8 @@ class Model {
     /** The old paths of published notes that a journal moved into a guard. */
     readonly intoGuard = new Set<string>()
     readonly journals = new Map<string, string>()
+    /** The noindex folders (R114): an edit of the command line applies at once. */
+    noindexFolders: string[] = []
     private version = 0
 
     constructor(
@@ -366,11 +368,22 @@ function selectionOf(random: Random, model: Model): Selection {
     return selection
 }
 
+/** True when a noindex of the folder applies: a folder of the vault that the list does not name. */
+function fitsNoindex(model: Model, path: string): boolean {
+    return !model.noindexFolders.includes(path) && model.notes().some((note) => under(note, path))
+}
+
 /** An edit of the guards: mostly one that the tool accepts. */
 function guardEdit(random: Random, model: Model, time: string): Action {
-    const action = random.pick(['deny', 'allow', 'ignore', 'unignore'] as const)
+    const action = random.pick(['deny', 'allow', 'ignore', 'unignore', 'noindex', 'index'] as const)
     const notes = model.movable()
     const fits = (path: string): boolean => {
+        if (action === 'noindex') {
+            return fitsNoindex(model, path)
+        }
+        if (action === 'index') {
+            return model.noindexFolders.includes(path)
+        }
         if (action === 'deny') {
             return !model.denyList.includes(path) && model.notes().some((note) => under(note, path))
         }
@@ -379,7 +392,7 @@ function guardEdit(random: Random, model: Model, time: string): Action {
         }
         return (action === 'ignore') !== model.guarded(path)
     }
-    const all = action === 'deny' || action === 'allow' ? GUARD_FOLDERS : notes
+    const all = action === 'ignore' || action === 'unignore' ? notes : GUARD_FOLDERS
     const good = all.filter(fits)
     const path =
         good.length > 0 && random.chance(0.85)
@@ -511,6 +524,13 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
         ) {
             model.denyList = [...model.denyList, edit.path]
         }
+        // An edit of the noindex folders that fits applies at once from the command line.
+        if (edit.do === 'edit' && edit.action === 'noindex' && fitsNoindex(model, edit.path)) {
+            model.noindexFolders = [...model.noindexFolders, edit.path]
+        }
+        if (edit.do === 'edit' && edit.action === 'index') {
+            model.noindexFolders = model.noindexFolders.filter((folder) => folder !== edit.path)
+        }
         return edit
     }
     if (roll < 0.98) {
@@ -526,6 +546,8 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
         return undefined
     }
     model.denyList = denyList
+    // The configuration of the other device has no noindex folders.
+    model.noindexFolders = []
     return {
         do: 'store',
         why: 'another device changes the deny list',

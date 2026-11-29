@@ -164,7 +164,7 @@
         {
             "name": "guards",
             "title": "Read the guards",
-            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, which stops every publication. It changes nothing.",
+            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, which stops every publication. It changes nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -251,6 +251,50 @@
                     "path": {
                         "type": "string",
                         "description": "The vault path of the note."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "noindex",
+            "title": "Mark a folder noindex",
+            "description": "Adds a folder to the noindex folders of the content store (noindexFolders of configuration.json), as the noindex command of the command line program does: its notes stay published, and the next deploy marks them noindex, so search engines do not index them. It applies at once: it publishes nothing and takes nothing away. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The vault path of the folder, exactly as the vault names it."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "index",
+            "title": "Let a folder be indexed",
+            "description": "Proposes to remove a folder from the noindex folders of the content store, so that the next deploy lets search engines index its notes. From an agent it never applies at once: it is stored as a proposal, logged in the content store and pushed, and only the author can confirm it, in Obsidian. It gives the event (edit), whose state is proposed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The vault path of the folder, exactly as the noindex folders name it."
                     }
                 },
                 "required": ["path"],

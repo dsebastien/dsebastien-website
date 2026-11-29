@@ -19,8 +19,8 @@ use crate::device::{
     steal_point,
 };
 use crate::edits::{
-    ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_looser,
-    parse_edits,
+    ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
+    is_noindex_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
@@ -3224,6 +3224,7 @@ pub fn guards(device: &Device) -> Result<String, String> {
     canonical(&json!({
         "denyList": configuration.deny_list,
         "edits": events_of(log.since())?,
+        "noindexFolders": configuration.noindex_folders,
         "proposals": events_of(&log.open_proposals())?,
     }))
 }
@@ -3254,7 +3255,7 @@ pub fn edit(device: &Device, action: &str, path: &str, run: &Run) -> Result<Stri
     check_run(run)?;
     if !ACTIONS.contains(&action) {
         return Err(format!(
-            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore and unignore"
+            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex and index"
         ));
     }
     let holder = json!({
@@ -3309,7 +3310,7 @@ fn edit_locked(
     };
     refuse_unsealed_state(device)?;
     let (TakenAway { removes, affects }, note) = check_edit(device, &context, action, path)?;
-    let applies = !is_looser(action) && removes.is_empty() && affects.is_empty();
+    let applies = !is_always_proposed(action, run.face) && removes.is_empty() && affects.is_empty();
     let event = Event::new(EventFacts {
         action,
         path,
@@ -3322,12 +3323,26 @@ fn edit_locked(
     })?;
     let mut files = Vec::new();
     let mut log = context.log.clone();
-    if applies && action == "deny" {
-        // The deny list keeps its order: the folder goes at its end. Every
-        // other key of the file stays (rule 8).
+    if applies && (action == "deny" || is_noindex_edit(action)) {
+        // A list keeps its order: a folder goes at its end, and an index
+        // removes the entry. Every other key of the file stays (rule 8).
+        if action == "index" {
+            // An index checks no number before: it writes the file here.
+            refuse_inexact_numbers(&context.text)?;
+        }
         let mut value = context.value.clone();
-        if let Some(list) = value.get_mut("denyList").and_then(Value::as_array_mut) {
-            list.push(json!(path));
+        if action == "deny" {
+            if let Some(list) = value.get_mut("denyList").and_then(Value::as_array_mut) {
+                list.push(json!(path));
+            }
+        } else if let Some(object) = value.as_object_mut() {
+            let mut folders = context.configuration.noindex_folders.clone();
+            if action == "noindex" {
+                folders.push(path.to_owned());
+            } else {
+                folders.retain(|folder| folder != path);
+            }
+            object.insert("noindexFolders".to_owned(), json!(folders));
         }
         let text = canonical(&value).map_err(|error| {
             format!("{CONFIGURATION_FILE} cannot be written in the canonical form: {error}")
@@ -3719,21 +3734,33 @@ fn check_edit(
     }
     let deny_list = &context.configuration.deny_list;
     let listed = deny_list.iter().any(|folder| folder == path);
+    let noindexed = context
+        .configuration
+        .noindex_folders
+        .iter()
+        .any(|folder| folder == path);
     let mut note = None;
     match action {
         "deny" if listed => {
             return Err(format!("\"{path}\" is already in the deny list"));
         }
-        "deny" if is_outside_vault(path) || !device.vault.has_folder(path) => {
+        // The rules of a deny, on the list of the noindex folders (R114).
+        "noindex" if noindexed => {
+            return Err(format!("\"{path}\" is already in the noindex folders"));
+        }
+        "deny" | "noindex" if is_outside_vault(path) || !device.vault.has_folder(path) => {
             return Err(format!(
                 "\"{path}\" is not a folder of the vault, with exactly that name (letter case and Unicode form)"
             ));
         }
         // Before any write: the configuration must be written again with the
         // same bytes in both implementations (rule 8).
-        "deny" => refuse_inexact_numbers(&context.text)?,
+        "deny" | "noindex" => refuse_inexact_numbers(&context.text)?,
         "allow" if !listed => {
             return Err(format!("\"{path}\" is not an entry of the deny list"));
+        }
+        "index" if !noindexed => {
+            return Err(format!("\"{path}\" is not an entry of the noindex folders"));
         }
         "ignore" | "unignore" => note = Some(check_note(device, context, action, path)?),
         _ => {}

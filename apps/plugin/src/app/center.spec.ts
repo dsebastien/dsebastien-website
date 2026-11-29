@@ -974,6 +974,136 @@ describe('the edits of the guards in the publication center (issue 42)', () => {
     }, 120_000)
 })
 
+describe('the settings of the content store in the publication center (R114)', () => {
+    const LOCKED = '90 Locked Shed'
+    const GARDEN = '10 Garden'
+
+    test('a check shows the deny list and the noindex folders', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        await center.check()
+
+        expect(center.state.settings).toEqual({
+            denyList: ['80 Templates', LOCKED],
+            noindexFolders: []
+        })
+    }, 120_000)
+
+    test('the author adds a noindex folder and removes it, each in one commit, and the view shows the lists of now', async () => {
+        await using stores = await makeTestStores()
+        const { center, copy } = await setUp(stores)
+        await center.check()
+
+        const review = await center.reviewSetting({ action: 'noindex', path: GARDEN })
+        expect(review).toEqual({
+            action: 'noindex',
+            path: GARDEN,
+            removes: [],
+            affects: [],
+            opens: [],
+            candidates: 0,
+            inside: [],
+            linkingCandidates: []
+        })
+        if (review === undefined) return
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.noindexFolders).toEqual([GARDEN])
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain(
+            'Edit: noindex (applied)\n\nDevice: garden-shed\nFace: plugin\n'
+        )
+        expect(center.state.log.map((line) => line.text)).toContain(
+            `Settings done: noindex "${GARDEN}" (applied)`
+        )
+        // A noindex publishes nothing: the label shows only its event.
+        expect(center.label()).toBe('Publish: 1 edit of the guards')
+
+        const back = await center.reviewSetting({ action: 'index', path: GARDEN })
+        if (back === undefined) throw new Error('no review')
+        await center.changeSetting(back)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.noindexFolders).toEqual([])
+    }, 120_000)
+
+    test('a deny of the author names the published notes that leave before the confirmation', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+
+        const review = await center.reviewSetting({ action: 'deny', path: GARDEN })
+        expect(review).toMatchObject({ removes: [NOTE], affects: [] })
+        if (review === undefined) return
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.denyList).toEqual(['80 Templates', LOCKED, GARDEN])
+        expect(center.state.queue?.proposals).toEqual([])
+        // The next publication removes the note (rule 4).
+        expect(center.state.queue?.toRemove).toEqual([NOTE])
+    }, 120_000)
+
+    test('a review that the edit refuses gives no dialog, and the error says why', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+
+        expect(await center.reviewSetting({ action: 'deny', path: LOCKED })).toBeUndefined()
+        expect(center.state.error).toContain('already in the deny list')
+    }, 120_000)
+
+    test('an agent marks a folder noindex at once, and its index waits for the author', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        const added = await center.serve({ tool: 'noindex', path: GARDEN })
+        const removed = await center.serve({ tool: 'index', path: GARDEN })
+
+        const stateOf = (output: string) =>
+            (JSON.parse(output) as { edit: { state: string } }).edit.state
+        expect(stateOf(added.output)).toBe('applied')
+        expect(stateOf(removed.output)).toBe('proposed')
+        expect(center.state.settings?.noindexFolders).toEqual([GARDEN])
+        expect(center.state.queue?.proposals.map((one) => one.action)).toEqual(['index'])
+    }, 120_000)
+
+    test('a check that a deny list entry with no folder stops still shows the settings, and the author corrects it', async () => {
+        await using stores = await makeTestStores()
+        const { center, copy } = await setUp(stores)
+        const configuration = join(copy, 'configuration.json')
+        const { denyList } = JSON.parse(await readFile(configuration, 'utf8')) as {
+            denyList: string[]
+        }
+        await writeFile(configuration, JSON.stringify({ denyList: [...denyList, 'Gone'] }))
+        await git(
+            '-C',
+            copy,
+            'commit',
+            '--quiet',
+            '--all',
+            '--message',
+            'A change of another device'
+        )
+        await sealHead(copy)
+        await git('-C', copy, 'push', '--quiet', 'origin', 'HEAD:main')
+
+        await center.check()
+
+        expect(center.state.error).toContain('Gone')
+        expect(center.state.settings?.denyList).toEqual([...denyList, 'Gone'])
+        const review = await center.reviewSetting({ action: 'allow', path: 'Gone' })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.denyList).toEqual(denyList)
+    }, 120_000)
+})
+
 describe('the refresh of the frozen lists in the publication center (PUB-35, R71)', () => {
     const FROZEN = '50 Field guide/Queries/Frozen table.md'
     const LIVE = '50 Field guide/Queries/Live Dataview.md'

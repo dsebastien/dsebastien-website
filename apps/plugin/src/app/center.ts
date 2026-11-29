@@ -41,9 +41,11 @@ import {
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
 import type { GuardedEntry, Move, PublicationQueue } from '../publishing/queue.ts'
 import {
+    changeStoreSetting,
     confirmProposal,
     confirmState,
     reviewProposal,
+    reviewStoreSetting,
     edit,
     guards,
     plan,
@@ -56,9 +58,11 @@ import {
     unpublish
 } from '../publishing/tool.ts'
 import type {
+    EditRequest,
     ProposalReview,
     PublicationReport,
     Run,
+    StoreSettingReview,
     StoredPlan,
     TakedownReport
 } from '../publishing/tool.ts'
@@ -196,6 +200,8 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     allow: 'editing',
     ignore: 'editing',
     unignore: 'editing',
+    noindex: 'editing',
+    index: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
 }
@@ -229,9 +235,21 @@ export type Report =
           readonly lists?: ListsAfterRun
       }
 
+/** The settings of the content store that the view shows (R114). */
+export interface StoreSettings {
+    readonly denyList: readonly string[]
+    readonly noindexFolders: readonly string[]
+}
+
 export interface CenterState {
     /** The queue of the last check, or `undefined` before the first one. */
     readonly queue?: PublicationQueue
+    /**
+     * The settings of the content store at the last check (R114), read as
+     * `guards` reads them: also when a deny list entry that names no folder
+     * stops the check, so the author can correct it.
+     */
+    readonly settings?: StoreSettings
     /**
      * The events of the edits of the guards since the last publication, at
      * the last check (R69): the plan shows them, and the publication marks
@@ -1133,6 +1151,7 @@ export class PublicationCenter {
                 await device.local.release(lock.text)
             }
         }
+        await this.#readSettings(device)
         const {
             queue,
             edits,
@@ -1161,6 +1180,20 @@ export class PublicationCenter {
         this.#log(
             `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${fetched.reached ? '' : ' (no network: the last fetch)'}`
         )
+    }
+
+    /**
+     * Reads the settings of the content store for the view (R114). A copy
+     * that cannot be read keeps the last settings: the check that follows
+     * says why.
+     */
+    async #readSettings(device: Device): Promise<void> {
+        try {
+            const { denyList, noindexFolders } = await guards(device)
+            this.#set({ settings: { denyList, noindexFolders } })
+        } catch {
+            // The check reads the same files, and its error names the cause.
+        }
     }
 
     /** Checks the vault (PUB-30, PUB-31). The result says when another activity refused it, or why it failed. */
@@ -1600,7 +1633,9 @@ export class PublicationCenter {
             case 'deny':
             case 'allow':
             case 'ignore':
-            case 'unignore': {
+            case 'unignore':
+            case 'noindex':
+            case 'index': {
                 this.#log(`Agent edit started: ${call.tool} "${call.path}"`)
                 this.#fresh = false
                 const event = await edit(device, { action: call.tool, path: call.path }, run)
@@ -1661,6 +1696,46 @@ export class PublicationCenter {
                 },
                 run
             )
+        )
+    }
+
+    /**
+     * What a change of a setting of the content store does now (R114): the
+     * dialog opens with this review. `undefined` when the review failed (the
+     * edit is refused, or the copy cannot be read): the error says why.
+     */
+    async reviewSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
+        let review: StoreSettingReview | undefined
+        await this.#run('reviewing', 'Review', async () => {
+            review = await reviewStoreSetting(this.#device(), request)
+        })
+        return review
+    }
+
+    /**
+     * The author changes a setting of the content store with the review that
+     * the dialog showed (R114), then checks again: when the change would do
+     * something else now, nothing is applied.
+     */
+    async changeSetting(review: StoreSettingReview): Promise<void> {
+        await this.#run(
+            'editing',
+            'Settings',
+            async () => {
+                const device = this.#device()
+                this.#log(`Settings started: ${review.action} "${review.path}"`)
+                this.#fresh = false
+                const events = await changeStoreSetting(device, review, {
+                    time: canonicalTime(this.host.now()),
+                    device: this.host.deviceName,
+                    face: 'plugin'
+                })
+                const last = events.at(-1)
+                this.#log(
+                    `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
+                )
+            },
+            'author'
         )
     }
 

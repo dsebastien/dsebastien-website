@@ -41,7 +41,7 @@ pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-2
 
 /// The names of the tools: the names of the commands of the program, but
 /// `mcp`.
-pub const TOOL_NAMES: [&str; 13] = [
+pub const TOOL_NAMES: [&str; 15] = [
     "status",
     "plan",
     "publish",
@@ -52,13 +52,16 @@ pub const TOOL_NAMES: [&str; 13] = [
     "allow",
     "ignore",
     "unignore",
+    "noindex",
+    "index",
     "unlock",
     "confirm_store_state",
     "deploy",
 ];
 
-/// The tools that edit the guards: each takes one path (R69).
-const EDIT_TOOLS: [&str; 4] = ["deny", "allow", "ignore", "unignore"];
+/// The tools that edit the guards and the noindex folders: each takes one
+/// path (R69, R114).
+const EDIT_TOOLS: [&str; 6] = ["deny", "allow", "ignore", "unignore", "noindex", "index"];
 
 /// The name of the server in `initialize`.
 pub const SERVER_NAME: &str = "dsebastien-vault-publish";
@@ -206,7 +209,7 @@ fn arguments_of(tool: &str) -> &'static [&'static str] {
         "publish" => &["plan"],
         "unpublish" => &["paths", "accept"],
         "takedown" => &["paths"],
-        "deny" | "allow" | "ignore" | "unignore" => &["path"],
+        "deny" | "allow" | "ignore" | "unignore" | "noindex" | "index" => &["path"],
         "deploy" => &["last", "takedown"],
         "confirm_store_state" => &["head"],
         _ => &[],
@@ -286,10 +289,10 @@ fn call_of(name: &str, arguments: Option<&Value>) -> Result<Call, Refusal> {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                let what = if name == "deny" || name == "allow" {
-                    "the vault path of the folder"
-                } else {
+                let what = if name == "ignore" || name == "unignore" {
                     "the vault path of the note"
+                } else {
+                    "the vault path of the folder"
                 };
                 Refusal::Arguments(format!("{name} needs the argument \"path\": {what}"))
             })?;
@@ -856,7 +859,9 @@ mod tests {
                 "publish" => json!({ "plan": "0123456789abcdef" }),
                 "unpublish" | "takedown" => json!({ "paths": ["a.md"] }),
                 "confirm_store_state" => json!({ "head": "ab".repeat(20) }),
-                "deny" | "allow" | "ignore" | "unignore" => json!({ "path": "a.md" }),
+                "deny" | "allow" | "ignore" | "unignore" | "noindex" | "index" => {
+                    json!({ "path": "a.md" })
+                }
                 _ => json!({}),
             };
             let call = call_of(name, Some(&arguments));

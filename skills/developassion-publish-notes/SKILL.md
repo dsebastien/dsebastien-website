@@ -13,12 +13,12 @@ metadata:
     effects: external
     tier: primitive
     created: 2026-11-23T14:00
-    updated: 2026-11-28T12:00
+    updated: 2026-11-29T12:00
 ---
 
 # Publish Notes
 
-The publishing tool of the notes website takes notes of the vault to the content store, from which the site is built. An agent drives it through operations that have the same name and the same output on every face: `status`, `plan`, `publish`, `unpublish`, `takedown`, `unlock` and `confirm_store_state` for the publications, `deploy` for the site, and `guards`, `deny`, `allow`, `ignore` and `unignore` for the guards. After its push, a publication, an unpublish and a takedown deploy the site on this machine. The tool holds every rule; this skill says how to use it the way the author wants.
+The publishing tool of the notes website takes notes of the vault to the content store, from which the site is built. An agent drives it through operations that have the same name and the same output on every face: `status`, `plan`, `publish`, `unpublish`, `takedown`, `unlock` and `confirm_store_state` for the publications, `deploy` for the site, and `guards`, `deny`, `allow`, `ignore` and `unignore` for the guards, with `noindex` and `index` for the noindex folders. After its push, a publication, an unpublish and a takedown deploy the site on this machine. The tool holds every rule; this skill says how to use it the way the author wants.
 
 ## Critical Rules
 
@@ -39,7 +39,7 @@ The publishing tool of the notes website takes notes of the vault to the content
 | Obsidian is closed  | `dsebastien-vault-publish mcp --vault <vault> --content-store <copy> --attachment-storage <folder>`, over the standard input and output. Add it with `claude mcp add vault-publish -- dsebastien-vault-publish mcp ...` |
 | No MCP in the agent | The commands of the same names: `dsebastien-vault-publish status --vault <vault> --content-store <copy>`, and so on (`--help` gives every option)                                                                       |
 
-The tools take the arguments of the commands: `plan` takes `include`, `hold`, `remove`, `pair` (a list of `{ "from", "to" }`) and `accept`; `publish` takes `plan` (the id); `unpublish` and `takedown` take `paths` (`unpublish` also `accept`); `deny`, `allow`, `ignore` and `unignore` take `path`. The places of the device are set one time: in the settings of the plugin, or as arguments of `mcp`. The deploy after a push needs five more settings of the device: the folder of the site code, the target file, the env file, the bun program and the time limit of a deploy (optional, 30 minutes by default) (in the settings of the plugin, or `--site-code`, `--deploy-target`, `--deploy-env-file`, `--bun` and `--deploy-timeout` of the commands and of `mcp`; `--no-deploy` skips the deploy). Ask the author for them; never guess a folder. Give the server the name `vault-publish` in both faces, so the tool names of this skill match. A call holds 1 MiB at most, on both faces: for a very large selection, use the command `plan --selection <file>`.
+The tools take the arguments of the commands: `plan` takes `include`, `hold`, `remove`, `pair` (a list of `{ "from", "to" }`) and `accept`; `publish` takes `plan` (the id); `unpublish` and `takedown` take `paths` (`unpublish` also `accept`); `deny`, `allow`, `ignore`, `unignore`, `noindex` and `index` take `path`. The places of the device are set one time: in the settings of the plugin, or as arguments of `mcp`. The deploy after a push needs five more settings of the device: the folder of the site code, the target file, the env file, the bun program and the time limit of a deploy (optional, 30 minutes by default) (in the settings of the plugin, or `--site-code`, `--deploy-target`, `--deploy-env-file`, `--bun` and `--deploy-timeout` of the commands and of `mcp`; `--no-deploy` skips the deploy). Ask the author for them; never guess a folder. Give the server the name `vault-publish` in both faces, so the tool names of this skill match. A call holds 1 MiB at most, on both faces: for a very large selection, use the command `plan --selection <file>`.
 
 ## Process
 
@@ -52,9 +52,10 @@ The tools take the arguments of the commands: `plan` takes `include`, `hold`, `r
 
 ## Guards
 
-- `guards` reads the deny list (`denyList`), the open proposals (`proposals`) and the edits since the last publication (`edits`). It also works when a deny list entry names no folder.
+- `guards` reads the deny list (`denyList`), the noindex folders (`noindexFolders`), the open proposals (`proposals`) and the edits since the last publication (`edits`). It also works when a deny list entry names no folder.
 - `deny` (a folder) and `ignore` (a note) apply at once when the new guard takes away no manifest entry (a published or an unpublished note) and, for `deny`, no attachment that a published note uses. Else the result has the state `proposed`, with the list `removes` (the entries that would leave the content store) or `affects` (the published notes that would lose an attachment). Tell the author that the proposal waits for a confirmation in the publication center.
 - `allow` and `unignore` always give a proposal. Call them only when the author asked for that exact edit, and tell the author that it waits for a confirmation in the publication center. A confirmed `unignore` makes the note a candidate: it is published only when the author names it in `include`.
+- `noindex` (a folder) applies at once: the notes of the folder stay published, and the next deploy marks them `noindex`. `index` from an agent is always a proposal, which the author confirms in the publication center. Call either only when the author asked for that exact edit. Neither publishes a note.
 - A private folder that the author renamed stops every publication. Propose the fix: `deny` with the new path, then `allow` with the old path, which the author confirms.
 
 ## Unpublish and takedown

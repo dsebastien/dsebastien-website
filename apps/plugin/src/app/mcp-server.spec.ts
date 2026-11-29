@@ -656,6 +656,7 @@ describe('the MCP server of the plugin', () => {
             expect(JSON.parse(read.texts[0] ?? '')).toEqual({
                 denyList: ['80 Templates', '90 Locked Shed'],
                 edits: [],
+                noindexFolders: [],
                 proposals: []
             })
 
