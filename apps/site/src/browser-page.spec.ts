@@ -437,7 +437,8 @@ describe('the PWA in a browser', () => {
             const page = await context.newPage()
             const note = `${server.url}${pathOf(NOTES[0] ?? '')}`
             await page.goto(note)
-            // The worker is registered after the page shows, then takes over.
+            // The worker is registered after the page shows and a wait
+            // (`REGISTER_DELAY`), then takes over.
             await page.evaluate(async () => {
                 await navigator.serviceWorker.ready
                 if (navigator.serviceWorker.controller === null) {
@@ -482,7 +483,7 @@ describe('the PWA in a browser', () => {
         } finally {
             await context.close()
         }
-    })
+    }, 20_000)
 })
 
 describe('the search form of the home page in a browser (R101)', () => {

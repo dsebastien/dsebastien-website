@@ -3,10 +3,10 @@ import { Window } from 'happy-dom'
 import { SERVICE_WORKER_PATH } from '@dsebastien-website/resolver'
 import { installItemScript } from '../appearance.ts'
 import { install, INSTALL_STEPS, installOffer } from './install.ts'
-import { SERVICE_WORKER, startPwa } from './start.ts'
+import { REGISTER_DELAY, SERVICE_WORKER, startPwa } from './start.ts'
 
 // The page side of the PWA (issue 109, R118): the service worker is
-// registered after the page shows, and the site offers to install itself
+// registered a few seconds after the page shows, and the site offers to install itself
 // only when the browser can (`beforeinstallprompt`), or with the two steps
 // of iOS. No banner. The loader holds the registration and the catcher of
 // the event only (`start.ts`); the palette (`install.ts`) and the script of
@@ -26,6 +26,8 @@ interface Browser {
     readonly window: Window
     readonly document: Document
     readonly registered: { url: string; scope: string }[]
+    /** The timers that the page asked for, not run yet. */
+    readonly waiting: { wait: number; run: () => void }[]
 }
 
 const windows: Window[] = []
@@ -72,7 +74,18 @@ function browser(
     if (options.platform !== undefined) {
         Object.defineProperty(navigator, 'platform', { value: options.platform })
     }
-    return { window, document, registered }
+    const waiting: Browser['waiting'] = []
+    Object.assign(window, {
+        setTimeout: (run: () => void, wait = 0) => waiting.push({ wait, run })
+    })
+    return { window, document, registered, waiting }
+}
+
+/** Runs the first timer that the page waits for, and says how long it was. */
+function next({ waiting }: Browser): number | undefined {
+    const first = waiting.shift()
+    first?.run()
+    return first?.wait
 }
 
 const win = (page: Browser): globalThis.Window => page.window as unknown as globalThis.Window
@@ -117,19 +130,32 @@ describe('the service worker', () => {
         expect(SERVICE_WORKER).toBe(SERVICE_WORKER_PATH)
     })
 
-    test('is registered for the whole site after the page shows, not before', () => {
+    // The install of the worker fetches and stores the shell: on a phone it
+    // must not share the processor with the late work of the page (the
+    // music and its diagrams, which come after `load`), so it waits (R57).
+    test('is registered for the whole site a few seconds after the page shows, not before', () => {
         const page = browser()
         start(page)
-        expect(page.registered).toEqual([])
+        expect(page.waiting).toEqual([])
         loaded(page)
+        expect(page.registered).toEqual([])
+        expect(next(page)).toBe(REGISTER_DELAY)
         expect(page.registered).toEqual([{ url: SERVICE_WORKER_PATH, scope: '/' }])
+        expect(page.waiting).toEqual([])
     })
 
-    test('is registered at once when the page has already shown', () => {
+    test('waits the same way when the page has already shown', () => {
         const page = browser()
         Object.defineProperty(page.document, 'readyState', { value: 'complete' })
         start(page)
+        expect(page.registered).toEqual([])
+        expect(next(page)).toBe(REGISTER_DELAY)
         expect(page.registered).toEqual([{ url: SERVICE_WORKER_PATH, scope: '/' }])
+    })
+
+    test('waits a few seconds at most, so a short visit still gets it', () => {
+        expect(REGISTER_DELAY).toBeGreaterThanOrEqual(2_000)
+        expect(REGISTER_DELAY).toBeLessThanOrEqual(5_000)
     })
 
     test('is nothing in a browser without service workers', () => {
@@ -137,6 +163,7 @@ describe('the service worker', () => {
         start(page)
         expect(() => {
             loaded(page)
+            while (next(page) !== undefined);
         }).not.toThrow()
     })
 })
