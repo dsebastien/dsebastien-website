@@ -40,10 +40,8 @@ class FakeNode {
     }
 
     closest(selector: string): FakeNode | null {
-        for (let each: FakeNode | undefined = this; each !== undefined; each = each.parent) {
-            if (selector === 'a[href]' && each.tag === 'a') return each
-        }
-        return null
+        if (selector === 'a[href]' && this.tag === 'a') return this
+        return this.parent?.closest(selector) ?? null
     }
 
     querySelector(selector: string): FakeNode | null {
@@ -106,24 +104,22 @@ class FakePage {
         this.button.setAttribute('aria-controls', 'outline-sheet')
         this.button.setAttribute('aria-expanded', 'false')
         this.button.dataset = { sheetButton: 'outline' }
-        const page = this
+        const document = {
+            body: this.body,
+            querySelector: () => null,
+            querySelectorAll: (selector: string) =>
+                selector === '[data-sheet-button]' ? [this.button] : [],
+            getElementById: (id: string) => (id === 'outline-sheet' ? this.sheet : null),
+            addEventListener: (name: string, listener: Listener) => {
+                this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener])
+            }
+        }
+        Object.defineProperty(document, 'activeElement', { get: () => this.active ?? this.body })
         runInNewContext(noteSheetsScript, {
             Node: FakeNode,
             matchMedia: () => ({ addEventListener: () => undefined }),
             addEventListener: () => undefined,
-            document: {
-                get activeElement() {
-                    return page.active ?? page.body
-                },
-                body: page.body,
-                querySelector: () => null,
-                querySelectorAll: (selector: string) =>
-                    selector === '[data-sheet-button]' ? [page.button] : [],
-                getElementById: (id: string) => (id === 'outline-sheet' ? page.sheet : null),
-                addEventListener: (name: string, listener: Listener) => {
-                    page.listeners.set(name, [...(page.listeners.get(name) ?? []), listener])
-                }
-            }
+            document
         })
     }
 
