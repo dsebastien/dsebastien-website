@@ -10,7 +10,8 @@
 //   (the inline exception of WCAG 2.5.8).
 // - hover: a rule of the style sheets for `:hover` changes only colors (the
 //   fill and the stroke of a drawing too), lines and shadows: it shows, hides
-//   and moves nothing that a finger needs.
+//   and moves nothing that a finger needs. The color variables of a badge
+//   (`--badge-fill`, `--badge-edge`) count as colors.
 // - viewport: the width of the device, a zoom that the reader may change, the
 //   page above the keyboard (`interactive-widget=resizes-content`), and no
 //   `viewport-fit=cover`, so the browser keeps the page inside the safe areas.
@@ -124,7 +125,7 @@ export function MOBILE_RULES(screen: number): MobileFinding[] {
 
     // hover
     const allowed =
-        /^(color|background-color|background|fill|stroke|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?-color|border-color|text-decoration(-.+)?|box-shadow|outline(-.+)?|--tw-.+|transition(-.+)?)$/u
+        /^(color|background-color|background|fill|stroke|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?-color|border-color|text-decoration(-.+)?|box-shadow|outline(-.+)?|--tw-.+|--badge-(fill|edge)|transition(-.+)?)$/u
     const rules = (list: CSSRuleList): CSSStyleRule[] =>
         [...list].flatMap((rule) => {
             const inner = 'cssRules' in rule ? rules((rule as CSSGroupingRule).cssRules) : []

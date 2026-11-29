@@ -27,7 +27,7 @@ function label(one: string, many: string, media = false): TypeLabel {
 }
 
 /** The labels of the note types of the author, by canonical name. */
-const LABELS: Readonly<Record<string, TypeLabel>> = {
+export const TYPE_LABELS: Readonly<Record<string, TypeLabel>> = {
     'ai-wiki-articles': label('AI wiki article', 'AI wiki articles'),
     'anime': label('Anime', 'Anime', true),
     'board-game-items': label('Board game item', 'Board game items', true),
@@ -71,8 +71,8 @@ const LABELS: Readonly<Record<string, TypeLabel>> = {
 
 /** The labels of a note type: from the table, else the display name of the Starter Kit. */
 export function typeLabelOf(type: SiteNoteType): TypeLabel {
-    return Object.hasOwn(LABELS, type.name)
-        ? (LABELS[type.name] ?? label(type.displayName, type.displayName))
+    return Object.hasOwn(TYPE_LABELS, type.name)
+        ? (TYPE_LABELS[type.name] ?? label(type.displayName, type.displayName))
         : label(type.displayName, type.displayName)
 }
 
@@ -151,7 +151,7 @@ export function typeFamilyOf(name: string): TypeFamily {
 }
 
 const FAMILY_OF_LABEL: ReadonlyMap<string, TypeFamily> = new Map(
-    Object.entries(LABELS).map(([name, labels]) => [labels.one, typeFamilyOf(name)] as const)
+    Object.entries(TYPE_LABELS).map(([name, labels]) => [labels.one, typeFamilyOf(name)] as const)
 )
 
 /**

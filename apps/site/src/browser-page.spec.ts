@@ -288,6 +288,47 @@ describe('the built site in a browser', () => {
         await context.close()
     })
 
+    // Issue 140, R112: under the pointer, the type badge of a note page takes
+    // the darker fill of its family and the edge of the text color.
+    test('the type badge takes the hover fill of its family under the pointer', async () => {
+        const context = await contextOf(noTraffic())
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf('10 Garden/Drip irrigation.md')}`)
+        const badge = page.locator('[data-type-badge] .badge')
+        expect(await badge.getAttribute('data-type-family')).toBe('knowledge')
+        const colors = (): Promise<{
+            fill: string
+            edge: string
+            hover: string
+            primary: string
+        }> =>
+            badge.evaluate((element) => {
+                const probe = (variable: string): string => {
+                    const span = document.createElement('span')
+                    span.style.color = `var(${variable})`
+                    document.body.append(span)
+                    const color = getComputedStyle(span).color
+                    span.remove()
+                    return color
+                }
+                const style = getComputedStyle(element)
+                return {
+                    fill: style.backgroundColor,
+                    edge: style.borderTopColor,
+                    hover: probe('--color-badge-knowledge-hover'),
+                    primary: probe('--color-primary')
+                }
+            })
+        const before = await colors()
+        expect(before.fill).not.toBe(before.hover)
+        await page.locator('[data-type-badge]').hover()
+        await page.waitForTimeout(400)
+        const after = await colors()
+        expect(after.fill).toBe(after.hover)
+        expect(after.edge).toBe(after.primary)
+        await context.close()
+    })
+
     // SEC-01 (issue 79): the pages work under their Content Security Policy.
     test('no page needs a script, a style or a connection that its policy blocks', async () => {
         const traffic = noTraffic()

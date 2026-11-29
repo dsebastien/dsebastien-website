@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
     TYPE_FAMILIES,
     TYPE_FAMILY_MEMBERS,
+    TYPE_LABELS,
     typeFamilyOf,
     typeFamilyOfLabel,
     typeLabelOf
@@ -57,6 +58,14 @@ describe('the family of a note type', () => {
         expect(typeFamilyOfLabel('Movie')).toBe('screen')
         expect(typeFamilyOfLabel('Recipes')).toBe('others')
         expect(typeFamilyOfLabel('constructor')).toBe('others')
+    })
+
+    // The search and the palette find the family from the label: two types
+    // with one label would share a family.
+    test('has a different singular label for each type of the table', () => {
+        const labels = Object.values(TYPE_LABELS).map((label) => label.one)
+        expect(labels.length).toBeGreaterThan(30)
+        expect(new Set(labels).size).toBe(labels.length)
     })
 
     test('names each type of the label table at most once, and only types of that table', () => {

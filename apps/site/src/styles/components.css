@@ -146,6 +146,15 @@
         @apply transition-colors;
     }
 
+    /* Under the pointer, a badge that is a link takes the darker fill of its
+       family (or of the badge with no family) and the edge of the text color.
+       It sets the variables that the `badge` utility reads: a property set
+       here would lose to the utility layer. */
+    .badge-link:hover .badge {
+        --badge-fill: var(--badge-hover, var(--color-badge-hover));
+        --badge-edge: var(--color-primary);
+    }
+
     [data-type-family='knowledge'] {
         --badge-fill: var(--color-badge-knowledge);
         --badge-edge: var(--color-badge-knowledge-edge);
@@ -186,10 +195,6 @@
         --badge-fill: var(--color-badge-others);
         --badge-edge: var(--color-badge-others-edge);
         --badge-hover: var(--color-badge-others-hover);
-    }
-
-    .badge-accent {
-        @apply badge border-secondary bg-secondary text-on-secondary;
     }
 
     /* On a touch screen a chip, a button and a badge that is a link are 44 px at least (issue 91, R95). */
@@ -1002,14 +1007,6 @@
     .reader-end a {
         @apply link;
     }
-}
-
-/* Out of the layers, so that it wins over the `badge` utility: under the
-   pointer, a badge that is a link takes the darker fill of its family (or of
-   the badge with no family) and the edge of the text color. */
-.badge-link:hover .badge {
-    border-color: var(--color-primary);
-    background-color: var(--badge-hover, var(--color-badge-hover));
 }
 
 /* Out of the layers, so that the reader mode wins over the utilities of the
