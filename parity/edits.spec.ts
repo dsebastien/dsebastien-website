@@ -12,7 +12,14 @@ import {
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { EditAction } from '../apps/plugin/src/publishing/edits.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
-import { edit, guards, plan, publish, status } from '../apps/plugin/src/publishing/tool.ts'
+import {
+    confirmProposal,
+    edit,
+    guards,
+    plan,
+    publish,
+    status
+} from '../apps/plugin/src/publishing/tool.ts'
 import { buildRustProgram, runRustProgram } from './harness.ts'
 
 // The parity rule for the edits of the guards (issue 42, R69): the same edits
@@ -475,5 +482,257 @@ describe('parity of the noindex folders of the configuration', () => {
             'configuration.json: the noindex folders entry "10 Garden/" is not a vault path'
         expect(fromTypeScript.refused).toContain(message)
         expect(fromRust.refused).toContain(message)
+    }, 300_000)
+})
+
+/**
+ * An edit of an agent through the MCP face of each implementation (the face
+ * `mcp-server`): the event as canonical data, or `refused:` and the reason.
+ */
+async function agentEdit(
+    side: 'typescript' | 'rust',
+    vault: string,
+    copy: string,
+    action: EditAction,
+    path: string,
+    time: string,
+    reason?: string
+): Promise<string> {
+    if (side === 'typescript') {
+        const device = nodeDevice({
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            vault,
+            contentStore: copy,
+            attachmentStorage: storageOf(copy)
+        })
+        try {
+            const event = await edit(
+                device,
+                { action, path },
+                { time, device: DEVICE, face: 'mcp-server' }
+            )
+            return toCanonicalJson({ edit: event })
+        } catch (error) {
+            return refusal(error instanceof Error ? error.message : '', reason)
+        }
+    }
+    const child = Bun.spawn(
+        [
+            program,
+            'mcp',
+            '--vault',
+            vault,
+            '--content-store',
+            copy,
+            '--attachment-storage',
+            storageOf(copy),
+            '--no-deploy',
+            '--device',
+            DEVICE
+        ],
+        {
+            env: {
+                ...process.env,
+                DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES: FIXTURE_NOTE_TYPES,
+                DSEBASTIEN_VAULT_PUBLISH_TEST_MAIN_SITE: 'none',
+                DSEBASTIEN_VAULT_PUBLISH_TEST_TIME: time
+            },
+            stdin: 'pipe',
+            stdout: 'pipe',
+            stderr: 'pipe'
+        }
+    )
+    const request = {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: action, arguments: { path } }
+    }
+    void child.stdin.write(`${JSON.stringify(request)}\n`)
+    void child.stdin.end()
+    const out = await new Response(child.stdout).text()
+    await child.exited
+    const { result } = JSON.parse(out) as {
+        result: { content: { text: string }[]; isError: boolean }
+    }
+    const text = result.content[0]?.text ?? ''
+    return result.isError ? refusal(text, reason) : text
+}
+
+// R114, review of issue 136: the edits of the noindex folders in the cases
+// that the review named. Each side runs on its own stores; the outcomes must
+// be the same bytes.
+describe('parity of the noindex folders in the cases of the review (R114)', () => {
+    const BASE = { denyList: ['80 Templates', '90 Locked Shed'] }
+
+    async function compare(
+        run: (side: 'typescript' | 'rust', vault: string, copy: string) => Promise<string[]>
+    ): Promise<string[]> {
+        const outcome = async (side: 'typescript' | 'rust'): Promise<string[]> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = (side === 'typescript' ? typescriptTool : rustTool)(vault, copy)
+            const steps = await run(side, vault, copy)
+            return [
+                ...steps,
+                await tool.guards(),
+                await readFile(join(copy, 'configuration.json'), 'utf8'),
+                await readFile(join(copy, 'edits.json'), 'utf8').catch(() => 'no edits.json')
+            ]
+        }
+        const fromTypeScript = await outcome('typescript')
+        const fromRust = await outcome('rust')
+        expect(fromRust).toEqual(fromTypeScript)
+        return fromTypeScript
+    }
+
+    const stateOf = (outcome: string | undefined): string =>
+        outcome?.startsWith('refused: ') === true
+            ? outcome
+            : (JSON.parse(outcome ?? '{}') as { edit: { state: string } }).edit.state
+
+    test('an index of an agent is a proposal on both faces, and both read its confirmation', async () => {
+        const outcome = await compare(async (side, vault, copy) => {
+            await writeConfiguration(
+                copy,
+                JSON.stringify({ ...BASE, noindexFolders: ['10 Garden', '40 Writing'] })
+            )
+            const proposed = await agentEdit(
+                side,
+                vault,
+                copy,
+                'index',
+                '10 Garden',
+                '2031-04-02T08:00:00Z'
+            )
+            // The same edit again waits for the open proposal.
+            const again = await agentEdit(
+                side,
+                vault,
+                copy,
+                'index',
+                '10 Garden',
+                '2031-04-02T08:01:00Z',
+                'an open proposal'
+            )
+            // Only the author confirms, in the view: the plugin writes the confirmation.
+            const device = nodeDevice({
+                noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+                vault,
+                contentStore: copy,
+                attachmentStorage: storageOf(copy)
+            })
+            const { edit: proposal } = JSON.parse(proposed) as { edit: { id: string } }
+            await confirmProposal(
+                device,
+                { proposal: proposal.id, removes: [], affects: [], opens: [] },
+                { time: '2031-04-02T09:00:00Z', device: DEVICE, face: 'plugin' }
+            )
+            // After the confirmation, the folder is no entry any more.
+            const after = await agentEdit(
+                side,
+                vault,
+                copy,
+                'index',
+                '10 Garden',
+                '2031-04-02T10:00:00Z',
+                'is not an entry of the noindex folders'
+            )
+            return [proposed, again, after]
+        })
+        expect(outcome.slice(0, 3).map(stateOf)).toEqual([
+            'proposed',
+            'refused: an open proposal',
+            'refused: is not an entry of the noindex folders'
+        ])
+        expect(JSON.parse(outcome[3] ?? '{}')).toMatchObject({
+            noindexFolders: ['40 Writing'],
+            proposals: []
+        })
+    }, 300_000)
+
+    test('an inexact number stops an index that writes the file, not a proposal', async () => {
+        const outcome = await compare(async (side, vault, copy) => {
+            await writeConfiguration(
+                copy,
+                `{"denyList": ["80 Templates", "90 Locked Shed"], "noindexFolders": ["10 Garden"], "version": 1.0}`
+            )
+            const tool = (side === 'typescript' ? typescriptTool : rustTool)(vault, copy)
+            const program = await tool.edit(
+                'index',
+                '10 Garden',
+                '2031-04-02T08:00:00Z',
+                'is not a whole number'
+            )
+            const agent = await agentEdit(
+                side,
+                vault,
+                copy,
+                'index',
+                '10 Garden',
+                '2031-04-02T08:01:00Z'
+            )
+            return [program, agent]
+        })
+        expect(outcome.slice(0, 2).map(stateOf)).toEqual([
+            'refused: is not a whole number',
+            'proposed'
+        ])
+    }, 300_000)
+
+    test('a folder of the deny list can be a noindex folder too, and the guard still wins', async () => {
+        const outcome = await compare(async (side, vault, copy) => {
+            const tool = (side === 'typescript' ? typescriptTool : rustTool)(vault, copy)
+            const noindex = await tool.edit('noindex', '90 Locked Shed', '2031-04-02T08:00:00Z')
+            const agent = await agentEdit(
+                side,
+                vault,
+                copy,
+                'noindex',
+                '10 Garden',
+                '2031-04-02T08:01:00Z'
+            )
+            const deny = await tool.edit('deny', '10 Garden', '2031-04-02T08:02:00Z')
+            return [noindex, agent, deny, await tool.status(), await tool.plan()]
+        })
+        expect(outcome.slice(0, 3).map(stateOf)).toEqual(['applied', 'applied', 'applied'])
+        const guarded = JSON.parse(outcome[5] ?? '{}') as {
+            denyList: string[]
+            noindexFolders: string[]
+        }
+        expect(guarded.denyList).toEqual(['80 Templates', '90 Locked Shed', '10 Garden'])
+        expect(guarded.noindexFolders).toEqual(['90 Locked Shed', '10 Garden'])
+        // The notes of the denied folders stay candidates of no plan.
+        const queue = JSON.parse(outcome[3] ?? '{}') as { new: string[] }
+        expect(queue.new.some((path) => path.startsWith('10 Garden/'))).toBe(false)
+    }, 300_000)
+
+    test('a folder in another letter case or Unicode form is not the folder of the vault, nor the entry', async () => {
+        const NFC = 'Café'
+        const NFD = 'Café'
+        const outcome = await compare(async (side, vault, copy) => {
+            await mkdir(join(vault, NFC), { recursive: true })
+            await writeFile(join(vault, NFC, 'Menu.md'), 'Menu\n')
+            const tool = (side === 'typescript' ? typescriptTool : rustTool)(vault, copy)
+            const at = '2031-04-02T08:00:00Z'
+            return [
+                await tool.edit('noindex', '10 garden', at, 'is not a folder of the vault'),
+                await tool.edit('noindex', NFD, at, 'is not a folder of the vault'),
+                await tool.edit('noindex', NFC, at),
+                await tool.edit('index', NFD, at, 'is not an entry of the noindex folders'),
+                await tool.edit('noindex', '10 Garden', at),
+                await tool.edit('index', '10 GARDEN', at, 'is not an entry of the noindex folders')
+            ]
+        })
+        expect(outcome.slice(0, 6).map(stateOf)).toEqual([
+            'refused: is not a folder of the vault',
+            'refused: is not a folder of the vault',
+            'applied',
+            'refused: is not an entry of the noindex folders',
+            'applied',
+            'refused: is not an entry of the noindex folders'
+        ])
+        expect(JSON.parse(outcome[6] ?? '{}')).toMatchObject({ noindexFolders: [NFC, '10 Garden'] })
     }, 300_000)
 })
