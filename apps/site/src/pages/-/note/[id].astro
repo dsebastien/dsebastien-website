@@ -16,6 +16,7 @@ import NewsletterBar from '../../../components/NewsletterBar.astro'
 import Outline from '../../../components/Outline.astro'
 import Properties from '../../../components/Properties.astro'
 import ReaderPanel from '../../../components/ReaderPanel.astro'
+import ReaderToggle from '../../../components/ReaderToggle.astro'
 import Page from '../../../layouts/Page.astro'
 import { propertiesOf } from '../../../properties.ts'
 import { videoPlayerScript } from '../../../link-previews/player.ts'
@@ -26,7 +27,7 @@ import { musicProperties } from '../../../music/page.ts'
 import { languageOf } from '../../../rendering/language.ts'
 import { sectionBarScript } from '../../../section-bar.ts'
 import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
-import { readerHeadScript, readerScript, READER_SHORTCUT } from '../../../reader.ts'
+import { readerHeadScript, readerScript } from '../../../reader.ts'
 import { READER_PANEL_ID } from '../../../rendering/anchors.ts'
 import { STORE_CATALOG_URL } from '../../../site.ts'
 
@@ -82,6 +83,7 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
     noindex={signals.noindex}
     lang={languageOf(data)}
     bare
+    reader
 >
     {/* `data-heading` keeps the text of the H1 of the note, which an old hash names (URL-14). */}
     {/* The full-text search shows the title of the title index: the fallback title when */}
@@ -124,18 +126,19 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                 {/* link saves the Markdown form of the note, named after its title, with no */}
                 {/* script (issue 137); the answer names the same file. Before it, the toggle */}
                 {/* of the reader mode and, in that mode, the button of its settings (issue 4, */}
-                {/* R109): both are hidden until their script runs, and show in the free space */}
-                {/* at the left, so nothing moves. */}
+                {/* R109). Both hold their place from the first paint, invisible until their */}
+                {/* script runs, so nothing moves when it shows them (R57); the style sheet */}
+                {/* gives the button of the settings its place only in the reader mode, which */}
+                {/* the head sets before the first paint. */}
                 <span class='-my-2 ml-auto flex items-center gap-2'>
                     <button
                         type='button'
-                        class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                        class='button-quiet invisible h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
                         aria-label='Reader settings'
                         title='Reader settings'
                         aria-expanded='false'
                         aria-controls={READER_PANEL_ID}
                         data-reader-settings
-                        hidden
                     >
                         <svg
                             class='h-5 w-5'
@@ -150,30 +153,7 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                             <path d='M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4'></path>
                         </svg>
                     </button>
-                    <button
-                        type='button'
-                        class='button-quiet reader-toggle h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
-                        aria-label='Reader mode'
-                        title='Reader mode'
-                        aria-pressed='false'
-                        aria-keyshortcuts={READER_SHORTCUT}
-                        data-reader-toggle
-                        hidden
-                    >
-                        <svg
-                            class='h-5 w-5'
-                            viewBox='0 0 24 24'
-                            fill='none'
-                            stroke='currentColor'
-                            stroke-width='2'
-                            stroke-linecap='round'
-                            stroke-linejoin='round'
-                            aria-hidden='true'
-                            focusable='false'
-                        >
-                            <path d='M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z'></path>
-                        </svg>
-                    </button>
+                    <ReaderToggle place='band' />
                     <a
                         class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
                         href={markdownDownloadPath(note.vaultPath, header.heading)}

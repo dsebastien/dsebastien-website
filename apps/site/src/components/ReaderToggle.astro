@@ -1,0 +1,42 @@
+---
+import { READER_SHORTCUT } from '../reader.ts'
+
+// The toggle of the reader mode of a note page (issue 4, R109): in the title
+// band, before the Markdown download, and in the header, where the style
+// sheet shows it only on a phone in the reader mode, so a reader leaves the
+// mode without scrolling back to the title. It keeps its place from the first
+// paint and is invisible until its script runs (`readerScript`), so nothing
+// moves when it shows (CLS, R57). Its name stays; `aria-pressed` says the mode.
+interface Props {
+    place: 'band' | 'header'
+}
+
+const { place } = Astro.props
+---
+
+<button
+    type='button'
+    class:list={[
+        'button-quiet reader-toggle invisible h-11 w-11 p-0',
+        place === 'band' && 'sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+    ]}
+    aria-label='Reader mode'
+    title='Reader mode'
+    aria-pressed='false'
+    aria-keyshortcuts={READER_SHORTCUT}
+    data-reader-toggle={place}
+>
+    <svg
+        class='h-5 w-5'
+        viewBox='0 0 24 24'
+        fill='none'
+        stroke='currentColor'
+        stroke-width='2'
+        stroke-linecap='round'
+        stroke-linejoin='round'
+        aria-hidden='true'
+        focusable='false'
+    >
+        <path d='M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z'></path>
+    </svg>
+</button>

@@ -317,7 +317,7 @@ The small panel that the Appearance button of the header opens on a phone, with 
 _Avoid_: settings, theme menu
 
 **Reader mode**:
-A state of a note page that keeps only the title, the dates, the text with its images and the outline, in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
+A state of a note page that keeps only the site header, the title, the dates, the text with its images and the outline, in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
 _Avoid_: focus mode, reading view
 
 **Agent**:

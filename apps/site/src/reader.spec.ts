@@ -39,9 +39,11 @@ describe('the settings of the reader', () => {
         expect(settingsOf(stored)).toEqual({ family: 'serif', size: 22, leading: 2, width: 64 })
     })
 
-    test('a value out of the range takes the nearest end', () => {
+    test('a value out of the range takes the nearest end, also a huge one', () => {
         const stored = JSON.stringify({ size: 400, leading: -3, width: 1e9 })
         expect(settingsOf(stored)).toEqual({ family: 'sans', size: 24, leading: 1.5, width: 80 })
+        const huge = JSON.stringify({ size: 1e300, leading: -1e300, width: Number.MAX_VALUE })
+        expect(settingsOf(huge)).toEqual({ family: 'sans', size: 24, leading: 1.5, width: 80 })
     })
 
     test('a value between two steps takes the nearest step', () => {
@@ -130,15 +132,20 @@ describe('the script of the head', () => {
 // the settings. A DOM test: the markup holds the attributes of the title band
 // of a note page, and the script runs as the page runs it.
 const BAND = `
+    <header class="site-header">
+        <a href="/">Site</a>
+        <button type="button" class="invisible" aria-label="Reader mode" aria-pressed="false"
+            data-reader-toggle="header">R</button>
+    </header>
     <div class="title-band">
         <h1>Rain barrel</h1>
         <p>
             <span>Created <time>1 May 2026</time></span>
             <span class="actions">
                 <button type="button" aria-label="Reader settings" aria-expanded="false"
-                    aria-controls="reader-panel" data-reader-settings hidden>S</button>
-                <button type="button" aria-label="Reader mode" aria-pressed="false"
-                    data-reader-toggle hidden>R</button>
+                    aria-controls="reader-panel" class="invisible" data-reader-settings>S</button>
+                <button type="button" class="invisible" aria-label="Reader mode" aria-pressed="false"
+                    data-reader-toggle="band">R</button>
                 <a href="/-/md/x.md" data-markdown-download>D</a>
             </span>
         </p>
@@ -210,37 +217,51 @@ afterEach(async () => {
 })
 
 describe('the toggle of the reader mode', () => {
-    test('shows with its script, and says that it is not pressed', () => {
+    // The controls keep their place from the first paint (`invisible`, R57):
+    // the script only makes them visible, so nothing moves when it runs. The
+    // style sheet shows the button of the settings, and the toggle of the
+    // header of a phone, only in the reader mode.
+    test('show with their script, and say that the mode is not pressed', () => {
         load()
-        const toggle = one('[data-reader-toggle]')
-        expect(toggle.hidden).toBe(false)
-        expect(toggle.getAttribute('aria-pressed')).toBe('false')
-        // The settings belong to the reader mode: their button shows only in it.
-        expect(one('[data-reader-settings]').hidden).toBe(true)
+        for (const control of document.querySelectorAll(
+            '[data-reader-toggle], [data-reader-settings]'
+        )) {
+            expect(control.classList.contains('invisible')).toBe(false)
+            expect((control as HTMLElement).hidden).toBe(false)
+        }
+        expect(one('[data-reader-toggle="band"]').getAttribute('aria-pressed')).toBe('false')
         expect(root()['reader']).toBeUndefined()
     })
 
     test('a click turns the mode on and off, stores it and says that it is pressed', () => {
         load()
-        const toggle = one('[data-reader-toggle]')
+        const toggle = one('[data-reader-toggle="band"]')
         toggle.click()
         expect(root()['reader']).toBe('on')
         expect(toggle.getAttribute('aria-pressed')).toBe('true')
+        // Both toggles say the same.
+        expect(one('[data-reader-toggle="header"]').getAttribute('aria-pressed')).toBe('true')
         expect(window.localStorage.getItem(READER_KEY)).toBe('on')
-        expect(one('[data-reader-settings]').hidden).toBe(false)
 
         toggle.click()
         expect(root()['reader']).toBeUndefined()
         expect(toggle.getAttribute('aria-pressed')).toBe('false')
         expect(window.localStorage.getItem(READER_KEY)).toBeNull()
-        expect(one('[data-reader-settings]').hidden).toBe(true)
+    })
+
+    test('the toggle of the header leaves the mode, and the focus goes to the toggle of the title band', () => {
+        load({ [READER_KEY]: 'on' })
+        const header = one('[data-reader-toggle="header"]')
+        header.focus()
+        header.click()
+        expect(root()['reader']).toBeUndefined()
+        expect(document.activeElement).toBe(one('[data-reader-toggle="band"]'))
     })
 
     test('a stored mode shows pressed at the load', () => {
         load({ [READER_KEY]: 'on' })
         expect(root()['reader']).toBe('on')
-        expect(one('[data-reader-toggle]').getAttribute('aria-pressed')).toBe('true')
-        expect(one('[data-reader-settings]').hidden).toBe(false)
+        expect(one('[data-reader-toggle="band"]').getAttribute('aria-pressed')).toBe('true')
     })
 
     test('the key r turns it on and off outside a field', () => {
@@ -346,6 +367,6 @@ describe('the panel of the reader settings', () => {
         key('r')
         expect(root()['reader']).toBeUndefined()
         expect(one('[data-reader-panel]').hidden).toBe(true)
-        expect(document.activeElement).toBe(one('[data-reader-toggle]'))
+        expect(document.activeElement).toBe(one('[data-reader-toggle="band"]'))
     })
 })

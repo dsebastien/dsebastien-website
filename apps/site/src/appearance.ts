@@ -33,7 +33,7 @@ export const appearanceScript = `{
             const inside = box.contains(document.activeElement) || document.activeElement === document.body
             panel.hidden = true
             button.setAttribute('aria-expanded', 'false')
-            if (refocus && inside) button.focus()
+            if (refocus && inside) button.focus({ preventScroll: true })
         }
         button.addEventListener('click', () => (panel.hidden ? open() : close()))
         document.addEventListener('keydown', (event) => {

@@ -152,19 +152,25 @@ test.describe('the properties panel', () => {
 
 // The reader mode of a note page (issue 4, R109): a style switch on the same HTML.
 test.describe('the reader mode', () => {
-    test('the toggle and the key r keep only the title, the dates, the text and the outline, on every note page', async ({
+    test('the toggle and the key r keep only the header, the title, the dates, the text and the outline, on every note page', async ({
         page
     }, info) => {
         await openPage(page, 'long', 'dark')
         const root = page.locator('html')
-        const toggle = page.getByRole('button', { name: 'Reader mode' })
+        const toggle = page.locator('[data-reader-toggle="band"]')
+        const header = page.locator('[data-reader-toggle="header"]')
         await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+        await expect(header).toBeHidden()
         await toggle.click()
         await expect(root).toHaveAttribute('data-reader', 'on')
         await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-        for (const selector of ['.site-header', 'body > footer', '[data-type-badge]']) {
+        for (const selector of ['body > footer', '[data-type-badge]']) {
             await expect(page.locator(selector)).toBeHidden()
         }
+        // The header stays (R109); on a phone it holds a second toggle.
+        await expect(page.locator('.site-header')).toBeVisible()
+        if (isDesktop(info.project.name)) await expect(header).toBeHidden()
+        else await expect(header).toHaveAttribute('aria-pressed', 'true')
         await expect(page.locator('[data-note-title]')).toBeVisible()
         await expect(page.locator('.title-band time').first()).toBeVisible()
         await expect(page.locator('[data-reader-end]')).toBeVisible()
@@ -182,15 +188,46 @@ test.describe('the reader mode', () => {
         await page.keyboard.press('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
         await expect(page.locator('[data-properties]')).toBeVisible()
-        await expect(page.locator('.site-header')).toBeVisible()
         expect(await page.evaluate(() => localStorage.getItem('reader'))).toBeNull()
+        // On a phone the toggle of the header leaves the mode with no scroll back to the title.
+        if (!isDesktop(info.project.name)) {
+            await toggle.click()
+            await page.mouse.wheel(0, 2000)
+            await expect(header).toBeInViewport()
+            await header.click()
+            await expect(root).not.toHaveAttribute('data-reader', 'on')
+        }
+    })
+
+    test('the palette turns it on and off, and r typed in the field of the palette is text', async ({
+        page
+    }) => {
+        await openPage(page, 'short', 'dark')
+        const root = page.locator('html')
+        const field = page.getByRole('combobox')
+        await page.locator('[data-note-title]').click()
+        await page.keyboard.press('/')
+        await expect(field).toBeFocused()
+        await page.keyboard.type('r')
+        await expect(field).toHaveValue('r')
+        await expect(root).not.toHaveAttribute('data-reader', 'on')
+        await page.keyboard.type('eader mode')
+        await expect(page.getByRole('option', { name: /Turn on the reader mode/u })).toBeVisible()
+        await page.keyboard.press('Enter')
+        await expect(root).toHaveAttribute('data-reader', 'on')
+        await page.keyboard.press('/')
+        await expect(field).toBeFocused()
+        await page.keyboard.type('reader mode')
+        await expect(page.getByRole('option', { name: /Turn off the reader mode/u })).toBeVisible()
+        await page.keyboard.press('Enter')
+        await expect(root).not.toHaveAttribute('data-reader', 'on')
     })
 
     test('the settings change the text and hold; the panel closes on Escape and outside', async ({
         page
     }, info) => {
         await openPage(page, 'long', 'light')
-        await page.getByRole('button', { name: 'Reader mode' }).click()
+        await page.locator('[data-reader-toggle="band"]').click()
         const button = page.getByRole('button', { name: 'Reader settings' })
         const panel = page.getByRole('group', { name: 'Reader settings' })
         const text = page.locator('[data-note-body]')
@@ -351,7 +388,7 @@ test.describe('with no script', () => {
             await expect(page.locator('main')).toBeVisible()
             await expect(page.locator('[data-mode-switch]')).toBeHidden()
             await expect(page.locator('[data-design-switch]')).toBeHidden()
-            await expect(page.locator('[data-reader-toggle]')).toBeHidden()
+            await expect(page.locator('[data-reader-toggle="band"]')).toBeHidden()
             // Firefox runs no script of a test in a page with scripts off.
             if (browserName !== 'firefox') {
                 await settle(page)

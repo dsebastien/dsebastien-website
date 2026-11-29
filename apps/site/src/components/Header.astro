@@ -4,6 +4,7 @@ import AppearanceSwitch from './AppearanceSwitch.astro'
 import DesignSwitch from './DesignSwitch.astro'
 import ModeSwitch from './ModeSwitch.astro'
 import PaletteLoader from './PaletteLoader.astro'
+import ReaderToggle from './ReaderToggle.astro'
 import logo from '../icons/icon.svg?raw'
 import { SITE_NAME } from '../site.ts'
 
@@ -31,9 +32,14 @@ import { SITE_NAME } from '../site.ts'
 interface Props {
     /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
+    /**
+     * True on a note page: the toggle of the reader mode, which the style sheet
+     * shows only on a phone in the reader mode (issue 4, R109).
+     */
+    reader?: boolean
 }
 
-const { modeSwitch = true } = Astro.props
+const { modeSwitch = true, reader = false } = Astro.props
 const mark = logo.replace(
     '<svg ',
     '<svg width="32" height="32" aria-hidden="true" focusable="false" class="block" '
@@ -48,6 +54,7 @@ const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '
             <span class='display truncate'>{SITE_NAME}</span>
         </a>
         <div class='ml-auto flex shrink-0 items-center gap-2'>
+            {modeSwitch && reader && <ReaderToggle place='header' />}
             {modeSwitch && <AppearanceSwitch />}
             {modeSwitch && <DesignSwitch />}
             {modeSwitch && <ModeSwitch />}

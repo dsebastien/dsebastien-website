@@ -92,8 +92,9 @@ export const READER_STEP_CONTROLS = [
 /**
  * The settings of the reader from their stored text. Text that is not a JSON
  * object gives the defaults; a font that is not one of the steps gives the
- * default font; a number takes the nearest step, so a value out of the range
- * takes the nearest end; any other value gives the default of its setting.
+ * default font; a finite number is first held in the range of the steps (a
+ * huge value too), then takes the nearest step; any other value gives the
+ * default of its setting.
  * The page runs this function as text (`toString()`), so it names nothing
  * outside its parameters.
  */
@@ -115,8 +116,9 @@ export function readerSettingsOf(
     const nearest = (name: ReaderStep): number => {
         const wanted = field(name)
         if (typeof wanted !== 'number' || !Number.isFinite(wanted)) return defaults[name]
+        const held = Math.min(Math.max(wanted, Math.min(...steps[name])), Math.max(...steps[name]))
         return steps[name].reduce(
-            (best, step) => (Math.abs(step - wanted) < Math.abs(best - wanted) ? step : best),
+            (best, step) => (Math.abs(step - held) < Math.abs(best - held) ? step : best),
             defaults[name]
         )
     }
@@ -164,11 +166,17 @@ export const readerHeadScript = `{
 
 /**
  * The script of the controls of the reader mode, at the end of the body of a
- * note page. It shows the toggle, hidden until it runs (CLS, R57; a page with
- * no script has no reader mode), and marks its pressed state. A click on the
- * toggle or the key `r` (not in a field, with no Ctrl, Alt or Cmd) turns the
- * mode on or off and stores it. The button of the settings shows only in the
- * reader mode; it opens the panel and moves the focus to the current font.
+ * note page. Its controls keep their place from the first paint, invisible
+ * (`invisible`) until it runs, so nothing moves when it shows them (CLS,
+ * R57); a page with no script has no reader mode. Two toggles, one in the
+ * title band and one in the header, which the style sheet shows only on a
+ * phone in the reader mode, so a reader leaves it without scrolling back; it
+ * marks their pressed state. A click on a toggle or the key `r` (not in a
+ * field, with no Ctrl, Alt or Cmd) turns the mode on or off and stores it.
+ * The focus that was on the toggle of the header or in the panel, which leave
+ * with the mode, goes to the toggle of the title band. The button of the
+ * settings, which the style sheet shows only in the reader mode, opens the
+ * panel and moves the focus to the current font.
  * As the Appearance panel (issue 138): a second click, Escape or a click
  * outside closes the panel and gives the focus back to its button; a focus
  * that leaves it for another control closes it and stays there. A choice
@@ -179,7 +187,8 @@ export const readerHeadScript = `{
  */
 export const readerScript = `{
     const root = document.documentElement
-    const toggle = document.querySelector('[data-reader-toggle]')
+    const toggles = [...document.querySelectorAll('[data-reader-toggle]')]
+    const toggle = document.querySelector('[data-reader-toggle="band"]')
     const button = document.querySelector('[data-reader-settings]')
     const panel = document.querySelector('[data-reader-panel]')
     if (toggle && button && panel) {
@@ -203,8 +212,7 @@ export const readerScript = `{
         const isOn = () => root.dataset.reader === 'on'
         const inside = (element) => element !== null && (button.contains(element) || panel.contains(element))
         const mark = () => {
-            toggle.setAttribute('aria-pressed', String(isOn()))
-            button.hidden = !isOn()
+            for (const each of toggles) each.setAttribute('aria-pressed', String(isOn()))
             for (const choice of panel.querySelectorAll('[data-reader-font]')) {
                 choice.checked = choice.value === settings.family
             }
@@ -230,15 +238,15 @@ export const readerScript = `{
             const focused = inside(document.activeElement) || document.activeElement === document.body
             panel.hidden = true
             button.setAttribute('aria-expanded', 'false')
-            if (refocus && focused) button.focus()
+            if (refocus && focused) button.focus({ preventScroll: true })
         }
         const turn = (on) => {
-            const focused = inside(document.activeElement)
+            const focused = inside(document.activeElement) || (toggles.includes(document.activeElement) && document.activeElement !== toggle)
             show(on, settings, document)
             write(${JSON.stringify(READER_KEY)}, on ? 'on' : null)
             if (!on) close(false)
             mark()
-            if (!on && focused) toggle.focus()
+            if (!on && focused) toggle.focus({ preventScroll: true })
         }
         const save = (next) => {
             settings = next
@@ -252,7 +260,7 @@ export const readerScript = `{
             if (!isOn()) close(false)
             mark()
         }
-        toggle.addEventListener('click', () => turn(!isOn()))
+        for (const each of toggles) each.addEventListener('click', () => turn(!isOn()))
         button.addEventListener('click', () => (panel.hidden ? open() : close()))
         for (const choice of panel.querySelectorAll('[data-reader-font]')) {
             choice.addEventListener('change', () => save({ ...settings, family: choice.value }))
@@ -267,7 +275,7 @@ export const readerScript = `{
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape' && !panel.hidden) {
                 event.preventDefault()
-                if (!inside(document.activeElement)) button.focus()
+                if (!inside(document.activeElement)) button.focus({ preventScroll: true })
                 close()
                 return
             }
@@ -292,6 +300,6 @@ export const readerScript = `{
             if (event.key === null || event.key.startsWith(${JSON.stringify(READER_KEY)})) sync()
         })
         mark()
-        toggle.hidden = false
+        for (const control of [...toggles, button]) control.classList.remove('invisible')
     }
 }`

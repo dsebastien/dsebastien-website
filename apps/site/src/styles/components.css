@@ -962,21 +962,18 @@
 }
 
 /* Out of the layers, so that the reader mode wins over the utilities of the
-   markup (`max-w-[72ch]` of the text). In the reader mode, only the title,
-   the dates, the text with its images and the outline stay: the header and
-   the footer, the type badge, the properties, the backlinks, the ad and the
-   newsletter bar leave, and the line at the end of the text shows. */
+   markup (`max-w-[72ch]` of the text). In the reader mode, the site header,
+   the title, the dates, the text with its images and the outline stay
+   (R109): the footer, the type badge, the properties, the backlinks, the ad
+   and the newsletter bar leave, and the line at the end of the text shows. */
 :root[data-reader] {
     --reader-size: 1.125rem;
     --reader-leading: 1.75;
     --reader-width: 72ch;
-    /* No sticky header: a link to a heading only leaves a little room. */
-    scroll-padding-top: 1rem;
 }
 
 :root[data-reader]
     :is(
-        .site-header,
         body > footer,
         [data-type-badge],
         .note-properties,
@@ -987,6 +984,20 @@
     display: none;
 }
 
+/* The button of the settings has its place only in the reader mode, and the
+   toggle of the header only on a phone in the reader mode: the head sets the
+   mode before the first paint, so neither moves the page when it shows. */
+:root:not([data-reader]) [data-reader-settings],
+[data-reader-toggle='header'] {
+    display: none;
+}
+
+@media (width < 40rem) {
+    :root[data-reader] [data-reader-toggle='header'] {
+        display: inline-flex;
+    }
+}
+
 :root[data-reader] .reader-end {
     display: block;
     max-width: var(--reader-width);
@@ -995,18 +1006,6 @@
 /* No right rail: the text keeps its place, and its column can grow. */
 :root[data-reader] .note-layout {
     @apply xl:grid-cols-[13rem_minmax(0,1fr)];
-}
-
-/* The bar of the current section is at the top: there is no header above it. */
-:root[data-reader] .section-bar {
-    @apply top-0;
-}
-
-@media (width < 64rem) {
-    :root[data-reader]:has(.section-bar) {
-        /* The bar (min-h-11, 2.75rem) and 0.75rem of slack. */
-        scroll-padding-top: 3.5rem;
-    }
 }
 
 :root[data-reader] .note-text {

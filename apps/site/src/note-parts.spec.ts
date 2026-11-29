@@ -462,11 +462,17 @@ describe('download of the Markdown of a note page', () => {
 // script runs; the head shows the stored mode before any style.
 describe('the reader mode of a note page', () => {
     test('has a toggle in the title band with its name, its pressed state and its key', () => {
-        const toggle = select('.title-band button[data-reader-toggle]', pageOf(BARREL))
+        const toggle = select('.title-band button[data-reader-toggle="band"]', pageOf(BARREL))
         expect(toggle?.properties['ariaLabel']).toBe('Reader mode')
         expect(toggle?.properties['ariaPressed']).toBe('false')
         expect(toggle?.properties['ariaKeyShortcuts']).toBe('r')
-        expect(toggle?.properties['hidden']).toBe(true)
+        // It keeps its place from the first paint, invisible until its script runs (R57).
+        expect(toggle?.properties['hidden']).toBeUndefined()
+        expect(toggle?.properties['className']).toContain('invisible')
+        // The header holds a second one, which the style sheet shows on a phone in the mode.
+        const header = select('.site-header button[data-reader-toggle="header"]', pageOf(BARREL))
+        expect(header?.properties['ariaLabel']).toBe('Reader mode')
+        expect(header?.properties['className']).toContain('invisible')
         // The toggle and the download share the end of the row.
         const actions = select('.title-band span:has(> [data-reader-toggle])', pageOf(BARREL))
         expect(actions?.properties['className']).toContain('ml-auto')
@@ -481,7 +487,8 @@ describe('the reader mode of a note page', () => {
         const button = select('.title-band button[data-reader-settings]', page)
         expect(button?.properties['ariaControls']).toEqual(['reader-panel'])
         expect(button?.properties['ariaExpanded']).toBe('false')
-        expect(button?.properties['hidden']).toBe(true)
+        expect(button?.properties['hidden']).toBeUndefined()
+        expect(button?.properties['className']).toContain('invisible')
         const panel = select('.title-band #reader-panel[data-reader-panel]', page)
         expect(panel?.properties['hidden']).toBe(true)
         expect(
@@ -545,7 +552,7 @@ describe('the reader mode of a note page', () => {
 
     test('is on every note page', () => {
         for (const [path, page] of pages) {
-            expect(selectAll('[data-reader-toggle]', page), path).toHaveLength(1)
+            expect(selectAll('[data-reader-toggle]', page), path).toHaveLength(2)
             expect(selectAll('[data-reader-end]', page), path).toHaveLength(1)
         }
     })
