@@ -275,8 +275,11 @@ describe('design base', () => {
 
     test('shows a hand cursor on buttons and on what a click opens', async () => {
         const css = await readStylesheets()
-        const rule = /([^{}]*)\{[^}]*cursor:pointer/u.exec(css)
-        expect(rule).not.toBeNull()
+        // The base rule of the site; a page can add its own (the filters of the graph, issue 52).
+        const rule = [...css.matchAll(/([^{}]*)\{[^}]*cursor:pointer/gu)].find((match) =>
+            (match[1] ?? '').includes('button')
+        )
+        expect(rule).toBeDefined()
         for (const selector of ['button', 'summary', 'select', '[role=button]']) {
             expect(rule?.[1] ?? '').toContain(selector)
         }
