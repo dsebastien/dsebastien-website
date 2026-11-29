@@ -146,11 +146,6 @@
         @apply transition-colors;
     }
 
-    .badge-link:hover .badge {
-        --badge-edge: var(--color-primary);
-        --badge-fill: var(--badge-hover, var(--color-badge-hover));
-    }
-
     [data-type-family='knowledge'] {
         --badge-fill: var(--color-badge-knowledge);
         --badge-edge: var(--color-badge-knowledge-edge);
@@ -1007,6 +1002,14 @@
     .reader-end a {
         @apply link;
     }
+}
+
+/* Out of the layers, so that it wins over the `badge` utility: under the
+   pointer, a badge that is a link takes the darker fill of its family (or of
+   the badge with no family) and the edge of the text color. */
+.badge-link:hover .badge {
+    border-color: var(--color-primary);
+    background-color: var(--badge-hover, var(--color-badge-hover));
 }
 
 /* Out of the layers, so that the reader mode wins over the utilities of the
