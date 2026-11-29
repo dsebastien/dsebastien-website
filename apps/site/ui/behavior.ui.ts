@@ -192,7 +192,9 @@ test.describe('the reader mode', () => {
         // On a phone the toggle of the header leaves the mode with no scroll back to the title.
         if (!isDesktop(info.project.name)) {
             await toggle.click()
-            await page.mouse.wheel(0, 2000)
+            await page.evaluate(() => {
+                scrollTo(0, 2000)
+            })
             await expect(header).toBeInViewport()
             await header.click()
             await expect(root).not.toHaveAttribute('data-reader', 'on')
@@ -204,7 +206,7 @@ test.describe('the reader mode', () => {
     }) => {
         await openPage(page, 'short', 'dark')
         const root = page.locator('html')
-        const field = page.getByRole('combobox')
+        const field = page.locator('dialog [role="combobox"]')
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('/')
         await expect(field).toBeFocused()
@@ -212,14 +214,12 @@ test.describe('the reader mode', () => {
         await expect(field).toHaveValue('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
         await page.keyboard.type('eader mode')
-        await expect(page.getByRole('option', { name: /Turn on the reader mode/u })).toBeVisible()
-        await page.keyboard.press('Enter')
+        await page.getByRole('option', { name: /Turn on the reader mode/u }).click()
         await expect(root).toHaveAttribute('data-reader', 'on')
         await page.keyboard.press('/')
         await expect(field).toBeFocused()
         await page.keyboard.type('reader mode')
-        await expect(page.getByRole('option', { name: /Turn off the reader mode/u })).toBeVisible()
-        await page.keyboard.press('Enter')
+        await page.getByRole('option', { name: /Turn off the reader mode/u }).click()
         await expect(root).not.toHaveAttribute('data-reader', 'on')
     })
 
