@@ -259,9 +259,17 @@ describe('the title of a note page (IDX-01, IDX-03, IDX-07)', () => {
     })
 
     test('takes the first heading over the file name, and drops a prefix of the type', () => {
-        expect(textOf(select('h1', noteOf(SEEDS)))).toBe('Seeds of Time')
         expect(textOf(select('h1', noteOf(MULCH)))).toBe('Mulch')
         expect(titleOf(noteOf(MULCH))).toBe('Mulch · AI wiki article · Sébastien’s Notes')
+    })
+
+    // R111: a first heading that repeats the file name loses the suffix of the type too.
+    test('drops the suffix of the type from the first heading, and the old anchor keeps it', () => {
+        const page = noteOf(SEEDS)
+        const h1 = select('h1', page)
+        expect(textOf(h1)).toBe('Seeds of Time')
+        expect(titleOf(page)).toBe('Seeds of Time · Book · Sébastien’s Notes')
+        expect(h1?.properties['dataHeading']).toBe('Seeds of Time (Book)')
     })
 
     // Issue 94: the H1 keeps the display title, only the title of the page changes.

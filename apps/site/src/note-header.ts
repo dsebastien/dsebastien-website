@@ -1,10 +1,11 @@
 // The title band of a note page (issue 47, R58): the display title, the type
 // badge and the created and updated dates.
 //
-// The display title follows IDX-03 and R23: the `title` property when it says
-// something else than the file name (with or without the prefix and the
+// The display title follows IDX-03, R23 and R111: the `title` property when it
+// says something else than the file name (with or without the prefix and the
 // suffix of the note type), else the first heading of the note, else the
-// file name without the prefix and the suffix of its note type. The type
+// file name. The first heading and the file name lose the prefix and the
+// suffix of the note type; the property keeps them. The type
 // badge is the label of the note type that the Starter Kit gives the note
 // (decision R61, issue 49).
 //
@@ -70,7 +71,7 @@ export function noteHeader(input: NoteHeaderInput): NoteHeader {
         input.noteType === undefined
             ? undefined
             : { name: input.noteType.name, ...typeLabelOf(input.noteType) }
-    const bareName = bareNameOf(input.fileName, input.noteType)
+    const bareName = withoutAffixes(input.fileName, input.noteType)
     const title = titleOf(input, bareName)
     return {
         title,
@@ -86,12 +87,13 @@ export function noteHeader(input: NoteHeaderInput): NoteHeader {
 const TOKEN = /\{\{[^}]*\}\}/u
 
 /**
- * The file name without the prefix and the suffix of its note type, when it
- * carries them as the Starter Kit gives them. An affix with a token, or one
- * that would leave no name, stays.
+ * A name without the prefix and the suffix of its note type, when it carries
+ * them as the Starter Kit gives them: the file name, or the first heading,
+ * which often repeats it (R111). An affix with a token, or one that would
+ * leave no name, stays.
  */
-function bareNameOf(fileName: string, noteType: HeaderNoteType | undefined): string {
-    let name = fileName
+function withoutAffixes(text: string, noteType: HeaderNoteType | undefined): string {
+    let name = text
     const prefix = noteType?.prefix
     if (prefix !== undefined && !TOKEN.test(prefix) && name.startsWith(prefix)) {
         name = name.slice(prefix.length)
@@ -100,11 +102,11 @@ function bareNameOf(fileName: string, noteType: HeaderNoteType | undefined): str
     if (suffix !== undefined && !TOKEN.test(suffix) && name.endsWith(suffix)) {
         name = name.slice(0, name.length - suffix.length)
     }
-    return name.trim() === '' ? fileName : name
+    return name.trim() === '' ? text : name
 }
 
 function titleOf(
-    { fileName, properties, firstHeading }: NoteHeaderInput,
+    { fileName, noteType, properties, firstHeading }: NoteHeaderInput,
     bareName: string
 ): string {
     const property = properties['title']
@@ -115,8 +117,9 @@ function titleOf(
             return title
         }
     }
-    if (firstHeading !== undefined && firstHeading.trim() !== '') {
-        return firstHeading.trim()
+    const heading = firstHeading?.trim() ?? ''
+    if (heading !== '') {
+        return withoutAffixes(heading, noteType).trim()
     }
     return bareName
 }

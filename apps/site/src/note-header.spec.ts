@@ -104,6 +104,54 @@ describe('the display title of a note with a note type', () => {
     })
 })
 
+describe('the display title from the first heading of a note with a note type', () => {
+    const moc = { name: 'maps-of-content', displayName: 'Maps of Content', suffix: ' (MoC)' }
+    const wiki = { name: 'ai-wiki-articles', displayName: 'AI Wiki Articles', prefix: 'AI Wiki - ' }
+
+    test('is the first heading without the suffix of its type (R111)', () => {
+        const header = noteHeader({
+            ...NOTE,
+            fileName: 'Project Management (MoC)',
+            noteType: moc,
+            firstHeading: 'Project Management (MoC)'
+        })
+        expect(header.title).toBe('Project Management')
+        expect(header.heading).toBe('Project Management')
+    })
+
+    test('is the first heading without the prefix of its type', () => {
+        expect(
+            noteHeader({ ...NOTE, noteType: wiki, firstHeading: ' AI Wiki - Mulch layers ' }).title
+        ).toBe('Mulch layers')
+    })
+
+    test('keeps an affix with a token of the Starter Kit', () => {
+        const posts = { name: 'social-posts', displayName: 'Social Posts', prefix: '{{date}} - ' }
+        expect(
+            noteHeader({ ...NOTE, noteType: posts, firstHeading: '{{date}} - Frost' }).title
+        ).toBe('{{date}} - Frost')
+    })
+
+    test('keeps a first heading that is only the affix, or that does not carry it', () => {
+        expect(noteHeader({ ...NOTE, noteType: moc, firstHeading: '(MoC)' }).title).toBe('(MoC)')
+        expect(noteHeader({ ...NOTE, noteType: moc, firstHeading: ' (MoC)' }).title).toBe('(MoC)')
+        expect(noteHeader({ ...NOTE, noteType: moc, firstHeading: 'Compost' }).title).toBe(
+            'Compost'
+        )
+    })
+
+    test('does not change a title property that carries the affix', () => {
+        expect(
+            noteHeader({
+                ...NOTE,
+                noteType: moc,
+                properties: { title: 'Gardens (MoC)' },
+                firstHeading: 'Compost (MoC)'
+            }).title
+        ).toBe('Gardens (MoC)')
+    })
+})
+
 describe('the type badge of a note', () => {
     test('is the label of its note type', () => {
         const header = noteHeader({

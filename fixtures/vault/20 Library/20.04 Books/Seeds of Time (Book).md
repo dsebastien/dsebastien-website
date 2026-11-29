@@ -7,6 +7,6 @@ created: 2031-03-13T08:00
 updated: 2031-03-13T08:00
 ---
 
-# Seeds of Time
+# Seeds of Time (Book)
 
 Notes to come after the first read.

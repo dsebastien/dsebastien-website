@@ -272,7 +272,7 @@
         },
         {
             "id": "note-type-affixes",
-            "covers": "Notes whose file names carry the prefix or the suffix of their note type in `fixtures/note-types.json` (issue 49): a `title` property that only repeats the file name, a note with an H1, two notes with the same H1, a prefix, and a `description` property.",
+            "covers": "Notes whose file names carry the prefix or the suffix of their note type in `fixtures/note-types.json` (issue 49): a `title` property that only repeats the file name, a note with an H1 that repeats the suffix of its type (R111), two notes with the same H1, a prefix, and a `description` property.",
             "files": [
                 "20 Library/20.04 Books/The Patient Gardener (Book).md",
                 "20 Library/20.04 Books/Seeds of Time (Book).md",
