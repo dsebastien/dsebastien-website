@@ -6,6 +6,7 @@ import { obsidianTwins } from './names.ts'
 import { sortByCodePoint } from './order.ts'
 import type { Device, Vault } from './ports.ts'
 import { scanDenied, scanVault } from './queue.ts'
+import { status } from './tool.ts'
 
 // The refresh of the frozen lists after a publication, an unpublish and a
 // takedown (decision R84, issue 134), in Obsidian only: the Rust program has
@@ -47,6 +48,15 @@ export class SeenNotes {
     }
 }
 
+/**
+ * The check after a run, for its refresh: the notes that it read, and the
+ * notes of its queue that are older than the published version (R108).
+ */
+export interface CheckAfterRun {
+    readonly seen: SeenNotes
+    readonly older: readonly string[]
+}
+
 /** A vault that gives each note that it reads to `seen`. */
 export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
     return {
@@ -77,17 +87,23 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
  * asked (R72), also a twin of a file of the deny list or of another file
  * (issue 115), and the serializer face does not ask a path that Obsidian
  * changes (issue 110). Each note is read again just before the call, and its
- * guards are checked on that text.
+ * guards are checked on that text. A note that is older than the published
+ * version is never asked (R108): the refresh would rewrite its text, and the
+ * next plan would take it by default. `check` is the check after the run:
+ * the notes that it read and its list `olderThanPublished`. Without it, the
+ * queue is computed, and a queue that cannot be computed asks no note.
  */
 export async function notesToRefreshAfter(
     device: Device,
-    seen?: SeenNotes
+    check?: CheckAfterRun
 ): Promise<{
     readonly paths: string[]
     readonly problems: { readonly path: string; readonly message: string }[]
 }> {
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
+    const seen = check?.seen
+    const held = new Set(check?.older ?? (await status(device)).olderThanPublished)
     const problems: { path: string; message: string }[] = []
     // The listing reads no file: the twins are computed over every file of
     // now, whatever the check read (R72, issue 115).
@@ -116,7 +132,7 @@ export async function notesToRefreshAfter(
     const twins = obsidianTwins([...notes, ...others, ...denied])
     const paths: string[] = []
     for (const path of candidates) {
-        if (twins.has(path)) {
+        if (twins.has(path) || held.has(path)) {
             continue
         }
         // The text of now: a guard added since the scan is seen.
@@ -148,14 +164,17 @@ export async function notesToRefreshAfter(
  * a refresh after a run is not owed. A note that the refresh writes and that
  * is published is a changed note for the next plan.
  */
-export async function refreshAfterRun(device: Device, seen?: SeenNotes): Promise<ListsAfterRun> {
+export async function refreshAfterRun(
+    device: Device,
+    check?: CheckAfterRun
+): Promise<ListsAfterRun> {
     const { lists } = device
     if (lists === undefined) {
         return { listsRefreshed: [], refreshProblems: [] }
     }
     let found: Awaited<ReturnType<typeof notesToRefreshAfter>>
     try {
-        found = await notesToRefreshAfter(device, seen)
+        found = await notesToRefreshAfter(device, check)
     } catch (error) {
         return {
             listsRefreshed: [],

@@ -69,11 +69,11 @@ To leave a change in the publication queue without publishing it. The live versi
 An update of a published note that the author did not edit: the cleaning step has a new version, or a link of the note leads to another note. It does not move the dates of the note.
 
 **Fingerprint**:
-The hash of the text of a note without the properties that change with no edit of the author, by default `created` and `updated`. The manifest keeps the fingerprints of the last texts that were published for a note.
+The hash of the text of a note without the properties that change with no edit of the author, by default `created` and `updated` (in any letter case). The manifest keeps the fingerprints of the last texts that were published for a note.
 _Avoid_: source hash (the hash of the whole source)
 
 **Older than the published version**:
-A changed note whose fingerprint is the fingerprint of a text that was already published for it, the current one included: a device that lags behind has such a text. It waits until the author ticks it.
+A changed note whose fingerprint is the fingerprint of a text that was already published for it, the current one included: a device that lags behind has such a text. A note whose only change is in `created` or `updated` is one too. It waits until the author ticks it: an agent never publishes it.
 _Avoid_: stale note, outdated note
 
 **Publication plan**:

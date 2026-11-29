@@ -6,7 +6,6 @@ import { linksOf } from './links.ts'
 import type { CanonicalValue } from './canonical.ts'
 import {
     CONFIGURATION_FILE,
-    DEFAULT_FINGERPRINT_IGNORED_PROPERTIES,
     configurationText,
     isVaultPath,
     parseConfiguration
@@ -2790,7 +2789,8 @@ type NoteForm = { readonly path: string; readonly text: string }
  */
 async function scansOfOneRead(
     device: Device,
-    log: EditsLog
+    log: EditsLog,
+    fingerprintIgnoredProperties: readonly string[]
 ): Promise<{
     readonly vault: Device['vault']
     readonly scan: (denyList: readonly string[], note?: NoteForm) => Promise<Scan>
@@ -2823,7 +2823,8 @@ async function scansOfOneRead(
             configuration: {
                 denyList: present,
                 noindexFolders: [],
-                fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
+                // The list of the configuration: the queue reads it (R108).
+                fingerprintIgnoredProperties
             },
             noteTypes: NO_NOTE_TYPES,
             edits: log
@@ -2879,7 +2880,11 @@ async function editLists(
     context: EditContext,
     applied: { readonly denyList: readonly string[]; readonly note?: NoteForm }
 ): Promise<{ removes: string[]; affects: string[] }> {
-    const { scan } = await scansOfOneRead(device, context.log)
+    const { scan } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration.fingerprintIgnoredProperties
+    )
     const before = await scan(context.configuration.denyList)
     const after = await scan(applied.denyList, applied.note)
     return await takenAway(before, after, applied.note === undefined)
@@ -2900,7 +2905,11 @@ async function allowOpens(
     inside: string[]
     linkingCandidates: string[]
 }> {
-    const { vault, scan } = await scansOfOneRead(device, context.log)
+    const { vault, scan } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration.fingerprintIgnoredProperties
+    )
     const before = await scan(context.configuration.denyList)
     const after = await scan(context.configuration.denyList.filter((one) => one !== folder))
     const forced = forcedRemovals(after)

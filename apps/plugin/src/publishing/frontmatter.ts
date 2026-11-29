@@ -190,14 +190,14 @@ export function hasFlowProperties(text: string): boolean {
  * lines. It gives the place of the first one, or `undefined` when there was
  * none.
  */
-function remove(note: Note, key: string): number | undefined {
+function remove(note: Note, key: string, anyCase = false): number | undefined {
     if (note.close === undefined) {
         return undefined
     }
     let first: number | undefined
     let index = 1
     while (index < note.close) {
-        if (valueOf(note.lines[index]?.text ?? '', key, false, false) === undefined) {
+        if (valueOf(note.lines[index]?.text ?? '', key, false, anyCase) === undefined) {
             index += 1
             continue
         }
@@ -259,10 +259,13 @@ export function removeProperty(text: string, key: string): string {
  * The note without the property, and without properties that hold no line,
  * also when the note did not name the property. It is the rule of the source
  * of a note: the result is the same before and after the property is set.
+ *
+ * With `anyCase`, the key matches in any case of its ASCII letters, as
+ * Obsidian reads the name of a property (the fingerprint, R108).
  */
-export function withoutProperty(text: string, key: string): string {
+export function withoutProperty(text: string, key: string, anyCase = false): string {
     const note = read(text)
-    const removed = remove(note, key) !== undefined
+    const removed = remove(note, key, anyCase) !== undefined
     return dropEmptyProperties(note) || removed ? write(note) : text
 }
 

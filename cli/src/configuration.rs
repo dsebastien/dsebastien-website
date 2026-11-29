@@ -90,8 +90,8 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
     })
 }
 
-/// The names of the list `fingerprintIgnoredProperties`, each one time and
-/// in the order of the code points, or an error.
+/// The names of the list `fingerprintIgnoredProperties`, in the small ASCII
+/// letters, each one time and in the order of the code points, or an error.
 fn property_names_of(list: &Value) -> Result<Vec<String>, String> {
     let wrong = || {
         format!(
@@ -104,7 +104,9 @@ fn property_names_of(list: &Value) -> Result<Vec<String>, String> {
             .as_str()
             .filter(|name| !name.is_empty())
             .ok_or_else(wrong)?;
-        names.insert(name.to_owned());
+        // Obsidian reads a name in any case: the small ASCII letters, as the
+        // removal compares them.
+        names.insert(name.to_ascii_lowercase());
     }
     Ok(names.into_iter().collect())
 }

@@ -24,17 +24,19 @@ export function sourceOf(text: string): string {
 /**
  * The text that the fingerprint of a note is the hash of (decision R108):
  * the source, also without the properties of the list
- * `fingerprintIgnoredProperties`, each removed as the state property is. With
- * an empty list, it is the source.
+ * `fingerprintIgnoredProperties`, each removed as the state property is but
+ * in any case of its ASCII letters. With an empty list, it is the source.
  */
 export function fingerprintTextOf(text: string, ignored: readonly string[]): string {
     // The properties are removed from the text as the vault has it, as the
     // guard and the write read it. The line ends are converted after: a first
     // line `---` with two carriage returns must not open properties here.
     const unmarked = text.slice(marksOf(text).length)
-    const kept = [STATE_PROPERTY, ...ignored].reduce(
-        (rest, key) => withoutProperty(rest, key),
-        unmarked
+    // The state property in its exact case; the properties of the list in
+    // any case of their ASCII letters, as Obsidian reads a name.
+    const kept = ignored.reduce(
+        (rest, key) => withoutProperty(rest, key, true),
+        withoutProperty(unmarked, STATE_PROPERTY)
     )
     const source = kept.replaceAll('\r\n', '\n')
     // The text below removed properties can start with a mark too.

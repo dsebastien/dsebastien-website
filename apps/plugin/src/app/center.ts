@@ -754,7 +754,13 @@ export class PublicationCenter {
         const indexed = this.host.indexed?.bind(this.host)
         const late =
             written.length > 0 && indexed !== undefined ? await indexed(written, INDEX_LIMIT) : []
-        const found = await refreshAfterRun(device, seen)
+        // The notes that are older than the published version, of the same
+        // check as `seen`; without that check, the refresh computes them (R108).
+        const older = this.#state.queue?.olderThanPublished
+        const found = await refreshAfterRun(
+            device,
+            seen === undefined || older === undefined ? undefined : { seen, older }
+        )
         const lists: ListsAfterRun = {
             listsRefreshed: found.listsRefreshed,
             refreshProblems: [

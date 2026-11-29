@@ -73,7 +73,15 @@ export function parseConfiguration(text: string | undefined): Configuration {
     return { denyList, noindexFolders, fingerprintIgnoredProperties }
 }
 
-/** The names of the list `fingerprintIgnoredProperties`, each one time and sorted, or an error. */
+/** The text with the small letters of ASCII in the place of the capital ones, and every other character as it is. */
+function asciiLower(text: string): string {
+    return text.replace(/[A-Z]/gu, (letter) => letter.toLowerCase())
+}
+
+/**
+ * The names of the list `fingerprintIgnoredProperties`, in the small ASCII
+ * letters, each one time and sorted, or an error.
+ */
 function propertyNamesOf(list: unknown): readonly string[] {
     if (
         !Array.isArray(list) ||
@@ -83,7 +91,8 @@ function propertyNamesOf(list: unknown): readonly string[] {
             `${CONFIGURATION_FILE}: the fingerprint ignored properties must be a list of property names`
         )
     }
-    return sortByCodePoint([...new Set(list)])
+    // Obsidian reads a name in any case: the small ASCII letters, as the removal compares them.
+    return sortByCodePoint([...new Set(list.map(asciiLower))])
 }
 
 /** The folders of a list of the configuration, or an error that names the list. */

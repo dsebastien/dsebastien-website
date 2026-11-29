@@ -814,6 +814,18 @@
     ],
     "fingerprint": [
         {
+            "name": "a name of the list in another case of its ASCII letters",
+            "note": "---\nupdated: 2031-05-02\ntags: a\n---\nText\n",
+            "ignored": ["UpDated"],
+            "text": "---\ntags: a\n---\nText\n"
+        },
+        {
+            "name": "a letter outside ASCII keeps its case",
+            "note": "---\n\u00c9tat: neuf\n---\nText\n",
+            "ignored": ["\u00e9tat"],
+            "text": "---\n\u00c9tat: neuf\n---\nText\n"
+        },
+        {
             "name": "the properties of the fingerprint are left out, with the state property",
             "note": "---\ntags: a\ncreated: 2031-04-01\nupdated: 2031-05-02\npublic_note: true\n---\nText\n",
             "ignored": ["created", "updated"],
@@ -844,10 +856,10 @@
             "text": "---\ntags: a\n---\nText\n"
         },
         {
-            "name": "a key in another letter case stays",
+            "name": "a key in another case of its ASCII letters is left out too, as Obsidian reads it",
             "note": "---\nUpdated: 2031-05-02\n---\nText\n",
             "ignored": ["updated"],
-            "text": "---\nUpdated: 2031-05-02\n---\nText\n"
+            "text": "Text\n"
         },
         {
             "name": "an indented key stays: it is not a property of the note itself",

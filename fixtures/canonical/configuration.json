@@ -80,6 +80,13 @@
             "fingerprintIgnoredProperties": []
         },
         {
+            "name": "the names of the fingerprint in the small ASCII letters, each one time",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"Updated\", \"updated\", \"CREATED\"]}",
+            "denyList": [],
+            "noindexFolders": [],
+            "fingerprintIgnoredProperties": ["created", "updated"]
+        },
+        {
             "name": "a property of the fingerprint named two times counts one time",
             "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"updated\", \"created\", \"updated\"]}",
             "denyList": [],

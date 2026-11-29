@@ -289,11 +289,17 @@ pub fn has_flow_properties(text: &str) -> bool {
 /// Removes every property of the note itself that names the key, with its
 /// lines. It gives the place of the first one, or `None` when there was none.
 fn remove(note: &mut Note, key: &str) -> Option<usize> {
+    remove_in_case(note, key, false)
+}
+
+/// `remove`, with the key in any case of its ASCII letters when `any_case`
+/// is true.
+fn remove_in_case(note: &mut Note, key: &str, any_case: bool) -> Option<usize> {
     let mut close = note.close?;
     let mut first = None;
     let mut index = 1;
     while index < close {
-        if value_of(&note.lines[index].text, key, false, false).is_none() {
+        if value_of(&note.lines[index].text, key, false, any_case).is_none() {
             index += 1;
             continue;
         }
@@ -352,8 +358,15 @@ pub fn remove_property(text: &str, key: &str) -> String {
 /// also when the note did not name the property. It is the rule of the source
 /// of a note: the result is the same before and after the property is set.
 pub fn without_property(text: &str, key: &str) -> String {
+    without_property_in_case(text, key, false)
+}
+
+/// `without_property`, with the key in any case of its ASCII letters when
+/// `any_case` is true, as Obsidian reads the name of a property (the
+/// fingerprint, R108).
+pub fn without_property_in_case(text: &str, key: &str, any_case: bool) -> String {
     let mut note = read(text);
-    let removed = remove(&mut note, key).is_some();
+    let removed = remove_in_case(&mut note, key, any_case).is_some();
     if drop_empty_properties(&mut note) || removed {
         write(&note)
     } else {

@@ -159,6 +159,37 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         expect(after.refreshProblems).toEqual([])
     }, 60_000)
 
+    // A refresh would rewrite the older text: its fingerprint would change,
+    // and the next plan would take the note by default (R108).
+    test('a note that is older than the published version is not asked', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        const first = await plan(device, { include: [PUBLIC_LIST, PLAIN] })
+        await publish(device, first.id, RUN)
+        const older = await readFile(join(vault, PUBLIC_LIST), 'utf8')
+        await writeFile(join(vault, PUBLIC_LIST), `${older}A newer paragraph.\n`)
+        const second = await plan(device, { include: [] })
+        await publish(device, second.id, { ...RUN, time: '2031-04-02T08:00:00Z' })
+        // A device that lags behind still has the first text.
+        await writeFile(join(vault, PUBLIC_LIST), older)
+        expect((await status(device)).olderThanPublished).toEqual([PUBLIC_LIST])
+        calls.length = 0
+
+        // Without the queue of the check, the refresh computes it; with it, it reads it.
+        expect((await refreshAfterRun(device)).listsRefreshed).toEqual([])
+        const seen = new SeenNotes()
+        const checked = await status({ ...device, vault: seeingVault(device.vault, seen) })
+        expect(seen.candidates.has(PUBLIC_LIST)).toBe(true)
+        expect(
+            (await refreshAfterRun(device, { seen, older: checked.olderThanPublished }))
+                .listsRefreshed
+        ).toEqual([])
+
+        expect(calls).toEqual([])
+        expect(await readFile(join(vault, PUBLIC_LIST), 'utf8')).toBe(older)
+        expect((await status(device)).olderThanPublished).toEqual([PUBLIC_LIST])
+    }, 60_000)
+
     // A missing configuration is never an empty deny list (R67).
     test('a configuration that is missing asks no note, and says so', async () => {
         await using stores = await makeTestStores()
@@ -315,7 +346,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         await status({ ...device, vault: seeingVault(device.vault, seen) })
         const { device: counted, reads } = counting(device)
 
-        const after = await refreshAfterRun(counted, seen)
+        const after = await refreshAfterRun(counted, { seen, older: [] })
 
         expect(reads).toEqual([PUBLIC_LIST])
         expect(calls).toEqual([[PUBLIC_LIST]])
@@ -329,7 +360,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         await status({ ...device, vault: seeingVault(device.vault, seen) })
         await note(vault, PUBLIC_LIST, `---\npublish_ignore: true\n---\n${PUBLIC_QUERY}`)
 
-        await refreshAfterRun(device, seen)
+        await refreshAfterRun(device, { seen, older: [] })
 
         expect(calls).toEqual([])
     }, 60_000)
@@ -353,23 +384,41 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         const seen = new SeenNotes()
         seen.note(PUBLIC_LIST, PUBLIC_QUERY)
 
-        await refreshAfterRun(device, seen)
+        await refreshAfterRun(device, { seen, older: [] })
 
         expect(calls).toEqual([])
     }, 60_000)
 
     test('a note that cannot be read is reported', async () => {
         await using stores = await makeTestStores()
-        const { device: plain } = await setUp(stores)
+        const { device: plain, calls } = await setUp(stores)
+        const seen = new SeenNotes()
+        await status({ ...plain, vault: seeingVault(plain.vault, seen) })
+        const { device } = counting(plain, PUBLIC_LIST)
+
+        const after = await refreshAfterRun(device, { seen, older: [] })
+
+        expect(calls).toEqual([])
+        expect(after.refreshProblems).toEqual([
+            {
+                path: PUBLIC_LIST,
+                message: 'the note cannot be read, so its lists are not refreshed: not valid UTF-8'
+            }
+        ])
+    }, 60_000)
+
+    // Without the queue, the notes that are older than the published version
+    // are not known, so no note is asked (R108).
+    test('a queue that cannot be computed asks no note', async () => {
+        await using stores = await makeTestStores()
+        const { device: plain, calls } = await setUp(stores)
         const { device } = counting(plain, PLAIN)
 
         const after = await refreshAfterRun(device)
 
-        expect(after.refreshProblems).toEqual([
-            {
-                path: PLAIN,
-                message: 'the note cannot be read, so its lists are not refreshed: not valid UTF-8'
-            }
+        expect(calls).toEqual([])
+        expect(after.refreshProblems.map((problem) => problem.message)).toEqual([
+            `the notes with a list to refresh could not be found: "${PLAIN}" cannot be read: it not valid UTF-8`
         ])
     }, 60_000)
 

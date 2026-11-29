@@ -1,7 +1,7 @@
 //! The cleaning step: a selected note becomes one cleaned note (MOD-03 of the
 //! spec). The TypeScript twin is `apps/plugin/src/publishing/clean.ts`.
 
-use crate::frontmatter::{without_marks, without_property};
+use crate::frontmatter::{without_marks, without_property, without_property_in_case};
 use crate::hash::content_hash;
 
 /// The version of the cleaning step. A new version makes a technical update of
@@ -23,15 +23,17 @@ pub fn source_of(text: &str) -> String {
 
 /// The text that the fingerprint of a note is the hash of (decision R108):
 /// the source, also without the properties of the list
-/// `fingerprintIgnoredProperties`, each removed as the state property is.
-/// With an empty list, it is the source.
+/// `fingerprintIgnoredProperties`, each removed as the state property is but
+/// in any case of its ASCII letters. With an empty list, it is the source.
 pub fn fingerprint_text_of(text: &str, ignored: &[String]) -> String {
     // The properties are removed from the text as the vault has it, as the
     // guard and the write read it. The line ends are converted after: a first
     // line `---` with two carriage returns must not open properties here.
+    // The state property in its exact case; the properties of the list in
+    // any case of their ASCII letters, as Obsidian reads a name.
     let mut kept = without_property(without_marks(text), STATE_PROPERTY);
     for key in ignored {
-        kept = without_property(&kept, key);
+        kept = without_property_in_case(&kept, key, true);
     }
     let source = kept.replace("\r\n", "\n");
     // The text below removed properties can start with a mark too.

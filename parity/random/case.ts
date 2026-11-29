@@ -148,6 +148,8 @@ class Model {
     noindexFolders: string[] = []
     /** The texts that each note had, the oldest first: a device that lags behind writes one again (R108). */
     readonly history = new Map<string, FileContent[]>()
+    /** The published notes that got an earlier text or another date: older than the published version, maybe. */
+    readonly older = new Set<string>()
     private version = 0
 
     constructor(
@@ -247,6 +249,7 @@ class Model {
         if (path.endsWith('.md')) {
             this.seen.add(path)
             this.history.set(path, [...(this.history.get(path) ?? []), content])
+            this.older.delete(path)
         }
     }
 
@@ -340,6 +343,15 @@ function selectionOf(random: Random, model: Model): Selection {
     // Sometimes a note under a guard, or a path that is gone: both refuse the plan.
     if (random.chance(0.06)) {
         include.push(random.pick([...model.seen]))
+    }
+    // Sometimes a tick by hand on a note that is older than the published
+    // version (R108): its earlier fingerprint moves to the end of the list.
+    const older = [...model.older].filter((path) => model.files.has(path)).sort()
+    if (older.length > 0 && random.chance(0.5)) {
+        const path = random.pick(older)
+        if (!include.includes(path)) {
+            include.push(path)
+        }
     }
     const taken = new Set(include)
     const hold = random.chance(0.2)
@@ -437,11 +449,13 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
         if (earlier.length > 0 && random.chance(0.3)) {
             const text = random.pick(earlier)
             model.write(path, text)
+            model.older.add(path)
             return { do: 'write', why: `an earlier text of ${path}`, files: { [path]: text } }
         }
         if (typeof current === 'string' && current.includes('updated: ') && random.chance(0.3)) {
             const text = current.replace(/updated: [0-9-]+/u, 'updated: 2031-05-01')
             model.write(path, text)
+            model.older.add(path)
             return { do: 'write', why: `another date of ${path}`, files: { [path]: text } }
         }
         const text = model.text(0.25)
