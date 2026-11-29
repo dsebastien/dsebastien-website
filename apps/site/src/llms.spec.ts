@@ -154,6 +154,47 @@ describe('the text of an index', () => {
         expect(llmsLinksOf(text)).toContain('https://notes.example/-/md/N/Open+(paren.md')
         expect(llmsLinksOf(text)).toContain('https://notes.example/-/md/N/x.md')
     })
+
+    // Review of issue 10: a title or a description never makes a link of its own.
+    test('escapes the signs of a link in a title, a description and the name of an index', () => {
+        const [index] = llmsIndexesOf(
+            [
+                note('N/Probe.md', 'movies', {
+                    title: 'T](https://evil.example)',
+                    description: 'see [x](https://evil.example) <https://evil.example> a\\'
+                }),
+                note('N/Slash.md', 'movies', { title: 'ends with \\', description: 'x' })
+            ],
+            new Map([['movies', 'Two\nlines']])
+        )
+        if (index === undefined) throw new Error('no index')
+        const text = llmsIndexText(index, ORIGIN)
+        expect(text.split('\n')[0]).toBe('# Two lines')
+        expect(text).toContain(
+            '- [T\\](https://evil.example)](https://notes.example/-/md/N/Probe.md): see \\[x\\](https://evil.example) \\<https://evil.example> a\\\\ (updated 2031-03-05)\n'
+        )
+        expect(text).toContain('- [ends with \\\\](https://notes.example/-/md/N/Slash.md): x')
+        expect(llmsLinksOf(text)).toEqual([
+            'https://notes.example/-/md/N/Probe.md',
+            'https://notes.example/-/md/N/Slash.md'
+        ])
+        const main = llmsText(
+            {
+                summary: 'S',
+                entryPoints: [
+                    { title: 'Home', path: '/', description: '[x](https://evil.example)' }
+                ],
+                typeHubs: [],
+                indexes: [index]
+            },
+            ORIGIN
+        )
+        expect(main).toContain('- [Home](https://notes.example/): \\[x\\](https://evil.example)\n')
+        expect(llmsLinksOf(main)).toEqual([
+            'https://notes.example/',
+            'https://notes.example/-/llms/types/movies.txt'
+        ])
+    })
 })
 
 describe('llms.txt', () => {

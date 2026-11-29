@@ -159,9 +159,18 @@ function oneLine(text: string): string {
     return text.replace(/\s+/gu, ' ').trim()
 }
 
+/**
+ * A text of a note on one line, as plain Markdown: a backslash, a bracket
+ * and `<` are escaped, so a title or a description never makes a link or an
+ * autolink of its own.
+ */
+function plainText(text: string): string {
+    return oneLine(text).replace(/[\\[\]<]/gu, (sign) => `\\${sign}`)
+}
+
 /** A text as the label of a Markdown link. */
 function linkText(text: string): string {
-    return oneLine(text).replace(/[\\[\]]/gu, (sign) => `\\${sign}`)
+    return plainText(text)
 }
 
 /** True when each `)` of a URL closes a `(` before it: Markdown then reads it as written. */
@@ -204,10 +213,10 @@ export function llmsIndexText(index: LlmsIndex, origin: string): string {
         ]
         const after = facts.length === 0 ? '' : ` (${facts.join('; ')})`
         const url = new URL(markdownPath(note.vaultPath), origin).href
-        return `- ${link(note.title, url)}: ${oneLine(note.description)}${after}`
+        return `- ${link(note.title, url)}: ${plainText(note.description)}${after}`
     })
     return [
-        `# ${nameOf(index)}`,
+        `# ${oneLine(nameOf(index))}`,
         '',
         `> ${which}, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description, the date of its last update, and the URL of its original when the main site publishes it.`,
         '',
@@ -221,7 +230,7 @@ export function llmsIndexText(index: LlmsIndex, origin: string): string {
 }
 
 function linkLine(item: LlmsLink, origin: string): string {
-    return `- ${link(item.title, new URL(item.path, origin).href)}: ${oneLine(item.description)}`
+    return `- ${link(item.title, new URL(item.path, origin).href)}: ${plainText(item.description)}`
 }
 
 /** The text of `/llms.txt`. */
@@ -254,9 +263,15 @@ export function llmsText(site: LlmsSite, origin: string): string {
     ].join('\n')
 }
 
-/** The URLs of the Markdown links of a file for agents, as written. */
+/**
+ * The URLs of the Markdown links of a file for agents, as written. A `]`
+ * after an odd number of backslashes is escaped text, never the end of a
+ * label.
+ */
 export function llmsLinksOf(text: string): string[] {
-    return [...text.matchAll(/\]\((?:<([^>\n]*)>|([^\s()]*(?:\([^\s()]*\)[^\s()]*)*))\)/gu)].map(
-        (match) => match[1] ?? match[2] ?? ''
-    )
+    return [
+        ...text.matchAll(
+            /(?<=(?:^|[^\\])(?:\\\\)*)\]\((?:<([^>\n]*)>|([^\s()]*(?:\([^\s()]*\)[^\s()]*)*))\)/gu
+        )
+    ].map((match) => match[1] ?? match[2] ?? '')
 }
