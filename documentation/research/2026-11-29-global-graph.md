@@ -22,6 +22,8 @@ Measured on 2026-11-29 for issue 52, which also answers the prototype question o
 
 The parts of the data file with Brotli: the edges 293 KB, the titles 149 KB, the places, types and folders of the nodes 83 KB, the rest under 1 KB. A first form with the canonical path of each node was 653 KB, above the budget: the paths were 160 KB. The page now makes the path of a node from its folder and its file name, which is its title for most notes (`graphPathOf()`, the twin of `canonicalPath()` of the resolver). A note whose file name is not its display title (a prefix or a suffix of its note type) writes its file name; the corpus has none, so the real vault will be a little larger. The edges are close to their entropy (about 1.9 bytes each): an order of the nodes along the layout (a Hilbert curve) did not make them smaller, as the links of the corpus are random.
 
+A real corpus of 20,735 notes (a copy of the published notes, measured with the same script; no name of it is kept here): 120,592 edges, a data file of 1,925,077 bytes raw and 394,047 bytes with Brotli. The script gives each note its file name as its title, so the real file, with the display titles, can differ a little.
+
 On a link of 10 Mbit/s, the 526 KB of the data file add about 0.4 s before the first picture.
 
 ## Reading

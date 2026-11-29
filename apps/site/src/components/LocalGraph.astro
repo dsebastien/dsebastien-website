@@ -53,7 +53,11 @@ const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Lin
                 class='graph-canvas'
                 data-graph-canvas
                 role='img'
-                aria-label={`The local graph of this note: ${String(neighbors.length)} neighbors, listed below.`}
+                aria-label={
+                    shown.length < neighbors.length
+                        ? `The local graph of this note: ${String(shown.length)} of its ${String(neighbors.length)} neighbors, listed below.`
+                        : `The local graph of this note: ${String(shown.length)} ${shown.length === 1 ? 'neighbor' : 'neighbors'}, listed below.`
+                }
             ></canvas>
             <GraphCard />
             <span

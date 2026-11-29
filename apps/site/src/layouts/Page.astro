@@ -58,6 +58,13 @@ interface Props {
     pageView?: PageViewKind
     /** True on a note page: the header holds the toggle of the reader mode of a phone (issue 4). */
     reader?: boolean
+    /**
+     * True on a page that fills the screen to its edges (the graph, issue 52):
+     * the viewport covers the safe areas (`viewport-fit=cover`), and the root
+     * says so (`data-safe-areas`), so the header, the footer and the bars of
+     * the page pad themselves with `env(safe-area-inset-*)`.
+     */
+    safeAreas?: boolean
 }
 
 const {
@@ -70,7 +77,8 @@ const {
     bare = false,
     scriptless = false,
     pageView = 'page',
-    reader = false
+    reader = false,
+    safeAreas = false
 } = Astro.props
 const canonical = path === undefined ? undefined : (original ?? new URL(path, Astro.site).href)
 const modes: readonly Mode[] = ['dark', 'light']
@@ -78,12 +86,16 @@ const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
 ---
 
 <!doctype html>
-<html lang={lang} data-theme={scriptless ? 'system' : 'dark'}>
+<html
+    lang={lang}
+    data-theme={scriptless ? 'system' : 'dark'}
+    data-safe-areas={safeAreas ? '' : undefined}
+>
     <head>
         <meta charset='utf-8' />
         <meta
             name='viewport'
-            content='width=device-width, initial-scale=1, interactive-widget=resizes-content'
+            content={`width=device-width, initial-scale=1, interactive-widget=resizes-content${safeAreas ? ', viewport-fit=cover' : ''}`}
         />
         {modes.map((mode) => (
             <meta

@@ -610,6 +610,13 @@ describe('the mobile rules (issue 91)', () => {
                 await page.locator('[data-graph-search]').fill('Rain barrel')
                 await page.locator('.graph-answer').first().tap()
                 await page.locator('[data-graph-card-close]').tap()
+                // The focus goes back to the element that had it: the search field.
+                expect(
+                    await page.evaluate(() =>
+                        document.activeElement?.hasAttribute('data-graph-search')
+                    ),
+                    where
+                ).toBe(true)
                 await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
                 await page.touchscreen.tap(middle.x, middle.y)
                 await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
@@ -624,11 +631,39 @@ describe('the mobile rules (issue 91)', () => {
                 expect(panel?.y ?? -1, where).toBeGreaterThanOrEqual(64)
                 expect(await check(page), where).toEqual([])
                 await screenshot(page, `graph-${String(width)}x${String(height)}`, false)
+                // A tap outside closes the panel, and so does Escape.
+                const filters = page.locator('[data-graph-filters]')
+                await page.locator('[data-graph-status]').tap()
+                expect(await filters.getAttribute('open'), where).toBeNull()
+                await page.locator('[data-graph-filters] > summary').tap()
+                expect(await filters.getAttribute('open'), where).toBe('')
+                await page.keyboard.press('Escape')
+                expect(await filters.getAttribute('open'), where).toBeNull()
             } finally {
                 await context.close()
             }
         }
     }, 120_000)
+
+    // Issue 52: only the graph covers the safe areas, and pads its edges.
+    test('only the graph page covers the safe areas of a phone', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const viewportOf = async (path: string): Promise<string | null> => {
+                await page.goto(path)
+                return page.locator('meta[name="viewport"]').getAttribute('content')
+            }
+            expect(await viewportOf(GRAPH_PATH)).toContain('viewport-fit=cover')
+            expect(await page.locator('html[data-safe-areas]').count()).toBe(1)
+            for (const path of ['/', canonicalPath(WIDE), SEARCH_PATH]) {
+                expect(await viewportOf(path), path).not.toContain('viewport-fit')
+                expect(await page.locator('html[data-safe-areas]').count(), path).toBe(0)
+            }
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
 
     test('the local graph of a note is a sheet on a phone, with its picture and its list under it', async () => {
         for (const mode of MODES) {

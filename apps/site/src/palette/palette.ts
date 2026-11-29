@@ -137,7 +137,10 @@ function factsOf(document: Document): PageFacts {
         ...(mode === undefined ? {} : { mode }),
         ...(design === undefined ? {} : { design }),
         properties: document.querySelector('details[data-properties]') !== null,
-        localGraph: document.querySelector('details[data-local-graph]') !== null,
+        // The reader mode hides the local graph (R109): no command for it then.
+        localGraph:
+            document.querySelector('details[data-local-graph]') !== null &&
+            document.documentElement.dataset['reader'] !== 'on',
         graph: document.querySelector('[data-graph]') !== null,
         ...(document.querySelector('[data-reader-toggle="band"]') === null
             ? {}

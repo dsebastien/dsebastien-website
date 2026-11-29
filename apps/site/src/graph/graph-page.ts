@@ -47,6 +47,11 @@ function viewGraphOf(data: GraphData): ViewGraph {
     }
 }
 
+/** A count with its noun: "1 note", "2 notes". */
+export function countOf(count: number, one: string, many: string): string {
+    return `${count.toLocaleString('en')} ${count === 1 ? one : many}`
+}
+
 /** The nodes whose titles answer a query: each word starts a word of the title. */
 export function answersOf(
     query: string,
@@ -107,9 +112,13 @@ export async function startGraphPage(document: Document): Promise<void> {
         }
     })
     if (card !== null)
-        startCard(card, () => {
-            view.select(undefined)
-        })
+        startCard(
+            card,
+            () => {
+                view.select(undefined)
+            },
+            canvas
+        )
     root.dataset['graphReady'] = ''
     performance.mark(FIRST_PICTURE_MARK)
     // The theme and the mode change the colors.
@@ -120,7 +129,7 @@ export async function startGraphPage(document: Document): Promise<void> {
     })
     const edges = graph.edges.length / 2
     const counted = (shown: number): string =>
-        `${shown.toLocaleString('en')} of ${graph.count.toLocaleString('en')} notes, ${edges.toLocaleString('en')} links in all.`
+        `${shown.toLocaleString('en')} of ${countOf(graph.count, 'note', 'notes')}, ${countOf(edges, 'link', 'links')} in all.`
     say(counted(graph.count))
 
     // The filters: the families of note types and the folders.
@@ -152,6 +161,21 @@ export async function startGraphPage(document: Document): Promise<void> {
         runSearch()
     }
     filters?.addEventListener('change', applyFilters)
+    // The panel of the filters closes on Escape and on a press outside it, as a sheet.
+    if (filters instanceof HTMLDetailsElement) {
+        const summary = filters.querySelector('summary')
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || !filters.open) return
+            event.preventDefault()
+            filters.open = false
+            summary?.focus({ preventScroll: true })
+        })
+        document.addEventListener('pointerdown', (event) => {
+            if (filters.open && !(event.target instanceof Node && filters.contains(event.target))) {
+                filters.open = false
+            }
+        })
+    }
 
     // The search: the answers are buttons; a pick selects the node, centers it and gives the focus to its card.
     const field = root.querySelector<HTMLInputElement>('[data-graph-search]')
@@ -159,7 +183,7 @@ export async function startGraphPage(document: Document): Promise<void> {
     const words = data.titles.map((title) => foldedWords(title))
     const pick = (node: number, focus = true): void => {
         view.select(node, true)
-        if (card !== null) showCard(card, cardOf(node), focus)
+        if (card !== null) showCard(card, cardOf(node), focus, field ?? undefined)
         if (list !== null) list.hidden = true
     }
     const runSearch = (): void => {
@@ -185,7 +209,9 @@ export async function startGraphPage(document: Document): Promise<void> {
             say(
                 found.length === 0
                     ? 'No note of the graph has this title.'
-                    : `${String(found.length)}${found.length === 200 ? ' or more' : ''} notes match.`
+                    : found.length === 200
+                      ? '200 or more notes match.'
+                      : `${countOf(found.length, 'note', 'notes')} ${found.length === 1 ? 'matches' : 'match'}.`
             )
         }
     }

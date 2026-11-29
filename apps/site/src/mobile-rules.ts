@@ -176,7 +176,14 @@ export function MOBILE_RULES(screen: number): MobileFinding[] {
         ['interactive-widget', (value) => value === 'resizes-content'],
         ['user-scalable', (value) => value === undefined || value === 'yes'],
         ['maximum-scale', (value) => value === undefined || Number(value) >= 5],
-        ['viewport-fit', (value) => value === undefined || value === 'auto']
+        // `cover` only on a page that pads its edges with the safe areas (`data-safe-areas`, issue 52).
+        [
+            'viewport-fit',
+            (value) =>
+                value === undefined ||
+                value === 'auto' ||
+                (value === 'cover' && root.hasAttribute('data-safe-areas'))
+        ]
     ]
     for (const [key, valid] of wanted) {
         if (!valid(parts.get(key))) {

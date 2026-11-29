@@ -873,9 +873,17 @@
         @apply block h-full w-full;
     }
 
-    /* The card of a node, over the bottom of the picture. */
+    /* The card of a node, over the bottom of the picture, inside the safe areas. */
     .graph-card {
         @apply absolute inset-x-3 bottom-3 z-10 flex items-start gap-2 card p-3 shadow-raised sm:right-auto sm:w-80;
+        left: max(0.75rem, env(safe-area-inset-left));
+        right: max(0.75rem, env(safe-area-inset-right));
+    }
+
+    @media (width >= 40rem) {
+        .graph-card {
+            right: auto;
+        }
     }
 
     /* The local graph of a note page: the picture, then the list of the neighbors. */
@@ -1257,5 +1265,21 @@
 
     [data-sheet][data-sheet-open] summary {
         @apply sticky top-0 z-1 bg-surface;
+    }
+}
+
+/* A page that covers the safe areas (the graph, issue 52): the header and the
+   footer keep their content inside them, at the left and right edges of a
+   phone in landscape. Out of the layers, so that it wins over the padding of
+   the markup. */
+:root[data-safe-areas] :is(.site-header, body > footer) > div {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+@media (width >= 40rem) {
+    :root[data-safe-areas] :is(.site-header, body > footer) > div {
+        padding-left: max(1.5rem, env(safe-area-inset-left));
+        padding-right: max(1.5rem, env(safe-area-inset-right));
     }
 }

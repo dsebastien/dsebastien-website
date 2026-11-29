@@ -25,7 +25,11 @@ export function startLocalGraph(
         started = true
         // The picture draws after the block shows, so its canvas has a size.
         load().then(
-            (drawGraph) => requestAnimationFrame(() => drawGraph(block)),
+            (drawGraph) => {
+                document.defaultView?.requestAnimationFrame(() => {
+                    drawGraph(block)
+                })
+            },
             () => {
                 started = false
             }
@@ -42,6 +46,8 @@ export function startLocalGraph(
             return
         }
         if (event.repeat || event.defaultPrevented) return
+        // The reader mode hides the local graph with the rail (R109): the key does nothing.
+        if (document.documentElement.dataset['reader'] === 'on') return
         const target = event.target as Element | null
         if (target?.closest(FIELD)) return
         toggleLocalGraph(document)

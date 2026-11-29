@@ -82,9 +82,13 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
         }
     )
     if (card !== null)
-        startCard(card, () => {
-            view.select(undefined)
-        })
+        startCard(
+            card,
+            () => {
+                view.select(undefined)
+            },
+            block.querySelector('summary') ?? canvas
+        )
     new MutationObserver(() => {
         view.recolor()
     }).observe(document.documentElement, {
