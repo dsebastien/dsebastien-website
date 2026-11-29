@@ -563,6 +563,84 @@ describe('the imports of a module script of a note page', () => {
         expect(result.failures).toEqual([])
         expect(result.measure.scriptFiles).toEqual(['/_astro/old.js'])
     })
+
+    // Review of issue 89: the imports come from a lexer of JavaScript, not from the raw text.
+    test('do not count an import in a comment, a string or a template', async () => {
+        const body = '<script type="module" src="/_astro/page.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({
+                '/_astro/page.js': js(
+                    '// see import "./old.js"\n/* import "./older.js" */\nconst a = \'import "./x.js"\'\nconst b = `import x from "/_astro/big.js"`\nexport { a, b }'
+                ),
+                '/_astro/big.js': large(7)
+            })
+        )
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.scriptFiles).toEqual(['/_astro/page.js'])
+    })
+
+    test('count an import with a comment in it, and with names that are not ASCII', async () => {
+        const body =
+            '<script type="module" src="/_astro/one.js"></script><script type="module" src="/_astro/two.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({
+                '/_astro/one.js': js('import/*x*/{a}from"./chunk.js";a()'),
+                '/_astro/two.js': js('import{ünï as \\u0062}from"./other.js";b()'),
+                '/_astro/chunk.js': large(8),
+                '/_astro/other.js': js('export const ünï=1')
+            })
+        )
+
+        expect(result.measure.scriptFiles).toEqual([
+            '/_astro/one.js',
+            '/_astro/chunk.js',
+            '/_astro/two.js',
+            '/_astro/other.js'
+        ])
+        expect(result.failures).toEqual([
+            `script: ${String(result.measure.script)} bytes with Brotli, the budget is 10000`
+        ])
+    })
+
+    test('count a file once without the fragment of its address', async () => {
+        const body =
+            '<script type="module" src="/_astro/page.js#top"></script><script type="module" src="/_astro/page.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({ '/_astro/page.js': js('import"./page.js"') })
+        )
+
+        expect(result.measure.scriptFiles).toEqual(['/_astro/page.js'])
+    })
+
+    test('follow the imports of a file that a classic script loads first and a module later', async () => {
+        const body =
+            '<script defer src="/_astro/both.js"></script><script type="module" src="/_astro/both.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({ '/_astro/both.js': js('import"./chunk.js"'), '/_astro/chunk.js': js('1') })
+        )
+
+        expect(result.measure.scriptFiles).toEqual(['/_astro/both.js', '/_astro/chunk.js'])
+    })
+
+    test('fail on a relative import of an inline module script, as the check has no page address', async () => {
+        const body = '<script type="module">import "./chunk.js"</script>'
+
+        const result = await checkNotePage(page({ body }), files())
+
+        expect(result.failures).toEqual([
+            'script: an inline module script imports ./chunk.js by a relative address'
+        ])
+        expect(result.measure.scriptFiles).toEqual([])
+    })
 })
 
 // Issue 89, R113: the text of a page can need a font file besides the
@@ -652,6 +730,43 @@ describe('the font files that the text of a note page needs', () => {
         )
 
         expect(result.measure.textFonts.map((font) => font.href)).toEqual([FONT])
+    })
+
+    test('compare the family names in any case', async () => {
+        const result = await checkNotePage(
+            page({ body: '<p>Łucja</p>' }),
+            files(sheet(face(FONT, LATIN), face(EXT, 'U+0100-02BA', 'noto sans variable')))
+        )
+
+        expect(result.measure.textFonts.map((font) => font.href)).toEqual([FONT, EXT])
+    })
+
+    test('count a face with an empty or invalid range for every letter', async () => {
+        const empty = await checkNotePage(
+            page({ body: '<p>Łucja</p>' }),
+            files(sheet(face(FONT, LATIN), face(EXT, ' ')))
+        )
+        const invalid = await checkNotePage(
+            page({ body: '<p>Łucja</p>' }),
+            files(sheet(face(FONT, LATIN), face(EXT, 'latin-ext')))
+        )
+
+        expect(empty.measure.textFonts.map((font) => font.href)).toEqual([FONT, EXT])
+        expect(invalid.measure.textFonts.map((font) => font.href)).toEqual([FONT, EXT])
+    })
+
+    test('mark a missing font file that the text needs, and go on', async () => {
+        const missing = '/_astro/missing.woff2'
+        const result = await checkNotePage(
+            page({ body: '<p>Łucja</p>' }),
+            files(sheet(face(FONT, LATIN), face(missing, 'U+0100-02BA')))
+        )
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.textFonts).toEqual([
+            { href: FONT, bytes: 35_820, preloaded: true },
+            { href: missing, bytes: 0, preloaded: false, missing: true }
+        ])
     })
 })
 

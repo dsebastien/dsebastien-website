@@ -7,6 +7,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { brotliCompressSync, constants } from 'node:zlib'
+import { init as initLexer, parse as parseModule } from 'es-module-lexer'
 import type { AnalyticsSettings } from './analytics/analytics.ts'
 
 // The budgets of the default note page (PERF-20 to PERF-25, R57,
@@ -125,9 +126,9 @@ export interface PageMeasure {
      * `@font-face` of the CSS of the page, of the family of the preloaded font,
      * whose `unicode-range` holds a character of the text of the body. A file
      * that is not preloaded loads after the page shows and can move the text:
-     * it is a measure, never a failure.
+     * it is a measure, never a failure. `missing`: the build has no such file.
      */
-    textFonts: { href: string; bytes: number; preloaded: boolean }[]
+    textFonts: { href: string; bytes: number; preloaded: boolean; missing?: true }[]
     /** The requests before the page shows, in the order of the page. */
     requests: string[]
     /** The images of the page, and the address of the first. */
@@ -191,20 +192,42 @@ export async function checkNotePage(
     // A module script loads its static imports with it, and each of them its
     // own (issue 89): every file counts once, with the files of the
     // `modulepreload` links. A dynamic `import()` loads later and does not count.
+    await initLexer()
     const scriptFiles = new Map<string, Uint8Array>()
-    const visit = async (address: string, module: boolean): Promise<void> => {
-        if (scriptFiles.has(address)) return
-        // A file of another host is not read: it fails on its own (see below).
-        if (address === analyticsScript || !onHost(address)) {
-            scriptFiles.set(address, new Uint8Array(0))
+    const followed = new Set<string>()
+    const scriptFailures: string[] = []
+    const follow = async (text: string, base: string, name: string): Promise<void> => {
+        const specifiers = staticImportsOf(text)
+        if (specifiers === undefined) {
+            scriptFailures.push(`script: ${name} is not a module that the check can read`)
             return
         }
-        const bytes = await read(withoutQuery(address))
-        scriptFiles.set(address, bytes)
-        if (!module) return
-        for (const target of importsOf(new TextDecoder().decode(bytes), address)) {
-            await visit(target, true)
+        for (const specifier of specifiers) {
+            // An inline module resolves from the address of the page, which the check does not know.
+            if (base === '' && /^\.{1,2}\//u.test(specifier)) {
+                scriptFailures.push(
+                    `script: an inline module script imports ${specifier} by a relative address`
+                )
+                continue
+            }
+            const target = addressOf(specifier, base === '' ? '/' : base)
+            if (target !== undefined) await visit(target, true)
         }
+    }
+    const visit = async (src: string, module: boolean): Promise<void> => {
+        const address = withoutFragment(src)
+        if (!scriptFiles.has(address)) {
+            // A file of another host is not read: it fails on its own (see below).
+            const local = address !== analyticsScript && onHost(address)
+            scriptFiles.set(address, local ? await read(withoutQuery(address)) : new Uint8Array(0))
+            if (!local) return
+        } else if (!onHost(address) || address === analyticsScript) {
+            return
+        }
+        if (!module || followed.has(address)) return
+        followed.add(address)
+        const bytes = scriptFiles.get(address) ?? new Uint8Array(0)
+        await follow(new TextDecoder().decode(bytes), address, address)
     }
     for (const element of elements) {
         const src = element.properties['src']
@@ -212,7 +235,7 @@ export async function checkNotePage(
         if (scripts.includes(element) && typeof src === 'string') {
             await visit(src, isModule)
         } else if (scripts.includes(element) && isModule) {
-            for (const target of importsOf(toText(element), '/')) await visit(target, true)
+            await follow(toText(element), '', 'an inline module script')
         } else if (relOf(element).includes('modulepreload')) {
             await visit(hrefOf(element), true)
         }
@@ -267,10 +290,12 @@ export async function checkNotePage(
     const textFonts = await Promise.all(
         neededFaces(faces, body === undefined ? '' : toText(body), fonts).map(async ({ href }) => {
             const preloaded = fonts.find((font) => withoutQuery(font.href) === withoutQuery(href))
-            return {
-                href,
-                bytes: preloaded?.bytes ?? (await readFile(href)).byteLength,
-                preloaded: preloaded !== undefined
+            if (preloaded !== undefined) return { href, bytes: preloaded.bytes, preloaded: true }
+            // A measure: a file that the build lacks is marked, and the check goes on.
+            try {
+                return { href, bytes: (await readFile(href)).byteLength, preloaded: false }
+            } catch {
+                return { href, bytes: 0, preloaded: false, missing: true as const }
             }
         })
     )
@@ -363,6 +388,7 @@ export async function checkNotePage(
             failures.push(`files: ${address} is not on the host of the notes`)
         }
     }
+    failures.push(...scriptFailures)
     failures.push(...imageFailures(elements.filter((element) => element.tagName === 'img')))
     return { measure, failures }
 }
@@ -409,7 +435,9 @@ function fontFacesOf(css: string, base: string): FontFace[] {
         faces.push({
             family: (/font-family\s*:\s*([^;]+)/iu.exec(rule)?.[1] ?? '')
                 .trim()
-                .replace(/^(["'])(.*)\1$/su, '$2'),
+                .replace(/^(["'])(.*)\1$/su, '$2')
+                // A family name matches in any case.
+                .toLowerCase(),
             href: url.origin === PAGE_ORIGIN ? `${url.pathname}${url.search}` : url.href,
             ranges: range === undefined ? ALL_CODE_POINTS : rangesOf(range)
         })
@@ -417,11 +445,17 @@ function fontFacesOf(css: string, base: string): FontFace[] {
     return faces
 }
 
-/** The ranges of a `unicode-range`: `U+0131`, `U+0000-00FF`, `U+4??`. */
+/**
+ * The ranges of a `unicode-range`: `U+0131`, `U+0000-00FF`, `U+4??`. An empty
+ * or invalid value makes the descriptor invalid, so the face keeps its
+ * default: every code point.
+ */
 function rangesOf(value: string): [number, number][] {
-    return value
+    const matches = value
         .split(',')
         .map((part) => /^u\+([0-9a-f?]{1,6})(?:-([0-9a-f]{1,6}))?$/iu.exec(part.trim()))
+    if (matches.some((match) => match === null)) return ALL_CODE_POINTS
+    return matches
         .filter((match) => match !== null)
         .map(([, first = '', last]): [number, number] =>
             last === undefined
@@ -464,27 +498,38 @@ function neededFaces(
 }
 
 /**
- * The static imports of a module (`import ... from`, `import "..."`,
- * `export ... from`), as addresses from the address of the module. A bare
- * name (no path, no URL) has no address on the page and is left.
+ * The specifiers of the static imports of a module, read by the lexer of
+ * JavaScript (`import ... from`, `import "..."`, `export ... from`), not in a
+ * comment or a string. A dynamic `import()` loads later and is left. No list
+ * when the text is not a module that the lexer reads.
  */
-function importsOf(text: string, base: string): string[] {
-    const found: string[] = []
-    for (const match of text.matchAll(IMPORT)) {
-        const specifier = match[2] ?? ''
-        if (!/^(?:\.{0,2}\/|[a-z][a-z\d+.-]*:)/iu.test(specifier)) continue
-        const url = new URL(specifier, new URL(base, PAGE_ORIGIN))
-        found.push(url.origin === PAGE_ORIGIN ? `${url.pathname}${url.search}` : url.href)
+function staticImportsOf(text: string): string[] | undefined {
+    try {
+        return parseModule(text)[0].flatMap((found) =>
+            found.type === 'static' || found.type === 'reexport-star' ? [found.specifier] : []
+        )
+    } catch {
+        return undefined
     }
-    return found
+}
+
+/**
+ * The address of a specifier, from the address of its module. A bare name (no
+ * path, no URL) has no address on the page and is left.
+ */
+function addressOf(specifier: string, base: string): string | undefined {
+    if (!/^(?:\.{0,2}\/|[a-z][a-z\d+.-]*:)/iu.test(specifier)) return undefined
+    const url = new URL(specifier, new URL(base, PAGE_ORIGIN))
+    return url.origin === PAGE_ORIGIN ? `${url.pathname}${url.search}` : url.href
+}
+
+/** The address without its fragment: the browser asks for one file. */
+function withoutFragment(address: string): string {
+    return address.replace(/#.*$/su, '')
 }
 
 /** An origin that stands for the host of the notes, to resolve an address. */
 const PAGE_ORIGIN = 'https://notes.invalid'
-
-/** A static import or re-export of a module, with its specifier in group 2. */
-const IMPORT =
-    /\b(?:import\s*(?:[\w$*{}\s,]+?\s*from\s*)?|export\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*)(["'])([^"'\r\n]+)\1/gu
 
 /** The type attribute of an element, or an empty text. */
 function typeOf(element: Element): string {
