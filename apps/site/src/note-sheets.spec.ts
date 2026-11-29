@@ -14,6 +14,10 @@ class FakeNode {
     readonly children: FakeNode[] = []
     parent: FakeNode | undefined
     focused: { preventScroll?: boolean } | undefined
+    /** True once the script read the box of the node, as WebKit needs before a focus. */
+    measured = false
+    /** True when the node had its box read before it took the focus. */
+    measuredAtFocus = false
     open = false
     dataset: Record<string, string> = {}
 
@@ -73,8 +77,14 @@ class FakeNode {
         this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener])
     }
 
+    getClientRects(): unknown[] {
+        this.measured = true
+        return []
+    }
+
     focus(options: { preventScroll?: boolean } = {}): void {
         this.focused = options
+        this.measuredAtFocus = this.measured
         this.page.active = this
     }
 
@@ -170,6 +180,16 @@ describe('a sheet of a phone', () => {
         expect(page.button.getAttribute('aria-expanded')).toBe('true')
         expect(page.active).toBe(page.summary)
         expect(page.summary.focused).toEqual({ preventScroll: true })
+    })
+
+    test('reads the box of its summary before it moves the focus there (WebKit)', () => {
+        // WebKit refused the focus after the palette closed with a blur: the
+        // summary of the sheet that the command showed had no box yet.
+        const page = new FakePage()
+        page.button.click()
+
+        expect(page.active).toBe(page.summary)
+        expect(page.summary.measuredAtFocus).toBe(true)
     })
 
     test('closes on Escape, and the focus goes back to its button with no scroll', () => {

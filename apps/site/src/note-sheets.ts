@@ -38,6 +38,12 @@ export const noteSheetsScript = `{
             sheet.setAttribute('data-sheet-open', '')
             fold.open = true
             button.setAttribute('aria-expanded', 'true')
+            // WebKit refuses the focus of an element that has no box yet, and it
+            // brings the style up to date before a focus only for an element that
+            // has one. After a blur (the palette that closes, then runs this
+            // command), the summary of a sheet that this task shows has none: a
+            // read of its box gives it one.
+            summary.getClientRects()
             summary.focus({ preventScroll: true })
         }
         const close = (refocus = true) => {
