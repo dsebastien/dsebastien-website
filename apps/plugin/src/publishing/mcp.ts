@@ -550,6 +550,9 @@ export function outcomeOfPlan(stored: StoredPlan): ToolOutcome {
         output: toCanonicalJson({
             attachmentsRemoved: stored.attachmentsRemoved,
             configurationChanged: stored.configurationChanged,
+            ...(stored.configurationFolders === undefined
+                ? {}
+                : { configurationFolders: stored.configurationFolders }),
             id: stored.id,
             listsNotRefreshed: stored.listsNotRefreshed,
             listsNotRefreshedReasons: stored.listsNotRefreshedReasons,

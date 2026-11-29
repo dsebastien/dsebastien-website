@@ -11,6 +11,7 @@ import {
 } from '@dsebastien-website/testing'
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { EditAction } from '../apps/plugin/src/publishing/edits.ts'
+import { outcomeOfPlan } from '../apps/plugin/src/publishing/mcp.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import {
     confirmProposal,
@@ -734,5 +735,80 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
             'refused: is not an entry of the noindex folders'
         ])
         expect(JSON.parse(outcome[6] ?? '{}')).toMatchObject({ noindexFolders: [NFC, '10 Garden'] })
+    }, 300_000)
+})
+
+// R117: the plan names the folders that left or joined the deny list and the
+// noindex folders since the last publication, with the same bytes.
+describe('parity of the folders of a change of the configuration (R117)', () => {
+    test('both name the same folders in the plan, after a change by hand and an edit', async () => {
+        const outcome = async (side: 'typescript' | 'rust'): Promise<string[]> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = (side === 'typescript' ? typescriptTool : rustTool)(vault, copy)
+            const planOutput = async (): Promise<string> => {
+                if (side === 'typescript') {
+                    const device = nodeDevice({
+                        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+                        vault,
+                        contentStore: copy,
+                        attachmentStorage: storageOf(copy)
+                    })
+                    const { output } = outcomeOfPlan(await plan(device, { include: [] }))
+                    return output
+                }
+                const result = await runRustProgram(program, [
+                    'plan',
+                    '--vault',
+                    vault,
+                    '--content-store',
+                    copy
+                ])
+                return new TextDecoder().decode(result.stdout)
+            }
+            await writeConfiguration(
+                copy,
+                JSON.stringify({
+                    denyList: ['80 Templates', '90 Locked Shed'],
+                    noindexFolders: ['40 Writing']
+                })
+            )
+            await tool.publish([PUBLISHED], '2031-04-01T08:00:00Z')
+            const before = await planOutput()
+            await writeConfiguration(
+                copy,
+                JSON.stringify({ denyList: ['90 Locked Shed'], noindexFolders: ['20 Library'] })
+            )
+            const changed = await planOutput()
+            await tool.edit('deny', '30 People', '2031-04-02T08:00:00Z')
+            await tool.edit('noindex', '40 Writing', '2031-04-02T08:01:00Z')
+            return [before, changed, await planOutput()]
+        }
+        const fromTypeScript = await outcome('typescript')
+        const fromRust = await outcome('rust')
+
+        expect(fromRust).toEqual(fromTypeScript)
+        const [before, changed, after] = fromTypeScript.map(
+            (text) =>
+                JSON.parse(text) as {
+                    configurationChanged: boolean
+                    configurationFolders?: Record<string, string[]>
+                }
+        )
+        expect(before?.configurationChanged).toBe(false)
+        expect(before?.configurationFolders).toBeUndefined()
+        expect(changed?.configurationFolders).toEqual({
+            denyListAdded: [],
+            denyListRemoved: ['80 Templates'],
+            noindexAdded: ['20 Library'],
+            noindexRemoved: ['40 Writing']
+        })
+        expect(after?.configurationFolders).toEqual({
+            denyListAdded: ['30 People'],
+            denyListRemoved: ['80 Templates'],
+            noindexAdded: ['20 Library'],
+            noindexRemoved: []
+        })
     }, 300_000)
 })

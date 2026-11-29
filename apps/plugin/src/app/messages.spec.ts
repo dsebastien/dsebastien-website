@@ -140,7 +140,7 @@ describe('the ways out of an error', () => {
         const head = 'ab12'.repeat(10)
         expect(
             waysOut(
-                `the content store has no sealed state yet: ... confirm the state of commit ${head} (the command confirm-state --head ${head}, the action of the publication center, or the MCP tool confirm_store_state)`
+                `the content store has no sealed state yet: ... confirm the state of commit ${head} (the command confirm-state --head ${head} or the action of the publication center: only the author confirms, never an agent)`
             )
         ).toEqual({ settings: false, pull: false, unlock: false, confirmState: head })
     })

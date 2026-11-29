@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::configuration::{CONFIGURATION_FILE, parse_configuration};
-use crate::hash::sha256_hex;
+use crate::configuration::{CONFIGURATION_FILE, Configuration, parse_configuration};
+use crate::hash::{content_hash, sha256_hex};
 use crate::json::parse_json;
 use crate::manifest::{MANIFEST_FOLDER, NOTES_FOLDER};
 use crate::order::sort_by_code_point;
@@ -846,7 +846,7 @@ pub fn difference_text(difference: &StoreDifference) -> String {
     }
     let head = &difference.head;
     format!(
-        "{}: {}. When you made or accept every change, confirm the state of commit {head} (the command confirm-state --head {head}, the action of the publication center, or the MCP tool confirm_store_state); else take the commits back in the content store",
+        "{}: {}. When you made or accept every change, confirm the state of commit {head} (the command confirm-state --head {head} or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store",
         start_of(difference),
         if parts.is_empty() {
             "no file".to_owned()
@@ -854,6 +854,42 @@ pub fn difference_text(difference: &StoreDifference) -> String {
             parts.join("; ")
         }
     )
+}
+
+/// The folders that left or joined the deny list and the noindex folders
+/// between two configurations (R117), each list sorted by code point, as data
+/// in the canonical form of the plan.
+pub fn folders_between(old: &Configuration, now: &Configuration) -> serde_json::Value {
+    serde_json::json!({
+        "denyListAdded": missing_from(&now.deny_list, &old.deny_list),
+        "denyListRemoved": missing_from(&old.deny_list, &now.deny_list),
+        "noindexAdded": missing_from(&now.noindex_folders, &old.noindex_folders),
+        "noindexRemoved": missing_from(&old.noindex_folders, &now.noindex_folders),
+    })
+}
+
+/// The text of `configuration.json` whose hash is `hash`, in the newest
+/// commit of the last `SEAL_HISTORY` commits of the first-parent chain that
+/// has it (R117): the configuration of the last publication. `None` when no
+/// such commit holds it, or when git fails.
+pub fn configuration_with_hash(store: &dyn SealedHistory, hash: &str) -> Option<String> {
+    let mut tried = BTreeSet::new();
+    for commit in store.commits(SEAL_HISTORY).ok()? {
+        let files = store.files(&commit.id).ok()?;
+        let Some(file) = files.iter().find(|file| file.path == CONFIGURATION_FILE) else {
+            continue;
+        };
+        if !tried.insert(file.object.clone()) {
+            continue;
+        }
+        let texts = store.objects(std::slice::from_ref(&file.object)).ok()?;
+        if let Some(text) = texts.get(&file.object)
+            && content_hash(text) == hash
+        {
+            return Some(text.clone());
+        }
+    }
+    None
 }
 
 #[cfg(test)]

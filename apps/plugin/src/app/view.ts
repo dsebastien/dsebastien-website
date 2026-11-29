@@ -18,7 +18,7 @@ import type { PublicationPlan } from '../publishing/plan.ts'
 import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
-import { addressOf } from './center.ts'
+import { addressOf, configurationChangeText } from './center.ts'
 import type { PublicationCenter, Report } from './center.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
@@ -823,7 +823,7 @@ export class PublicationCenterView extends ItemView {
             this.#section(
                 this.#sections,
                 'configuration',
-                'configuration.json changed since the last publication, and not only through the edits of the tool: read the deny list before the publication',
+                configurationChangeText(center.state.configurationFolders),
                 'vault-publish-moves'
             )
         }

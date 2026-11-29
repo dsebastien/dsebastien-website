@@ -40,6 +40,7 @@ import {
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
 import type { GuardedEntry, Move, PublicationQueue } from '../publishing/queue.ts'
+import type { ConfigurationFolders } from '../publishing/seal.ts'
 import {
     changeStoreSetting,
     confirmProposal,
@@ -260,6 +261,8 @@ export interface CenterState {
     readonly guardedEntries?: readonly GuardedEntry[]
     /** True when `configuration.json` changed since the last publication, at the last check (issue 108). */
     readonly configurationChanged?: boolean
+    /** The folders of that change, at the last check (R117). */
+    readonly configurationFolders?: ConfigurationFolders | undefined
     /** The hashes that each candidate and each changed note lists from a file under no guard, at the last check (issue 108). */
     readonly openHashes?: ReadonlyMap<string, ReadonlySet<string>>
     /** The Obsidian paths of the notes at the last check: the twins and the paths that Obsidian changes (issue 114). */
@@ -302,6 +305,33 @@ const LOG_LINES = 200
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : 'it failed'
+}
+
+/**
+ * The line of a change of `configuration.json` since the last publication
+ * (issue 108), with the folders that left or joined the deny list and the
+ * noindex folders when the tool found the configuration of the last
+ * publication (R117).
+ */
+export function configurationChangeText(folders: ConfigurationFolders | undefined): string {
+    const start =
+        'configuration.json changed since the last publication, and not only through the edits of the tool'
+    if (folders === undefined) {
+        return `${start}: read the deny list before the publication`
+    }
+    const parts = (
+        [
+            ['joined the deny list', folders.denyListAdded],
+            ['left the deny list', folders.denyListRemoved],
+            ['joined the noindex folders', folders.noindexAdded],
+            ['left the noindex folders', folders.noindexRemoved]
+        ] as const
+    )
+        .filter(([, paths]) => paths.length > 0)
+        .map(([what, paths]) => `${paths.map((path) => `"${path}"`).join(', ')} ${what}`)
+    return parts.length === 0
+        ? `${start}: no folder of the deny list or of the noindex folders changed`
+        : `${start}: ${parts.join('; ')}`
 }
 
 /** The live address of a note. */
@@ -648,9 +678,7 @@ export class PublicationCenter {
             )
         }
         if (stored.configurationChanged) {
-            this.#log(
-                'configuration.json changed since the last publication, and not only through the edits of the tool: read the deny list before the publication'
-            )
+            this.#log(configurationChangeText(stored.configurationFolders))
         }
         if (stored.liveQueries.length > 0) {
             this.#log(
@@ -1158,6 +1186,7 @@ export class PublicationCenter {
             guardedEntries,
             sources,
             configurationChanged,
+            configurationFolders,
             openHashes,
             twins,
             changedByObsidian
@@ -1171,6 +1200,7 @@ export class PublicationCenter {
             edits,
             guardedEntries,
             configurationChanged,
+            configurationFolders,
             openHashes,
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),

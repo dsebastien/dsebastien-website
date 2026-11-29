@@ -28,6 +28,7 @@ import {
     reviewProposal,
     reviewStoreSetting,
     status,
+    statusWithEdits,
     unlock,
     unpublish
 } from './tool.ts'
@@ -1077,6 +1078,45 @@ describe('the settings of the content store, from the publication center (R114)'
         expect(await rejectionOf(changeStoreSetting(device, review, AUTHOR))).toContain('seal')
         expect(await inStore(stores, 'edits.json')).toBeNull()
     }, 60_000)
+})
+
+describe('the plan names the folders of a change of the configuration (R117)', () => {
+    test('since the last publication: a change by hand, and an edit of the tool after it', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(
+            stores,
+            '{"denyList": ["Locked"], "noindexFolders": ["Notes"]}'
+        )
+        await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
+        const before = await plan(device, { include: [] })
+        expect(before.configurationChanged).toBe(false)
+        expect(before.configurationFolders).toBeUndefined()
+
+        // Another device, or the author by hand, changes both lists.
+        await pushFiles(copy, {
+            'configuration.json': '{"denyList": ["Locked", "Private"], "noindexFolders": ["Mixed"]}'
+        })
+        const changed = {
+            denyListAdded: ['Private'],
+            denyListRemoved: [],
+            noindexAdded: ['Mixed'],
+            noindexRemoved: ['Notes']
+        }
+        const planned = await plan(device, { include: [] })
+        expect(planned.configurationChanged).toBe(true)
+        expect(planned.configurationFolders).toEqual(changed)
+        expect((await statusWithEdits(device)).configurationFolders).toEqual(changed)
+
+        // An edit of the tool after the change by hand: still since the publication.
+        await edit(device, { action: 'deny', path: 'Mixed' }, AGENT)
+        expect((await plan(device, { include: [] })).configurationFolders).toEqual({
+            ...changed,
+            denyListAdded: ['Mixed', 'Private']
+        })
+        // A publication takes the configuration of now as its base.
+        await publishNotes(device, ['Notes/Draft.md'], '2031-06-01T11:00:00Z')
+        expect((await plan(device, { include: [] })).configurationFolders).toBeUndefined()
+    }, 120_000)
 })
 
 describe('the plan and the edits', () => {

@@ -334,13 +334,19 @@ fn reads_and_edits_the_guards_as_the_commands_do() {
     assert!(server.stop().success());
 }
 
+/// R117: only the author confirms a state that differs. The tool stays
+/// listed, and refuses every agent; the command `confirm-state` still works.
 #[test]
-fn confirm_store_state_confirms_the_difference_that_the_agent_read() {
+fn confirm_store_state_refuses_an_agent_and_the_command_line_confirms() {
     let setup = set_up();
     // A commit that no tool wrote: the tools stop with the difference.
     fs::create_dir_all(setup.copy.join("notes")).expect("the folder can be made");
-    fs::write(setup.copy.join("notes").join("Elsewhere.md"), "A note\n")
-        .expect("the note is written");
+    fs::write(
+        setup.copy.join("notes").join("Elsewhere.md"),
+        "A note
+",
+    )
+    .expect("the note is written");
     support::git_unsealed(&["-C", text(&setup.copy), "add", "--", "notes/Elsewhere.md"]);
     support::git_unsealed(&[
         "-C",
@@ -363,34 +369,42 @@ fn confirm_store_state_confirms_the_difference_that_the_agent_read() {
 
     let (stopped, is_error) = server.call("status", &json!({}));
     assert!(is_error);
-    assert!(stopped[0].contains("confirm_store_state"), "{stopped:?}");
-    let (wrong, is_error) = server.call("confirm_store_state", &json!({ "head": "0".repeat(40) }));
+    assert!(!stopped[0].contains("confirm_store_state"), "{stopped:?}");
+    assert!(
+        stopped[0].contains("the command confirm-state"),
+        "{stopped:?}"
+    );
+    let (refused, is_error) = server.call("confirm_store_state", &json!({ "head": head }));
     assert!(is_error);
     assert!(
-        wrong[0].contains("the content store changed since the difference"),
-        "{wrong:?}"
+        refused[0].contains("only the author confirms a state of the content store that differs"),
+        "{refused:?}"
     );
+    assert_eq!(setup.git(&["rev-parse", "HEAD"]), head);
     let (missing, is_error) = server.call("confirm_store_state", &json!({}));
     assert!(is_error);
     assert!(missing[0].contains("needs the argument"), "{missing:?}");
-    let confirmed = server.data("confirm_store_state", &json!({ "head": head }));
+    assert!(server.stop().success());
 
-    assert_eq!(confirmed["confirmed"], true);
-    assert_eq!(confirmed["difference"]["head"], head.as_str());
+    let mut program = support::program();
+    let output = program
+        .args(["confirm-state", "--vault"])
+        .arg(&setup.vault)
+        .arg("--content-store")
+        .arg(&setup.copy)
+        .args(["--head", &head, "--device", "garden-shed"])
+        .output()
+        .expect("the program starts");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(
         setup
             .git(&["log", "--max-count=1", "--format=%B"])
-            .contains("Face: mcp-server")
+            .contains("Face: command-line")
     );
-    server.data("status", &json!({}));
-    assert_eq!(
-        server.data(
-            "confirm_store_state",
-            &json!({ "head": setup.git(&["rev-parse", "HEAD"]) })
-        ),
-        json!({ "confirmed": false })
-    );
-    assert!(server.stop().success());
 }
 
 #[test]

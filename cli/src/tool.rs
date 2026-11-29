@@ -45,7 +45,10 @@ use crate::renames::{
     JournalState, RENAMES_FILE, RenameJournals, fold_moves, moved_folder, parse_markers,
     read_journals,
 };
-use crate::seal::{SealCheck, SealSource, TreeFile, check_seal, difference_text, seal_of};
+use crate::seal::{
+    SealCheck, SealSource, TreeFile, check_seal, configuration_with_hash, difference_text,
+    folders_between, seal_of,
+};
 use crate::withdrawn::{WITHDRAWN_FILE, parse_withdrawn, withdrawn_keys, withdrawn_text};
 
 /// Everything that a publication needs on one device.
@@ -786,7 +789,7 @@ pub fn plan(device: &Device, selection: &Selection, run: &Run) -> Result<String,
         .iter()
         .map(|path| json!({ "path": path, "reason": NO_REFRESH }))
         .collect();
-    canonical(&json!({
+    let mut output = json!({
         "attachmentsRemoved": to_value(&computed.attachments_removed)?,
         "configurationChanged": computed.scan.edits.configuration_changed(&computed.configuration_hash),
         "id": id,
@@ -796,7 +799,29 @@ pub fn plan(device: &Device, selection: &Selection, run: &Run) -> Result<String,
         "offline": !computed.reached,
         "plan": to_value(&computed.plan)?,
         "tooLarge": to_value(&computed.too_large)?,
-    }))
+    });
+    if let Some(folders) =
+        folders_since_publication(device, &computed.scan.edits, &computed.configuration_hash)
+    {
+        output["configurationFolders"] = folders;
+    }
+    canonical(&output)
+}
+
+/// `configurationFolders` of a plan (R117): the folders that left or joined
+/// the deny list and the noindex folders since the last publication, from the
+/// configuration of the last publication in the history of the copy. `None`
+/// when the configuration did not change, or when that configuration is not
+/// in the last commits or cannot be read.
+fn folders_since_publication(device: &Device, log: &EditLog, hash: &str) -> Option<Value> {
+    let published = log.configuration.as_deref()?;
+    if !log.configuration_changed(hash) {
+        return None;
+    }
+    let base = configuration_with_hash(&device.store, published)?;
+    let old = parse_configuration(Some(&base)).ok()?;
+    let now = parse_configuration(device.store.read(CONFIGURATION_FILE).ok()?.as_deref()).ok()?;
+    Some(folders_between(&old, &now))
 }
 
 /// Computes the plan of a selection and stores it on the device. The result is
@@ -3404,6 +3429,10 @@ fn edit_locked(
 /// commit or the push fails.
 pub fn confirm_state(device: &Device, head: &str, run: &Run) -> Result<String, String> {
     check_run(run)?;
+    // The author reads the difference: an agent never confirms it (R117).
+    if run.face == "mcp-server" {
+        return Err("only the author confirms a state of the content store that differs, never an agent (decision R117): the author reads the difference and confirms it in the publication center of Obsidian or with the command confirm-state of the command line program".to_owned());
+    }
     if !matches!(head.len(), 40 | 64)
         || !head
             .bytes()

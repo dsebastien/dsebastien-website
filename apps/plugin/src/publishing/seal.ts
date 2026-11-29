@@ -582,7 +582,7 @@ export function differenceText(difference: StoreDifference): string {
             `cleaned notes (${String(notes.length)}): ${shown}${more > 0 ? ` and ${String(more)} more` : ''}`
         )
     }
-    return `${startOf(difference)}: ${parts.length === 0 ? 'no file' : parts.join('; ')}. When you made or accept every change, confirm the state of commit ${difference.head} (the command confirm-state --head ${difference.head}, the action of the publication center, or the MCP tool confirm_store_state); else take the commits back in the content store`
+    return `${startOf(difference)}: ${parts.length === 0 ? 'no file' : parts.join('; ')}. When you made or accept every change, confirm the state of commit ${difference.head} (the command confirm-state --head ${difference.head} or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store`
 }
 
 /** The error of a run that the seal refuses: the face shows the difference and offers the confirmation. */
@@ -590,4 +590,60 @@ export class SealDiffers extends Error {
     constructor(readonly difference: StoreDifference) {
         super(differenceText(difference))
     }
+}
+
+/**
+ * The folders that left or joined the deny list and the noindex folders
+ * between two configurations (R117): each list sorted by code point.
+ */
+// A type alias, not an interface: the canonical form takes any object of data.
+export type ConfigurationFolders = {
+    readonly denyListAdded: readonly string[]
+    readonly denyListRemoved: readonly string[]
+    readonly noindexAdded: readonly string[]
+    readonly noindexRemoved: readonly string[]
+}
+
+/** The folders of `now` against `old`, as the difference of the seal lists them. */
+export function foldersBetween(
+    old: { readonly denyList: readonly string[]; readonly noindexFolders: readonly string[] },
+    now: { readonly denyList: readonly string[]; readonly noindexFolders: readonly string[] }
+): ConfigurationFolders {
+    return {
+        denyListAdded: missingFrom(now.denyList, old.denyList),
+        denyListRemoved: missingFrom(old.denyList, now.denyList),
+        noindexAdded: missingFrom(now.noindexFolders, old.noindexFolders),
+        noindexRemoved: missingFrom(old.noindexFolders, now.noindexFolders)
+    }
+}
+
+/**
+ * The text of `configuration.json` whose hash is `hash`, in the newest
+ * commit of the last `SEAL_HISTORY` commits of the first-parent chain that
+ * has it (R117): the configuration of the last publication. `undefined`
+ * when no such commit holds it, or when git fails.
+ */
+export async function configurationWithHash(
+    store: SealedHistory,
+    hash: string
+): Promise<string | undefined> {
+    try {
+        const tried = new Set<string>()
+        for (const commit of await store.commits(SEAL_HISTORY)) {
+            const file = (await store.files(commit.id)).find(
+                (one) => one.path === CONFIGURATION_FILE
+            )
+            if (file === undefined || tried.has(file.object)) {
+                continue
+            }
+            tried.add(file.object)
+            const text = (await store.objects([file.object])).get(file.object)
+            if (text !== undefined && `sha256:${sha256Hex(text)}` === hash) {
+                return text
+            }
+        }
+    } catch {
+        // No base: the plan says only that the configuration changed.
+    }
+    return undefined
 }

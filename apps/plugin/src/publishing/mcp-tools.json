@@ -325,8 +325,8 @@
         },
         {
             "name": "confirm_store_state",
-            "title": "Confirm the state of the content store",
-            "description": "Confirms the state of the content store after a difference, as the confirm-state command of the command line program does (R104). Every commit of the tool carries a seal; when a commit that no tool wrote changed the state (the manifest entries, the deny list, the logs), or the store has no seal yet, status, plan, publish, unpublish and the edits stop, and their error names what differs and the last commit (head). Call it only when the author read that difference and asked you to confirm it: never on your own, and never to get a plan through. It writes one sealed commit with no change of a file and pushes it. It gives confirmed (false when the state was sealed already, with nothing written) and the difference that it confirmed. It stops when the last commit is not head: the store changed since the author read the difference.",
+            "title": "Confirm the state of the content store (refused to an agent)",
+            "description": "Refused to an agent, always (decision R117): only the author confirms a state of the content store that differs, in the publication center of Obsidian or with the confirm-state command of the command line program. Every commit of the tool carries a seal; when a commit that no tool wrote changed the state (the manifest entries, the deny list, the noindex folders, the logs), or the store has no seal yet, status, plan, publish, unpublish and the edits stop, and their error names what differs and the last commit (head). Give that difference to the author as it is, and stop. This tool stays listed so that a call gets this refusal; it never writes anything.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

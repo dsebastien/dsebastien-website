@@ -1021,6 +1021,46 @@ fn the_noindex_folders_change_at_once_from_the_command_line() {
     }
 }
 
+/// R117: after a change of the configuration by hand, the plan names the
+/// folders that left or joined the deny list and the noindex folders since
+/// the last publication, and says so on the error output.
+#[test]
+fn the_plan_names_the_folders_of_a_change_of_the_configuration() {
+    let setup = set_up();
+    setup.publish(&[NOTE]);
+    let quiet = setup.run("plan", &[]);
+    assert!(quiet.status.success(), "{}", errors_of(&quiet));
+    assert!(json_of(&quiet).get("configurationFolders").is_none());
+
+    setup.commit_file(
+        "configuration.json",
+        &format!(
+            "{{\"denyList\": [\"90 Locked Shed\", \"{FOLDER}\"], \"noindexFolders\": [\"30 People\"]}}
+"
+        ),
+    );
+    let output = setup.run("plan", &[]);
+
+    assert!(output.status.success(), "{}", errors_of(&output));
+    assert_eq!(json_of(&output)["configurationChanged"], true);
+    assert_eq!(
+        json_of(&output)["configurationFolders"],
+        json!({
+            "denyListAdded": [FOLDER],
+            "denyListRemoved": ["80 Templates"],
+            "noindexAdded": ["30 People"],
+            "noindexRemoved": []
+        })
+    );
+    assert!(
+        errors_of(&output).contains(&format!(
+            "\"{FOLDER}\" joined the deny list; \"80 Templates\" left the deny list; \"30 People\" joined the noindex folders"
+        )),
+        "{}",
+        errors_of(&output)
+    );
+}
+
 /// Writes a line of the rename journal of another device into the vault.
 fn write_journal(setup: &Setup, from: &str, to: &str) {
     let journals = setup

@@ -768,17 +768,46 @@ fn warn_when_offline(plan: &str) {
 /// not only through the edits of the tool (issue 108, GATE-07): it says so on
 /// the error output too.
 fn warn_when_configuration_changed(plan: &str) {
-    let changed = json::parse_json(plan)
-        .ok()
-        .and_then(|plan| {
-            plan.get("configurationChanged")
-                .and_then(serde_json::Value::as_bool)
-        })
-        .unwrap_or(false);
-    if changed {
+    let Ok(plan) = json::parse_json(plan) else {
+        return;
+    };
+    if plan
+        .get("configurationChanged")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+    {
+        return;
+    }
+    let start = "warning: configuration.json changed since the last publication, and not only through the edits of the tool";
+    let Some(folders) = plan.get("configurationFolders") else {
+        eprintln!("{start}: read the deny list before the publication (configurationChanged)");
+        return;
+    };
+    // The folders of the change (R117), as the publication center names them.
+    let parts: Vec<String> = [
+        ("denyListAdded", "joined the deny list"),
+        ("denyListRemoved", "left the deny list"),
+        ("noindexAdded", "joined the noindex folders"),
+        ("noindexRemoved", "left the noindex folders"),
+    ]
+    .into_iter()
+    .filter_map(|(key, what)| {
+        let paths: Vec<String> = folders
+            .get(key)
+            .and_then(serde_json::Value::as_array)?
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(|path| format!("\"{path}\""))
+            .collect();
+        (!paths.is_empty()).then(|| format!("{} {what}", paths.join(", ")))
+    })
+    .collect();
+    if parts.is_empty() {
         eprintln!(
-            "warning: configuration.json changed since the last publication, and not only through the edits of the tool: read the deny list before the publication (configurationChanged)"
+            "{start}: no folder of the deny list or of the noindex folders changed (configurationFolders)"
         );
+    } else {
+        eprintln!("{start}: {} (configurationFolders)", parts.join("; "));
     }
 }
 

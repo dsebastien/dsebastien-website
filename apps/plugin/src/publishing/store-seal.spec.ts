@@ -410,3 +410,31 @@ describe('the seal of the content store', () => {
         expect(refused).toContain(`"${OTHER}" (none to published)`)
     }, 60_000)
 })
+
+describe('only the author confirms a state that differs (R117)', () => {
+    test('an agent cannot confirm a state that differs; the command line program and the view can', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const device: Device = {
+            ...setup.device,
+            seal: { environment: () => '6f'.repeat(32), envFile: () => Promise.resolve(undefined) }
+        }
+        const last = await git(setup.copy, 'rev-parse', 'HEAD')
+
+        // The difference names the ways of the author only.
+        const refused = await rejectionOf(status(device))
+        expect(refused).not.toContain('confirm_store_state')
+        expect(refused).toContain('the command confirm-state')
+
+        const agent = await rejectionOf(confirmState(device, last, { ...RUN, face: 'mcp-server' }))
+        expect(agent).toContain(
+            'only the author confirms a state of the content store that differs'
+        )
+        expect(agent).toContain('publication center')
+        expect(agent).toContain('confirm-state')
+        expect(await git(stores.contentStore, 'rev-parse', 'main')).toBe(last)
+
+        const confirmed = await confirmState(device, last, { ...RUN, face: 'command-line' })
+        expect(confirmed.confirmed).toBe(true)
+    }, 60_000)
+})

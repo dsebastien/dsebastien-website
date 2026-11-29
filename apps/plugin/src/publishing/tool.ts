@@ -59,8 +59,15 @@ import type { Device, Fetch, LockHolder, NoteTypes, RefreshResult, Sealer } from
 import { computeQueue, movedEntry, noteTypesOf } from './queue.ts'
 import type { GuardedEntry, Move, PublicationQueue, Scan } from './queue.ts'
 import { foldMoves, movedFolder, parseMarkers, readJournals, RENAMES_FILE } from './renames.ts'
-import { checkSeal, SealDiffers, sealKeyOf, sealOf } from './seal.ts'
-import type { StoreDifference } from './seal.ts'
+import {
+    checkSeal,
+    configurationWithHash,
+    foldersBetween,
+    SealDiffers,
+    sealKeyOf,
+    sealOf
+} from './seal.ts'
+import type { ConfigurationFolders, StoreDifference } from './seal.ts'
 import { parseWithdrawn, WITHDRAWN_FILE, withdrawnKeys, withdrawnText } from './withdrawn.ts'
 import type { JournalState } from './renames.ts'
 import { FACES, isCanonicalTime, isOneLine } from './run.ts'
@@ -96,6 +103,13 @@ export interface StoredPlan {
     readonly tooLarge: readonly TooLarge[]
     /** True when `configuration.json` is not the file of the last publication (issue 108, GATE-07). */
     readonly configurationChanged: boolean
+    /**
+     * When `configurationChanged`: the folders that left or joined the deny
+     * list and the noindex folders since the last publication (R117). No key
+     * when the configuration of the last publication is not in the last
+     * commits of the copy, or cannot be read.
+     */
+    readonly configurationFolders?: ConfigurationFolders
     /** The notes whose text the refresh changed, for the author. Outside the parity rule. */
     readonly listsRefreshed: readonly string[]
     /** Why the refresh did not refresh a note, for the author. Outside the parity rule. */
@@ -496,6 +510,8 @@ export async function statusWithEdits(given: Device): Promise<{
     readonly sources: ReadonlyMap<string, string>
     /** True when `configuration.json` is not the file of the last publication (issue 108). */
     readonly configurationChanged: boolean
+    /** The folders of that change, as the plan names them (R117). */
+    readonly configurationFolders?: ConfigurationFolders
     /**
      * For each candidate and each changed note, the hashes of `guardedEntries`
      * that it lists from a file under no guard: the plan of the choices reads
@@ -529,9 +545,41 @@ export async function statusWithEdits(given: Device): Promise<{
             )
         ),
         configurationChanged: configurationChanged(state.scan.edits, state.configurationHash),
+        ...(await foldersSincePublication(device, state.scan.edits, state.configurationHash)),
         openHashes: await openHashesOf(device, state.scan),
         twins: state.scan.twins,
         changedByObsidian: [...state.scan.notes.keys()].filter((path) => isChangedByObsidian(path))
+    }
+}
+
+/**
+ * `configurationFolders` of a plan and of the queue (R117): the folders that
+ * left or joined the deny list and the noindex folders since the last
+ * publication, from the configuration of the last publication in the history
+ * of the copy. Nothing when the configuration did not change, or when that
+ * configuration is not in the last commits or cannot be read.
+ */
+async function foldersSincePublication(
+    device: Device,
+    log: EditsLog,
+    hash: string
+): Promise<{ configurationFolders?: ConfigurationFolders }> {
+    if (log.configuration === undefined || !configurationChanged(log, hash)) {
+        return {}
+    }
+    const base = await configurationWithHash(device.store.sealed, log.configuration)
+    if (base === undefined) {
+        return {}
+    }
+    try {
+        return {
+            configurationFolders: foldersBetween(
+                parseConfiguration(base),
+                parseConfiguration(await device.store.read(CONFIGURATION_FILE))
+            )
+        }
+    } catch {
+        return {}
     }
 }
 
@@ -810,6 +858,7 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
         })),
         tooLarge: computed.tooLarge,
         configurationChanged: configurationChanged(computed.scan.edits, computed.configurationHash),
+        ...(await foldersSincePublication(device, computed.scan.edits, computed.configurationHash)),
         listsRefreshed: sortByCodePoint([...refresh.written.keys()]),
         refreshProblems: refresh.problems,
         hashes: new Map(
@@ -3600,6 +3649,12 @@ export async function confirmState(
 ): Promise<StateConfirmation> {
     const device = forRun(given)
     checkRun(run)
+    // The author reads the difference: an agent never confirms it (R117).
+    if (run.face === 'mcp-server') {
+        throw new Error(
+            'only the author confirms a state of the content store that differs, never an agent (decision R117): the author reads the difference and confirms it in the publication center of Obsidian or with the command confirm-state of the command line program'
+        )
+    }
     if (!COMMIT_ID.test(head)) {
         throw new Error(
             'the commit to confirm must be the 40 or 64 small hexadecimal digits of a commit'

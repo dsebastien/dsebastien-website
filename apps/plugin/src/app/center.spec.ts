@@ -38,7 +38,7 @@ import type {
     TakedownMarker
 } from '../publishing/deploy.ts'
 import { contentHash } from '../publishing/hash.ts'
-import { PublicationCenter } from './center.ts'
+import { configurationChangeText, PublicationCenter } from './center.ts'
 import type { CenterHost, FileStat } from './center.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
@@ -2133,4 +2133,20 @@ describe('the refresh of the frozen lists after a run in the publication center 
             message: 'the refresh after the run failed: the metadata cache stopped'
         })
     }, 60_000)
+})
+
+describe('the line of a change of the configuration (R117)', () => {
+    test('names the folders that left or joined each list, or says to read the deny list', () => {
+        expect(
+            configurationChangeText({
+                denyListAdded: ['Private'],
+                denyListRemoved: [],
+                noindexAdded: ['Mixed', 'Notes'],
+                noindexRemoved: ['Old']
+            })
+        ).toBe(
+            'configuration.json changed since the last publication, and not only through the edits of the tool: "Private" joined the deny list; "Mixed", "Notes" joined the noindex folders; "Old" left the noindex folders'
+        )
+        expect(configurationChangeText(undefined)).toContain('read the deny list')
+    })
 })
