@@ -645,6 +645,26 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 120_000)
 
+    // Issue 52: a graph opened on a note shows its card; closing it gives the
+    // focus to the canvas, never to the search field (a phone would open its keyboard).
+    test('the card of a graph opened on a note gives the focus back to the canvas', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            await page.goto(
+                `${GRAPH_PATH}?note=${encodeURIComponent(canonicalPath('10 Garden/Rain barrel.md'))}`
+            )
+            await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+            await page.locator('[data-graph-card-close]').tap()
+            await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+            expect(
+                await page.evaluate(() => document.activeElement?.hasAttribute('data-graph-canvas'))
+            ).toBe(true)
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
     // Issue 52: only the graph covers the safe areas, and pads its edges.
     test('only the graph page covers the safe areas of a phone', async () => {
         const context = await phone(390, 'dark')

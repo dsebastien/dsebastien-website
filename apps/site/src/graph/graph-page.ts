@@ -181,9 +181,15 @@ export async function startGraphPage(document: Document): Promise<void> {
     const field = root.querySelector<HTMLInputElement>('[data-graph-search]')
     const list = root.querySelector<HTMLOListElement>('[data-graph-results]')
     const words = data.titles.map((title) => foldedWords(title))
-    const pick = (node: number, focus = true): void => {
+    // A pick from a search answer gives the focus to the card and, when it
+    // closes, back to the search field; a pick from the address (`?note=`)
+    // keeps the focus where it is and gives it to the canvas: a phone would
+    // open its keyboard for the field.
+    const pick = (node: number, fromSearch = true): void => {
         view.select(node, true)
-        if (card !== null) showCard(card, cardOf(node), focus, field ?? undefined)
+        if (card !== null) {
+            showCard(card, cardOf(node), fromSearch, fromSearch ? (field ?? canvas) : canvas)
+        }
         if (list !== null) list.hidden = true
     }
     const runSearch = (): void => {
