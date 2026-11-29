@@ -22,6 +22,13 @@
  * title band (`readerScript`), so that a page keeps its count of inline
  * scripts. The bar of the current section (`sectionBarScript`) clicks the
  * button of the outline on a phone: a click on the bar is not a click outside.
+ *
+ * `open` reads the box of the summary before its focus: WebKit refuses the
+ * focus of an element that has no box yet, and it brings the style up to date
+ * before a focus only for an element that has one. After a blur (the palette
+ * that closes, then runs this command), the summary of a sheet that this task
+ * shows has none. No comment goes inside the string: an inline script is not
+ * minified, and its bytes count in the budget of the page (R57).
  */
 export const noteSheetsScript = `{
     const wide = matchMedia('(min-width: 40rem)')
@@ -38,11 +45,6 @@ export const noteSheetsScript = `{
             sheet.setAttribute('data-sheet-open', '')
             fold.open = true
             button.setAttribute('aria-expanded', 'true')
-            // WebKit refuses the focus of an element that has no box yet, and it
-            // brings the style up to date before a focus only for an element that
-            // has one. After a blur (the palette that closes, then runs this
-            // command), the summary of a sheet that this task shows has none: a
-            // read of its box gives it one.
             summary.getClientRects()
             summary.focus({ preventScroll: true })
         }
@@ -76,7 +78,6 @@ export const noteSheetsScript = `{
         })
         new MutationObserver(() => {
             if (document.documentElement.dataset.reader !== 'on' || !isOpen()) return
-            // The mode can hide the button: the focus goes to its toggle instead.
             const focused = sheet.contains(document.activeElement)
             close(false)
             if (focused) document.querySelector('[data-reader-toggle="band"]')?.focus({ preventScroll: true })
