@@ -27,10 +27,13 @@
 // (`worker-file.ts`): the new worker takes over at once (`skipWaiting`,
 // `clients.claim`), moves the files of the old shell to the kept files (the
 // kept pages of the old release name them) and drops the old offline page
-// (BUILD-07). Then, with a network, it asks for each kept page without
-// following a redirect and drops the ones that left (rules 4 and 16); without
-// a network nothing leaves. The kept pages that stay come from the network
-// first, so a reader with a network never sees an old copy.
+// (BUILD-07), and marks a purge as due. The purge runs after `activate`, from
+// the first navigation that gets an answer of the network: when the offline
+// page answers 200 (no captive portal), it asks for each kept page without
+// following a redirect and drops the ones that left (rules 4 and 16). A page
+// whose check fails stays, and the mark stays until each kept page had its
+// check. The kept pages that stay come from the network first, so a reader
+// with a network never sees an old copy.
 
 /** The bounds of what a device keeps. */
 export interface KeptLimits {
@@ -73,6 +76,8 @@ export interface WorkerSettings {
     readonly limits: KeptLimits
     /** The start of the names of the caches (`CACHE_PREFIX`). */
     readonly prefix?: string
+    /** The time limit of one check of the purge, in milliseconds (5 s when absent). */
+    readonly checkTimeout?: number
 }
 
 /** What the worker reads of a request. */
@@ -125,7 +130,7 @@ export interface WorkerScope {
     readonly caches: WorkerCaches
     fetch(
         input: WorkerRequest | string,
-        init?: { readonly redirect?: RequestRedirect }
+        init?: { readonly redirect?: RequestRedirect; readonly signal?: AbortSignal }
     ): Promise<Response>
     skipWaiting(): Promise<void>
     readonly clients: { claim(): Promise<void> }
@@ -161,7 +166,14 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
     const PAGES = `${prefix}pages`
     const IMAGES = `${prefix}images`
     const FILES = `${prefix}files`
-    const CURRENT = [SHELL, PAGES, IMAGES, FILES]
+    /** The state of the worker: the mark of a purge that is due. */
+    const STATE = `${prefix}state`
+    const CURRENT = [SHELL, PAGES, IMAGES, FILES, STATE]
+    /** The mark of a due purge. Its body: the pages still to check, one per line, or empty for all. */
+    const PURGE_KEY = `${origin}/-/purge-due`
+    const checkTimeout = settings.checkTimeout ?? 5_000
+    /** The checks of the purge that run at the same time. */
+    const CHECKS_AT_ONCE = 4
     /** The headers of a kept image: the page that it is kept for, and its size. */
     const PAGE_HEADER = 'x-kept-for'
     const BYTES_HEADER = 'x-kept-bytes'
@@ -294,8 +306,9 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
             await pages.put(key, new Response(text, { status: response.status, headers }))
         } finally {
             arriving.delete(key)
+            // Also after a write that fails on a full quota: the bounds still hold.
+            await prune()
         }
-        await prune()
     }
 
     const dropPage = async (key: string): Promise<void> => {
@@ -350,6 +363,8 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
             const kept = key === undefined ? undefined : await match(PAGES, key)
             return kept ?? (await offlineAnswer())
         }
+        // An answer of the network: the time of a purge that is due.
+        event.waitUntil(purgeIfDue())
         if (key !== undefined) {
             if (isNotePage(response)) {
                 event.waitUntil(keepPage(key, response.clone()))
@@ -434,51 +449,109 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
         )
     })
 
+    /** The status of a request without following a redirect, within the time limit of a check. */
+    const statusOf = async (url: string): Promise<number> =>
+        (await scope.fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(checkTimeout) }))
+            .status
+
     /**
-     * Asks the network for each kept page, without following a redirect, and
-     * drops the ones that left the site (business rules 4 and 16): a release
-     * that removes a note is a new version, so a copy that the reader never
-     * opens again leaves too. Without a network nothing leaves: the first
-     * failure ends the check.
+     * Asks the network for each kept page that is still to check, a few at a
+     * time, without following a redirect, and drops the ones that left the
+     * site (business rules 4 and 16): a release that removes a note is a new
+     * version, so a copy that the reader never opens again leaves too. A page
+     * whose check fails (no network, the time limit) stays, and the mark keeps
+     * it for the next purge. Behind a captive portal every page answers a
+     * redirect: the purge starts only when the offline page answers 200.
      */
-    const checkKeptPages = async (): Promise<void> => {
+    const purge = async (): Promise<void> => {
+        const state = await scope.caches.open(STATE)
+        const mark = await state.match(PURGE_KEY)
+        if (mark === undefined) return
+        const listed = (await mark.text()).split('\n')
         const pages = await scope.caches.open(PAGES)
-        for (const { url } of await pages.keys()) {
-            let status: number
+        const kept = (await pages.keys()).map((request) => request.url)
+        const due = listed.join('') === '' ? kept : kept.filter((url) => listed.includes(url))
+        if (due.length > 0) {
             try {
-                status = (await scope.fetch(url, { redirect: 'manual' })).status
+                if ((await statusOf(offlineKey)) !== 200) return
             } catch {
-                break
+                return
             }
-            if (isGone(status)) await pages.delete(url)
+        }
+        const failed: string[] = []
+        let next = 0
+        const checker = async (): Promise<void> => {
+            for (let url = due[next++]; url !== undefined; url = due[next++]) {
+                try {
+                    if (isGone(await statusOf(url))) await pages.delete(url)
+                } catch {
+                    failed.push(url)
+                }
+            }
+        }
+        await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, checker))
+        if (failed.length === 0) {
+            await state.delete(PURGE_KEY)
+        } else {
+            await state.put(PURGE_KEY, new Response(failed.join('\n')))
         }
         await prune()
+    }
+
+    let purging: Promise<void> | undefined
+
+    /** Runs the purge when it is due; one at a time. */
+    const purgeIfDue = (): Promise<void> => {
+        purging ??= purge()
+            .catch(() => undefined)
+            .finally(() => {
+                purging = undefined
+            })
+        return purging
+    }
+
+    /** Runs a step of `activate`; a step that fails (a full quota) never stops the others. */
+    const attempt = async (step: () => Promise<unknown>): Promise<void> => {
+        try {
+            await step()
+        } catch {
+            // The next step runs.
+        }
     }
 
     scope.addEventListener('activate', (event) => {
         event.waitUntil(
             (async () => {
-                const files = await scope.caches.open(FILES)
-                for (const name of await scope.caches.keys()) {
-                    if (!name.startsWith(prefix) || CURRENT.includes(name)) continue
-                    // The kept pages of the old release name its files: they stay, within the bounds.
-                    if (name.startsWith(`${prefix}shell-`)) {
-                        const old = await scope.caches.open(name)
-                        for (const { url } of await old.keys()) {
-                            const kept = await old.match(url)
-                            if (
-                                kept !== undefined &&
-                                new URL(url).pathname.startsWith('/_astro/')
-                            ) {
-                                await files.put(url, kept)
+                await attempt(async () => {
+                    await (await scope.caches.open(STATE)).put(PURGE_KEY, new Response(''))
+                })
+                await attempt(async () => {
+                    const files = await scope.caches.open(FILES)
+                    for (const name of await scope.caches.keys()) {
+                        if (!name.startsWith(prefix) || CURRENT.includes(name)) continue
+                        // The kept pages of the old release name its files: they stay, within the bounds.
+                        if (name.startsWith(`${prefix}shell-`)) {
+                            const old = await scope.caches.open(name)
+                            for (const { url } of await old.keys()) {
+                                await attempt(async () => {
+                                    const kept = await old.match(url)
+                                    if (
+                                        kept !== undefined &&
+                                        new URL(url).pathname.startsWith('/_astro/')
+                                    ) {
+                                        await files.put(url, kept)
+                                    }
+                                })
                             }
                         }
+                        await attempt(() => scope.caches.delete(name))
                     }
-                    await scope.caches.delete(name)
-                }
-                await scope.registration?.navigationPreload?.enable()
+                })
+                await attempt(async () => {
+                    await scope.registration?.navigationPreload?.enable()
+                })
+                // The purge runs later (`purgeIfDue`): the browser holds the fetches until here.
                 await scope.clients.claim()
-                await checkKeptPages()
             })()
         )
     })

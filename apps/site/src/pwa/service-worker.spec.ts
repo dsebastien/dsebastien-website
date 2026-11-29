@@ -21,12 +21,15 @@ const SHELL = ['/_astro/site.abc.css', '/_astro/font.abc.woff2']
 /** A cache in memory: the order of its keys is the order of their last write. */
 class FakeCache implements WorkerCache {
     readonly entries = new Map<string, Response>()
+    /** True when the device has no room left: each write fails, as the browser does. */
+    full = false
 
     match(key: string): Promise<Response | undefined> {
         return Promise.resolve(this.entries.get(key)?.clone())
     }
 
     async put(key: string, response: Response): Promise<void> {
+        if (this.full) throw new DOMException('The quota is exceeded.', 'QuotaExceededError')
         // A cache reads the whole body, as the browser does.
         const bytes = await response.arrayBuffer()
         this.entries.delete(key)
@@ -69,7 +72,8 @@ class FakeCaches implements WorkerCaches {
     }
 }
 
-type Answer = Response | 'offline'
+/** An answer of the network: a response, no network, or no answer at all (until the time limit). */
+type Answer = Response | 'offline' | 'hang'
 
 /** The network of the test: an answer by path, or none (offline). */
 class FakeNetwork {
@@ -83,16 +87,34 @@ class FakeNetwork {
 
     /** The requests that asked not to follow a redirect. */
     readonly manual: string[] = []
+    /** The requests on their way, and the most of them at one time. */
+    private waiting = 0
+    mostAtOnce = 0
 
-    fetch(input: WorkerRequest | string, init?: { redirect?: RequestRedirect }): Promise<Response> {
+    fetch(
+        input: WorkerRequest | string,
+        init?: { redirect?: RequestRedirect; signal?: AbortSignal }
+    ): Promise<Response> {
         const url = typeof input === 'string' ? input : input.url
         const path = url.startsWith(ORIGIN) ? url.slice(ORIGIN.length) : url
         this.asked.push(path)
         if (init?.redirect === 'manual') this.manual.push(path)
         const answer = this.online ? (this.answers.get(path)?.() ?? notFound()) : 'offline'
-        return answer === 'offline'
-            ? Promise.reject(new TypeError('Failed to fetch'))
-            : Promise.resolve(answer)
+        this.waiting += 1
+        this.mostAtOnce = Math.max(this.mostAtOnce, this.waiting)
+        const response =
+            answer === 'offline'
+                ? Promise.reject(new TypeError('Failed to fetch'))
+                : answer === 'hang'
+                  ? new Promise<Response>((_resolve, reject) => {
+                        init?.signal?.addEventListener('abort', () => {
+                            reject(new DOMException('The time limit passed.', 'TimeoutError'))
+                        })
+                    })
+                  : Promise.resolve(answer)
+        return response.finally(() => {
+            this.waiting -= 1
+        })
     }
 }
 
@@ -320,7 +342,8 @@ describe('the kept pages at a new version', () => {
         )
         device.load({ version: 'v2' })
         await device.start()
-        expect(device.network.manual).toEqual(['/Gone', '/Other'])
+        await device.visit('/')
+        expect(device.network.manual).toEqual([OFFLINE, '/Gone', '/Other'])
         await device.visit('/Other')
         device.network.online = false
         expect(await (await device.visit('/Gone'))?.text()).toContain('<h1>Offline</h1>')
@@ -337,6 +360,7 @@ describe('the kept pages at a new version', () => {
         device.network.set('/Moved', answer)
         device.load({ version: 'v2' })
         await device.start()
+        await device.visit('/')
         expect(device.caches.paths('pages')).toEqual([])
     })
 
@@ -351,10 +375,12 @@ describe('the kept pages at a new version', () => {
         await device.install()
         device.network.online = false
         await device.activate()
+        await device.visit('/')
         expect(device.caches.paths('pages')).toEqual(['/Compost', '/Mint'])
         device.network.online = true
         device.load({ version: 'v3' })
         await device.start()
+        await device.visit('/')
         expect(device.caches.paths('pages')).toEqual(['/Compost', '/Mint'])
     })
 
@@ -368,6 +394,101 @@ describe('the kept pages at a new version', () => {
         expect(device.caches.paths('files').sort()).toEqual([...SHELL].sort())
         device.network.online = false
         expect(await (await device.request(SHELL[0] ?? ''))?.text()).toBe(`file ${SHELL[0] ?? ''}`)
+    })
+})
+
+// Review of issue 109: the purge never holds `activate`, never gets lost, and
+// never drops a page that it could not check.
+describe('the purge of a new version', () => {
+    const gone = (): Response => new Response('<h1>Gone</h1>', { status: 410 })
+
+    async function keep(...paths: string[]): Promise<void> {
+        for (const path of paths) {
+            device.network.set(path, () => notePage(path.slice(1)))
+            await device.visit(path)
+        }
+    }
+
+    test('runs after activate, from the first navigation with an answer of the network', async () => {
+        await keep('/Compost')
+        // A purge inside activate would wait for this page until the time limit of the test.
+        device.network.set('/Compost', () => 'hang')
+        device.load({ version: 'v2' })
+        await device.start()
+        expect(device.claimed).toBe(2)
+        expect(device.network.manual).toEqual([])
+        device.network.online = false
+        await device.visit('/Compost')
+        expect(device.network.manual).toEqual([])
+        device.network.online = true
+        device.network.set('/Compost', gone)
+        await device.visit('/Other')
+        expect(device.network.manual).toEqual([OFFLINE, '/Compost'])
+        expect(device.caches.paths('pages')).toEqual([])
+    })
+
+    test('runs a few checks at the same time', async () => {
+        const paths = ['/A', '/B', '/C', '/D', '/E', '/F']
+        await keep(...paths)
+        device.load({ version: 'v2' })
+        await device.start()
+        device.network.mostAtOnce = 0
+        await device.visit('/')
+        expect(device.network.manual).toEqual([OFFLINE, ...paths])
+        expect(device.network.mostAtOnce).toBe(4)
+    })
+
+    test('keeps a page whose check fails or passes its time limit, and checks it at the next purge', async () => {
+        await keep('/Fails', '/Slow', '/Gone')
+        device.network.set('/Fails', () => 'offline')
+        device.network.set('/Slow', () => 'hang')
+        device.network.set('/Gone', gone)
+        device.load({ version: 'v2', checkTimeout: 20 })
+        await device.start()
+        await device.visit('/')
+        expect(device.caches.paths('pages')).toEqual(['/Fails', '/Slow'])
+        device.network.set('/Fails', gone)
+        device.network.set('/Slow', () => notePage('Slow'))
+        device.network.manual.length = 0
+        await device.visit('/')
+        expect(device.network.manual).toEqual([OFFLINE, '/Fails', '/Slow'])
+        expect(device.caches.paths('pages')).toEqual(['/Slow'])
+        // The purge ended: the next navigation checks nothing.
+        device.network.manual.length = 0
+        await device.visit('/')
+        expect(device.network.manual).toEqual([])
+    })
+
+    test('a full quota at the move of the old files stops neither the start nor the purge', async () => {
+        await keep('/Compost')
+        device.network.set('/Compost', gone)
+        ;(await device.caches.open(`${CACHE_PREFIX}files`)).full = true
+        device.load({ version: 'v2', shell: ['/_astro/site.def.css'] })
+        device.network.set('/_astro/site.def.css', () => new Response('new style'))
+        await device.start()
+        expect(device.claimed).toBe(2)
+        expect(device.caches.paths('shell-v1')).toEqual([])
+        await device.visit('/')
+        expect(device.caches.paths('pages')).toEqual([])
+    })
+
+    // Behind a captive portal, every page answers a redirect.
+    test('waits while the offline page does not answer 200', async () => {
+        await keep('/Compost')
+        const portal = (): Response =>
+            new Response(null, { status: 302, headers: { location: 'https://portal.example/' } })
+        device.load({ version: 'v2' })
+        await device.start()
+        device.network.set(OFFLINE, portal)
+        device.network.set('/Compost', portal)
+        await device.visit('/')
+        expect(device.network.manual).toEqual([OFFLINE])
+        expect(device.caches.paths('pages')).toEqual(['/Compost'])
+        device.network.set(OFFLINE, () => offlinePage('Offline'))
+        device.network.set('/Compost', () => notePage('Compost'))
+        await device.visit('/')
+        expect(device.network.manual).toEqual([OFFLINE, OFFLINE, '/Compost'])
+        expect(device.caches.paths('pages')).toEqual(['/Compost'])
     })
 })
 
@@ -518,6 +639,22 @@ describe('a note page', () => {
             expect((await device.visit(path))?.status).toBe(200)
         }
         expect(device.caches.paths('pages')).toEqual([])
+    })
+
+    test('a page that a full quota cannot keep takes its images with it', async () => {
+        device.network.set('/Compost', () => notePage('Compost'))
+        device.network.set('/-/attachments/a/compost.webp', () => image(100))
+        await device.visit('/Compost')
+        await device.image('/-/attachments/a/compost.webp', '/Compost')
+        expect(device.caches.paths('images')).toEqual(['/-/attachments/a/compost.webp'])
+        ;(await device.caches.open(`${CACHE_PREFIX}pages`)).full = true
+        const failure = await device.visit('/Compost').then(
+            () => undefined,
+            (error: unknown) => error
+        )
+        expect(String(failure)).toContain('quota')
+        expect(device.caches.paths('pages')).toEqual([])
+        expect(device.caches.paths('images')).toEqual([])
     })
 
     test('keeps the last pages that the reader opened, up to the bound', async () => {
