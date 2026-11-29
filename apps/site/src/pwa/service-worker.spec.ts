@@ -81,10 +81,14 @@ class FakeNetwork {
         this.answers.set(path, answer)
     }
 
-    fetch(input: WorkerRequest | string): Promise<Response> {
+    /** The requests that asked not to follow a redirect. */
+    readonly manual: string[] = []
+
+    fetch(input: WorkerRequest | string, init?: { redirect?: RequestRedirect }): Promise<Response> {
         const url = typeof input === 'string' ? input : input.url
         const path = url.startsWith(ORIGIN) ? url.slice(ORIGIN.length) : url
         this.asked.push(path)
+        if (init?.redirect === 'manual') this.manual.push(path)
         const answer = this.online ? (this.answers.get(path)?.() ?? notFound()) : 'offline'
         return answer === 'offline'
             ? Promise.reject(new TypeError('Failed to fetch'))
@@ -99,11 +103,22 @@ function notFound(): Response {
     })
 }
 
+/** The offline page of the build, with the place of the list of the kept pages. */
+function offlinePage(text: string): Response {
+    return new Response(
+        `<h1>${text}</h1><section data-kept-pages hidden><ul data-kept-list></ul></section>`,
+        { headers: { 'content-type': 'text/html; charset=utf-8', 'content-length': '99' } }
+    )
+}
+
 /** A note page as the handler gives it: HTML that varies with `Accept` (URL-11). */
 function notePage(text: string): Response {
-    return new Response(`<h1>${text}</h1>`, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'vary': 'Accept' }
-    })
+    return new Response(
+        `<title>${text} – Notes</title><meta property="og:title" content="${text}"><h1>${text}</h1>`,
+        {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'vary': 'Accept' }
+        }
+    )
 }
 
 /** A generated page: HTML with no `Vary`. */
@@ -136,7 +151,7 @@ class Device {
     private listeners: Listeners = {}
 
     constructor() {
-        this.network.set(OFFLINE, () => generatedPage('Offline'))
+        this.network.set(OFFLINE, () => offlinePage('Offline'))
         for (const path of SHELL) {
             this.network.set(path, () => new Response(`file ${path}`))
         }
@@ -148,7 +163,7 @@ class Device {
         const scope: WorkerScope = {
             location: { origin: ORIGIN },
             caches: this.caches,
-            fetch: (input) => this.network.fetch(input),
+            fetch: (input, init) => this.network.fetch(input, init),
             skipWaiting: () => {
                 this.skipped += 1
                 return Promise.resolve()
@@ -184,8 +199,16 @@ class Device {
 
     /** Installs and activates the loaded worker. */
     async start(): Promise<void> {
-        await this.lifecycle('install')
-        await this.lifecycle('activate')
+        await this.install()
+        await this.activate()
+    }
+
+    install(): Promise<void> {
+        return this.lifecycle('install')
+    }
+
+    activate(): Promise<void> {
+        return this.lifecycle('activate')
     }
 
     private async lifecycle(type: 'install' | 'activate'): Promise<void> {
@@ -262,7 +285,7 @@ describe('the start of a version', () => {
     test('a new version drops the files of the old one and keeps what the reader opened', async () => {
         device.network.set('/Compost', () => notePage('Compost'))
         await device.visit('/Compost')
-        device.network.set(OFFLINE, () => generatedPage('Offline, new'))
+        device.network.set(OFFLINE, () => offlinePage('Offline, new'))
         device.caches.stores.set('someone-else', new FakeCache())
         device.load({ version: 'v2' })
         await device.start()
@@ -271,9 +294,104 @@ describe('the start of a version', () => {
         expect(names).toContain('someone-else')
         expect(device.caches.paths('pages')).toEqual(['/Compost'])
         device.network.online = false
-        expect(await (await device.visit('/Unknown'))?.text()).toBe('<h1>Offline, new</h1>')
+        expect(await (await device.visit('/Unknown'))?.text()).toContain('<h1>Offline, new</h1>')
         expect(device.skipped).toBe(2)
         expect(device.claimed).toBe(2)
+    })
+})
+
+// Business rules 4 and 16 (review of issue 109): a release that removes a
+// note is a new version, and its worker asks the network for each kept page.
+describe('the kept pages at a new version', () => {
+    test('a page that a release removed leaves the device, also one the reader never opens again', async () => {
+        device.network.set('/Gone', () => notePage('Gone'))
+        device.network.set('/Other', () => notePage('Other'))
+        device.network.set('/-/attachments/a/gone.webp', () => image(100))
+        await device.visit('/Gone')
+        await device.image('/-/attachments/a/gone.webp', '/Gone')
+        await device.visit('/Other')
+        device.network.set(
+            '/Gone',
+            () =>
+                new Response('<h1>Gone</h1>', {
+                    status: 410,
+                    headers: { 'content-type': 'text/html' }
+                })
+        )
+        device.load({ version: 'v2' })
+        await device.start()
+        expect(device.network.manual).toEqual(['/Gone', '/Other'])
+        await device.visit('/Other')
+        device.network.online = false
+        expect(await (await device.visit('/Gone'))?.text()).toContain('<h1>Offline</h1>')
+        expect(device.caches.paths('pages')).toEqual(['/Other'])
+        expect(device.caches.paths('images')).toEqual([])
+    })
+
+    test.each([
+        ['404', () => notFound()],
+        ['a redirect', () => new Response(null, { status: 301, headers: { location: '/New' } })]
+    ])('a kept page that answers %s leaves', async (_name, answer) => {
+        device.network.set('/Moved', () => notePage('Moved'))
+        await device.visit('/Moved')
+        device.network.set('/Moved', answer)
+        device.load({ version: 'v2' })
+        await device.start()
+        expect(device.caches.paths('pages')).toEqual([])
+    })
+
+    test('nothing leaves without a network, nor when the server fails', async () => {
+        device.network.set('/Compost', () => notePage('Compost'))
+        device.network.set('/Mint', () => notePage('Mint'))
+        await device.visit('/Compost')
+        await device.visit('/Mint')
+        device.network.set('/Mint', () => new Response('error', { status: 500 }))
+        // The new worker installs with a network, then activates without one.
+        device.load({ version: 'v2' })
+        await device.install()
+        device.network.online = false
+        await device.activate()
+        expect(device.caches.paths('pages')).toEqual(['/Compost', '/Mint'])
+        device.network.online = true
+        device.load({ version: 'v3' })
+        await device.start()
+        expect(device.caches.paths('pages')).toEqual(['/Compost', '/Mint'])
+    })
+
+    // The kept pages name the files of the shell of their release.
+    test('the files of the old shell stay with the kept pages', async () => {
+        const next = ['/_astro/site.def.css']
+        device.network.set(next[0] ?? '', () => new Response('new style'))
+        device.load({ version: 'v2', shell: next })
+        await device.start()
+        expect(device.caches.paths('shell-v2').sort()).toEqual([OFFLINE, ...next].sort())
+        expect(device.caches.paths('files').sort()).toEqual([...SHELL].sort())
+        device.network.online = false
+        expect(await (await device.request(SHELL[0] ?? ''))?.text()).toBe(`file ${SHELL[0] ?? ''}`)
+    })
+})
+
+describe('the offline page', () => {
+    test('lists the kept pages, the newest first, with their titles', async () => {
+        device.network.set('/Compost', () => notePage('Compost'))
+        device.network.set('/Mint+%26+sage', () => notePage('Mint &amp; sage'))
+        await device.visit('/Compost')
+        await device.visit('/Mint+%26+sage')
+        device.network.online = false
+        const response = await device.visit('/')
+        const text = (await response?.text()) ?? ''
+        expect(text).toContain('<section data-kept-pages>')
+        expect(text).toContain(
+            '<ul data-kept-list><li><a href="/Mint+%26+sage">Mint &amp; sage</a></li>' +
+                '<li><a href="/Compost">Compost</a></li></ul>'
+        )
+        expect(response?.headers.get('content-length')).toBeNull()
+    })
+
+    test('hides the list when the device keeps no page', async () => {
+        device.network.online = false
+        const text = (await (await device.visit('/'))?.text()) ?? ''
+        expect(text).toContain('<section data-kept-pages hidden><ul data-kept-list></ul>')
     })
 })
 
@@ -281,7 +399,7 @@ describe('a note page', () => {
     test('comes from the network first, and is kept for later', async () => {
         device.network.set('/Compost', () => notePage('Compost'))
         const response = await device.visit('/Compost')
-        expect(await response?.text()).toBe('<h1>Compost</h1>')
+        expect(await response?.text()).toContain('<h1>Compost</h1>')
         expect(device.network.asked).toContain('/Compost')
         expect(device.caches.paths('pages')).toEqual(['/Compost'])
     })
@@ -292,7 +410,7 @@ describe('a note page', () => {
         device.network.online = false
         const response = await device.visit('/Compost')
         expect(response?.status).toBe(200)
-        expect(await response?.text()).toBe('<h1>Compost</h1>')
+        expect(await response?.text()).toContain('<h1>Compost</h1>')
     })
 
     // A URL with a query shows the same page (URL-12): one copy per path.
@@ -302,14 +420,14 @@ describe('a note page', () => {
         await device.visit('/Compost?ref=letter')
         expect(device.caches.paths('pages')).toEqual(['/Compost'])
         device.network.online = false
-        expect(await (await device.visit('/Compost#part'))?.text()).toBe('<h1>Compost</h1>')
+        expect(await (await device.visit('/Compost#part'))?.text()).toContain('<h1>Compost</h1>')
     })
 
     test('without a network and no copy, is the offline page, never an error of the browser', async () => {
         device.network.online = false
         const response = await device.visit('/Never+opened')
         expect(response?.status).toBe(200)
-        expect(await response?.text()).toBe('<h1>Offline</h1>')
+        expect(await response?.text()).toContain('<h1>Offline</h1>')
     })
 
     test('without the offline page either, is a short page of the worker', async () => {
@@ -341,11 +459,11 @@ describe('a note page', () => {
             )
             const response = await device.visit('/Compost')
             expect(response?.status).toBe(status)
-            expect(await response?.text()).toBe('<h1>Gone</h1>')
+            expect(await response?.text()).toContain('<h1>Gone</h1>')
             expect(device.caches.paths('pages')).toEqual([])
             expect(device.caches.paths('images')).toEqual([])
             device.network.online = false
-            expect(await (await device.visit('/Compost'))?.text()).toBe('<h1>Offline</h1>')
+            expect(await (await device.visit('/Compost'))?.text()).toContain('<h1>Offline</h1>')
         }
     )
 
@@ -437,7 +555,7 @@ describe('a note page', () => {
             },
             waitUntil: (promise: Promise<unknown>) => waits.push(promise)
         } as never)
-        expect(await (await answer)?.text()).toBe('<h1>Preloaded</h1>')
+        expect(await (await answer)?.text()).toContain('<h1>Preloaded</h1>')
         await Promise.all(waits)
         expect(device.network.asked).not.toContain('/Compost')
     })

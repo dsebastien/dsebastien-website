@@ -238,7 +238,7 @@ describe('the command that installs the site', () => {
             install: () => Promise.resolve(INSTALL_STEPS)
         }
         expect(await installOf({ ...PLAIN, install: 'steps' })?.run(steps, { newTab: false })).toBe(
-            'To install the site, tap Share, then Add to Home Screen.'
+            'To install the site, tap Share (or …, then Share), then Add to Home Screen.'
         )
     })
 })

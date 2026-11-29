@@ -16,12 +16,16 @@ export interface ManifestIcons {
     readonly vector: string
     readonly png192: string
     readonly png512: string
+    /** The maskable icon: the mark at 80 percent of the canvas, on the background of the icon. */
+    readonly maskable: string
 }
 
 /**
- * The manifest of the site. The icon fills its square, and its mark is inside
- * the safe zone of a mask (the circle of 80 percent of the width), so the
- * PNG of 512 pixels is also the maskable icon.
+ * The manifest of the site. The icons fill their square. A mask of a home
+ * screen can cut everything outside a circle of 80 percent of the width, so
+ * the maskable icon is a file of its own (`icon-maskable-512.png`): the
+ * whole mark, its ring too, scaled to 80 percent around the center, inside
+ * that safe zone.
  */
 export function webManifest(icons: ManifestIcons): Record<string, unknown> {
     return {
@@ -39,7 +43,7 @@ export function webManifest(icons: ManifestIcons): Record<string, unknown> {
             { src: icons.vector, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
             { src: icons.png192, sizes: '192x192', type: 'image/png', purpose: 'any' },
             { src: icons.png512, sizes: '512x512', type: 'image/png', purpose: 'any' },
-            { src: icons.png512, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+            { src: icons.maskable, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
     }
 }

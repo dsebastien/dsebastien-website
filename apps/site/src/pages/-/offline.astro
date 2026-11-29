@@ -6,6 +6,9 @@ import { fullTitle } from '../../page-titles.ts'
 // keeps it with its files, and shows it for a page that the device does not
 // keep when there is no network, so a reader never gets an error page of the
 // browser. No search engine indexes it, and it has no canonical address.
+// The worker fills the list of the notes that the device keeps, newest
+// first (`data-kept-list`), and shows it: the installed app starts at the
+// home page, which is never kept, so the reader reaches them from here.
 ---
 
 <Page title={fullTitle('Offline')} noindex>
@@ -22,5 +25,11 @@ import { fullTitle } from '../../page-titles.ts'
                 </a>
             </li>
         </ul>
+        <section class='mt-10' aria-labelledby='kept-pages' data-kept-pages hidden>
+            <h2 id='kept-pages' class='section-title'>
+                Notes on this device
+            </h2>
+            <ul class='flex flex-col gap-2' data-kept-list></ul>
+        </section>
     </div>
 </Page>

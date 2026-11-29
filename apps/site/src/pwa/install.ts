@@ -1,23 +1,15 @@
-// The page side of the PWA (issue 109, R118). It runs with the loader of the
-// palette, on every page with scripts (`components/PaletteLoader.astro`):
-// - it registers the service worker after the page shows (`load`), so the
-//   worker costs nothing before the first paint (R57);
-// - it offers to install the site only when the browser can: it keeps the
-//   event `beforeinstallprompt` and stops the banner of the browser (no
-//   banner, R118). On iOS, which has no such event, the offer is the two
-//   steps of the Share menu. The palette (`installOffer()`, `install()`) and
-//   the item of the Appearance panel of a phone (`data-install`) show it.
-// The palette loads later, by a dynamic import of the same build: both read
-// the state of this module.
+import { INSTALL_CHANGE, INSTALL_PROMPT } from './start.ts'
 
-/**
- * The service worker of the site (`SERVICE_WORKER_PATH` of the resolver,
- * whose module this one does not load: it goes with the loader of every page).
- */
-export const SERVICE_WORKER = '/-/sw.js'
+// The offer to install the site (issue 109, R118), for the palette, which
+// loads at its first opening. The loader keeps the event of the browser
+// (`start.ts`); on iOS, which has no such event, the offer is the two steps of
+// the Share menu. `appleMobile()` is also the text of a function of the
+// script of the Appearance panel (`installItemScript` of `appearance.ts`), so
+// it names nothing outside of itself.
 
 /** The two steps of iOS, which has no prompt (R118). */
-export const INSTALL_STEPS = 'To install the site, tap Share, then Add to Home Screen.'
+export const INSTALL_STEPS =
+    'To install the site, tap Share (or …, then Share), then Add to Home Screen.'
 
 /** How the site can be installed: by the prompt of the browser, or by the steps of iOS. */
 export type InstallOffer = 'prompt' | 'steps'
@@ -27,16 +19,8 @@ interface InstallPrompt extends Event {
     prompt(): Promise<unknown>
 }
 
-interface PwaState {
-    readonly document: Document
-    prompt: InstallPrompt | undefined
-    readonly steps: boolean
-}
-
-let state: PwaState | undefined
-
 /** True on an iPhone or an iPad (also one that names itself a Mac) outside the installed app. */
-function appleMobile(window: Window): boolean {
+export function appleMobile(window: Window): boolean {
     const { navigator } = window
     const mobile =
         /\b(?:iPhone|iPad|iPod)\b/u.test(navigator.userAgent) ||
@@ -47,80 +31,32 @@ function appleMobile(window: Window): boolean {
     return mobile && !installed
 }
 
-/** Shows the item of the Appearance panel when there is an offer, and hides it when not. */
-function showItem(current: PwaState): void {
-    const item = current.document.querySelector<HTMLElement>('[data-install]')
-    if (item === null) return
-    item.hidden = installOffer() === undefined
-    if (item.hidden) {
-        const steps = item.querySelector<HTMLElement>('[data-install-steps]')
-        if (steps !== null) steps.hidden = true
-    }
+/** The event that the loader kept, if any. */
+function promptOf(window: Window): InstallPrompt | undefined {
+    return (window as unknown as Record<symbol, InstallPrompt | undefined>)[
+        Symbol.for(INSTALL_PROMPT)
+    ]
 }
 
 /** How the site can be installed now, or `undefined` when it cannot. */
-export function installOffer(): InstallOffer | undefined {
-    if (state?.prompt !== undefined) return 'prompt'
-    return state?.steps === true ? 'steps' : undefined
+export function installOffer(window: Window): InstallOffer | undefined {
+    if (promptOf(window) !== undefined) return 'prompt'
+    return appleMobile(window) ? 'steps' : undefined
 }
 
 /**
  * Installs the site: runs the prompt of the browser (one time per event), or
  * gives the steps of iOS as a message.
  */
-export async function install(): Promise<string | undefined> {
-    const current = state
-    if (current === undefined) return undefined
-    const prompt = current.prompt
-    if (prompt === undefined) return current.steps ? INSTALL_STEPS : undefined
-    current.prompt = undefined
-    showItem(current)
+export async function install(window: Window): Promise<string | undefined> {
+    const prompt = promptOf(window)
+    if (prompt === undefined) return appleMobile(window) ? INSTALL_STEPS : undefined
+    Object.assign(window, { [Symbol.for(INSTALL_PROMPT)]: undefined })
+    window.dispatchEvent(new (window as Window & typeof globalThis).Event(INSTALL_CHANGE))
     try {
         await prompt.prompt()
     } catch {
         // A prompt that the browser refuses: the next event offers it again.
     }
     return undefined
-}
-
-/** Starts the PWA on a page. */
-export function startPwa(window: Window): void {
-    const { document } = window
-    const current: PwaState = { document, prompt: undefined, steps: appleMobile(window) }
-    state = current
-
-    const container = (window.navigator as Partial<Navigator>).serviceWorker
-    if (container !== undefined) {
-        const register = (): void => {
-            container.register(SERVICE_WORKER, { scope: '/' }).catch(() => undefined)
-        }
-        if (document.readyState === 'complete') {
-            register()
-        } else {
-            window.addEventListener('load', register, { once: true })
-        }
-    }
-
-    window.addEventListener('beforeinstallprompt', (event) => {
-        // No banner of the browser: the palette and the panel offer it.
-        event.preventDefault()
-        current.prompt = event as InstallPrompt
-        showItem(current)
-    })
-    window.addEventListener('appinstalled', () => {
-        current.prompt = undefined
-        showItem(current)
-    })
-
-    const item = document.querySelector<HTMLElement>('[data-install]')
-    item?.querySelector('[data-install-button]')?.addEventListener('click', () => {
-        if (current.prompt !== undefined) {
-            void install()
-            return
-        }
-        // iOS: the steps show in the panel.
-        const steps = item.querySelector<HTMLElement>('[data-install-steps]')
-        if (current.steps && steps !== null) steps.hidden = false
-    })
-    showItem(current)
 }

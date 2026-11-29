@@ -8,10 +8,12 @@
 // - a note page comes from the network first. The worker keeps a copy of
 //   each note page that the reader opened (the last `pages`), and drops it
 //   when the network answers 404 or 410 (a takedown, business rule 16; a
-//   guard, rule 4) or a redirect. It keeps no other page: no list, no home
-//   page, so a kept copy never names a note that left the site. Without a
-//   network, the reader gets the kept copy, else the offline page, never an
-//   error page of the browser;
+//   guard, rule 4) or a redirect. It keeps no other page (no list, no home
+//   page). A kept page can still name a note that left the site after it
+//   was kept (in its related notes or its backlinks): that link leads to the
+//   offline page without a network, and to the answer of the site with one.
+//   Without a network, the reader gets the kept copy, else the offline page
+//   with the list of the kept pages, never an error page of the browser;
 // - the images of a kept page come from the network first too, and are kept
 //   with their page, under a size limit: each image, and all of them;
 // - a file of `/_astro/` comes from its kept copy first: its name changes
@@ -21,9 +23,13 @@
 // - everything else (other hosts, the search, the graph, the Markdown, a
 //   range, a request that is not GET) is the browser's.
 //
-// Each release has its own version: the new worker takes over at once
-// (`skipWaiting`, `clients.claim`) and drops the offline page and its files
-// of the old one (BUILD-07). The kept pages stay: they come from the network
+// Each release with a new shell or new published pages has its own version
+// (`worker-file.ts`): the new worker takes over at once (`skipWaiting`,
+// `clients.claim`), moves the files of the old shell to the kept files (the
+// kept pages of the old release name them) and drops the old offline page
+// (BUILD-07). Then, with a network, it asks for each kept page without
+// following a redirect and drops the ones that left (rules 4 and 16); without
+// a network nothing leaves. The kept pages that stay come from the network
 // first, so a reader with a network never sees an old copy.
 
 /** The bounds of what a device keeps. */
@@ -117,7 +123,10 @@ interface WorkerEvents {
 export interface WorkerScope {
     readonly location: { readonly origin: string }
     readonly caches: WorkerCaches
-    fetch(input: WorkerRequest | string): Promise<Response>
+    fetch(
+        input: WorkerRequest | string,
+        init?: { readonly redirect?: RequestRedirect }
+    ): Promise<Response>
     skipWaiting(): Promise<void>
     readonly clients: { claim(): Promise<void> }
     readonly registration?: {
@@ -156,6 +165,8 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
     /** The headers of a kept image: the page that it is kept for, and its size. */
     const PAGE_HEADER = 'x-kept-for'
     const BYTES_HEADER = 'x-kept-bytes'
+    /** The header of a kept page: its title, for the list of the offline page. */
+    const TITLE_HEADER = 'x-kept-title'
     const offlineKey = `${origin}${settings.offline}`
     /** The pages that are on their way into the cache: their images can be kept. */
     const arriving = new Set<string>()
@@ -209,6 +220,10 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
         )
     }
 
+    /** A status that ends a kept copy: a takedown, a guard, a move (0 is a redirect not followed). */
+    const isGone = (status: number): boolean =>
+        status === 404 || status === 410 || status === 0 || (status >= 300 && status < 400)
+
     let pruning: Promise<void> = Promise.resolve()
     let queued: Promise<void> | undefined
 
@@ -258,13 +273,25 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
         return run
     }
 
+    /** The title of a page, as its card gives it (`og:title`), else its `title` element. */
+    const titleOf = (html: string): string => {
+        const card = /<meta property="og:title" content="([^"]*)"/u.exec(html)?.[1]
+        const title = card ?? /<title>([^<]*)<\/title>/u.exec(html)?.[1] ?? ''
+        // The text stays as the page writes it, with its entities, and never holds markup.
+        return title.replace(/[<>]/gu, '').trim()
+    }
+
     const keepPage = async (key: string, response: Response): Promise<void> => {
         arriving.add(key)
         try {
+            const text = await response.text()
+            const headers = new Headers(response.headers)
+            headers.delete('content-length')
+            headers.set(TITLE_HEADER, encodeURIComponent(titleOf(text)))
             const pages = await scope.caches.open(PAGES)
             // A page opened again becomes the newest.
             await pages.delete(key)
-            await pages.put(key, response)
+            await pages.put(key, new Response(text, { status: response.status, headers }))
         } finally {
             arriving.delete(key)
         }
@@ -276,13 +303,43 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
         await prune()
     }
 
-    const offlineAnswer = async (): Promise<Response> =>
-        (await match(SHELL, offlineKey)) ??
-        new Response(
+    /**
+     * The offline page, with the list of the kept pages, the newest first: the
+     * installed app starts at the home page, which is never kept, and the
+     * reader reaches the kept pages from it. The list goes into the place that
+     * the page holds for it (`data-kept-pages`, hidden while it is empty).
+     */
+    const offlineAnswer = async (): Promise<Response> => {
+        const offline = await match(SHELL, offlineKey)
+        if (offline !== undefined) {
+            const pages = await scope.caches.open(PAGES)
+            const items: string[] = []
+            for (const { url } of [...(await pages.keys())].reverse()) {
+                const kept = await pages.match(url)
+                const title = decodeURIComponent(kept?.headers.get(TITLE_HEADER) ?? '')
+                const path = url.slice(origin.length).replace(/"/gu, '%22')
+                items.push(`<li><a href="${path}">${title === '' ? path : title}</a></li>`)
+            }
+            const html = await offline.text()
+            const listed =
+                items.length === 0
+                    ? html
+                    : html
+                          .replace(/(<section[^>]* data-kept-pages) hidden>/u, '$1>')
+                          .replace(
+                              /(<ul[^>]* data-kept-list>)<\/ul>/u,
+                              (_whole, start: string) => `${start}${items.join('')}</ul>`
+                          )
+            const headers = new Headers(offline.headers)
+            headers.delete('content-length')
+            return new Response(listed, { status: 200, headers })
+        }
+        return new Response(
             '<!doctype html><html lang="en"><meta charset="utf-8"><title>Offline</title>' +
                 '<p>You are offline, and this page is not on this device. Try again with a network.</p>',
             { headers: { 'content-type': 'text/html; charset=utf-8' } }
         )
+    }
 
     const page = async (event: WorkerFetchEvent): Promise<Response> => {
         const key = pageKey(event.request.url)
@@ -294,15 +351,9 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
             return kept ?? (await offlineAnswer())
         }
         if (key !== undefined) {
-            const { status } = response
             if (isNotePage(response)) {
                 event.waitUntil(keepPage(key, response.clone()))
-            } else if (
-                status === 404 ||
-                status === 410 ||
-                status === 0 ||
-                (status >= 300 && status < 400)
-            ) {
+            } else if (isGone(response.status)) {
                 // A takedown, a guard, a move: the copy must not outlive the page.
                 event.waitUntil(dropPage(key))
             }
@@ -383,16 +434,51 @@ export function serviceWorker(scope: WorkerScope, settings: WorkerSettings): voi
         )
     })
 
+    /**
+     * Asks the network for each kept page, without following a redirect, and
+     * drops the ones that left the site (business rules 4 and 16): a release
+     * that removes a note is a new version, so a copy that the reader never
+     * opens again leaves too. Without a network nothing leaves: the first
+     * failure ends the check.
+     */
+    const checkKeptPages = async (): Promise<void> => {
+        const pages = await scope.caches.open(PAGES)
+        for (const { url } of await pages.keys()) {
+            let status: number
+            try {
+                status = (await scope.fetch(url, { redirect: 'manual' })).status
+            } catch {
+                break
+            }
+            if (isGone(status)) await pages.delete(url)
+        }
+        await prune()
+    }
+
     scope.addEventListener('activate', (event) => {
         event.waitUntil(
             (async () => {
+                const files = await scope.caches.open(FILES)
                 for (const name of await scope.caches.keys()) {
-                    if (name.startsWith(prefix) && !CURRENT.includes(name)) {
-                        await scope.caches.delete(name)
+                    if (!name.startsWith(prefix) || CURRENT.includes(name)) continue
+                    // The kept pages of the old release name its files: they stay, within the bounds.
+                    if (name.startsWith(`${prefix}shell-`)) {
+                        const old = await scope.caches.open(name)
+                        for (const { url } of await old.keys()) {
+                            const kept = await old.match(url)
+                            if (
+                                kept !== undefined &&
+                                new URL(url).pathname.startsWith('/_astro/')
+                            ) {
+                                await files.put(url, kept)
+                            }
+                        }
                     }
+                    await scope.caches.delete(name)
                 }
                 await scope.registration?.navigationPreload?.enable()
                 await scope.clients.claim()
+                await checkKeptPages()
             })()
         )
     })

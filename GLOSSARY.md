@@ -200,7 +200,7 @@ The page of the answer 500. One file with no script, which shows also when anoth
 The page that a reader with no network gets for a page that the device does not keep. It is never an error page of the browser.
 
 **Kept copy**:
-A note page that the device of a reader keeps, so that it opens with no network: only a page that the reader opened, among the last ones, with its images. The device drops it when the site answers that the page is gone, missing or moved.
+A note page that the device of a reader keeps, so that it opens with no network: only a page that the reader opened, among the last ones, with its images. The device drops it when the site answers that the page is gone, missing or moved: at a visit, and after each release that changes the published notes.
 _Avoid_: cached page, offline copy, precache
 
 **Installed site**:

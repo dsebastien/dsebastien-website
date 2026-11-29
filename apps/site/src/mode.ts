@@ -3,7 +3,7 @@
 // states none. The page runs `modeScript` in its head, before any style, so
 // it never shows the wrong mode first.
 
-import { appearanceScript } from './appearance.ts'
+import { appearanceScript, installItemScript } from './appearance.ts'
 import { designScript, designSwitchScript } from './designs.ts'
 
 /** The key of the stored choice of the reader. */
@@ -114,4 +114,5 @@ export const modeSwitchScript = `{
     })
     ;${designSwitchScript}
     ;${appearanceScript}
+    ;${installItemScript}
 }`

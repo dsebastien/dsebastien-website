@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { SERVICE_WORKER_PATH } from '@dsebastien-website/resolver'
-import { install, INSTALL_STEPS, installOffer, SERVICE_WORKER, startPwa } from './install.ts'
+import { installItemScript } from '../appearance.ts'
+import { install, INSTALL_STEPS, installOffer } from './install.ts'
+import { SERVICE_WORKER, startPwa } from './start.ts'
 
 // The page side of the PWA (issue 109, R118): the service worker is
 // registered after the page shows, and the site offers to install itself
 // only when the browser can (`beforeinstallprompt`), or with the two steps
-// of iOS. No banner. A DOM test with a fake browser.
+// of iOS. No banner. The loader holds the registration and the catcher of
+// the event only (`start.ts`); the palette (`install.ts`) and the script of
+// the Appearance panel (`installItemScript`) read the offer. A DOM test with
+// a fake browser.
 
 /** The Appearance panel of a phone, with the place of the install item (issue 138). */
 const PAGE = `
@@ -70,6 +75,14 @@ function browser(
     return { window, document, registered }
 }
 
+const win = (page: Browser): globalThis.Window => page.window as unknown as globalThis.Window
+
+/** Starts a page: the script of the panel at the end of the body, then the loader. */
+function start(page: Browser): void {
+    ;(page.window as unknown as { eval(code: string): void }).eval(installItemScript)
+    startPwa(win(page))
+}
+
 /** The page as `load` finds it: shown, with every file. */
 function loaded({ window, document }: Browser): void {
     Object.defineProperty(document, 'readyState', { value: 'complete', configurable: true })
@@ -106,7 +119,7 @@ describe('the service worker', () => {
 
     test('is registered for the whole site after the page shows, not before', () => {
         const page = browser()
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         expect(page.registered).toEqual([])
         loaded(page)
         expect(page.registered).toEqual([{ url: SERVICE_WORKER_PATH, scope: '/' }])
@@ -115,13 +128,13 @@ describe('the service worker', () => {
     test('is registered at once when the page has already shown', () => {
         const page = browser()
         Object.defineProperty(page.document, 'readyState', { value: 'complete' })
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         expect(page.registered).toEqual([{ url: SERVICE_WORKER_PATH, scope: '/' }])
     })
 
     test('is nothing in a browser without service workers', () => {
         const page = browser({ worker: false })
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         expect(() => {
             loaded(page)
         }).not.toThrow()
@@ -131,38 +144,38 @@ describe('the service worker', () => {
 describe('the offer to install the site', () => {
     test('is none until the browser says that it can install the site', () => {
         const page = browser()
-        startPwa(page.window as unknown as globalThis.Window)
-        expect(installOffer()).toBeUndefined()
+        start(page)
+        expect(installOffer(win(page))).toBeUndefined()
         expect(item(page.document)?.hidden).toBe(true)
     })
 
     test('takes the prompt of the browser, with no banner, and shows the item of the panel', () => {
         const page = browser()
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         const { event } = installable(page.window)
         page.window.dispatchEvent(event as never)
         expect(event.defaultPrevented).toBe(true)
-        expect(installOffer()).toBe('prompt')
+        expect(installOffer(win(page))).toBe('prompt')
         expect(item(page.document)?.hidden).toBe(false)
         expect(steps(page.document)?.hidden).toBe(true)
     })
 
     test('runs the prompt once, then is gone until the browser offers it again', async () => {
         const page = browser()
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         const { event, prompts } = installable(page.window)
         page.window.dispatchEvent(event as never)
-        expect(await install()).toBeUndefined()
+        expect(await install(win(page))).toBeUndefined()
         expect(prompts()).toBe(1)
-        expect(installOffer()).toBeUndefined()
+        expect(installOffer(win(page))).toBeUndefined()
         expect(item(page.document)?.hidden).toBe(true)
-        expect(await install()).toBeUndefined()
+        expect(await install(win(page))).toBeUndefined()
         expect(prompts()).toBe(1)
     })
 
     test('the button of the panel runs the prompt', () => {
         const page = browser()
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         const { event, prompts } = installable(page.window)
         page.window.dispatchEvent(event as never)
         page.document.querySelector<HTMLElement>('[data-install-button]')?.click()
@@ -171,10 +184,10 @@ describe('the offer to install the site', () => {
 
     test('is gone once the site is installed', () => {
         const page = browser()
-        startPwa(page.window as unknown as globalThis.Window)
+        start(page)
         page.window.dispatchEvent(installable(page.window).event as never)
         page.window.dispatchEvent(new page.window.Event('appinstalled'))
-        expect(installOffer()).toBeUndefined()
+        expect(installOffer(win(page))).toBeUndefined()
         expect(item(page.document)?.hidden).toBe(true)
     })
 
@@ -184,21 +197,23 @@ describe('the offer to install the site', () => {
         ['an iPad that names itself a Mac', { agent: MAC, touch: 5, platform: 'MacIntel' }]
     ])('on %s, is the two steps of the Share menu', async (_name, options) => {
         const page = browser(options)
-        startPwa(page.window as unknown as globalThis.Window)
-        expect(installOffer()).toBe('steps')
+        start(page)
+        expect(installOffer(win(page))).toBe('steps')
         expect(item(page.document)?.hidden).toBe(false)
         expect(steps(page.document)?.hidden).toBe(true)
-        expect(await install()).toBe(INSTALL_STEPS)
+        expect(await install(win(page))).toBe(INSTALL_STEPS)
         page.document.querySelector<HTMLElement>('[data-install-button]')?.click()
         expect(steps(page.document)?.hidden).toBe(false)
-        expect(INSTALL_STEPS).toBe('To install the site, tap Share, then Add to Home Screen.')
+        expect(INSTALL_STEPS).toBe(
+            'To install the site, tap Share (or …, then Share), then Add to Home Screen.'
+        )
     })
 
     test('is none on a Mac, and in the app on the home screen of an iPhone', () => {
         for (const options of [{ agent: MAC }, { agent: IPHONE, standalone: true }]) {
             const page = browser(options)
-            startPwa(page.window as unknown as globalThis.Window)
-            expect(installOffer()).toBeUndefined()
+            start(page)
+            expect(installOffer(win(page))).toBeUndefined()
             expect(item(page.document)?.hidden).toBe(true)
         }
     })

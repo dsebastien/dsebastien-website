@@ -131,7 +131,8 @@ function factsOf(document: Document): PageFacts {
     const design = document.querySelector('[data-design-choice]')
         ? designOf(null, document.documentElement.dataset['design'] ?? null)
         : undefined
-    const offer = installOffer()
+    const view = document.defaultView
+    const offer = view === null ? undefined : installOffer(view)
     return {
         ...(canonical === undefined ? {} : { canonical }),
         ...(notePath === undefined ? {} : { notePath }),
@@ -218,7 +219,10 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             document.querySelector<HTMLElement>('[data-reader-toggle="band"]')?.click()
         },
         randomNote: () => randomNote(sources),
-        install
+        install: () => {
+            const view = document.defaultView
+            return view === null ? Promise.resolve(undefined) : install(view)
+        }
     }
 }
 

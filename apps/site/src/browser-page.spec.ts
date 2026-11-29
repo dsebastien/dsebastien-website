@@ -461,6 +461,15 @@ describe('the PWA in a browser', () => {
             const other = await page.goto(`${server.url}${pathOf(BUDGET_SAMPLE.long)}`)
             expect(other?.status()).toBe(200)
             expect(await page.locator('h1').first().textContent()).toBe('You are offline')
+            // The installed app starts at the home page, which is never kept:
+            // the offline page leads to the kept note.
+            await page.goto(`${server.url}/`)
+            const kept = page.locator('[data-kept-list] a')
+            expect(await kept.count()).toBe(1)
+            await kept.click()
+            await page.waitForURL(note)
+            expect(await page.locator('[data-note-body]').count()).toBe(1)
+            await page.goto(`${server.url}/-/offline`)
             // Its style sheet comes from the worker too.
             expect(
                 await page.evaluate(() =>

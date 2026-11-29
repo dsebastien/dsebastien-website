@@ -475,8 +475,10 @@ describe('the PWA', () => {
             ['512x512', 'image/png', 'any'],
             ['512x512', 'image/png', 'maskable']
         ])
+        // The maskable icon is a file of its own: its mark is inside the safe zone of a mask.
+        expect(manifest.icons.at(-1)?.src).toMatch(/^\/_astro\/icon-maskable-512\.[\w-]+\.png$/u)
         for (const { src, sizes, type } of manifest.icons) {
-            expect(src).toMatch(/^\/_astro\/icon(?:-\d+)?\.[\w-]+\.(?:svg|png)$/u)
+            expect(src).toMatch(/^\/_astro\/icon(?:-maskable)?(?:-\d+)?\.[\w-]+\.(?:svg|png)$/u)
             const bytes = new Uint8Array(
                 await Bun.file(join(outputPath(), src.slice(1))).arrayBuffer()
             )
@@ -493,6 +495,9 @@ describe('the PWA', () => {
         expect(html).not.toContain('rel="canonical"')
         expect(html).toMatch(/<h1[^>]*>You are offline<\/h1>/u)
         expect(html).toMatch(/<a [^>]*href="\/"/u)
+        // The place of the list of the kept pages, which the worker fills (R118).
+        expect(html).toMatch(/<section[^>]* data-kept-pages hidden>/u)
+        expect(html).toMatch(/<ul[^>]* data-kept-list><\/ul>/u)
     })
 
     test('the service worker keeps the offline page and the files that it loads', async () => {

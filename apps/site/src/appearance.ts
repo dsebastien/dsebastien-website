@@ -1,3 +1,5 @@
+import { INSTALL_CHANGE, INSTALL_PROMPT } from './pwa/start.ts'
+
 // The Appearance panel of a phone (issue 138): below the small breakpoint,
 // one button of the header replaces the select of the theme (DES-10) and the
 // mode button (MODE-01), and opens a small panel with the theme and the mode,
@@ -54,5 +56,50 @@ export const appearanceScript = `{
             if (!box.contains(event.target)) close()
         })
         box.hidden = false
+    }
+}`
+
+/**
+ * True on an iPhone or an iPad outside the installed app: `appleMobile()` of
+ * `pwa/install.ts`, as a text, since the build and the tests would each write
+ * that function in another form. The tests of the item run both on the same
+ * devices (`pwa/install.spec.ts`).
+ */
+const APPLE_MOBILE = `(window) =>
+            (/\\b(?:iPhone|iPad|iPod)\\b/u.test(window.navigator.userAgent) ||
+                (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)) &&
+            window.navigator.standalone !== true &&
+            !window.matchMedia('(display-mode: standalone)').matches`
+
+/**
+ * The script of the item of the panel that installs the site (issue 109,
+ * R118), a part of the script of the switch of the mode, as the panel. The
+ * item shows only while the browser can install the site: the loader keeps
+ * its event (`startPwa()` of `pwa/start.ts`) and says when the offer changes;
+ * on iOS, which has no event, it shows the two steps of the Share menu at a
+ * click. A click with the event runs its prompt, one time.
+ */
+export const installItemScript = `{
+    const item = document.querySelector('[data-install]')
+    const steps = item?.querySelector('[data-install-steps]')
+    if (item && steps) {
+        const key = Symbol.for(${JSON.stringify(INSTALL_PROMPT)})
+        const apple = (${APPLE_MOBILE})(window)
+        const show = () => {
+            item.hidden = !window[key] && !apple
+            if (item.hidden) steps.hidden = true
+        }
+        addEventListener(${JSON.stringify(INSTALL_CHANGE)}, show)
+        item.querySelector('[data-install-button]')?.addEventListener('click', () => {
+            const prompt = window[key]
+            if (prompt) {
+                window[key] = undefined
+                dispatchEvent(new Event(${JSON.stringify(INSTALL_CHANGE)}))
+                prompt.prompt().catch(() => {})
+            } else if (apple) {
+                steps.hidden = false
+            }
+        })
+        show()
     }
 }`
