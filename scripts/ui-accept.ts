@@ -1,7 +1,8 @@
-import { cp, mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { megabytes, smallerImages, UI_IMAGES } from './ui-images.ts'
 
 // Accepts the reference images of the UI tests (issue 92) that CI made in the
 // pinned container image, on a machine with no Docker. When a screenshot of
@@ -10,13 +11,14 @@ import { parseArgs } from 'node:util'
 // `ui-reference-images`. This command downloads that artifact of the run of
 // the commit that is checked out, once its job `ui` is done (or of
 // `--run <id>`), into
-// `apps/site/ui/__screenshots__`. Review the images with `git diff`, then
+// `apps/site/ui/__screenshots__`, and makes them smaller with no change of
+// their pixels (`ui-images.ts`, issue 139). Review the images with `git diff`, then
 // commit them.
 //
 //     bun run ui:accept [--run <id> [--force]]
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const IMAGES = join(ROOT, 'apps', 'site', 'ui', '__screenshots__')
+const IMAGES = UI_IMAGES
 const ARTIFACT = 'ui-reference-images'
 
 const { values } = parseArgs({
@@ -101,13 +103,8 @@ await rm(IMAGES, { recursive: true, force: true })
 await cp(download, IMAGES, { recursive: true })
 await rm(download, { recursive: true, force: true })
 
-let count = 0
-let bytes = 0
-for (const file of await readdir(IMAGES, { recursive: true })) {
-    if (!file.endsWith('.png')) continue
-    count += 1
-    bytes += (await stat(join(IMAGES, file))).size
-}
+// The job `ui` makes them smaller too; an artifact of an older run may not be.
+const { count, after } = await smallerImages(IMAGES)
 console.error(
-    `Accepted ${String(count)} reference images of run ${run} (${(bytes / 1_000_000).toFixed(1)} MB). Review them with git status and git diff, then commit them.`
+    `Accepted ${String(count)} reference images of run ${run} (${megabytes(after)}). Review them with git status and git diff, then commit them.`
 )

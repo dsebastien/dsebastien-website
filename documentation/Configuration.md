@@ -107,6 +107,16 @@ The browser tests (issue 57) use `playwright-core` with the installed Chrome (`l
 
 The public CI never sees the content store (BUILD-11 of the spec). It builds the empty site and, later, the site of the fixture vault.
 
+## UI tests
+
+The UI tests (issue 92, section 18.10 of the spec v2) live in `apps/site/ui/`; `AGENTS.md` gives the commands. The job `ui` of CI runs them in the pinned Playwright image (`UI_CONTAINER_IMAGE` of `scripts/ui-container.ts`).
+
+- The reference images are PNG files in `apps/site/ui/__screenshots__/<engine>-<size>/`, one per page type and mode.
+- They are as small as a PNG file gets with the same pixels (issue 139, R119). `bun run ui:images` (`scripts/ui-images.ts`) runs oxipng through the npm package `@napi-rs/image` (a prebuilt binary for each system, no download past the packages): it drops the alpha channel of an opaque image, keeps it where an image has real transparency, and compresses again with no loss. It decodes each new file and compares its RGBA pixels with the old file (`sharp`), and stops when they differ. A file that would not get smaller stays as it was, so a second run changes nothing.
+- Each step that writes or accepts images runs it: `bun run ui:docker` with `--update-snapshots` (or `-u`), in the container before it copies the images back; `bun run ui:accept`, after the download; and the job `ui`, after it draws the new images of the tests that failed and before it keeps the artifact `ui-reference-images`. Guard tests check the order (`scripts/ui-images.spec.ts`, `scripts/ci-workflow.spec.ts`).
+- Playwright compares decoded pixels, so a smaller file passes as the file of the browser did.
+- Size: 144 images, 13.9 MB (20.6 MB before issue 139). A change of all of them adds about 14 MB to the history.
+
 ## Container for local work
 
 `Dockerfile` and `compose.yaml` at the root. `docker compose up` installs the packages and runs the dev server of the site on `http://localhost:4321`. `SITE_PORT` selects another port of the machine.

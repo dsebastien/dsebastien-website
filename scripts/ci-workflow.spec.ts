@@ -194,6 +194,18 @@ describe('CI workflow', () => {
         })
         expect(names).toEqual(['ui-results', 'ui-reference-images'])
         expect(uploads.every((step) => step['if'] !== undefined)).toBe(true)
+        // The new images get smaller before the job keeps them (issue 139).
+        const update = steps.findIndex(
+            (step) => typeof step['run'] === 'string' && step['run'].includes('--update-snapshots')
+        )
+        const smaller = steps.findIndex((step) => step['run'] === 'bun run ui:images')
+        const kept = steps.findIndex(
+            (step) => isRecord(step['with']) && step['with']['name'] === 'ui-reference-images'
+        )
+        expect(update).toBeGreaterThanOrEqual(0)
+        expect(smaller).toBeGreaterThan(update)
+        expect(kept).toBeGreaterThan(smaller)
+        expect(steps[smaller]?.['if']).toBe(steps[kept]?.['if'])
     })
 
     test('pins the Playwright image of the version of @playwright/test', async () => {

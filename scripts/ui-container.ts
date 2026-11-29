@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url'
 //     bun run ui:docker [-- <arguments of playwright test>]
 //     bun run ui:docker --update-snapshots     (accepts new reference images)
 //
+// After a run that writes reference images (`--update-snapshots`, `-u`), the
+// container makes them smaller with no change of their pixels
+// (`bun run ui:images`, issue 139).
+//
 // The container copies the files of the clone that git does not ignore (no
 // `node_modules` of this system), installs them for Linux, runs `bun run ui`
 // and copies back the reference images and the results (`.cache/ui/`), owned
@@ -19,7 +23,7 @@ export const UI_CONTAINER_IMAGE =
     'mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579'
 
 /** The commands in the container. `$@` holds the arguments of playwright test. */
-const SCRIPT = `set -eu
+export const SCRIPT = `set -eu
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends git > /dev/null
 git config --global --add safe.directory /src
@@ -33,6 +37,9 @@ set +e
 bun run ui "$@"
 code=$?
 set -e
+case " $* " in
+    *" -u "* | *" --update-snapshots "* | *" --update-snapshots="*) bun run ui:images ;;
+esac
 rm -rf /src/apps/site/ui/__screenshots__ /src/.cache/ui
 cp -r apps/site/ui/__screenshots__ /src/apps/site/ui/ 2>/dev/null || true
 mkdir -p /src/.cache

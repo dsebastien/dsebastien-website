@@ -55,7 +55,8 @@
         "parity:random": "bun scripts/random-parity.ts",
         "ui": "bun scripts/ui-tests.ts",
         "ui:docker": "bun scripts/ui-container.ts",
-        "ui:accept": "bun scripts/ui-accept.ts"
+        "ui:accept": "bun scripts/ui-accept.ts",
+        "ui:images": "bun scripts/ui-images.ts"
     },
     "devDependencies": {
         "@axe-core/playwright": "4.14.1",
@@ -65,6 +66,7 @@
         "@dsebastien-website/resolver": "workspace:*",
         "@dsebastien-website/testing": "workspace:*",
         "@eslint/js": "10.0.1",
+        "@napi-rs/image": "1.16.0",
         "@playwright/test": "1.65.1",
         "@types/bun": "1.4.0",
         "@types/node": "24.10.1",
@@ -78,6 +80,7 @@
         "playwright-core": "1.65.1",
         "prettier": "3.10.1",
         "prettier-plugin-astro": "1.1.2",
+        "sharp": "0.35.5",
         "typescript": "5.9.3",
         "typescript-eslint": "8.72.2"
     }
