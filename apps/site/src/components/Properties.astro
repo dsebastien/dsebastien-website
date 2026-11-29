@@ -9,14 +9,22 @@ import { PROPERTIES_SHORTCUT, propertiesScript } from '../properties-panel.ts'
 // choice that an older version stored.
 // The full text of the search indexes the values, not the names, and not the
 // tags: every note has its type tag, and a tag has its own page (R63).
+// The panel is also the sheet of a phone (issue 141, R111), with its id.
 interface Props {
     properties: readonly Property[]
+    /** The id of the panel, which the button of its sheet controls. */
+    id?: string
 }
 
-const { properties } = Astro.props
+const { properties, id } = Astro.props
 ---
 
-<details class='fold group' data-properties>
+<details
+    id={id}
+    class='fold group'
+    data-properties
+    data-sheet={id === undefined ? undefined : 'properties'}
+>
     <summary class='fold-summary' aria-keyshortcuts={PROPERTIES_SHORTCUT}>
         <span>Properties</span>
         <span class='ml-auto flex items-center gap-3 text-muted' aria-hidden='true'>

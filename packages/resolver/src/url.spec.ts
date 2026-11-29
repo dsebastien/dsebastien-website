@@ -3,6 +3,8 @@ import {
     attachmentPath,
     backlinksPath,
     canonicalPath,
+    GRAPH_DATA_PATH,
+    GRAPH_PATH,
     LIBRARY_PATH,
     otherNotesPath,
     recentPath,
@@ -119,6 +121,11 @@ describe('paths of the pages of a list', () => {
 
     test('the library is a generated page', () => {
         expect(LIBRARY_PATH).toBe('/-/library')
+    })
+
+    test('the graph is a generated page, with its data file under its path (issue 52)', () => {
+        expect(GRAPH_PATH).toBe('/-/graph')
+        expect(GRAPH_DATA_PATH).toBe('/-/graph/data.json')
     })
 
     test('the list of the notes with no type has its pages too', () => {

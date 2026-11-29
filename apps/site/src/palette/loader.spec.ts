@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import { opensPalette, startPaletteLoader, type PaletteHandle } from './loader.ts'
+import {
+    GRAPH_KEY_PAUSE,
+    opensPalette,
+    startPaletteLoader,
+    stepOfGraphKeys,
+    type PaletteHandle
+} from './loader.ts'
 
 // The loader of the palette on every page (SRCH-06, SRCH-08, issue 122): the
 // control of the header and the keys open the palette, which loads at the
@@ -126,6 +132,57 @@ describe('the keys that open the palette (SRCH-06)', () => {
         expect(event({ key: '/', isComposing: true })).toBe(false)
         expect(event({ key: '/', defaultPrevented: true })).toBe(false)
         expect(event({ key: 'p' })).toBe(false)
+    })
+})
+
+// Item 147 (issue 52): the sequence `g` then `g` opens the graph, when the
+// focus is not in a field; no key of the browser is taken.
+describe('the keys that open the graph', () => {
+    const facts = (init: Partial<KeyboardEvent>, inField = false) => ({
+        key: 'g',
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        repeat: false,
+        isComposing: false,
+        defaultPrevented: false,
+        ...init,
+        inField
+    })
+
+    test('`g` then `g` opens it, within a short pause', () => {
+        const first = stepOfGraphKeys(undefined, facts({}), 1_000)
+        expect(first).toEqual({ open: false, pending: 1_000 })
+        expect(stepOfGraphKeys(first.pending, facts({}), 1_000 + GRAPH_KEY_PAUSE - 1)).toEqual({
+            open: true,
+            pending: undefined
+        })
+        // A long pause starts a new sequence.
+        expect(stepOfGraphKeys(1_000, facts({}), 1_000 + GRAPH_KEY_PAUSE + 1).open).toBe(false)
+    })
+
+    test('a key in a field, with Ctrl, Alt or Cmd, held, or another key in between, opens nothing', () => {
+        expect(stepOfGraphKeys(1_000, facts({}, true), 1_100)).toEqual({
+            open: false,
+            pending: undefined
+        })
+        expect(stepOfGraphKeys(1_000, facts({ ctrlKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, facts({ altKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, facts({ metaKey: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, facts({ repeat: true }), 1_100).open).toBe(false)
+        expect(stepOfGraphKeys(1_000, facts({ key: 'h' }), 1_100)).toEqual({
+            open: false,
+            pending: undefined
+        })
+        expect(stepOfGraphKeys(1_000, facts({ key: 'G', shiftKey: true }), 1_100).open).toBe(false)
+    })
+
+    test('the page goes to the graph', () => {
+        const loader = started()
+        key(document.body, { key: 'g' })
+        key(document.body, { key: 'g' })
+        expect(loader.followed).toEqual(['/-/graph'])
     })
 })
 

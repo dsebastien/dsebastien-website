@@ -1,0 +1,100 @@
+---
+import { GRAPH_PATH } from '@dsebastien-website/resolver'
+import { LOCAL_GRAPH_SHORTCUT } from '../graph/local-loader.ts'
+import { LOCAL_GRAPH_NEIGHBORS } from '../graph/neighbors.ts'
+import type { GraphNeighbor } from '../published-site.ts'
+import { GRAPH_SHEET_ID } from '../rendering/anchors.ts'
+import GraphCard from './GraphCard.astro'
+
+// The local graph of a note (issue 52, PAGE-06, R115): a folding block after
+// the properties panel, in the right rail from 1280 px, above the text on a
+// tablet, and a sheet on a phone that a button of the title band opens
+// (R111). It is closed in the HTML and keeps no state, as the properties.
+// The list of the neighbors (the notes that the note links to and that link
+// to it) is in the HTML as links, for a screen reader, a small screen and a
+// browser with no script; the picture draws from it when the block opens,
+// and its script loads only then (R57). A note with more neighbors than the
+// page holds links to the global graph, which opens on the note.
+interface Props {
+    /** The canonical path of the note. */
+    path: string
+    /** The display title of the note. */
+    title: string
+    /** The family of its note type (R112). */
+    family: string
+    neighbors: readonly GraphNeighbor[]
+}
+
+const { path, title, family, neighbors } = Astro.props
+const shown = neighbors.slice(0, LOCAL_GRAPH_NEIGHBORS)
+const inGraph = `${GRAPH_PATH}?note=${encodeURIComponent(path)}`
+const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Linked both ways' }
+---
+
+<details
+    id={GRAPH_SHEET_ID}
+    class='fold group'
+    data-local-graph
+    data-sheet='graph'
+    data-graph-title={title}
+    data-graph-family={family}
+>
+    <summary class='fold-summary' aria-keyshortcuts={LOCAL_GRAPH_SHORTCUT}>
+        <span>Local graph</span>
+        <span class='ml-auto flex items-center gap-3 text-muted' aria-hidden='true'>
+            <span class='text-sm font-normal'>{neighbors.length}</span>
+            <kbd class='key hidden xl:inline-block'>{LOCAL_GRAPH_SHORTCUT}</kbd>
+            <span class='transition-transform group-open:rotate-180'>▾</span>
+        </span>
+    </summary>
+    <div class='local-graph'>
+        <div class='local-graph-stage'>
+            <canvas
+                class='graph-canvas'
+                data-graph-canvas
+                role='img'
+                aria-label={`The local graph of this note: ${String(neighbors.length)} neighbors, listed below.`}
+            ></canvas>
+            <GraphCard />
+            <span
+                class='graph-swatch'
+                data-graph-swatch={family}
+                data-type-family={family}
+                hidden
+            ></span>
+        </div>
+        <ul class='local-graph-list' aria-label='Neighbors in the graph' data-graph-neighbors>
+            {shown.map((neighbor) => (
+                <li class='flex items-start gap-2'>
+                    <span
+                        class='graph-swatch mt-2'
+                        data-graph-swatch={neighbor.family}
+                        data-type-family={neighbor.family}
+                        aria-hidden='true'
+                    ></span>
+                    <a
+                        class='link-control min-w-0 break-words'
+                        href={neighbor.href}
+                        title={way[neighbor.way]}
+                        data-graph-family={neighbor.family}
+                        data-graph-type={neighbor.type}
+                        data-graph-way={neighbor.way}
+                    >
+                        {neighbor.title}
+                    </a>
+                </li>
+            ))}
+        </ul>
+        <p class='px-5 pb-4 text-sm'>
+            <a class='link-control' href={inGraph} data-graph-open>
+                {neighbors.length > shown.length
+                    ? `All ${String(neighbors.length)} neighbors in the graph`
+                    : 'Open in the graph'}
+            </a>
+        </p>
+    </div>
+</details>
+<script>
+    import { startLocalGraph } from '../graph/local-loader.ts'
+    startLocalGraph(document)
+</script>

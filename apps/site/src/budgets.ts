@@ -76,6 +76,17 @@ export const MUSIC_BUDGET = {
     musicFontBytes: 320_000
 } as const
 
+/**
+ * The budgets of the graph (R57, PERF-21, issue 52): its code, which the graph
+ * page and an open local graph load after the page shows, and the data file
+ * of the global graph, both with Brotli. `bun scripts/graph-budget.ts`
+ * measures the data file at full size, and `page-budgets.spec.ts` the code.
+ */
+export const GRAPH_BUDGET = {
+    libraryBrotli: 60_000,
+    dataBrotli: 600_000
+} as const
+
 /** A budget of the times of Lighthouse, for one preset. */
 export interface TimeBudget {
     /** Largest Contentful Paint, in milliseconds. */

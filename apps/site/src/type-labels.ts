@@ -93,6 +93,17 @@ export const TYPE_FAMILIES = [
 
 export type TypeFamily = (typeof TYPE_FAMILIES)[number]
 
+/** The name of each family, as the filters of the graph show it (issue 52). */
+export const TYPE_FAMILY_LABELS: Readonly<Record<TypeFamily, string>> = {
+    knowledge: 'Knowledge notes',
+    work: 'My own work',
+    reading: 'Reading',
+    screen: 'Screen and games',
+    music: 'Music',
+    people: 'People',
+    others: 'Other notes'
+}
+
 /** The note types of each family, by canonical name: the one source of the families. */
 export const TYPE_FAMILY_MEMBERS: Readonly<
     Record<Exclude<TypeFamily, 'others'>, readonly string[]>

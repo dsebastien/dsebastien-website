@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
-import { canonicalPath, folderPath } from '@dsebastien-website/resolver'
+import { canonicalPath, folderPath, GRAPH_PATH } from '@dsebastien-website/resolver'
 import { startFixtureSite, type FixtureSite } from './fixture-site.ts'
 import { UI_CONTAINER_IMAGE } from './ui-container.ts'
 
@@ -82,7 +82,8 @@ try {
         person: canonicalPath(NOTES.person),
         folder: folderPath(LIST_FOLDER),
         backlinks: await backlinksPage(site),
-        notFound: '/-/a-page-that-does-not-exist'
+        notFound: '/-/a-page-that-does-not-exist',
+        graph: GRAPH_PATH
     }
     const run = Bun.spawn(['node', CLI, 'test', '--config', CONFIG, ...Bun.argv.slice(2)], {
         cwd: ROOT,

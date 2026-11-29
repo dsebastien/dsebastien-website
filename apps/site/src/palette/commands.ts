@@ -1,8 +1,10 @@
 import { DESIGNS, type Design } from '../designs.ts'
+import { LOCAL_GRAPH_SHORTCUT } from '../graph/local-loader.ts'
 import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
 import { READER_SHORTCUT } from '../reader.ts'
 import { foldedWords } from '../search/titles.ts'
 import {
+    GRAPH,
     HOME,
     LIBRARY,
     markdownOf,
@@ -17,6 +19,9 @@ import {
 // work through `PageActions`, so a test runs it without a browser. The first
 // set: the features that the site has today.
 
+/** The keys of the graph: `g` then `g` (item 147), when the focus is not in a field (`loader.ts`). */
+export const GRAPH_KEYS: readonly string[] = ['g', 'g']
+
 /** What the palette knows of the page that it opens on. */
 export interface PageFacts {
     /** The canonical URL of the page, when it has one. */
@@ -29,6 +34,10 @@ export interface PageFacts {
     readonly design?: Design
     /** True when the page has the properties panel of a note. */
     readonly properties: boolean
+    /** True when the page has the local graph of a note (issue 52). */
+    readonly localGraph?: boolean
+    /** True on the page of the global graph (issue 52). */
+    readonly graph?: boolean
     /** On a note page with the toggle of the reader mode (issue 4, R109): true when the mode is on. */
     readonly reader?: boolean
 }
@@ -45,6 +54,10 @@ export interface PageActions {
     toggleProperties(): void
     /** Turns the reader mode on or off, as its toggle does. */
     toggleReader(): void
+    /** Opens or closes the local graph of a note, as its key does (issue 52). */
+    toggleLocalGraph(): void
+    /** On the graph page: gives the focus to its search, opens its filters or resets its view. */
+    graph(action: 'search' | 'filters' | 'reset'): void
     /** The canonical path of a published note, picked by chance; `undefined` when none could be. */
     randomNote(): Promise<string | undefined>
 }
@@ -88,6 +101,10 @@ export function commandsOf(facts: PageFacts): Command[] {
             'latest'
         ]),
         page('library', 'Go to the library', LIBRARY, ['books', 'media', 'films']),
+        {
+            ...page('graph', 'Open the graph', GRAPH, ['network', 'links', 'map', 'connections']),
+            keys: GRAPH_KEYS
+        },
         {
             id: 'random',
             title: 'Open a random note',
@@ -161,6 +178,38 @@ export function commandsOf(facts: PageFacts): Command[] {
                 return undefined
             }
         })
+    }
+    if (facts.localGraph === true) {
+        commands.push({
+            id: 'local-graph',
+            title: 'Show or hide the local graph of this note',
+            keywords: ['network', 'links', 'neighbors', 'connections'],
+            keys: [LOCAL_GRAPH_SHORTCUT],
+            run: (actions) => {
+                actions.toggleLocalGraph()
+                return undefined
+            }
+        })
+    }
+    if (facts.graph === true) {
+        const graphCommand = (
+            action: 'search' | 'filters' | 'reset',
+            title: string,
+            keywords: readonly string[]
+        ): Command => ({
+            id: `graph-${action}`,
+            title,
+            keywords,
+            run: (actions) => {
+                actions.graph(action)
+                return undefined
+            }
+        })
+        commands.push(
+            graphCommand('search', 'Find a note in the graph', ['search', 'title', 'node']),
+            graphCommand('filters', 'Filter the graph', ['types', 'folders', 'families']),
+            graphCommand('reset', 'Reset the view of the graph', ['zoom', 'whole', 'fit'])
+        )
     }
     if (facts.reader !== undefined) {
         commands.push({

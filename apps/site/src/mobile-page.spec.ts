@@ -15,6 +15,7 @@ import {
     type TestStores
 } from '@dsebastien-website/testing'
 import {
+    GRAPH_PATH,
     LIBRARY_PATH,
     SEARCH_PATH,
     canonicalPath,
@@ -191,6 +192,7 @@ async function pagesToCheck(page: Page): Promise<{ name: string; path: string }[
         { name: 'library', path: LIBRARY_PATH },
         { name: 'recent list', path: recentPath('updated', 1) },
         { name: 'search', path: `${SEARCH_PATH}?q=garden` },
+        { name: 'graph', path: GRAPH_PATH },
         { name: 'not found (404)', path: '/no/such/page' },
         { name: 'gone (410)', path: GONE }
     ]
@@ -543,6 +545,120 @@ describe('the mobile rules (issue 91)', () => {
     // Issue 138: the panel opens under the header, inside the screen, with the
     // focus on the current theme; a choice shows at once; Escape and a tap
     // outside close it and give the focus back to the button.
+    // Issue 52 (R115): the global graph on a phone, as good as on a desktop.
+    test('the graph fills a phone under the header, pinches, pans, and shows a card on a tap', async () => {
+        for (const [width, height] of [
+            [390, SCREEN_HEIGHT],
+            [SCREEN_HEIGHT, 390]
+        ] as const) {
+            const where = `${String(width)} x ${String(height)}`
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                await page.setViewportSize({ width, height })
+                await page.goto(GRAPH_PATH)
+                await page.locator('[data-graph-ready]').waitFor({ state: 'attached' })
+                expect(await check(page), where).toEqual([])
+                const canvas = page.locator('[data-graph-canvas]')
+                const box = await canvas.boundingBox()
+                const bar = await page.locator('.graph-bar').boundingBox()
+                expect(Math.round(box?.width ?? 0), where).toBe(width)
+                const header = await page.locator('header').first().boundingBox()
+                expect(Math.round(box?.y ?? 0), where).toBe(
+                    Math.round((header?.y ?? 0) + (header?.height ?? 0))
+                )
+                // The bar is under the picture, in the screen: it covers nothing of the graph.
+                expect((box?.y ?? 0) + (box?.height ?? 0), where).toBeLessThanOrEqual(
+                    (bar?.y ?? 0) + 1
+                )
+                expect((bar?.y ?? 0) + (bar?.height ?? 0), where).toBeLessThanOrEqual(height + 1)
+                expect(
+                    await canvas.evaluate((element) => getComputedStyle(element).touchAction),
+                    where
+                ).toBe('none')
+                // Two fingers move apart: the graph zooms in, and the page does not move.
+                const zoom = async (): Promise<number> =>
+                    Number(await canvas.getAttribute('data-graph-zoom'))
+                const before = await zoom()
+                const session = await context.newCDPSession(page)
+                const middle = {
+                    x: (box?.x ?? 0) + (box?.width ?? 0) / 2,
+                    y: (box?.y ?? 0) + (box?.height ?? 0) / 2
+                }
+                const touch = async (
+                    type: 'touchStart' | 'touchMove' | 'touchEnd',
+                    spread: number
+                ): Promise<void> => {
+                    await session.send('Input.dispatchTouchEvent', {
+                        type,
+                        touchPoints:
+                            type === 'touchEnd'
+                                ? []
+                                : [
+                                      { x: middle.x - spread, y: middle.y, id: 1 },
+                                      { x: middle.x + spread, y: middle.y, id: 2 }
+                                  ]
+                    })
+                }
+                await touch('touchStart', 20)
+                for (const spread of [40, 60, 80, 100]) await touch('touchMove', spread)
+                await touch('touchEnd', 0)
+                await page.waitForTimeout(100)
+                expect(await zoom(), where).toBeGreaterThan(before * 2)
+                expect(await page.evaluate(() => scrollY), where).toBe(0)
+                // A tap on a node shows its card: the search puts the note in the middle.
+                await page.locator('[data-graph-search]').fill('Rain barrel')
+                await page.locator('.graph-answer').first().tap()
+                await page.locator('[data-graph-card-close]').tap()
+                await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+                await page.touchscreen.tap(middle.x, middle.y)
+                await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+                expect(await page.locator('[data-graph-card-link]').textContent(), where).toBe(
+                    'Rain barrel'
+                )
+                // The filters open over the picture, above the bar, within the screen.
+                await page.locator('[data-graph-filters] > summary').tap()
+                const panel = await page.locator('.graph-filter-panel').boundingBox()
+                expect(panel?.x ?? -1, where).toBeGreaterThanOrEqual(0)
+                expect((panel?.x ?? 0) + (panel?.width ?? 0), where).toBeLessThanOrEqual(width)
+                expect(panel?.y ?? -1, where).toBeGreaterThanOrEqual(64)
+                expect(await check(page), where).toEqual([])
+                await screenshot(page, `graph-${String(width)}x${String(height)}`, false)
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+
+    test('the local graph of a note is a sheet on a phone, with its picture and its list under it', async () => {
+        for (const mode of MODES) {
+            const context = await phone(390, mode)
+            try {
+                const page = await context.newPage()
+                await page.goto(canonicalPath('10 Garden/Rain barrel.md'))
+                const button = page.locator('[data-sheet-button="graph"]')
+                await button.tap()
+                const sheet = page.locator('[data-local-graph]')
+                await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+                expect(await sheet.evaluate((element) => getComputedStyle(element).position)).toBe(
+                    'fixed'
+                )
+                const canvas = await sheet.locator('canvas').boundingBox()
+                const list = await sheet.locator('[data-graph-neighbors]').boundingBox()
+                expect(canvas?.height ?? 0).toBeGreaterThan(100)
+                expect(list?.y ?? 0).toBeGreaterThanOrEqual(
+                    (canvas?.y ?? 0) + (canvas?.height ?? 0) - 1
+                )
+                expect(await check(page), mode).toEqual([])
+                await screenshot(page, `local-graph-${mode}`, false)
+                await page.keyboard.press('Escape')
+                await sheet.waitFor({ state: 'hidden' })
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+
     test('the Appearance panel of a phone opens, chooses and closes', async () => {
         for (const width of [320, 390]) {
             const context = await phone(width, 'dark')

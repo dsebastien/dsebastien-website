@@ -87,6 +87,8 @@ const actions: PageActions = {
     chooseDesign: (design) => done.push(`design ${design}`),
     toggleProperties: () => done.push('properties'),
     toggleReader: () => done.push('reader'),
+    toggleLocalGraph: () => done.push('local graph'),
+    graph: (action) => done.push(`graph ${action}`),
     randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
 }
 
@@ -178,6 +180,7 @@ describe('the opening (SRCH-08)', () => {
             'Go to the notes added recently',
             'Go to the notes updated recently',
             'Go to the library',
+            'Open the graph',
             'Open a random note',
             'Switch to the light mode'
         ])

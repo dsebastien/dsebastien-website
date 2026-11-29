@@ -1,0 +1,162 @@
+---
+import { GRAPH_DATA_PATH, GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
+import GraphCard from '../../components/GraphCard.astro'
+import Page from '../../layouts/Page.astro'
+import { fullTitle } from '../../page-titles.ts'
+import { publishedSite } from '../../published-site.ts'
+import { filterFoldersOf } from '../../graph/graph-data.ts'
+import { TYPE_FAMILIES, TYPE_FAMILY_LABELS } from '../../type-labels.ts'
+
+// The global graph (issue 52, GRAPH-01, GRAPH-02, GRAPH-03, R115): every
+// published note as a node in the color of the family of its note type
+// (R112), the links between them as edges, at the places of the layout of the
+// build. The page draws the data file on a canvas that takes the screen under
+// the header, on a phone as on a desktop; the bar of its controls is under
+// the picture (the search, the filters, the reset of the view), so it covers
+// nothing of the graph, and a finger on the bar scrolls the page. A tap or a
+// click on a node shows its card. The search is the text alternative: each
+// answer selects its note and gives the focus to its card, a link. Search
+// engines do not index the page (item 179).
+const site = await publishedSite()
+const { data } = site.graph()
+const families = TYPE_FAMILIES.filter(
+    (family) =>
+        data.types.some(([, index]) => data.families[index] === family) || family === 'others'
+)
+---
+
+<Page
+    title={fullTitle('Graph')}
+    description='The graph of the notes: each note and its links, to zoom, filter and search.'
+    path={GRAPH_PATH}
+    noindex
+    bare
+>
+    <section
+        class='graph-stage'
+        aria-labelledby='graph-title'
+        data-graph
+        data-graph-data={GRAPH_DATA_PATH}
+    >
+        <h1 id='graph-title' class='sr-only'>
+            Graph of the notes
+        </h1>
+        <p id='graph-help' class='sr-only'>
+            Each dot is a note, each line a link between two notes. Drag or use the arrow keys to
+            move, pinch, scroll or press plus and minus to zoom, and 0 to show the whole graph. The
+            search below finds a note in the graph.
+        </p>
+        <div class='graph-area'>
+            <canvas
+                class='graph-canvas'
+                tabindex='0'
+                role='application'
+                aria-roledescription='graph'
+                aria-label='Graph of the notes'
+                aria-describedby='graph-help'
+                data-graph-canvas
+            ></canvas>
+            <GraphCard />
+            <noscript>
+                <p class='absolute inset-x-4 top-4 card p-4'>
+                    The graph needs JavaScript.{' '}
+                    <a class='link-control' href={SEARCH_PATH}>
+                        Search the notes
+                    </a>{' '}
+                    instead.
+                </p>
+            </noscript>
+        </div>
+        <div class='graph-bar'>
+            <form role='search' class='flex min-w-0 flex-1 basis-48 items-center gap-2'>
+                <label for='graph-search' class='sr-only'>
+                    Find a note in the graph
+                </label>
+                <input
+                    id='graph-search'
+                    class='field min-w-0 flex-1'
+                    type='search'
+                    placeholder='Find a note'
+                    enterkeyhint='search'
+                    autocomplete='off'
+                    spellcheck='false'
+                    data-graph-search
+                />
+            </form>
+            <ol class='graph-results' aria-label='Notes that match' data-graph-results hidden></ol>
+            <details data-graph-filters>
+                <summary
+                    class='button-quiet h-11 px-3 sm:not-any-pointer-coarse:h-9'
+                    data-graph-filters-button
+                >
+                    Filters
+                </summary>
+                <div class='graph-filter-panel'>
+                    <fieldset>
+                        <legend class='section-title'>Note types</legend>
+                        {families.map((family) => (
+                            <label class='graph-filter-row'>
+                                <input
+                                    type='checkbox'
+                                    class='peer graph-check-box'
+                                    value={family}
+                                    checked
+                                    data-graph-family
+                                />
+                                <span class='graph-check' aria-hidden='true'>
+                                    <svg
+                                        class='h-3.5 w-3.5'
+                                        viewBox='0 0 24 24'
+                                        fill='none'
+                                        stroke='currentColor'
+                                        stroke-width='3'
+                                        stroke-linecap='round'
+                                        stroke-linejoin='round'
+                                        focusable='false'
+                                    >
+                                        <path d='M5 12l5 5L20 7'></path>
+                                    </svg>
+                                </span>
+                                <span
+                                    class='graph-swatch'
+                                    data-graph-swatch={family}
+                                    data-type-family={family}
+                                    aria-hidden='true'
+                                ></span>
+                                {TYPE_FAMILY_LABELS[family]}
+                            </label>
+                        ))}
+                    </fieldset>
+                    <label for='graph-folder' class='section-title mt-4 block'>
+                        Folder
+                    </label>
+                    <select id='graph-folder' class='field mt-2 w-full' data-graph-folder>
+                        <option value=''>Every folder</option>
+                        {filterFoldersOf(data).map((folder) => (
+                            <option value={`/${folder}`}>
+                                {folder === '' ? 'Top level' : folder}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+            </details>
+            <button
+                type='button'
+                class='button-quiet h-11 px-3 sm:not-any-pointer-coarse:h-9'
+                data-graph-reset
+            >
+                Reset
+            </button>
+            <p
+                class='w-full text-xs text-muted sm:w-auto'
+                role='status'
+                aria-live='polite'
+                data-graph-status
+            ></p>
+        </div>
+    </section>
+    <script>
+        import { startGraphPage } from '../../graph/graph-page.ts'
+        void startGraphPage(document)
+    </script>
+</Page>

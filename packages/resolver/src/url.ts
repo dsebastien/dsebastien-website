@@ -134,6 +134,15 @@ export const LIBRARY_PATH = '/-/library'
 export const SEARCH_PATH = '/-/search'
 
 /**
+ * The path of the global graph (GRAPH-01, issue 52, R115). Its data file is
+ * under it, in a folder of the files that the pages load (`ASSET_FOLDERS`).
+ */
+export const GRAPH_PATH = '/-/graph'
+
+/** The data file of the global graph: the nodes, their places and the edges. */
+export const GRAPH_DATA_PATH = `${GRAPH_PATH}/data.json`
+
+/**
  * The path of a page of the list of the notes with no note type (decision
  * R61): `/-/other`, and `/page/<number>` after page 1. It is their crawl path.
  *

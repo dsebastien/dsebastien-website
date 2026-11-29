@@ -5,6 +5,7 @@ import {
     choicesOf,
     folderPath,
     foldersOf,
+    GRAPH_PATH,
     LIBRARY_PATH,
     resolverMapOf,
     SEARCH_PATH,
@@ -126,6 +127,9 @@ export const LIBRARY_FILE = '-/library.html'
 /** The file of the search page. */
 export const SEARCH_FILE = '-/search.html'
 
+/** The file of the global graph (issue 52). */
+export const GRAPH_FILE = '-/graph.html'
+
 /**
  * The resolver map of the site of these published notes.
  *
@@ -152,6 +156,7 @@ export function resolverMapFor(
     }
     generated[LIBRARY_PATH] = LIBRARY_FILE
     generated[SEARCH_PATH] = SEARCH_FILE
+    generated[GRAPH_PATH] = GRAPH_FILE
     for (const list of lists) {
         for (const page of list.pages) {
             generated[page.path] = listPageFile(list, page.number)

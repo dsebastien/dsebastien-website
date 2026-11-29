@@ -270,6 +270,19 @@ A group of note types whose badges share one color: knowledge notes, my own work
 **Library**:
 The generated page that lists the type hubs of the media types (movies, games, shows).
 
+**Global graph**:
+The generated page that draws every published note as a node and every link between two published notes as an edge, at places that the build computes. The reader zooms, pans, filters it by type family and folder, and searches a note in it.
+_Avoid_: graph view, network
+
+**Local graph**:
+The picture of a note and its neighbors on the note page, in the right rail or in a sheet on a phone, with the list of the neighbors as links.
+
+**Neighbor**:
+A published note that a note links to, or that links to it: one hop in the link index.
+
+**Graph data file**:
+The file of the global graph that the build writes: the nodes with their places, their types and folders, their titles, and the edges.
+
 **Title index**:
 The index of the search that holds the display titles and the aliases of the published notes. It answers before the full text loads.
 

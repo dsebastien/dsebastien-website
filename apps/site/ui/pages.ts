@@ -28,7 +28,8 @@ export const PAGE_TYPES = [
     'person',
     'folder',
     'backlinks',
-    'notFound'
+    'notFound',
+    'graph'
 ] as const
 
 export type PageType = (typeof PAGE_TYPES)[number]
@@ -80,8 +81,11 @@ export async function openPage(page: Page, type: PageType, mode: Mode): Promise<
     await settle(page)
 }
 
-/** Waits for the fonts and the images of the page. */
+/** Waits for the fonts and the images of the page, and for the first picture of a graph (issue 52). */
 export async function settle(page: Page): Promise<void> {
+    if ((await page.locator('[data-graph]').count()) > 0) {
+        await page.locator('[data-graph-ready]').waitFor({ state: 'attached' })
+    }
     await page.evaluate(async () => {
         await document.fonts.ready
         const images = [...document.images]

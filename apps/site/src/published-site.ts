@@ -23,7 +23,13 @@ import {
     type NoteList
 } from './generated-pages.ts'
 import { newestDay, topicsOf, type Linked, type SiteStats } from './home.ts'
-import { isSystemTag, refuseTagsThatTakePagePaths, tagsOfNote, writtenTagsOfNote } from './lists.ts'
+import {
+    byTitle,
+    isSystemTag,
+    refuseTagsThatTakePagePaths,
+    tagsOfNote,
+    writtenTagsOfNote
+} from './lists.ts'
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
 import { NoteProperties } from './note-properties.ts'
@@ -45,6 +51,10 @@ import { SitePages, type NoteCard } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
 import { resolverMapFor } from './site-files.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
+import { graphDataOf, graphDataText } from './graph/graph-data.ts'
+import type { GraphData } from './graph/graph-format.ts'
+import { graphLinksOf, type NeighborWay } from './graph/neighbors.ts'
+import { typeFamilyOf, type TypeFamily } from './type-labels.ts'
 
 // The published notes of one build, read one time: the manifest, the cleaned
 // notes with their properties and the markup that Astro keeps, the pages of the build with their
@@ -130,6 +140,27 @@ export interface PublishedSite {
     readonly llms: LlmsSite
     /** The paths of the indexes for agents, in the order of `llms.indexes`: the resolver map names them. */
     readonly llmsIndexPaths: readonly string[]
+    /**
+     * The neighbors of a published note in its local graph (PAGE-06, issue
+     * 52): the published notes that it links to and that link to it, from A
+     * to Z by their titles.
+     */
+    neighborsOf(vaultPath: string): readonly GraphNeighbor[]
+    /** The data of the global graph (GRAPH-01, issue 52), made at its first question. */
+    graph(): { readonly data: GraphData; readonly text: string }
+}
+
+/** A neighbor of a note in its local graph. */
+export interface GraphNeighbor {
+    readonly title: string
+    /** The canonical path of its page. */
+    readonly href: string
+    /** The family of its note type (R112). */
+    readonly family: TypeFamily
+    /** The singular label of its note type, when it has one. */
+    readonly type?: string | undefined
+    /** The way of the links between the two notes. */
+    readonly way: NeighborWay
 }
 
 async function read(): Promise<PublishedSite> {
@@ -412,6 +443,47 @@ async function read(): Promise<PublishedSite> {
         }
         return header
     }
+    // The link index as the graph reads it (issue 52): every link of one
+    // published note to another, read one time.
+    const graphLinks = graphLinksOf(
+        notes.map((note) => note.vaultPath),
+        (vaultPath) => pages.backlinks(vaultPath).map((backlink) => backlink.vaultPath)
+    )
+    let graph: { data: GraphData; text: string } | undefined
+    const graphOf = (): { data: GraphData; text: string } => {
+        if (graph !== undefined) return graph
+        const data = graphDataOf(
+            notes.map((note) => {
+                const header = headers.get(note.vaultPath)
+                return {
+                    vaultPath: note.vaultPath,
+                    path: note.path,
+                    title: header?.title ?? note.title,
+                    type: header?.type
+                }
+            }),
+            graphLinks.links
+        )
+        graph = { data, text: graphDataText(data) }
+        return graph
+    }
+    const neighborsOf = (vaultPath: string): GraphNeighbor[] =>
+        byTitle(
+            graphLinks.neighborsOf(vaultPath).map((neighbor) => {
+                const header = headerOf(neighbor.vaultPath)
+                return {
+                    vaultPath: neighbor.vaultPath,
+                    title: header.title,
+                    href: noteOf(neighbor.vaultPath).path,
+                    family:
+                        header.type === undefined
+                            ? ('others' as const)
+                            : typeFamilyOf(header.type.name),
+                    type: header.type?.one,
+                    way: neighbor.way
+                }
+            })
+        ).map(({ vaultPath: _, ...neighbor }) => neighbor)
     // Not kept: almost every list is read one time, by the page of its note.
     const backlinksOf = (vaultPath: string): readonly ShownBacklink[] =>
         backlinkList(pages.backlinks(vaultPath), (path) => {
@@ -548,7 +620,12 @@ async function read(): Promise<PublishedSite> {
             library
         }),
         llms,
-        llmsIndexPaths
+        llmsIndexPaths,
+        neighborsOf: (vaultPath) => {
+            noteOf(vaultPath)
+            return neighborsOf(vaultPath)
+        },
+        graph: graphOf
     }
 }
 

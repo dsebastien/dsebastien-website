@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
     canonicalPath,
+    GRAPH_PATH,
     LIBRARY_PATH,
     markdownPath,
     recentPath,
@@ -18,7 +19,8 @@ const TWINS: Record<string, string> = {
     FULL_TEXT: FULL_TEXT_BASE,
     RECENT_ADDED: recentPath('added', 1),
     RECENT_UPDATED: recentPath('updated', 1),
-    LIBRARY: LIBRARY_PATH
+    LIBRARY: LIBRARY_PATH,
+    GRAPH: GRAPH_PATH
 }
 
 describe('the paths of the palette', () => {

@@ -1,0 +1,36 @@
+---
+// The card of a node of a graph (issue 52, R115): what a tap or a click on a
+// node shows in place of a hover, on a phone as on a desktop. Hidden until
+// then; its script is `graph/card.ts`.
+---
+
+<div class='graph-card' data-graph-card hidden>
+    <div class='min-w-0 flex-1'>
+        <span class='badge' data-graph-card-badge></span>
+        <a
+            class='link-control mt-1 block font-semibold break-words'
+            href='/'
+            data-graph-card-link
+        ></a>
+    </div>
+    <button
+        type='button'
+        class='button-quiet h-11 w-11 shrink-0 p-0'
+        aria-label='Close the card'
+        title='Close the card'
+        data-graph-card-close
+    >
+        <svg
+            class='h-5 w-5'
+            viewBox='0 0 24 24'
+            fill='none'
+            stroke='currentColor'
+            stroke-width='2'
+            stroke-linecap='round'
+            aria-hidden='true'
+            focusable='false'
+        >
+            <path d='M6 6l12 12M18 6 6 18'></path>
+        </svg>
+    </button>
+</div>

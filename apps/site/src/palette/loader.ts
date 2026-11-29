@@ -16,6 +16,9 @@
 // palette with the text of the field, and its own field holds the focus while
 // the palette loads. With no script it stays a plain form to the search page;
 // when the palette cannot load, it becomes one again.
+//
+// The loader also runs the keys of the graph (item 147, issue 52): `g` then
+// `g`, outside a field, goes to the global graph.
 
 /** The attribute of the control of the header. */
 export const PALETTE_CONTROL = 'data-palette'
@@ -62,6 +65,41 @@ export function opensPalette(event: KeyFacts): boolean {
 }
 
 const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+
+/** The path of the global graph (`GRAPH_PATH` of the resolver). */
+const GRAPH = '/-/graph'
+
+/** The longest pause, in milliseconds, between the two `g` keys of the graph. */
+export const GRAPH_KEY_PAUSE = 1_000
+
+/**
+ * One key of the sequence `g` then `g` (item 147): whether it opens the graph,
+ * and the time of a first `g` that waits for the second one. A key in a
+ * field, with Ctrl, Alt or Cmd, held, or any other key ends the sequence.
+ *
+ * @param pending the time of the first `g`, if one waits
+ * @param now the time of this key, in milliseconds
+ */
+export function stepOfGraphKeys(
+    pending: number | undefined,
+    event: KeyFacts,
+    now: number
+): { open: boolean; pending: number | undefined } {
+    const plain =
+        event.key === 'g' &&
+        !event.inField &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.repeat &&
+        !event.isComposing &&
+        !event.defaultPrevented
+    if (!plain) return { open: false, pending: undefined }
+    if (pending !== undefined && now - pending <= GRAPH_KEY_PAUSE) {
+        return { open: true, pending: undefined }
+    }
+    return { open: false, pending: now }
+}
 
 /** The palette module, loaded at the first opening. */
 async function loadPalette(): Promise<(document: Document) => PaletteHandle> {
@@ -247,8 +285,15 @@ export function startPaletteLoader(
         event.preventDefault()
         open(control)
     })
+    let graphKey: number | undefined
     document.addEventListener('keydown', (event) => {
         const inField = elementOf(event.target)?.closest(FIELD) != null
+        const graphStep = stepOfGraphKeys(graphKey, { ...pick(event), inField }, Date.now())
+        graphKey = graphStep.pending
+        if (graphStep.open) {
+            follow(GRAPH)
+            return
+        }
         if (!opensPalette({ ...pick(event), inField })) return
         event.preventDefault()
         const focused = document.activeElement

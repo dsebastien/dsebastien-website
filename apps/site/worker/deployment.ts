@@ -168,7 +168,13 @@ export function workerConfiguration(
             binding: 'ASSETS',
             html_handling: 'none',
             not_found_handling: 'none',
-            run_worker_first: ['/*', '!/_astro/*', '!/-/search/*', '!/-/link-previews/*']
+            run_worker_first: [
+                '/*',
+                '!/_astro/*',
+                '!/-/search/*',
+                '!/-/graph/*',
+                '!/-/link-previews/*'
+            ]
         },
         r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: target.bucket }],
         vars: {
@@ -186,7 +192,7 @@ export function workerConfiguration(
  * with a hash of their bytes, and the host gives them `max-age=0,
  * must-revalidate` by default. On a preview host, it marks every static file
  * noindex; that is what covers the files that the host gives without the
- * Worker (`/_astro/`, `/-/search/`, `/-/link-previews/`), because the Worker
+ * Worker (`/_astro/`, `/-/search/`, `/-/graph/`, `/-/link-previews/`), because the Worker
  * marks its own answers. Every static file gets the security headers that
  * the Worker gives to its answers (SEC-01).
  */

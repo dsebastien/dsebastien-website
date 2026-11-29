@@ -67,6 +67,16 @@
     background-color: var(--badge-fill, var(--color-badge));
 }
 
+/* The graph (issue 52, R115): the colors that its canvas reads, from the
+   tokens of the theme, so a change of the theme or of the mode draws it
+   again in the new colors. */
+@utility graph-colors {
+    @apply text-primary;
+    --graph-edge: var(--color-muted);
+    --graph-halo: var(--color-background);
+    --graph-selected: var(--color-secondary);
+}
+
 /* A title: the display font, weight and letter spacing of the theme. */
 @utility display {
     @apply font-display;
@@ -376,8 +386,9 @@
         @apply sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto;
     }
 
+    /* The right rail holds the properties panel, then the local graph (issue 52). */
     .note-properties > .rail {
-        @apply xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto;
+        @apply flex flex-col gap-4 xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto;
     }
 
     /* The rows of the properties panel: the name beside the value, and above it in the narrow right rail. */
@@ -851,6 +862,106 @@
         @apply min-h-72 any-pointer-coarse:min-h-103;
     }
 
+    /* A dot in the color of the family of a note type (R112), as the badge. */
+    .graph-swatch {
+        @apply inline-block h-2.5 w-2.5 shrink-0 rounded-pill border;
+        border-color: var(--badge-edge, var(--color-badge-edge));
+        background-color: var(--badge-fill, var(--color-badge));
+    }
+
+    .graph-canvas {
+        @apply block h-full w-full;
+    }
+
+    /* The card of a node, over the bottom of the picture. */
+    .graph-card {
+        @apply absolute inset-x-3 bottom-3 z-10 flex items-start gap-2 card p-3 shadow-raised sm:right-auto sm:w-80;
+    }
+
+    /* The local graph of a note page: the picture, then the list of the neighbors. */
+    .local-graph {
+        @apply graph-colors border-t border-border;
+    }
+
+    .local-graph-stage {
+        @apply relative h-60;
+    }
+
+    /* A finger scrolls the page or the sheet over the small picture: it only taps. */
+    .local-graph .graph-canvas {
+        touch-action: manipulation;
+    }
+
+    .local-graph-list {
+        @apply space-y-1.5 border-t border-border px-5 py-3 text-sm;
+    }
+
+    /* The global graph page: the picture takes the screen under the header, and
+       the bar of its controls is under it, so it covers nothing of the graph. A
+       finger on the picture moves the graph; on the bar it scrolls the page. */
+    .graph-stage {
+        @apply graph-colors relative flex h-[calc(100dvh-4rem)] min-h-80 flex-col;
+    }
+
+    .graph-area {
+        @apply relative min-h-0 flex-1 overflow-hidden bg-background;
+    }
+
+    .graph-area .graph-canvas {
+        touch-action: none;
+    }
+
+    .graph-bar {
+        @apply relative flex flex-wrap items-center gap-2 border-t border-border bg-surface py-2;
+        padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
+        padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
+
+    /* The answers of the search, above the bar. */
+    .graph-results {
+        @apply absolute inset-x-2 bottom-full z-20 mb-2 card max-h-[50dvh] overflow-y-auto p-1 sm:right-auto sm:w-96;
+    }
+
+    .graph-answer {
+        @apply block min-h-11 w-full rounded-control px-3 py-2 text-left text-sm sm:not-any-pointer-coarse:min-h-9;
+    }
+
+    .graph-answer:hover,
+    .graph-answer:focus-visible {
+        @apply bg-well;
+    }
+
+    /* The filters, a panel over the picture above the bar: a bottom sheet on a phone. */
+    [data-graph-filters]:not([open]) .graph-filter-panel {
+        @apply hidden;
+    }
+
+    .graph-filter-panel {
+        @apply absolute inset-x-2 bottom-full z-20 mb-2 card max-h-[60dvh] overflow-y-auto p-4 sm:right-2 sm:left-auto sm:w-80;
+    }
+
+    /* A row of the filters is its checkbox: the box covers the whole row, for a
+       finger (R95), and a drawn box shows its state. */
+    .graph-filter-row {
+        @apply relative flex min-h-11 cursor-pointer items-center gap-3 sm:not-any-pointer-coarse:min-h-8;
+    }
+
+    .graph-check-box {
+        @apply absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0;
+    }
+
+    .graph-check {
+        @apply flex h-5 w-5 shrink-0 items-center justify-center rounded-control border border-border-strong text-transparent;
+    }
+
+    .peer:checked ~ .graph-check {
+        @apply border-secondary bg-secondary text-on-secondary;
+    }
+
+    .peer:focus-visible ~ .graph-check {
+        @apply outline-2 outline-offset-2 outline-focus;
+    }
+
     /* Text for screen readers only. The footnotes of a note have such a heading. */
     .visually-hidden,
     .note-text .sr-only {
@@ -1126,9 +1237,17 @@
         display: inline-flex;
     }
 
-    :root[data-reader] .sheet-button[data-sheet-button='properties'],
+    :root[data-reader]
+        .sheet-button:is([data-sheet-button='properties'], [data-sheet-button='graph']),
     [data-sheet]:not([data-sheet-open]) {
         display: none;
+    }
+
+    /* The right rail holds two sheets (issue 52): it leaves the layout, so a
+       closed sheet leaves no gap above the text. */
+    .note-properties,
+    .note-properties > .rail {
+        display: contents;
     }
 
     [data-sheet][data-sheet-open] {

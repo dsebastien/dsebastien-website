@@ -1,0 +1,215 @@
+import { foldedWords } from '../search/titles.ts'
+import { showCard, startCard } from './card.ts'
+import {
+    decodeEdges,
+    filterFolderOf,
+    graphDataFrom,
+    graphPathsOf,
+    NODE_FIELDS,
+    type GraphData
+} from './graph-format.ts'
+import { colorsOf, GraphView, type ViewGraph } from './view.ts'
+
+// The script of the global graph page (issue 52, GRAPH-01, R115). It loads
+// the data file of the build, draws it on the canvas and runs the controls:
+// the search (a title that the reader picks is selected and centered), the
+// filters (the families of note types and the folders), the reset of the
+// view and the card of a node. The controls are in the HTML: with no script
+// the page says that the graph needs JavaScript and links to the lists.
+
+/** How many answers the search of the graph shows. */
+const ANSWERS = 8
+
+/** The mark of the time when the first picture is drawn (PROTO-09). */
+export const FIRST_PICTURE_MARK = 'graph-first-picture'
+
+/** The graph of the data file, as the view draws it. */
+function viewGraphOf(data: GraphData): ViewGraph {
+    const count = data.titles.length
+    const x = new Float32Array(count)
+    const y = new Float32Array(count)
+    const color = new Uint8Array(count)
+    const others = data.families.indexOf('others')
+    for (let node = 0; node < count; node += 1) {
+        const base = node * NODE_FIELDS
+        x[node] = data.nodes[base] ?? 0
+        y[node] = data.nodes[base + 1] ?? 0
+        const type = data.nodes[base + 2] ?? -1
+        color[node] = type < 0 ? others : (data.types[type]?.[1] ?? others)
+    }
+    return {
+        count,
+        x,
+        y,
+        color,
+        edges: decodeEdges(data.edges),
+        label: (node) => data.titles[node] ?? ''
+    }
+}
+
+/** The nodes whose titles answer a query: each word starts a word of the title. */
+export function answersOf(
+    query: string,
+    words: readonly (readonly string[])[],
+    visible: Uint8Array
+): number[] {
+    const wanted = foldedWords(query)
+    if (wanted.length === 0) return []
+    const found: number[] = []
+    for (let node = 0; node < words.length && found.length < 200; node += 1) {
+        if (visible[node] !== 1) continue
+        const own = words[node] ?? []
+        if (wanted.every((word) => own.some((part) => part.startsWith(word)))) found.push(node)
+    }
+    return found
+}
+
+/** Starts the graph page. */
+export async function startGraphPage(document: Document): Promise<void> {
+    const root = document.querySelector<HTMLElement>('[data-graph]')
+    if (root === null) return
+    const canvas = root.querySelector<HTMLCanvasElement>('[data-graph-canvas]')
+    if (canvas === null) return
+    const status = root.querySelector<HTMLElement>('[data-graph-status]')
+    const say = (text: string): void => {
+        if (status !== null) status.textContent = text
+    }
+    let data: GraphData
+    try {
+        const response = await fetch(root.dataset['graphData'] ?? '')
+        if (!response.ok) throw new Error(String(response.status))
+        data = graphDataFrom(await response.json())
+    } catch {
+        say('The graph could not load. Reload the page to try again.')
+        return
+    }
+    const graph = viewGraphOf(data)
+    const paths = graphPathsOf(data)
+    // The folder of the filter of each folder of the notes (its first two levels).
+    const filterFolders = data.folders.map(filterFolderOf)
+    const card = root.querySelector<HTMLElement>('[data-graph-card]')
+    const familyOf = (node: number): string => data.families[graph.color[node] ?? 0] ?? 'others'
+    const typeOf = (node: number): string | undefined => {
+        const type = data.nodes[node * NODE_FIELDS + 2] ?? -1
+        return type < 0 ? undefined : data.types[type]?.[0]
+    }
+    const cardOf = (node: number) => ({
+        title: data.titles[node] ?? '',
+        href: paths[node] ?? '/',
+        type: typeOf(node),
+        family: familyOf(node)
+    })
+    const view = new GraphView(canvas, graph, {
+        movable: true,
+        colors: () => colorsOf(root, data.families),
+        onSelect: (node) => {
+            if (card !== null) showCard(card, node === undefined ? undefined : cardOf(node))
+        }
+    })
+    if (card !== null)
+        startCard(card, () => {
+            view.select(undefined)
+        })
+    root.dataset['graphReady'] = ''
+    performance.mark(FIRST_PICTURE_MARK)
+    // The theme and the mode change the colors.
+    new MutationObserver(() => {
+        view.recolor()
+    }).observe(document.documentElement, {
+        attributeFilter: ['data-theme', 'data-design']
+    })
+    const edges = graph.edges.length / 2
+    const counted = (shown: number): string =>
+        `${shown.toLocaleString('en')} of ${graph.count.toLocaleString('en')} notes, ${edges.toLocaleString('en')} links in all.`
+    say(counted(graph.count))
+
+    // The filters: the families of note types and the folders.
+    let visible = new Uint8Array(graph.count).fill(1)
+    const filters = root.querySelector<HTMLElement>('[data-graph-filters]')
+    const folder = root.querySelector<HTMLSelectElement>('[data-graph-folder]')
+    const applyFilters = (): void => {
+        const families = new Set(
+            [...root.querySelectorAll<HTMLInputElement>('input[data-graph-family]')]
+                .filter((box) => box.checked)
+                .map((box) => box.value)
+        )
+        const wantedFolder =
+            folder === null || folder.value === '' ? undefined : folder.value.slice(1)
+        visible = new Uint8Array(graph.count)
+        let shown = 0
+        for (let node = 0; node < graph.count; node += 1) {
+            const inFolder =
+                wantedFolder === undefined ||
+                filterFolders[data.nodes[node * NODE_FIELDS + 3] ?? 0] === wantedFolder
+            if (inFolder && families.has(familyOf(node))) {
+                visible[node] = 1
+                shown += 1
+            }
+        }
+        view.setVisible(visible)
+        view.fit()
+        say(counted(shown))
+        runSearch()
+    }
+    filters?.addEventListener('change', applyFilters)
+
+    // The search: the answers are buttons; a pick selects the node, centers it and gives the focus to its card.
+    const field = root.querySelector<HTMLInputElement>('[data-graph-search]')
+    const list = root.querySelector<HTMLOListElement>('[data-graph-results]')
+    const words = data.titles.map((title) => foldedWords(title))
+    const pick = (node: number, focus = true): void => {
+        view.select(node, true)
+        if (card !== null) showCard(card, cardOf(node), focus)
+        if (list !== null) list.hidden = true
+    }
+    const runSearch = (): void => {
+        if (field === null || list === null) return
+        const found = answersOf(field.value, words, visible)
+        view.light(found)
+        list.replaceChildren(
+            ...found.slice(0, ANSWERS).map((node) => {
+                const item = document.createElement('li')
+                const button = document.createElement('button')
+                button.type = 'button'
+                button.className = 'graph-answer'
+                button.textContent = data.titles[node] ?? ''
+                button.addEventListener('click', () => {
+                    pick(node)
+                })
+                item.append(button)
+                return item
+            })
+        )
+        list.hidden = found.length === 0
+        if (field.value.trim() !== '') {
+            say(
+                found.length === 0
+                    ? 'No note of the graph has this title.'
+                    : `${String(found.length)}${found.length === 200 ? ' or more' : ''} notes match.`
+            )
+        }
+    }
+    field?.addEventListener('input', runSearch)
+    field?.form?.addEventListener('submit', (event) => {
+        event.preventDefault()
+        const first =
+            field.value.trim() === '' ? undefined : answersOf(field.value, words, visible)[0]
+        if (first !== undefined) pick(first)
+    })
+
+    root.querySelector('[data-graph-reset]')?.addEventListener('click', () => {
+        for (const box of root.querySelectorAll<HTMLInputElement>('input[data-graph-family]')) {
+            box.checked = true
+        }
+        if (folder !== null) folder.value = ''
+        if (field !== null) field.value = ''
+        applyFilters()
+        view.select(undefined)
+        view.fit()
+    })
+
+    // A note in the address (`?note=/Compost`): the graph opens on it.
+    const wanted = new URL(document.location.href).searchParams.get('note')
+    const start = wanted === null ? -1 : paths.indexOf(wanted)
+    if (start >= 0) pick(start, false)
+}

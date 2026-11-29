@@ -16,6 +16,7 @@ const NOTE: PageFacts = {
     mode: 'dark',
     design: 'aurora',
     properties: true,
+    localGraph: true,
     reader: false
 }
 const PLAIN: PageFacts = { mode: 'light', design: 'signal', properties: false }
@@ -35,6 +36,8 @@ function recorder(): { actions: PageActions; done: string[] } {
             chooseDesign: (design) => done.push(`design ${design}`),
             toggleProperties: () => done.push('properties'),
             toggleReader: () => done.push('reader'),
+            toggleLocalGraph: () => done.push('local graph'),
+            graph: (action) => done.push(`graph ${action}`),
             randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
         }
     }
@@ -48,12 +51,14 @@ describe('the commands of a page', () => {
             'recent-added',
             'recent-updated',
             'library',
+            'graph',
             'random',
             'mode',
             'theme-signal',
             'copy-link',
             'markdown',
             'properties',
+            'local-graph',
             'reader'
         ])
     })
@@ -65,6 +70,7 @@ describe('the commands of a page', () => {
             'recent-added',
             'recent-updated',
             'library',
+            'graph',
             'random',
             'mode',
             'theme-aurora'
@@ -73,6 +79,39 @@ describe('the commands of a page', () => {
         expect(bare).not.toContain('mode')
         expect(bare).not.toContain('theme-aurora')
         expect(bare).not.toContain('reader')
+        expect(bare).not.toContain('local-graph')
+        expect(bare).not.toContain('graph-search')
+    })
+
+    // Issue 52 (R115): the graph opens from the palette and with `g` then `g`;
+    // a note page shows its local graph with `l`; the graph page has its own commands.
+    test('the graph has its commands, with their keys', () => {
+        const find = (facts: PageFacts, id: string): Command | undefined =>
+            commandsOf(facts).find((command) => command.id === id)
+        expect(find(PLAIN, 'graph')?.title).toBe('Open the graph')
+        expect(find(PLAIN, 'graph')?.keys).toEqual(['g', 'g'])
+        expect(find(NOTE, 'local-graph')?.title).toBe('Show or hide the local graph of this note')
+        expect(find(NOTE, 'local-graph')?.keys).toEqual(['l'])
+        const graph: PageFacts = { ...PLAIN, graph: true }
+        expect(
+            commandsOf(graph)
+                .filter((command) => command.id.startsWith('graph-'))
+                .map((command) => command.title)
+        ).toEqual(['Find a note in the graph', 'Filter the graph', 'Reset the view of the graph'])
+        expect(matchCommands('network', commandsOf(NOTE)).map((command) => command.id)).toEqual([
+            'graph',
+            'local-graph'
+        ])
+    })
+
+    test('the commands of the graph page do what they say', async () => {
+        const { actions, done } = recorder()
+        for (const command of commandsOf({ ...PLAIN, graph: true }).filter((command) =>
+            command.id.startsWith('graph-')
+        )) {
+            await command.run(actions, { newTab: false })
+        }
+        expect(done).toEqual(['graph search', 'graph filters', 'graph reset'])
     })
 
     // Issue 4 (R109): the toggle of the reader mode names what it does, with its key.
@@ -121,12 +160,14 @@ describe('the commands of a page', () => {
             'go /-/recent/added',
             'go /-/recent/updated',
             'go /-/library',
+            'go /-/graph',
             'go /20+Library/Seed+catalogue',
             'mode',
             'design signal',
             'copy https://notes.dsebastien.net/10+Garden/Rain+barrel',
             'go /-/md/10+Garden/Rain+barrel.md',
             'properties',
+            'local graph',
             'reader'
         ])
         // Only the copy keeps the palette open, with a message.

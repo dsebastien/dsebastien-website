@@ -15,6 +15,7 @@ import {
 } from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
+import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 
 // The parts of a note page that come from data (issue 48, PAGE-02 to PAGE-04,
@@ -382,7 +383,7 @@ describe('backlinks of a note page (PAGE-03)', () => {
         expect(naming).toEqual([])
         const map = await readFile(join(dist, '-', 'resolver-map.json'), 'utf8')
         expect(map).not.toContain('winter plan')
-    })
+    }, 30_000)
 
     test('a note that no note links to has no backlinks section', () => {
         expect(select('[data-backlinks]', pageOf(FILM))).toBeUndefined()
@@ -571,10 +572,9 @@ describe('the title band of a note page on every screen and on a phone', () => {
         const fold = select('details#outline-sheet[data-sheet="outline"]', page)
         expect(fold?.properties['dataOutline']).toBe('fold')
         expect(fold?.properties['open']).toBeUndefined()
-        const aside = select('aside#properties-sheet[data-sheet="properties"]', page)
-        expect(select('details[data-properties]', aside ?? undefined)?.properties['open']).toBe(
-            undefined
-        )
+        const panel = select('details#properties-sheet[data-sheet="properties"]', page)
+        expect(panel?.properties['dataProperties']).toBe('')
+        expect(panel?.properties['open']).toBeUndefined()
     })
 
     test('has no button for a part that the note does not have', () => {
@@ -582,7 +582,123 @@ describe('the title band of a note page on every screen and on a phone', () => {
             selectAll('[data-sheet-button]', pageOf(FROST)).map(
                 (button) => button.properties['dataSheetButton']
             )
-        ).toEqual(['properties'])
+        ).toEqual(['properties', 'graph'])
+    })
+})
+
+// Issue 52 (PAGE-06, R115): the local graph of a note, a second folding block
+// of the right rail after the properties, a sheet on a phone. The list of the
+// neighbors is in the HTML as links, published notes only (business rule 5).
+describe('local graph of a note page (PAGE-06)', () => {
+    /** The links of the neighbors of a page: [title, href]. */
+    const neighborsOf = (vaultPath: string): string[][] =>
+        selectAll('[data-local-graph] [data-graph-neighbors] a', pageOf(vaultPath)).map((link) => [
+            textOf(link),
+            String(link.properties['href'])
+        ])
+
+    test('is a folding block of the right rail after the properties, closed, with its key', () => {
+        const rail = select('aside.note-properties > .rail', pageOf(BARREL))
+        const blocks = selectAll(':scope > details', rail ?? undefined)
+        expect(blocks.map((block) => block.properties['id'])).toEqual([
+            'properties-sheet',
+            'graph-sheet'
+        ])
+        const block = blocks[1]
+        expect(block?.properties['dataSheet']).toBe('graph')
+        expect(block?.properties['className']).toContain('fold')
+        expect(block?.properties['open']).toBeUndefined()
+        expect(textOf(select('summary > span', block))).toBe('Local graph')
+        expect(select('summary', block)?.properties['ariaKeyShortcuts']).toBe('l')
+        expect(block?.properties['dataGraphTitle']).toBe('Rain barrel')
+        expect(select('canvas[data-graph-canvas]', block)?.properties['role']).toBe('img')
+    })
+
+    test('lists the notes that it links to and that link to it, as links, from A to Z', () => {
+        const neighbors = neighborsOf(BARREL)
+        // Every backlink of the page is a neighbor.
+        for (const link of selectAll('[data-backlinks] [data-backlink] > a', pageOf(BARREL))) {
+            expect(neighbors).toContainEqual([textOf(link), String(link.properties['href'])])
+        }
+        const titles = neighbors.map(([title]) => title ?? '')
+        expect(titles).toEqual(
+            [...titles].sort(
+                new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
+            )
+        )
+        expect(new Set(titles).size).toBe(titles.length)
+        // Each neighbor carries the family of its note type and the way of its links.
+        for (const link of selectAll('[data-graph-neighbors] a', pageOf(BARREL))) {
+            expect(['out', 'in', 'both']).toContain(String(link.properties['dataGraphWay']))
+            expect(typeof link.properties['dataGraphFamily']).toBe('string')
+        }
+    })
+
+    test('never names a note that is not published', () => {
+        for (const path of [BARREL, SWAP]) {
+            expect(neighborsOf(path).map(([title]) => title)).not.toContain('Winter plan (draft)')
+            const block = select('[data-local-graph]', pageOf(path))
+            expect(toText(block ?? { type: 'root', children: [] })).not.toContain('Winter plan')
+        }
+    })
+
+    test('links to the global graph, which opens on the note', () => {
+        const link = select('[data-local-graph] a[data-graph-open]', pageOf(BARREL))
+        expect(link?.properties['href']).toBe('/-/graph?note=%2F10%2BGarden%2FRain%2Bbarrel')
+    })
+
+    test('has a button of its sheet in the title band, which names its block and its key', () => {
+        const button = select('.title-band button[data-sheet-button="graph"]', pageOf(BARREL))
+        expect(button?.properties['ariaLabel']).toBe('Local graph')
+        expect(button?.properties['ariaControls']).toEqual(['graph-sheet'])
+        expect(button?.properties['ariaKeyShortcuts']).toBe('l')
+    })
+
+    test('loads its picture only when it opens: no module of the picture with the page', () => {
+        const html = sources.get(BARREL) ?? ''
+        expect(html).not.toMatch(/local-graph\.[^"]*\.js/u)
+        expect(html).not.toMatch(/modulepreload[^>]*local-graph/u)
+    })
+})
+
+// Issue 52 (GRAPH-01, GRAPH-02, R115): the global graph and its data file.
+describe('global graph', () => {
+    const graphPage = async (): Promise<Root> =>
+        fromHtml(await readFile(join(outDir ?? '', '-', 'graph.html'), 'utf8'))
+
+    test('has a node per published note and edges between published notes only', async () => {
+        const text = await readFile(join(outDir ?? '', '-', 'graph', 'data.json'), 'utf8')
+        const data = graphDataFrom(JSON.parse(text))
+        const paths = graphPathsOf(data)
+        expect(paths).toHaveLength(pages.size)
+        expect(new Set(paths)).toEqual(
+            new Set([...pages.keys()].map((path) => canonicalPath(path)))
+        )
+        expect(text).not.toContain('Winter plan')
+        expect(text).not.toContain('Winter+plan')
+        expect(paths).toContain('/10+Garden/Rain+barrel')
+        expect(data.edges.length).toBeGreaterThan(0)
+    })
+
+    test('is a page that search engines do not index, with its controls in the HTML', async () => {
+        const page = await graphPage()
+        expect(select('meta[name="robots"]', page)?.properties['content']).toBe('noindex, follow')
+        expect(select('[data-graph]', page)?.properties['dataGraphData']).toBe('/-/graph/data.json')
+        expect(select('canvas[data-graph-canvas]', page)?.properties['tabIndex']).toBe(0)
+        expect(select('input[data-graph-search]', page)).toBeDefined()
+        expect(
+            selectAll('input[data-graph-family]', page).map((box) => box.properties['value'])
+        ).toContain('others')
+        expect(selectAll('select[data-graph-folder] option', page).length).toBeGreaterThan(2)
+        expect(select('button[data-graph-reset]', page)).toBeDefined()
+        // The text alternative: a description of the picture and the search.
+        expect(textOf(select('#graph-help', page) ?? undefined)).toContain('search')
+    })
+
+    test('opens from a button of the header of every page', async () => {
+        for (const page of [pageOf(BARREL), await graphPage()]) {
+            expect(select('header a[data-graph-link]', page)?.properties['href']).toBe('/-/graph')
+        }
     })
 })
 

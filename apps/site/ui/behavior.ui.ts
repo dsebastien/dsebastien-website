@@ -452,6 +452,107 @@ test.describe('the sheets of a phone', () => {
     })
 })
 
+// Issue 52 (GRAPH-01 to GRAPH-03, PAGE-06, R115): the global graph and the
+// local graph of a note, on a phone as on a desktop.
+test.describe('the graph', () => {
+    test('opens from the button of the header and with g then g', async ({ page }, info) => {
+        await openPage(page, 'short', 'dark')
+        await expect(page.getByRole('banner').getByRole('link', { name: 'Graph' })).toHaveAttribute(
+            'href',
+            '/-/graph'
+        )
+        test.skip(!isDesktop(info.project.name), 'a phone has no keyboard')
+        await page.locator('[data-note-title]').click()
+        await page.keyboard.press('g')
+        await page.keyboard.press('g')
+        await page.waitForURL(/\/-\/graph$/u)
+        await page.locator('[data-graph-ready]').waitFor({ state: 'attached' })
+    })
+
+    test('takes the screen under the header, with its controls under the picture', async ({
+        page
+    }) => {
+        await openPage(page, 'graph', 'dark')
+        const boxes = await page.evaluate(() => {
+            const box = (selector: string): DOMRect | undefined =>
+                document.querySelector(selector)?.getBoundingClientRect()
+            return {
+                header: box('header')?.bottom ?? 0,
+                canvas: box('[data-graph-canvas]'),
+                bar: box('.graph-bar'),
+                width: document.documentElement.clientWidth,
+                height: innerHeight
+            }
+        })
+        expect(Math.round(boxes.canvas?.top ?? -1)).toBe(Math.round(boxes.header))
+        expect(Math.round(boxes.canvas?.width ?? 0)).toBe(boxes.width)
+        expect(Math.round(boxes.canvas?.bottom ?? 0)).toBeLessThanOrEqual(
+            Math.round(boxes.bar?.top ?? 0)
+        )
+        expect(Math.round(boxes.bar?.bottom ?? 0)).toBeLessThanOrEqual(boxes.height)
+    })
+
+    test('the search selects a note, shows its card and gives it the focus', async ({ page }) => {
+        await openPage(page, 'graph', 'dark')
+        await page.locator('[data-graph-search]').fill('Rain barrel')
+        await page.locator('.graph-answer').first().click()
+        const link = page.locator('[data-graph-card-link]')
+        await expect(link).toBeVisible()
+        await expect(link).toBeFocused()
+        await expect(link).toHaveAttribute('href', '/10+Garden/Rain+barrel')
+        await page.locator('[data-graph-card-close]').click()
+        await expect(page.locator('[data-graph-card]')).toBeHidden()
+    })
+
+    test('a tap or a click on a node shows its card', async ({ page }) => {
+        await openPage(page, 'graph', 'dark')
+        await page.locator('[data-graph-search]').fill('Rain barrel')
+        await page.locator('.graph-answer').first().click()
+        await page.locator('[data-graph-card-close]').click()
+        // The note is in the middle of the picture now.
+        const canvas = page.locator('[data-graph-canvas]')
+        const box = await canvas.boundingBox()
+        if (box === null) throw new Error('no canvas')
+        await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } })
+        await expect(page.locator('[data-graph-card-link]')).toHaveText('Rain barrel')
+    })
+
+    test('the filters and the reset change what the graph shows', async ({ page }) => {
+        await openPage(page, 'graph', 'dark')
+        const status = page.locator('[data-graph-status]')
+        const all = await status.textContent()
+        await page.locator('[data-graph-filters] > summary').click()
+        await page.locator('input[data-graph-family][value="others"]').uncheck()
+        await expect(status).not.toHaveText(all ?? '')
+        await page.locator('[data-graph-filters] > summary').click()
+        await page.locator('[data-graph-reset]').click()
+        await expect(status).toHaveText(all ?? '')
+    })
+
+    test('the local graph opens with its button, its key or its summary, and draws its neighbors', async ({
+        page
+    }, info) => {
+        await openPage(page, 'short', 'dark')
+        const block = page.locator('[data-local-graph]')
+        if (isDesktop(info.project.name)) {
+            await page.locator('[data-note-title]').click()
+            await page.keyboard.press('l')
+        } else {
+            await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+            expect(await block.evaluate((element) => getComputedStyle(element).position)).toBe(
+                'fixed'
+            )
+        }
+        await expect(block).toHaveAttribute('open', '')
+        await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+        await expect(block.locator('[data-graph-neighbors] a').first()).toBeVisible()
+        // The neighbor list is under the picture.
+        const canvas = await block.locator('canvas').boundingBox()
+        const list = await block.locator('[data-graph-neighbors]').boundingBox()
+        expect((list?.y ?? 0) >= (canvas?.y ?? 0) + (canvas?.height ?? 0) - 1).toBe(true)
+    })
+})
+
 test.describe('the backlinks', () => {
     test('a link of a backlink leads to the note that links here', async ({ page }) => {
         await openPage(page, 'hub', 'dark')

@@ -13,6 +13,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
+import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { modeScript, modeSwitchScript } from './mode.ts'
 import { propertiesScript } from './properties-panel.ts'
@@ -266,7 +267,7 @@ describe('build of a content store with one published note', () => {
         // (issue 49); the names of the files of the tags are the SHA-256 of
         // "type" and of "type/note", computed with sha256sum. The recent lists
         // and the filter of the type of the note are generated pages too (issue 50),
-        // and so is the search page (issue 51).
+        // and so are the search page (issue 51) and the graph (issue 52).
         expect(map).toEqual({
             pages: {
                 '/': 'index.html',
@@ -274,6 +275,7 @@ describe('build of a content store with one published note', () => {
                 '/10+Garden': '-/folder/e824100b642854a7.html',
                 '/-/library': '-/library.html',
                 '/-/search': '-/search.html',
+                '/-/graph': '-/graph.html',
                 '/-/recent/added': '-/recent/added.html',
                 '/-/recent/added/permanent-notes': '-/recent/added.permanent-notes.html',
                 '/-/recent/updated': '-/recent/updated.html',
@@ -376,6 +378,17 @@ describe('plain local server', () => {
             const response = await fetch(`${serverUrl()}${path}`)
             expect(response.status, path).toBe(404)
         }
+    })
+
+    // Issue 52 (GRAPH-01): the global graph and its data file, with the one published note.
+    test('answers 200 for the graph page and its data file', async () => {
+        const page = await fetch(`${serverUrl()}/-/graph`)
+        expect(page.status).toBe(200)
+        expect(await page.text()).toContain('<meta name="robots" content="noindex, follow">')
+        const data = await fetch(`${serverUrl()}/-/graph/data.json`)
+        expect(data.status).toBe(200)
+        expect(data.headers.get('content-type')).toBe('application/json; charset=utf-8')
+        expect(graphPathsOf(graphDataFrom(await data.json()))).toEqual([NOTE_URL])
     })
 
     test('answers 200 for the home page', async () => {

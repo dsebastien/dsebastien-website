@@ -39,5 +39,26 @@ test.describe('screenshots', () => {
                 })
             })
         }
+        // Issue 52 (R115): the local graph of a short note, a sheet on a phone
+        // and a folding block elsewhere, with its picture and its list.
+        test(`the local graph in the ${mode} mode`, async ({ page }) => {
+            await openPage(page, 'short', mode)
+            const sheet = page.locator('[data-sheet-button="graph"]')
+            if (await sheet.isVisible()) await sheet.click()
+            else await page.locator('[data-local-graph] > summary').click()
+            await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+            await page.mouse.move(0, 0)
+            await page.locator('[data-local-graph]').scrollIntoViewIfNeeded()
+            await expect(page).toHaveScreenshot(`local-graph-${mode}.png`)
+        })
+        // A tap or a click on a node of the global graph shows its card.
+        test(`the card of a node of the graph in the ${mode} mode`, async ({ page }) => {
+            await openPage(page, 'graph', mode)
+            await page.locator('[data-graph-search]').fill('Rain barrel')
+            await page.locator('.graph-answer').first().click()
+            await expect(page.locator('[data-graph-card]')).toBeVisible()
+            await page.mouse.move(0, 0)
+            await expect(page).toHaveScreenshot(`graph-card-${mode}.png`)
+        })
     }
 })

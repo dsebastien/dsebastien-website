@@ -10,6 +10,7 @@ import {
     type PageFacts
 } from './commands.ts'
 import { designOf } from '../designs.ts'
+import { toggleLocalGraph } from '../graph/local-loader.ts'
 import { elementOf, type PaletteHandle } from './loader.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
@@ -136,6 +137,8 @@ function factsOf(document: Document): PageFacts {
         ...(mode === undefined ? {} : { mode }),
         ...(design === undefined ? {} : { design }),
         properties: document.querySelector('details[data-properties]') !== null,
+        localGraph: document.querySelector('details[data-local-graph]') !== null,
+        graph: document.querySelector('[data-graph]') !== null,
         ...(document.querySelector('[data-reader-toggle="band"]') === null
             ? {}
             : { reader: document.documentElement.dataset['reader'] === 'on' })
@@ -179,6 +182,27 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             if (panel === null) return
             panel.open = !panel.open
             if (panel.open) panel.scrollIntoView({ block: 'nearest' })
+        },
+        // After the palette closed, as the properties: the sheet of a phone takes the focus.
+        toggleLocalGraph: () => {
+            setTimeout(() => {
+                toggleLocalGraph(document)
+            })
+        },
+        graph: (action) => {
+            setTimeout(() => {
+                if (action === 'search') {
+                    document.querySelector<HTMLElement>('[data-graph-search]')?.focus()
+                } else if (action === 'reset') {
+                    document.querySelector<HTMLElement>('[data-graph-reset]')?.click()
+                } else {
+                    const filters =
+                        document.querySelector<HTMLDetailsElement>('[data-graph-filters]')
+                    if (filters === null) return
+                    filters.open = true
+                    filters.querySelector<HTMLElement>('input, select')?.focus()
+                }
+            })
         },
         // The toggle of the title band: its click runs the one function of the reader mode.
         toggleReader: () => {

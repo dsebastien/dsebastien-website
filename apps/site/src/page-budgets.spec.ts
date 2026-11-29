@@ -17,7 +17,7 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
-import { checkNotePage, PAGE_BUDGET, type PageCheck } from './budgets.ts'
+import { checkNotePage, GRAPH_BUDGET, PAGE_BUDGET, type PageCheck } from './budgets.ts'
 import { writePreviewSample } from './link-previews/preview-sample.ts'
 import { FRAME_IDS } from './rendering/anchors.ts'
 import { listPageFile } from './site-files.ts'
@@ -331,6 +331,44 @@ describe('budgets of the note page', () => {
 // The site removes the markers of a list, so a screen reader takes the place
 // of a row from its position in the page: each row says its place in the
 // whole list, and note 101 is not "1 of 100".
+// Issue 52 (R57, PERF-21): the code of the graph loads after the page shows,
+// on the graph page and when the local graph of a note opens; the note page
+// itself loads only the small loader of the local graph.
+describe('budgets of the graph', () => {
+    const dist = (): string => outDir ?? ''
+    const read = async (address: string): Promise<Uint8Array> =>
+        new Uint8Array(await readFile(join(dist(), decodeURIComponent(address))))
+
+    test('the graph page loads at most the budget of the graph library', async () => {
+        const html = await readFile(join(dist(), '-', 'graph.html'), 'utf8')
+        const check = await checkNotePage(html, read)
+        process.stdout.write(
+            `graph page: ${String(check.measure.script)} bytes of script with Brotli\n`
+        )
+        expect(check.measure.scriptFiles.some((file) => file.includes('view'))).toBe(true)
+        expect(check.measure.script).toBeLessThanOrEqual(GRAPH_BUDGET.libraryBrotli)
+    })
+
+    test('the picture of the local graph loads at most the budget of the graph library', async () => {
+        const chunk = (await readdir(join(dist(), '_astro'))).find((name) =>
+            /^local-graph\.[\w-]+\.js$/u.test(name)
+        )
+        expect(chunk).toBeDefined()
+        const check = await checkNotePage(
+            `<script type="module" src="/_astro/${chunk ?? ''}"></script>`,
+            read
+        )
+        expect(check.measure.script).toBeLessThanOrEqual(GRAPH_BUDGET.libraryBrotli)
+        // A note page does not load it with the page.
+        for (const [name, page] of checks) {
+            expect(
+                page.measure.scriptFiles.filter((file) => file.includes(chunk ?? '-')),
+                name
+            ).toEqual([])
+        }
+    })
+})
+
 describe('the later pages of a recent list', () => {
     test('give each row its place in the whole list', async () => {
         const file = listPageFile({ kind: 'recent', key: 'added' }, 2)

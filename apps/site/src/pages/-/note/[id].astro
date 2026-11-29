@@ -11,6 +11,7 @@ import { ctaScript } from '../../../ads/cta.ts'
 import { BACKLINKS_ON_PAGE } from '../../../backlink-list.ts'
 import Ad from '../../../components/Ad.astro'
 import Backlinks from '../../../components/Backlinks.astro'
+import LocalGraph from '../../../components/LocalGraph.astro'
 import Music from '../../../components/Music.astro'
 import NewsletterBar from '../../../components/NewsletterBar.astro'
 import Outline from '../../../components/Outline.astro'
@@ -30,10 +31,12 @@ import { sectionBarScript } from '../../../section-bar.ts'
 import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
 import { readerHeadScript, readerScript } from '../../../reader.ts'
 import {
+    GRAPH_SHEET_ID,
     OUTLINE_SHEET_ID,
     PROPERTIES_SHEET_ID,
     READER_PANEL_ID
 } from '../../../rendering/anchors.ts'
+import { LOCAL_GRAPH_SHORTCUT } from '../../../graph/local-loader.ts'
 import { noteSheetsScript } from '../../../note-sheets.ts'
 import { PROPERTIES_SHORTCUT } from '../../../properties-panel.ts'
 import { STORE_CATALOG_URL } from '../../../site.ts'
@@ -42,11 +45,12 @@ import { typeFamilyOf } from '../../../type-labels.ts'
 // The page of a published note, in variant B of the mockups (R49): a title
 // band with the title, the type badge and the dates (issue 47), then three
 // columns on a wide screen: the outline in the left rail, the text and the
-// backlinks, and the properties panel in the right rail (issue 48, R59). On a
-// small screen the panel and the outline are folding blocks above the text,
-// and a bar under the header names the current section (story 8, issue 91).
-// On a phone with scripts, the two blocks are sheets that two buttons of the
-// title band open (issue 141, R111).
+// backlinks, and the properties panel and the local graph in the right rail
+// (issue 48, R59; issue 52, R115). On a small screen the panel, the local
+// graph and the outline are folding blocks above the text, and a bar under
+// the header names the current section (story 8, issue 91). On a phone with
+// scripts, the three blocks are sheets that three buttons of the title band
+// open (issue 141, R111).
 // Its file has the identity of the note as its name, which is plain ASCII on
 // every system and on every host. The resolver leads the canonical URL of the
 // note to this file. The full text of the search indexes the title, the
@@ -73,6 +77,8 @@ const backlinks = site.backlinksOf(note.vaultPath)
 const shown = backlinks.slice(0, BACKLINKS_ON_PAGE)
 // The related notes, before the ad (PAGE-10, D26, R116).
 const related = site.relatedOf(note.vaultPath)
+// The neighbors of the local graph (PAGE-06, issue 52): published notes only.
+const neighbors = site.neighborsOf(note.vaultPath)
 // The ad at the end of the note, from the store catalog (AD-01).
 const ad = site.adOf(note.vaultPath)
 // A note that also exists on the main site names the post there as its
@@ -231,6 +237,36 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                             </svg>
                         </button>
                     )}
+                    {neighbors.length > 0 && (
+                        <button
+                            type='button'
+                            class='button-quiet sheet-button h-11 w-11 p-0'
+                            aria-label='Local graph'
+                            title='Local graph'
+                            aria-expanded='false'
+                            aria-controls={GRAPH_SHEET_ID}
+                            aria-keyshortcuts={LOCAL_GRAPH_SHORTCUT}
+                            data-sheet-button='graph'
+                        >
+                            <svg
+                                class='h-5 w-5'
+                                viewBox='0 0 24 24'
+                                fill='none'
+                                stroke='currentColor'
+                                stroke-width='2'
+                                stroke-linecap='round'
+                                stroke-linejoin='round'
+                                aria-hidden='true'
+                                focusable='false'
+                            >
+                                <path d='M10 11 6.5 7.5M14 11l3.5-3.5M12 14.5V18'></path>
+                                <circle cx='12' cy='12' r='2.5'></circle>
+                                <circle cx='5' cy='6' r='2'></circle>
+                                <circle cx='19' cy='6' r='2'></circle>
+                                <circle cx='12' cy='20' r='2'></circle>
+                            </svg>
+                        </button>
+                    )}
                     <button
                         type='button'
                         class='button-quiet invisible h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
@@ -299,15 +335,24 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                 </div>
             </nav>
         )}
-        {properties.length > 0 && (
-            <aside
-                id={PROPERTIES_SHEET_ID}
-                class='note-properties'
-                aria-label='Properties'
-                data-sheet='properties'
-            >
+        {(properties.length > 0 || neighbors.length > 0) && (
+            <aside class='note-properties' aria-label='About this note'>
                 <div class='rail'>
-                    <Properties properties={properties} />
+                    {properties.length > 0 && (
+                        <Properties properties={properties} id={PROPERTIES_SHEET_ID} />
+                    )}
+                    {neighbors.length > 0 && (
+                        <LocalGraph
+                            path={note.path}
+                            title={header.heading}
+                            family={
+                                header.type === undefined
+                                    ? 'others'
+                                    : typeFamilyOf(header.type.name)
+                            }
+                            neighbors={neighbors}
+                        />
+                    )}
                 </div>
             </aside>
         )}

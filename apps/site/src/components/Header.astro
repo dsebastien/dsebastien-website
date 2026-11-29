@@ -1,5 +1,5 @@
 ---
-import { SEARCH_PATH } from '@dsebastien-website/resolver'
+import { GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
 import AppearanceSwitch from './AppearanceSwitch.astro'
 import DesignSwitch from './DesignSwitch.astro'
 import ModeSwitch from './ModeSwitch.astro'
@@ -29,6 +29,8 @@ import { SITE_NAME } from '../site.ts'
 // small panel with the theme and the mode (issue 138); it comes first, hidden
 // until its script runs, as the switches. Tablet and desktop keep the two
 // switches. The palette has commands for both at every size.
+// The graph button leads to the global graph (GRAPH-02, issue 52), a plain
+// link, before the search control; `g` then `g` opens it too.
 interface Props {
     /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
@@ -45,6 +47,7 @@ const mark = logo.replace(
     '<svg width="32" height="32" aria-hidden="true" focusable="false" class="block" '
 )
 const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '/-/search.html'
+const graphing = Astro.url.pathname === GRAPH_PATH || Astro.url.pathname === '/-/graph.html'
 ---
 
 <header class='site-header'>
@@ -58,6 +61,30 @@ const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '
             {modeSwitch && <AppearanceSwitch />}
             {modeSwitch && <DesignSwitch />}
             {modeSwitch && <ModeSwitch />}
+            <a
+                class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                href={GRAPH_PATH}
+                aria-label='Graph'
+                title='Graph (g then g)'
+                aria-current={graphing ? 'page' : undefined}
+                data-graph-link
+            >
+                <svg
+                    class='h-5 w-5'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    stroke-width='2'
+                    stroke-linecap='round'
+                    aria-hidden='true'
+                >
+                    <path d='M10 11 6.5 7.5M14 11l3.5-3.5M12 14.5V18'></path>
+                    <circle cx='12' cy='12' r='2.5'></circle>
+                    <circle cx='5' cy='6' r='2'></circle>
+                    <circle cx='19' cy='6' r='2'></circle>
+                    <circle cx='12' cy='20' r='2'></circle>
+                </svg>
+            </a>
             <a
                 class='button-quiet h-11 min-w-11 px-2 sm:px-3 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:min-w-9'
                 href={SEARCH_PATH}
