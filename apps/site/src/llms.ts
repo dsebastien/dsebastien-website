@@ -160,12 +160,12 @@ function oneLine(text: string): string {
 }
 
 /**
- * A text of a note on one line, as plain Markdown: a backslash, a bracket
- * and `<` are escaped, so a title or a description never makes a link or an
- * autolink of its own.
+ * A text of the vault on one line, as plain Markdown: a backslash, a
+ * bracket, `<` and a backtick are escaped, so a title, a description, a
+ * label or the summary never makes a link, an autolink or a code span.
  */
 function plainText(text: string): string {
-    return oneLine(text).replace(/[\\[\]<]/gu, (sign) => `\\${sign}`)
+    return oneLine(text).replace(/[\\[\]<`]/gu, (sign) => `\\${sign}`)
 }
 
 /** A text as the label of a Markdown link. */
@@ -204,7 +204,7 @@ export function llmsIndexText(index: LlmsIndex, origin: string): string {
     const which =
         index.kind === 'other'
             ? `The ${notes} with no note type on ${SITE_NAME}`
-            : `The ${notes} of the type ${index.label} on ${SITE_NAME}`
+            : `The ${notes} of the type ${plainText(index.label)} on ${SITE_NAME}`
     const page = index.kind === 'other' ? 'The page of the list' : 'The page of the type'
     const lines = index.entries.map((note) => {
         const facts = [
@@ -216,7 +216,7 @@ export function llmsIndexText(index: LlmsIndex, origin: string): string {
         return `- ${link(note.title, url)}: ${plainText(note.description)}${after}`
     })
     return [
-        `# ${oneLine(nameOf(index))}`,
+        `# ${plainText(nameOf(index))}`,
         '',
         `> ${which}, in the order of their paths. Each entry gives the title of a note, its Markdown URL, its description, the date of its last update, and the URL of its original when the main site publishes it.`,
         '',
@@ -247,7 +247,7 @@ export function llmsText(site: LlmsSite, origin: string): string {
     return [
         `# ${SITE_NAME}`,
         '',
-        `> ${oneLine(site.summary)}`,
+        `> ${plainText(site.summary)}`,
         '',
         `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.`,
         '',

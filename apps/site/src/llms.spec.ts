@@ -155,6 +155,29 @@ describe('the text of an index', () => {
         expect(llmsLinksOf(text)).toContain('https://notes.example/-/md/N/x.md')
     })
 
+    test('escapes the label of a type in the heading and in the summary of an index', () => {
+        const [index] = llmsIndexesOf(
+            [note('N/A.md', 'movies')],
+            new Map([['movies', 'M [x](https://evil.example)']])
+        )
+        if (index === undefined) throw new Error('no index')
+        const text = llmsIndexText(index, ORIGIN)
+        expect(text.split('\n')[0]).toBe('# M \\[x\\](https://evil.example)')
+        expect(text).toContain('of the type M \\[x\\](https://evil.example) on')
+        expect(llmsLinksOf(text)).toEqual(['https://notes.example/-/md/N/A.md'])
+    })
+
+    test('escapes a backtick, so no code span forms across a link', () => {
+        const [index] = llmsIndexesOf(
+            [note('N/A.md', 'movies', { title: 'a `b', description: 'c` d' })],
+            new Map([['movies', 'Movies']])
+        )
+        if (index === undefined) throw new Error('no index')
+        expect(llmsIndexText(index, ORIGIN)).toContain(
+            '- [a \\`b](https://notes.example/-/md/N/A.md): c\\` d'
+        )
+    })
+
     // Review of issue 10: a title or a description never makes a link of its own.
     test('escapes the signs of a link in a title, a description and the name of an index', () => {
         const [index] = llmsIndexesOf(
@@ -225,6 +248,15 @@ describe('llms.txt', () => {
 
     test('is at the root of the site', () => {
         expect(LLMS_PATH).toBe('/llms.txt')
+    })
+
+    test('escapes the summary, so it makes no link', () => {
+        const main = llmsText(
+            { summary: 'S [x](https://evil.example)', entryPoints: [], typeHubs: [], indexes: [] },
+            ORIGIN
+        )
+        expect(main).toContain('\n> S \\[x\\](https://evil.example)\n')
+        expect(llmsLinksOf(main)).toEqual([])
     })
 
     test('has the name of the site, the summary, the Markdown forms, then the links', () => {
