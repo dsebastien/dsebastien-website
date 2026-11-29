@@ -89,7 +89,11 @@ const actions: PageActions = {
     toggleReader: () => done.push('reader'),
     toggleLocalGraph: () => done.push('local graph'),
     graph: (action) => done.push(`graph ${action}`),
-    randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
+    randomNote: () => Promise.resolve('/20+Library/Seed+catalogue'),
+    install: () => {
+        done.push('install')
+        return Promise.resolve(undefined)
+    }
 }
 
 beforeEach(() => {

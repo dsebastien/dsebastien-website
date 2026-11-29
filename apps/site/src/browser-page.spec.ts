@@ -133,11 +133,14 @@ async function contextOf(
     options: { mobile?: boolean; members?: MembersStub } = {}
 ): Promise<BrowserContext> {
     if (browser === undefined) throw new Error('no browser')
-    const context = await browser.newContext(
-        options.mobile === true
+    // No service worker (issue 109): its requests would pass the routes of
+    // the test. The worker has its own test below, with no route.
+    const context = await browser.newContext({
+        serviceWorkers: 'block',
+        ...(options.mobile === true
             ? { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }
-            : { viewport: { width: 1280, height: 800 } }
-    )
+            : { viewport: { width: 1280, height: 800 } })
+    })
     // The script of the analytics ignores a browser that a program drives,
     // unless the page says that it is a test of its own.
     await context.addInitScript('window.__plausible = true')
@@ -420,6 +423,56 @@ describe('the built site in a browser', () => {
         // The store opens in a new tab, which the test refuses.
         expect(traffic.refused.every((url) => url.startsWith('https://store.example/'))).toBe(true)
         await context.close()
+    })
+})
+
+// Issue 109 (R118): the service worker in the browser, on the plain local
+// server (a local address is a secure context), with no route: the reader
+// opens a note, then loses the network.
+describe('the PWA in a browser', () => {
+    test('without a network, a note that the reader opened opens, and another page is the offline page', async () => {
+        if (browser === undefined || server === undefined) throw new Error('no browser')
+        const context = await browser.newContext({ viewport: { width: 390, height: 800 } })
+        try {
+            const page = await context.newPage()
+            const note = `${server.url}${pathOf(NOTES[0] ?? '')}`
+            await page.goto(note)
+            // The worker is registered after the page shows, then takes over.
+            await page.evaluate(async () => {
+                await navigator.serviceWorker.ready
+                if (navigator.serviceWorker.controller === null) {
+                    await new Promise((done) => {
+                        navigator.serviceWorker.addEventListener('controllerchange', done, {
+                            once: true
+                        })
+                    })
+                }
+            })
+            // The visit through the worker keeps the page.
+            await page.goto(note)
+            await page.waitForFunction(async () => {
+                const kept = await caches.open('notes-pages')
+                return (await kept.keys()).length === 1
+            })
+            await context.setOffline(true)
+            const again = await page.goto(note)
+            expect(again?.status()).toBe(200)
+            expect(await page.locator('[data-note-body]').count()).toBe(1)
+            const other = await page.goto(`${server.url}${pathOf(BUDGET_SAMPLE.long)}`)
+            expect(other?.status()).toBe(200)
+            expect(await page.locator('h1').first().textContent()).toBe('You are offline')
+            // Its style sheet comes from the worker too.
+            expect(
+                await page.evaluate(() =>
+                    [...document.styleSheets].some(
+                        (sheet) =>
+                            sheet.href?.includes('/_astro/') === true && sheet.cssRules.length > 0
+                    )
+                )
+            ).toBe(true)
+        } finally {
+            await context.close()
+        }
     })
 })
 

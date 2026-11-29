@@ -1,0 +1,26 @@
+---
+import Page from '../../layouts/Page.astro'
+import { fullTitle } from '../../page-titles.ts'
+
+// The offline page (issue 109, R118, `OFFLINE_PATH`): the service worker
+// keeps it with its files, and shows it for a page that the device does not
+// keep when there is no network, so a reader never gets an error page of the
+// browser. No search engine indexes it, and it has no canonical address.
+---
+
+<Page title={fullTitle('Offline')} noindex>
+    <div class='max-w-3xl py-12'>
+        <h1 class='text-3xl font-bold'>You are offline</h1>
+        <p class='mt-4 text-muted'>
+            This page is not on this device. The notes that you opened before still open without a
+            network. Try again when you are back online.
+        </p>
+        <ul class='mt-6 flex flex-wrap gap-3'>
+            <li>
+                <a class='button' href='/'>
+                    Go to the home page
+                </a>
+            </li>
+        </ul>
+    </div>
+</Page>

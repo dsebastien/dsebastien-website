@@ -196,6 +196,17 @@ _Avoid_: 404 for an unpublished note (a takedown gives a 404)
 **Server error page**:
 The page of the answer 500. One file with no script, which shows also when another file of the release is missing.
 
+**Offline page**:
+The page that a reader with no network gets for a page that the device does not keep. It is never an error page of the browser.
+
+**Kept copy**:
+A note page that the device of a reader keeps, so that it opens with no network: only a page that the reader opened, among the last ones, with its images. The device drops it when the site answers that the page is gone, missing or moved.
+_Avoid_: cached page, offline copy, precache
+
+**Installed site**:
+The site that a reader added to a home screen or a desktop as an app. The site offers it only where the browser can do it.
+_Avoid_: install banner
+
 **Release**:
 The output of one build as the host serves it: the pages, the Markdown forms, the resolver map and the code, which go live together in one switch.
 

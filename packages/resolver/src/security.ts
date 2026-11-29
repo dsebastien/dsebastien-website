@@ -51,6 +51,13 @@ export const SCRIPTLESS_PAGE_POLICY =
     "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; " +
     "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
+/**
+ * The policy of the service worker of the site (issue 109): the policy of a
+ * worker is the one of its own answer, and it fetches the pages and the files
+ * of the site only.
+ */
+export const WORKER_POLICY = "default-src 'self'"
+
 /** The policy of a text of the site that is not a page: it runs and loads nothing. */
 export const FILE_POLICY = "default-src 'none'; frame-ancestors 'none'; sandbox"
 

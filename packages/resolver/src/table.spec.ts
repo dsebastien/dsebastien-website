@@ -40,6 +40,11 @@ const FILES: SiteFiles = {
     gone: '410.html',
     robots: 'robots.txt',
     icon: 'favicon.ico',
+    // The files of the PWA (issue 109), as the build names them.
+    generated: {
+        '/-/sw.js': { file: '-/sw.js', type: 'worker' },
+        '/-/manifest.webmanifest': { file: '-/manifest.webmanifest', type: 'manifest' }
+    },
     page: (path) => `page:${path}`,
     markdown: (path) => `markdown:${path}`,
     folder: (path) => `folder:${path}`,
@@ -85,6 +90,9 @@ function expected(entry: Case): Resolution {
         }
         if (kind === 'icon') {
             return { kind: 'file', file: FILES.icon, type: 'icon' }
+        }
+        if (kind === 'worker' || kind === 'manifest') {
+            return { kind: 'file', file: entry.request.slice(1), type: kind }
         }
         return kind === 'markdown'
             ? { kind: 'file', file: FILES.markdown(path), type: 'markdown' }

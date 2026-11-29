@@ -2,6 +2,7 @@ import { DESIGNS, type Design } from '../designs.ts'
 import { LOCAL_GRAPH_SHORTCUT } from '../graph/shortcut.ts'
 import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
 import { READER_SHORTCUT } from '../reader.ts'
+import type { InstallOffer } from '../pwa/install.ts'
 import { foldedWords } from '../search/folded-words.ts'
 import {
     GRAPH,
@@ -40,6 +41,11 @@ export interface PageFacts {
     readonly graph?: boolean
     /** On a note page with the toggle of the reader mode (issue 4, R109): true when the mode is on. */
     readonly reader?: boolean
+    /**
+     * How the browser can install the site (issue 109, R118): its prompt, or
+     * the steps of iOS. With none, the command is left out.
+     */
+    readonly install?: InstallOffer
 }
 
 /** What a command can do on the page. */
@@ -60,6 +66,8 @@ export interface PageActions {
     graph(action: 'search' | 'filters' | 'reset'): void
     /** The canonical path of a published note, picked by chance; `undefined` when none could be. */
     randomNote(): Promise<string | undefined>
+    /** Installs the site as an app; the steps of iOS come back as a message. */
+    install(): Promise<string | undefined>
 }
 
 /** A command of the palette. */
@@ -221,6 +229,14 @@ export function commandsOf(facts: PageFacts): Command[] {
                 actions.toggleReader()
                 return undefined
             }
+        })
+    }
+    if (facts.install !== undefined) {
+        commands.push({
+            id: 'install',
+            title: 'Install the site as an app',
+            keywords: ['pwa', 'app', 'home', 'screen', 'desktop', 'offline'],
+            run: (actions) => actions.install()
         })
     }
     return commands

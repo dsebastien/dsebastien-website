@@ -6,6 +6,7 @@ import {
     type PageActions,
     type PageFacts
 } from './commands.ts'
+import { INSTALL_STEPS } from '../pwa/install.ts'
 
 // The command registry of the palette (SRCH-05, SRCH-07, issue 122): which
 // commands a page offers, how a query finds them, and what each one does.
@@ -38,7 +39,11 @@ function recorder(): { actions: PageActions; done: string[] } {
             toggleReader: () => done.push('reader'),
             toggleLocalGraph: () => done.push('local graph'),
             graph: (action) => done.push(`graph ${action}`),
-            randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
+            randomNote: () => Promise.resolve('/20+Library/Seed+catalogue'),
+            install: () => {
+                done.push('install')
+                return Promise.resolve(undefined)
+            }
         }
     }
 }
@@ -197,6 +202,44 @@ describe('the commands of a page', () => {
                 ?.run(failing, { newTab: false }) ?? undefined
         expect(await run('random')).toBe('No note could be picked. Try again.')
         expect(await run('copy-link')).toBe('The link could not be copied.')
+    })
+})
+
+// Issue 109 (R118): no banner; a command, only when the browser can install
+// the site, or the two steps of iOS, which has no prompt.
+describe('the command that installs the site', () => {
+    const installOf = (facts: PageFacts): Command | undefined =>
+        commandsOf(facts).find((command) => command.id === 'install')
+
+    test('is there only when the browser can install the site', () => {
+        expect(installOf(NOTE)).toBeUndefined()
+        expect(installOf(PLAIN)).toBeUndefined()
+        for (const install of ['prompt', 'steps'] as const) {
+            expect(installOf({ ...PLAIN, install })?.title).toBe('Install the site as an app')
+            expect(commandsOf({ ...NOTE, install }).at(-1)?.id).toBe('install')
+        }
+    })
+
+    test('is found by the words of an app', () => {
+        const commands = commandsOf({ ...PLAIN, install: 'prompt' })
+        for (const query of ['install', 'app', 'home screen', 'pwa', 'offline']) {
+            expect(matchCommands(query, commands).map((command) => command.id)).toContain('install')
+        }
+    })
+
+    test('asks the browser to install, and says what the action says', async () => {
+        const { actions, done } = recorder()
+        expect(
+            await installOf({ ...PLAIN, install: 'prompt' })?.run(actions, { newTab: false })
+        ).toBeUndefined()
+        expect(done).toEqual(['install'])
+        const steps: PageActions = {
+            ...actions,
+            install: () => Promise.resolve(INSTALL_STEPS)
+        }
+        expect(await installOf({ ...PLAIN, install: 'steps' })?.run(steps, { newTab: false })).toBe(
+            'To install the site, tap Share, then Add to Home Screen.'
+        )
     })
 })
 

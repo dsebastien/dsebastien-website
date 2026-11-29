@@ -1,5 +1,6 @@
 ---
 import { DESIGNS } from '../designs.ts'
+import { INSTALL_STEPS } from '../pwa/install.ts'
 import { APPEARANCE_PANEL_ID } from '../rendering/anchors.ts'
 
 // The Appearance button of a phone (issue 138): below the small breakpoint
@@ -10,6 +11,9 @@ import { APPEARANCE_PANEL_ID } from '../rendering/anchors.ts'
 // (`appearanceScript`), as the switches, and it shows in the free space of
 // the header, so nothing moves (CLS, R57). The panel hangs from the header
 // (the sticky header holds it), so it does not change the row.
+// Issue 109 (R118): under the groups, the item that installs the site as an
+// app, hidden until the browser can install it (`startPwa()` of
+// `pwa/install.ts`); on iOS its button shows the two steps of the Share menu.
 const MODES = [
     { name: 'dark', label: 'Dark' },
     { name: 'light', label: 'Light' }
@@ -58,5 +62,13 @@ const groups = [
                 ))}
             </fieldset>
         ))}
+        <div class='appearance-install' data-install hidden>
+            <button type='button' class='appearance-action' data-install-button>
+                Install the site as an app
+            </button>
+            <p class='appearance-steps' data-install-steps hidden>
+                {INSTALL_STEPS}
+            </p>
+        </div>
     </div>
 </div>

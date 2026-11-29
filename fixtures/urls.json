@@ -708,6 +708,18 @@
             "file": "icon"
         },
         {
+            "name": "the service worker, for the whole site",
+            "request": "/-/sw.js",
+            "status": 200,
+            "file": "worker"
+        },
+        {
+            "name": "the web app manifest",
+            "request": "/-/manifest.webmanifest",
+            "status": 200,
+            "file": "manifest"
+        },
+        {
             "name": "robots.txt in capital letters is no variant",
             "request": "/ROBOTS.TXT",
             "status": 404,

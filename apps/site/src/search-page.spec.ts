@@ -469,7 +469,9 @@ describe('the command palette', () => {
             expect(code, file).not.toContain('pagefind')
         }
         expect(loader).not.toContain('combobox')
-        expect(brotliSize(new TextEncoder().encode(loader))).toBeLessThan(1_500)
+        // The loader, and the start of the PWA that goes with it (issue 109):
+        // the worker after the page shows and the offer to install the site.
+        expect(brotliSize(new TextEncoder().encode(loader))).toBeLessThan(2_000)
     })
 
     test('loads at its first opening, within its budget, and the indexes only after', async () => {

@@ -2,9 +2,13 @@
 // The loader of the command palette (SRCH-06, SRCH-08, issue 122): the
 // control of the header and the keys `/` and `Ctrl+K` open the palette,
 // which loads at its first opening. A page with no script leaves it out.
+// The same module starts the page side of the PWA (issue 109): the service
+// worker after the page shows, and the offer to install the site.
 ---
 
 <script>
     import { startPaletteLoader } from '../palette/loader.ts'
+    import { startPwa } from '../pwa/install.ts'
     startPaletteLoader(document)
+    startPwa(window)
 </script>

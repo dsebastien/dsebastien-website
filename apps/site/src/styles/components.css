@@ -325,6 +325,23 @@
         @apply h-5 w-5 accent-secondary;
     }
 
+    /* The item that installs the site (issue 109): a row of 44 px under the groups. */
+    .appearance-install {
+        @apply flex flex-col gap-1 border-t border-border pt-3;
+    }
+
+    .appearance-action {
+        @apply flex min-h-11 w-full cursor-pointer items-center rounded-control px-2 text-left text-primary transition-colors;
+    }
+
+    .appearance-action:hover {
+        @apply bg-surface-elevated;
+    }
+
+    .appearance-steps {
+        @apply px-2 text-sm text-muted;
+    }
+
     /* The hero of the home page and the title band of a note page: the fills of the theme. */
     .hero {
         background: var(--hero-fill);

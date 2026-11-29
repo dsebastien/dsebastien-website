@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css'
+import { MANIFEST_PATH } from '@dsebastien-website/resolver'
 import {
     analyticsOfEnvironment,
     analyticsTag,
@@ -27,7 +28,9 @@ import { BAR_COLORS } from '../styles/themes/aurora-bar.ts'
 // screen), the color of the bar of the browser in each mode, which the
 // script of the mode follows, and the facts of a card of a shared page. The
 // server error page loads no other file (NAV-20): no icon there, the
-// browser asks for `/favicon.ico`.
+// browser asks for `/favicon.ico`. A page with scripts names the web app
+// manifest (issue 109); the head names no service worker: the loader of the
+// palette registers it after the page shows.
 // The analytics (AN-01, AN-03): with the settings of the deploy target, every
 // page with scripts sends its page view to the proxy, the "not found" page as
 // `/404` and the gone page as `/410`. A build without settings has no
@@ -117,6 +120,7 @@ const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
                 <link rel='icon' href={vectorIcon} type='image/svg+xml' />
                 <link rel='apple-touch-icon' href={touchIcon} />
                 <meta name='apple-mobile-web-app-title' content={SITE_NAME} />
+                <link rel='manifest' href={MANIFEST_PATH} />
             </>
         )}
         {canonical !== undefined && (

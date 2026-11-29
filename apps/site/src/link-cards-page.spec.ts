@@ -235,7 +235,11 @@ describe('link cards with their previews (issue 86)', () => {
 
     test('in a browser, the page asks no other host; a click loads the player of the host without cookies, which the policy allows', async () => {
         if (browser === undefined) throw new Error('no browser')
-        const context = await browser.newContext({ viewport: { width: 390, height: 800 } })
+        // No service worker (issue 109): its requests would pass the routes of the test.
+        const context = await browser.newContext({
+            viewport: { width: 390, height: 800 },
+            serviceWorkers: 'block'
+        })
         const asked: string[] = []
         const violations: string[] = []
         await context.exposeFunction('__blocked', (text: string) => {

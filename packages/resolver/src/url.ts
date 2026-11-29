@@ -139,6 +139,22 @@ export const SEARCH_PATH = '/-/search'
  */
 export const GRAPH_PATH = '/-/graph'
 
+/**
+ * The service worker of the site (issue 109, R118). It lives under the prefix
+ * of the generated files, and its answer allows it the whole site
+ * (`Service-Worker-Allowed: /`).
+ */
+export const SERVICE_WORKER_PATH = '/-/sw.js'
+
+/** The web app manifest of the site (issue 109): its name, its icons and its colors. */
+export const MANIFEST_PATH = '/-/manifest.webmanifest'
+
+/**
+ * The offline page (issue 109, R118): what the service worker shows for a
+ * page that it does not keep when there is no network.
+ */
+export const OFFLINE_PATH = '/-/offline'
+
 /** The data file of the global graph: the nodes, their places and the edges. */
 export const GRAPH_DATA_PATH = `${GRAPH_PATH}/data.json`
 

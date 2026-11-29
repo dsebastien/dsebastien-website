@@ -267,7 +267,8 @@ describe('build of a content store with one published note', () => {
         // (issue 49); the names of the files of the tags are the SHA-256 of
         // "type" and of "type/note", computed with sha256sum. The recent lists
         // and the filter of the type of the note are generated pages too (issue 50),
-        // and so are the search page (issue 51) and the graph (issue 52).
+        // and so are the search page (issue 51), the graph (issue 52) and the
+        // offline page (issue 109).
         expect(map).toEqual({
             pages: {
                 '/': 'index.html',
@@ -276,6 +277,7 @@ describe('build of a content store with one published note', () => {
                 '/-/library': '-/library.html',
                 '/-/search': '-/search.html',
                 '/-/graph': '-/graph.html',
+                '/-/offline': '-/offline.html',
                 '/-/recent/added': '-/recent/added.html',
                 '/-/recent/added/permanent-notes': '-/recent/added.permanent-notes.html',
                 '/-/recent/updated': '-/recent/updated.html',
@@ -298,7 +300,10 @@ describe('build of a content store with one published note', () => {
                     file: '-/llms/types/permanent-notes.txt',
                     type: 'text'
                 },
-                [`/-/md${NOTE_URL}.md`]: { file: `-/md/${NOTE_ID}.md`, type: 'markdown' }
+                [`/-/md${NOTE_URL}.md`]: { file: `-/md/${NOTE_ID}.md`, type: 'markdown' },
+                // The files of the PWA (issue 109).
+                '/-/sw.js': { file: '-/sw.js', type: 'worker' },
+                '/-/manifest.webmanifest': { file: '-/manifest.webmanifest', type: 'manifest' }
             },
             attachments: {},
             folded: { '10 garden/frost dates explained': NOTE_URL, '10 garden': '/10+Garden' },

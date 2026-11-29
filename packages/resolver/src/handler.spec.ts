@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { failureResponse, siteHandler, type Release, type StoredFile } from './handler.ts'
 import { resolve } from './resolver.ts'
 import { resolverMapOf, type SiteFiles } from './site.ts'
-import { SITE_ORIGIN } from './url.ts'
+import { FILE_POLICY, WORKER_POLICY } from './security.ts'
+import { MANIFEST_PATH, OFFLINE_PATH, SERVICE_WORKER_PATH, SITE_ORIGIN } from './url.ts'
 import { variantKey, variantPath } from './variants.ts'
 
 // The answer of a request (HOST-02 of the spec, issue 21): one handler that
@@ -326,6 +327,54 @@ describe('a file of the site that is not a page', () => {
         expect(response.headers.get('etag')).toBe('"10"')
         expect(await response.text()).toBe('file favicon.ico')
         expect((await get('/favicon.ico', { 'if-none-match': '"10"' })).status).toBe(304)
+    })
+})
+
+// Issue 109 (R118): the site as a PWA. The service worker and the manifest are
+// files of the release under `/-/`, which the handler gives with their kinds.
+describe('the files of the PWA', () => {
+    const pwaMap = resolverMapOf([{ path: 'Welcome.md', aliases: [] }], {
+        ...FILES,
+        generated: {
+            [SERVICE_WORKER_PATH]: { file: '-/sw.js', type: 'worker' },
+            [MANIFEST_PATH]: { file: '-/manifest.webmanifest', type: 'manifest' }
+        }
+    })
+    const pwa = (path: string, headers: Record<string, string> = {}): Promise<Response> =>
+        get(path, headers, { map: pwaMap })
+
+    test('the service worker is a script for the whole site, checked at each use', async () => {
+        const response = await pwa(SERVICE_WORKER_PATH)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
+        expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+        expect(response.headers.get('service-worker-allowed')).toBe('/')
+        expect(await response.text()).toBe('file -/sw.js')
+        expect((await pwa(SERVICE_WORKER_PATH, { 'if-none-match': '"c"' })).status).toBe(304)
+    })
+
+    // The policy of the worker is the policy of what it fetches: its own host only.
+    test('the service worker fetches from the site only', async () => {
+        const response = await pwa(SERVICE_WORKER_PATH)
+        expect(response.headers.get('content-security-policy')).toBe(WORKER_POLICY)
+        expect(WORKER_POLICY).toBe("default-src 'self'")
+    })
+
+    test('the manifest is a web app manifest that runs nothing', async () => {
+        const response = await pwa(MANIFEST_PATH)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe(
+            'application/manifest+json; charset=utf-8'
+        )
+        expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+        expect(response.headers.get('content-security-policy')).toBe(FILE_POLICY)
+        expect(response.headers.get('service-worker-allowed')).toBeNull()
+    })
+
+    test('the paths are generated paths', () => {
+        expect(SERVICE_WORKER_PATH).toBe('/-/sw.js')
+        expect(MANIFEST_PATH).toBe('/-/manifest.webmanifest')
+        expect(OFFLINE_PATH).toBe('/-/offline')
     })
 })
 

@@ -7,9 +7,13 @@ import { variantAt } from './variants.ts'
 // are in `documentation/Configuration.md`, section "The URL contract".
 
 /** The kinds of the files of the site that are not pages. */
-export type SiteFileType = 'markdown' | 'text' | 'icon' | 'xml'
+export type SiteFileType = 'markdown' | 'text' | 'icon' | 'xml' | 'worker' | 'manifest'
 
-/** A file of the site that is not a page: the Markdown of a note, a text file, the icon of the site, or a sitemap (XML). */
+/**
+ * A file of the site that is not a page: the Markdown of a note, a text file,
+ * the icon of the site, a sitemap (XML), the service worker or the web app
+ * manifest (issue 109).
+ */
 export interface SiteFile {
     readonly file: string
     readonly type: SiteFileType

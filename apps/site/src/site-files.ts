@@ -7,8 +7,11 @@ import {
     foldersOf,
     GRAPH_PATH,
     LIBRARY_PATH,
+    MANIFEST_PATH,
+    OFFLINE_PATH,
     resolverMapOf,
     SEARCH_PATH,
+    SERVICE_WORKER_PATH,
     type ResolverMap,
     type SiteFile,
     type SiteFiles,
@@ -64,9 +67,14 @@ export function siteFilesOf(
         robots: 'robots.txt',
         icon: 'favicon.ico',
         root: rootFilesOf(notes),
-        generated: Object.fromEntries(
-            llmsIndexes.map((path) => [path, { file: path.slice(1), type: 'text' as const }])
-        ),
+        generated: {
+            ...Object.fromEntries(
+                llmsIndexes.map((path) => [path, { file: path.slice(1), type: 'text' as const }])
+            ),
+            // The files of the PWA (issue 109).
+            [SERVICE_WORKER_PATH]: { file: SERVICE_WORKER_PATH.slice(1), type: 'worker' },
+            [MANIFEST_PATH]: { file: MANIFEST_PATH.slice(1), type: 'manifest' }
+        },
         page: (path) => noteOf(path).file,
         markdown: (path) => noteOf(path).markdownFile,
         folder: (path) => `-/folder/${folderId(path)}.html`,
@@ -127,6 +135,9 @@ export const LIBRARY_FILE = '-/library.html'
 /** The file of the search page. */
 export const SEARCH_FILE = '-/search.html'
 
+/** The file of the offline page (issue 109). */
+export const OFFLINE_FILE = '-/offline.html'
+
 /** The file of the global graph (issue 52). */
 export const GRAPH_FILE = '-/graph.html'
 
@@ -157,6 +168,7 @@ export function resolverMapFor(
     generated[LIBRARY_PATH] = LIBRARY_FILE
     generated[SEARCH_PATH] = SEARCH_FILE
     generated[GRAPH_PATH] = GRAPH_FILE
+    generated[OFFLINE_PATH] = OFFLINE_FILE
     for (const list of lists) {
         for (const page of list.pages) {
             generated[page.path] = listPageFile(list, page.number)

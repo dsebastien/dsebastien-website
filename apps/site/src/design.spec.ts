@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BAR_COLORS } from './styles/themes/aurora-bar.ts'
+import { APP_BACKGROUND, BAR_COLORS } from './styles/themes/aurora-bar.ts'
 import { TYPE_FAMILIES } from './type-labels.ts'
 
 // The guards of the design base (issue 46): tokens only (DES-02, DES-12), and
@@ -301,6 +301,15 @@ describe('contrast of the themes', () => {
             expect(BAR_COLORS[mode]).toBe(values.get('surface') ?? '')
         }
     )
+
+    // Issue 109: the screen of an installed app that starts is the background of the pages.
+    test.each([
+        ['dark', ":root,\n[data-theme='dark']"],
+        ['light', "[data-theme='light']"]
+    ] as const)('gives an installed app the background of the %s mode', async (mode, selector) => {
+        const values = await themeValues(selector)
+        expect(APP_BACKGROUND[mode]).toBe(values.get('background') ?? '')
+    })
 
     test('measures a known pair', () => {
         expect(contrast('#ffffff', '#000000')).toBeCloseTo(21, 5)

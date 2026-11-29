@@ -10,3 +10,12 @@ export const BAR_COLORS: Readonly<Record<Mode, string>> = {
     dark: '#1d2338',
     light: '#ffffff'
 }
+
+/**
+ * The background of the pages in each mode: the color of the screen that an
+ * installed app shows while it starts (the web app manifest, issue 109).
+ */
+export const APP_BACKGROUND: Readonly<Record<Mode, string>> = {
+    dark: '#151a2c',
+    light: '#f6f5fc'
+}

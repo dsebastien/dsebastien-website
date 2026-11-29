@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { BAR_MEDIA, modeScript, modeSwitchScript } from './mode.ts'
-import { BAR_COLORS } from './styles/themes/aurora-bar.ts'
+import { APP_BACKGROUND, BAR_COLORS } from './styles/themes/aurora-bar.ts'
 
 // Acceptance criterion of issue 16: an empty Astro and Tailwind site builds.
 // The test runs the build script of the site and reads the files of the output.
@@ -434,5 +434,117 @@ describe('head of a page', () => {
     // A page with no canonical address is no page to share.
     test.each([['404.html'], ['410.html'], ['500.html']])('%s has no card', async (file) => {
         expect(await readOutput(file)).not.toContain('property="og:')
+    })
+})
+
+// Issue 109 (R118): the site as a PWA. The manifest, the offline page and the
+// service worker are files of the build; the head of a page with scripts
+// names the manifest, and the server error page names nothing.
+describe('the PWA', () => {
+    test('a page with scripts names the manifest; the server error page does not', async () => {
+        for (const file of ['index.html', '404.html', '410.html', '-/offline.html']) {
+            expect(await readOutput(file)).toContain(
+                '<link rel="manifest" href="/-/manifest.webmanifest">'
+            )
+        }
+        expect(await readOutput('500.html')).not.toContain('manifest')
+    })
+
+    test('the manifest has the name, the icons, the colors and the scope of the site', async () => {
+        const manifest = JSON.parse(await readOutput('-/manifest.webmanifest')) as {
+            name: string
+            short_name: string
+            id: string
+            start_url: string
+            scope: string
+            display: string
+            theme_color: string
+            background_color: string
+            icons: { src: string; sizes: string; type: string; purpose: string }[]
+        }
+        expect(manifest.name).toBe('Sébastien’s Notes')
+        expect(manifest.short_name).toBe('Seb’s Notes')
+        expect([manifest.id, manifest.start_url, manifest.scope]).toEqual(['/', '/', '/'])
+        expect(manifest.display).toBe('standalone')
+        expect(manifest.theme_color).toBe(BAR_COLORS.dark)
+        expect(manifest.background_color).toBe(APP_BACKGROUND.dark)
+        const icons = manifest.icons.map(({ sizes, type, purpose }) => [sizes, type, purpose])
+        expect(icons).toEqual([
+            ['any', 'image/svg+xml', 'any'],
+            ['192x192', 'image/png', 'any'],
+            ['512x512', 'image/png', 'any'],
+            ['512x512', 'image/png', 'maskable']
+        ])
+        for (const { src, sizes, type } of manifest.icons) {
+            expect(src).toMatch(/^\/_astro\/icon(?:-\d+)?\.[\w-]+\.(?:svg|png)$/u)
+            const bytes = new Uint8Array(
+                await Bun.file(join(outputPath(), src.slice(1))).arrayBuffer()
+            )
+            if (type === 'image/png') {
+                const size = new DataView(bytes.buffer)
+                expect(`${String(size.getUint32(16))}x${String(size.getUint32(20))}`).toBe(sizes)
+            }
+        }
+    })
+
+    test('the offline page is a page of the site that no search engine indexes', async () => {
+        const html = await readOutput('-/offline.html')
+        expect(html).toContain('<meta name="robots" content="noindex, follow">')
+        expect(html).not.toContain('rel="canonical"')
+        expect(html).toMatch(/<h1[^>]*>You are offline<\/h1>/u)
+        expect(html).toMatch(/<a [^>]*href="\/"/u)
+    })
+
+    test('the service worker keeps the offline page and the files that it loads', async () => {
+        const text = await readOutput('-/sw.js')
+        const offline = await readOutput('-/offline.html')
+        const loaded = [...offline.matchAll(/(?:href|src)="(\/_astro\/[^"]+)"/gu)].map(
+            ([, path = '']) => path
+        )
+        expect(loaded.length).toBeGreaterThan(0)
+        // The text runs alone: a fake scope gets its listeners and its first install.
+        const listeners = new Map<string, (event: unknown) => void>()
+        const fetched: string[] = []
+        const put: string[] = []
+        const scope = {
+            location: { origin: 'https://notes.example' },
+            caches: {
+                open: () =>
+                    Promise.resolve({
+                        put: (key: string) => {
+                            put.push(key)
+                            return Promise.resolve()
+                        }
+                    }),
+                keys: () => Promise.resolve([]),
+                delete: () => Promise.resolve(true)
+            },
+            fetch: (url: string) => {
+                fetched.push(url)
+                return Promise.resolve(new Response('ok'))
+            },
+            skipWaiting: () => Promise.resolve(),
+            clients: { claim: () => Promise.resolve() },
+            addEventListener: (type: string, listener: (event: unknown) => void) => {
+                listeners.set(type, listener)
+            }
+        }
+        runInNewContext(text, { self: scope, URL, Response, Headers, Error, Set, Number, Object })
+        expect([...listeners.keys()].sort()).toEqual(['activate', 'fetch', 'install'])
+        const waits: Promise<unknown>[] = []
+        listeners.get('install')?.({
+            waitUntil: (promise: Promise<unknown>) => waits.push(promise)
+        })
+        await Promise.all(waits)
+        const paths = fetched.map((url) => url.slice('https://notes.example'.length))
+        expect(paths).toEqual(['/-/offline', ...new Set(loaded)])
+        expect(put).toEqual(fetched)
+    })
+
+    test('the version of the service worker follows the offline page and the code', async () => {
+        const text = await readOutput('-/sw.js')
+        const [, version = ''] = /"version":"([0-9a-f]+)"/u.exec(text) ?? []
+        expect(version).toHaveLength(16)
+        expect(text).toContain('"offline":"/-/offline"')
     })
 })

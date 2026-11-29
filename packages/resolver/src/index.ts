@@ -92,6 +92,9 @@ export {
     GRAPH_DATA_PATH,
     GRAPH_PATH,
     LIBRARY_PATH,
+    MANIFEST_PATH,
+    OFFLINE_PATH,
+    SERVICE_WORKER_PATH,
     SITE_ORIGIN,
     markdownPath,
     otherNotesPath,
@@ -109,5 +112,6 @@ export {
     PAGE_POLICY_FILE,
     pagePolicyFrom,
     SCRIPTLESS_PAGE_POLICY,
-    SECURITY_HEADERS
+    SECURITY_HEADERS,
+    WORKER_POLICY
 } from './security.ts'

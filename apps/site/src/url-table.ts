@@ -296,6 +296,28 @@ export async function checkUrlCase(
                     ...(await notModifiedFindings(entry, ask, response.headers.get('etag'), true))
                 )
             }
+        } else if (kind === 'worker' || kind === 'manifest') {
+            // The files of the PWA (issue 109): the worker serves the whole site.
+            same(
+                'content-type',
+                response.headers.get('content-type'),
+                kind === 'worker'
+                    ? 'text/javascript; charset=utf-8'
+                    : 'application/manifest+json; charset=utf-8'
+            )
+            same(
+                'cache-control',
+                response.headers.get('cache-control'),
+                'public, max-age=0, must-revalidate'
+            )
+            same(
+                'service-worker-allowed',
+                response.headers.get('service-worker-allowed'),
+                kind === 'worker' ? '/' : null
+            )
+            if (body === '') {
+                findings.push('body: it is empty')
+            }
         } else if (kind === 'icon') {
             same('content-type', response.headers.get('content-type'), 'image/x-icon')
             same(

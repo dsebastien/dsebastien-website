@@ -1,7 +1,13 @@
 import { errorFormat, errorText, type ErrorStatus } from './errors.ts'
 import { contentDisposition, downloadNameOf } from './download.ts'
 import { resolve, type Resolution, type ResolverMap, type SiteFile } from './resolver.ts'
-import { FILE_POLICY, FRAME_ONLY_POLICY, SCRIPTLESS_PAGE_POLICY, secured } from './security.ts'
+import {
+    FILE_POLICY,
+    FRAME_ONLY_POLICY,
+    SCRIPTLESS_PAGE_POLICY,
+    secured,
+    WORKER_POLICY
+} from './security.ts'
 import { SITE_ORIGIN } from './url.ts'
 
 // The answer of a request (MOD-09 and HOST-02 of the spec): the URL contract
@@ -163,7 +169,9 @@ const FILE_TYPES: Record<SiteFile['type'], string> = {
     markdown: 'text/markdown; charset=utf-8',
     text: TEXT,
     icon: 'image/x-icon',
-    xml: 'application/xml; charset=utf-8'
+    xml: 'application/xml; charset=utf-8',
+    worker: 'text/javascript; charset=utf-8',
+    manifest: 'application/manifest+json; charset=utf-8'
 }
 
 /**
@@ -652,6 +660,17 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                     }
                 })
             case 'file': {
+                if (resolution.type === 'worker') {
+                    // The service worker (issue 109) lives under `/-/` and
+                    // serves the whole site; its policy is what it fetches.
+                    const file = await release.file(resolution.file)
+                    return file === undefined
+                        ? undefined
+                        : await siteFileResponse(request, file, FILE_TYPES.worker, 200, {
+                              'service-worker-allowed': '/',
+                              'content-security-policy': WORKER_POLICY
+                          })
+                }
                 if (resolution.type !== 'markdown') {
                     return await fileOf(resolution.file, FILE_TYPES[resolution.type])
                 }

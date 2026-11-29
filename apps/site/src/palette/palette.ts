@@ -11,6 +11,7 @@ import {
 } from './commands.ts'
 import { designOf } from '../designs.ts'
 import { elementOf, type PaletteHandle } from './loader.ts'
+import { install, installOffer } from '../pwa/install.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
 import { typeFamilyOfLabel } from '../type-labels.ts'
@@ -130,6 +131,7 @@ function factsOf(document: Document): PageFacts {
     const design = document.querySelector('[data-design-choice]')
         ? designOf(null, document.documentElement.dataset['design'] ?? null)
         : undefined
+    const offer = installOffer()
     return {
         ...(canonical === undefined ? {} : { canonical }),
         ...(notePath === undefined ? {} : { notePath }),
@@ -143,7 +145,8 @@ function factsOf(document: Document): PageFacts {
         graph: document.querySelector('[data-graph]') !== null,
         ...(document.querySelector('[data-reader-toggle="band"]') === null
             ? {}
-            : { reader: document.documentElement.dataset['reader'] === 'on' })
+            : { reader: document.documentElement.dataset['reader'] === 'on' }),
+        ...(offer === undefined ? {} : { install: offer })
     }
 }
 
@@ -214,7 +217,8 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
         toggleReader: () => {
             document.querySelector<HTMLElement>('[data-reader-toggle="band"]')?.click()
         },
-        randomNote: () => randomNote(sources)
+        randomNote: () => randomNote(sources),
+        install
     }
 }
 

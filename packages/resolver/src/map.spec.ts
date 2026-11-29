@@ -44,6 +44,21 @@ describe('the reader of a resolver map', () => {
         expect(resolverMapFrom(value)).toBe(value as never)
     })
 
+    // Issue 109: the service worker and the web app manifest of the PWA.
+    test('takes the files of the PWA', () => {
+        const value = {
+            pages: {},
+            files: {
+                '/-/sw.js': { file: '-/sw.js', type: 'worker' },
+                '/-/manifest.webmanifest': { file: '-/manifest.webmanifest', type: 'manifest' }
+            }
+        }
+        expect(resolverMapFrom(value)).toEqual(value as never)
+        expect(() =>
+            resolverMapFrom({ pages: {}, files: { '/-/x.js': { file: 'x.js', type: 'script' } } })
+        ).toThrow()
+    })
+
     test('takes a map with its pages only', () => {
         expect(resolverMapFrom({ pages: {} })).toEqual({ pages: {} })
     })
