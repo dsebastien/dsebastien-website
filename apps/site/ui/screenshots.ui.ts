@@ -25,7 +25,10 @@ test.describe('screenshots', () => {
             test(`${type} in the ${mode} mode`, async ({ page }) => {
                 await openPage(page, type, mode)
                 if (type === 'person') {
-                    await page.locator('[data-properties] > summary').click()
+                    // On a phone the properties are a sheet that a button opens (issue 141).
+                    const sheet = page.locator('[data-sheet-button="properties"]')
+                    if (await sheet.isVisible()) await sheet.click()
+                    else await page.locator('[data-properties] > summary').click()
                     await expect(page.locator('[data-properties]')).toHaveAttribute('open', '')
                     await page.mouse.move(0, 0)
                 }
