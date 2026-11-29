@@ -175,7 +175,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         expect((await status(device)).olderThanPublished).toEqual([PUBLIC_LIST])
         calls.length = 0
 
-        // Without the queue of the check, the refresh computes it; with it, it reads it.
+        // Without the check after the run, the manifest tells it; with it, its queue.
         expect((await refreshAfterRun(device)).listsRefreshed).toEqual([])
         const seen = new SeenNotes()
         const checked = await status({ ...device, vault: seeingVault(device.vault, seen) })
@@ -407,18 +407,18 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         ])
     }, 60_000)
 
-    // Without the queue, the notes that are older than the published version
-    // are not known, so no note is asked (R108).
-    test('a queue that cannot be computed asks no note', async () => {
+    test('without the check after the run, a note that cannot be read is reported', async () => {
         await using stores = await makeTestStores()
-        const { device: plain, calls } = await setUp(stores)
+        const { device: plain } = await setUp(stores)
         const { device } = counting(plain, PLAIN)
 
         const after = await refreshAfterRun(device)
 
-        expect(calls).toEqual([])
-        expect(after.refreshProblems.map((problem) => problem.message)).toEqual([
-            `the notes with a list to refresh could not be found: "${PLAIN}" cannot be read: it not valid UTF-8`
+        expect(after.refreshProblems).toEqual([
+            {
+                path: PLAIN,
+                message: 'the note cannot be read, so its lists are not refreshed: not valid UTF-8'
+            }
         ])
     }, 60_000)
 

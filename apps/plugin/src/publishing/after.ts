@@ -1,12 +1,14 @@
-import { STATE_PROPERTY } from './clean.ts'
+import { fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
 import { configurationText, parseConfiguration } from './configuration.ts'
+import type { Configuration } from './configuration.ts'
 import { hasListToRefresh, queryNamesProperty } from './frozen.ts'
 import { guardOf } from './guards.ts'
+import { contentHash } from './hash.ts'
+import { keepsFingerprint, readManifest } from './manifest.ts'
 import { obsidianTwins } from './names.ts'
 import { sortByCodePoint } from './order.ts'
 import type { Device, Vault } from './ports.ts'
 import { scanDenied, scanVault } from './queue.ts'
-import { status } from './tool.ts'
 
 // The refresh of the frozen lists after a publication, an unpublish and a
 // takedown (decision R84, issue 134), in Obsidian only: the Rust program has
@@ -45,6 +47,32 @@ export class SeenNotes {
         if (readsPublication(text)) {
             this.candidates.set(path, text)
         }
+    }
+}
+
+/**
+ * The test of a note that is older than the published version, for the
+ * refresh (R108): the list of the check after the run, or the manifest.
+ */
+async function olderTest(
+    device: Device,
+    configuration: Configuration,
+    check: CheckAfterRun | undefined
+): Promise<(path: string, text: string) => boolean> {
+    if (check !== undefined) {
+        const older = new Set(check.older)
+        return (path) => older.has(path)
+    }
+    const ignored = configuration.fingerprintIgnoredProperties
+    const published = [...(await readManifest(device.store)).values()].filter(
+        (entry) => entry.state === 'published'
+    )
+    return (_path, text) => {
+        const fingerprint = fingerprintOf(text, ignored)
+        const source = contentHash(sourceOf(text))
+        return published.some(
+            (entry) => entry.sourceHash !== source && keepsFingerprint(entry, fingerprint, ignored)
+        )
     }
 }
 
@@ -90,8 +118,10 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
  * guards are checked on that text. A note that is older than the published
  * version is never asked (R108): the refresh would rewrite its text, and the
  * next plan would take it by default. `check` is the check after the run:
- * the notes that it read and its list `olderThanPublished`. Without it, the
- * queue is computed, and a queue that cannot be computed asks no note.
+ * the notes that it read and its list `olderThanPublished`. Without it, a
+ * note is older when a published entry with another source keeps its
+ * fingerprint, at any path (a move of a journal is not applied): it fails
+ * closed.
  */
 export async function notesToRefreshAfter(
     device: Device,
@@ -103,7 +133,7 @@ export async function notesToRefreshAfter(
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
     const seen = check?.seen
-    const held = new Set(check?.older ?? (await status(device)).olderThanPublished)
+    const isOlder = await olderTest(device, configuration, check)
     const problems: { path: string; message: string }[] = []
     // The listing reads no file: the twins are computed over every file of
     // now, whatever the check read (R72, issue 115).
@@ -132,7 +162,7 @@ export async function notesToRefreshAfter(
     const twins = obsidianTwins([...notes, ...others, ...denied])
     const paths: string[] = []
     for (const path of candidates) {
-        if (twins.has(path) || held.has(path)) {
+        if (twins.has(path)) {
             continue
         }
         // The text of now: a guard added since the scan is seen.
@@ -149,7 +179,8 @@ export async function notesToRefreshAfter(
         if (
             text !== undefined &&
             readsPublication(text) &&
-            guardOf(path, text, configuration) === undefined
+            guardOf(path, text, configuration) === undefined &&
+            !isOlder(path, text)
         ) {
             paths.push(path)
         }
