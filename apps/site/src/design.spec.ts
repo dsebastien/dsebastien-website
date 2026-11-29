@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BAR_COLORS } from './styles/themes/aurora-bar.ts'
+import { TYPE_FAMILIES } from './type-labels.ts'
 
 // The guards of the design base (issue 46): tokens only (DES-02, DES-12), and
 // the contrast of the theme in both modes (DES-05, DES-11, the gate of DES-04).
@@ -196,7 +197,16 @@ const PAIRS = [
     ['on-secondary', 'secondary-hover', 4.5] as const,
     // A badge with no fill (`transparent`) shows the surface under it.
     ['on-badge', 'badge', 4.5] as const,
-    ['on-badge', 'badge-hover', 4.5] as const
+    ['on-badge', 'badge-hover', 4.5] as const,
+    // The edge of a badge carries its shape: 3:1 on every surface (WCAG 1.4.11).
+    ...SURFACES.map((surface) => ['badge-edge', surface, 3] as const),
+    // The type badge of each family of note types (issue 140, R112): its text
+    // on its fill and on its fill under the pointer, and its edge.
+    ...TYPE_FAMILIES.flatMap((family) => [
+        ['on-badge', `badge-${family}`, 4.5] as const,
+        ['on-badge', `badge-${family}-hover`, 4.5] as const,
+        ...SURFACES.map((surface) => [`badge-${family}-edge`, surface, 3] as const)
+    ])
 ]
 
 /** The pairs that fail in one mode of a theme, with their ratio. */

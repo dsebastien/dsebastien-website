@@ -256,6 +256,9 @@ describe('the results as the reader types (SRCH-01)', () => {
         await settle()
         const rows = [...dialog().querySelectorAll('[role="option"]')]
         expect(rows[0]?.querySelector('.badge')?.textContent).toBe('Permanent note')
+        expect(rows[0]?.querySelector<HTMLElement>('.badge')?.dataset['typeFamily']).toBe(
+            'knowledge'
+        )
         expect(rows[1]?.textContent).toContain('Alias of Liquid fertiliser')
         expect(rows[2]?.querySelector('mark')?.textContent).toBe('compost')
     })

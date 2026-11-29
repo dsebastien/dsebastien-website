@@ -1,5 +1,6 @@
 ---
 import type { ListPage, NoteList } from '../generated-pages.ts'
+import { typeFamilyOf } from '../type-labels.ts'
 
 // One page of a list: a type hub, a tag page, the notes with no type
 // (NAV-03, NAV-04, decision R61) or a recent list (NAV-05, R62). Its notes
@@ -97,7 +98,11 @@ const when = list.key.startsWith('added') ? 'Added' : 'Changed'
                 {(list.kind === 'tag' || list.kind === 'recent') &&
                     (note.type !== undefined || note.date !== undefined) && (
                         <span class='mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>
-                            {note.type !== undefined && <span class='badge'>{note.type.one}</span>}
+                            {note.type !== undefined && (
+                                <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
+                                    {note.type.one}
+                                </span>
+                            )}
                             {note.date !== undefined && (
                                 <span data-listed-when>
                                     {when}{' '}

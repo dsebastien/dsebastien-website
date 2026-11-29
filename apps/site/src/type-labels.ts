@@ -75,3 +75,90 @@ export function typeLabelOf(type: SiteNoteType): TypeLabel {
         ? (LABELS[type.name] ?? label(type.displayName, type.displayName))
         : label(type.displayName, type.displayName)
 }
+
+/**
+ * The family of a note type (issue 140, decision R112): the type badge takes
+ * the color of its family. `others` is the family of every type that no
+ * family names, also a new type, so a new type needs no change of the code.
+ */
+export const TYPE_FAMILIES = [
+    'knowledge',
+    'work',
+    'reading',
+    'screen',
+    'music',
+    'people',
+    'others'
+] as const
+
+export type TypeFamily = (typeof TYPE_FAMILIES)[number]
+
+/** The note types of each family, by canonical name: the one source of the families. */
+export const TYPE_FAMILY_MEMBERS: Readonly<
+    Record<Exclude<TypeFamily, 'others'>, readonly string[]>
+> = {
+    knowledge: [
+        'ai-wiki-articles',
+        'dots',
+        'expressions',
+        'literature-notes',
+        'maps-of-content',
+        'permanent-notes',
+        'quotes'
+    ],
+    work: [
+        'knowii-event-transcripts',
+        'own-articles',
+        'own-books',
+        'own-news',
+        'own-newsletters',
+        'own-poems',
+        'own-products',
+        'own-quotes',
+        'own-stories'
+    ],
+    reading: ['book-notes', 'comic-albums', 'comic-series', 'manga', 'poems'],
+    screen: [
+        'anime',
+        'board-game-items',
+        'board-games',
+        'movies',
+        'tv-seasons',
+        'tv-shows',
+        'video-games'
+    ],
+    music: [
+        'guitar-arrangements',
+        'guitar-chords',
+        'guitar-strumming-patterns',
+        'music-albums',
+        'music-recordings',
+        'music-theory',
+        'music-works'
+    ],
+    people: ['music-artists', 'persons']
+}
+
+const FAMILY_OF_TYPE: ReadonlyMap<string, TypeFamily> = new Map(
+    Object.entries(TYPE_FAMILY_MEMBERS).flatMap(([family, names]) =>
+        names.map((name) => [name, family as TypeFamily] as const)
+    )
+)
+
+/** The family of a note type by its canonical name: `others` for a type that no family names. */
+export function typeFamilyOf(name: string): TypeFamily {
+    return FAMILY_OF_TYPE.get(name) ?? 'others'
+}
+
+const FAMILY_OF_LABEL: ReadonlyMap<string, TypeFamily> = new Map(
+    Object.entries(LABELS).map(([name, labels]) => [labels.one, typeFamilyOf(name)] as const)
+)
+
+/**
+ * The family of a note type by its singular label, for the search and the
+ * palette, whose indexes hold the label only: `others` for a label that the
+ * table does not have (the display name of a type that it does not know).
+ */
+export function typeFamilyOfLabel(label: string): TypeFamily {
+    return FAMILY_OF_LABEL.get(label) ?? 'others'
+}

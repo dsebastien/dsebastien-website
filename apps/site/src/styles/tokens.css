@@ -52,6 +52,28 @@
     --color-on-badge: var(--theme-on-badge);
     --color-badge-edge: var(--theme-badge-edge);
     --color-badge-hover: var(--theme-badge-hover);
+    /* The type badge of each family of note types (issue 140, R112): `data-type-family` of the badge. */
+    --color-badge-knowledge: var(--theme-badge-knowledge);
+    --color-badge-knowledge-edge: var(--theme-badge-knowledge-edge);
+    --color-badge-knowledge-hover: var(--theme-badge-knowledge-hover);
+    --color-badge-work: var(--theme-badge-work);
+    --color-badge-work-edge: var(--theme-badge-work-edge);
+    --color-badge-work-hover: var(--theme-badge-work-hover);
+    --color-badge-reading: var(--theme-badge-reading);
+    --color-badge-reading-edge: var(--theme-badge-reading-edge);
+    --color-badge-reading-hover: var(--theme-badge-reading-hover);
+    --color-badge-screen: var(--theme-badge-screen);
+    --color-badge-screen-edge: var(--theme-badge-screen-edge);
+    --color-badge-screen-hover: var(--theme-badge-screen-hover);
+    --color-badge-music: var(--theme-badge-music);
+    --color-badge-music-edge: var(--theme-badge-music-edge);
+    --color-badge-music-hover: var(--theme-badge-music-hover);
+    --color-badge-people: var(--theme-badge-people);
+    --color-badge-people-edge: var(--theme-badge-people-edge);
+    --color-badge-people-hover: var(--theme-badge-people-hover);
+    --color-badge-others: var(--theme-badge-others);
+    --color-badge-others-edge: var(--theme-badge-others-edge);
+    --color-badge-others-hover: var(--theme-badge-others-hover);
     /* The edge of a card under the pointer. */
     --color-card-edge-hover: var(--theme-card-edge-hover);
     /* The nodes of the network behind the hero (issue 81). */

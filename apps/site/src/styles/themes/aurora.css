@@ -40,6 +40,28 @@
     --theme-on-badge: #ffffff;
     --theme-badge-edge: #a78bfa;
     --theme-badge-hover: #6d28d9;
+    /* The type badge of each family of note types (issue 140, R112): fill, edge, fill under the pointer. */
+    --theme-badge-knowledge: #7658cb;
+    --theme-badge-knowledge-edge: #bfb1ff;
+    --theme-badge-knowledge-hover: #6646b7;
+    --theme-badge-work: #bf2f79;
+    --theme-badge-work-edge: #ff99c3;
+    --theme-badge-work-hover: #aa1568;
+    --theme-badge-reading: #9f6200;
+    --theme-badge-reading-edge: #ebb171;
+    --theme-badge-reading-hover: #885300;
+    --theme-badge-screen: #008287;
+    --theme-badge-screen-edge: #71d0d5;
+    --theme-badge-screen-hover: #006e73;
+    --theme-badge-music: #268631;
+    --theme-badge-music-edge: #8fd190;
+    --theme-badge-music-hover: #06731e;
+    --theme-badge-people: #0074c8;
+    --theme-badge-people-edge: #89c3ff;
+    --theme-badge-people-hover: #0062ab;
+    --theme-badge-others: #677284;
+    --theme-badge-others-edge: #b5becd;
+    --theme-badge-others-hover: #576172;
     --theme-card-edge-hover: #a78bfa;
     --theme-network: #a78bfa;
 
@@ -86,6 +108,28 @@
     --theme-on-badge: #ffffff;
     --theme-badge-edge: #7c3aed;
     --theme-badge-hover: #6d28d9;
+    /* The type badge of each family of note types (issue 140, R112): fill, edge, fill under the pointer. */
+    --theme-badge-knowledge: #6e4fc1;
+    --theme-badge-knowledge-edge: #5836a6;
+    --theme-badge-knowledge-hover: #5e3cad;
+    --theme-badge-work: #b42370;
+    --theme-badge-work-edge: #960059;
+    --theme-badge-work-hover: #9f005f;
+    --theme-badge-reading: #935a00;
+    --theme-badge-reading-edge: #754600;
+    --theme-badge-reading-hover: #7c4b00;
+    --theme-badge-screen: #00787d;
+    --theme-badge-screen-edge: #005f63;
+    --theme-badge-screen-hover: #006569;
+    --theme-badge-music: #1b7e2a;
+    --theme-badge-music-edge: #006517;
+    --theme-badge-music-hover: #006b19;
+    --theme-badge-people: #006bb9;
+    --theme-badge-people-edge: #005494;
+    --theme-badge-people-hover: #005a9d;
+    --theme-badge-others: #5f6a7b;
+    --theme-badge-others-edge: #495363;
+    --theme-badge-others-hover: #4e5969;
     --theme-card-edge-hover: #c4b5fd;
     --theme-network: #c026d3;
 

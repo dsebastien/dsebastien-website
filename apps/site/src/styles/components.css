@@ -58,8 +58,13 @@
     background: var(--card-fill);
 }
 
+/* A badge. A type badge takes the colors of the family of its note type
+   (`data-type-family`, issue 140, R112); the label stays, so the color is
+   never the only signal. */
 @utility badge {
-    @apply inline-flex items-center rounded-pill border border-badge-edge bg-badge px-2.5 py-0.5 max-w-full text-xs font-semibold tracking-wide wrap-anywhere text-on-badge uppercase;
+    @apply inline-flex items-center rounded-pill border px-2.5 py-0.5 max-w-full text-xs font-semibold tracking-wide wrap-anywhere text-on-badge uppercase;
+    border-color: var(--badge-edge, var(--color-badge-edge));
+    background-color: var(--badge-fill, var(--color-badge));
 }
 
 /* A title: the display font, weight and letter spacing of the theme. */
@@ -142,7 +147,50 @@
     }
 
     .badge-link:hover .badge {
-        @apply border-primary bg-badge-hover;
+        --badge-edge: var(--color-primary);
+        --badge-fill: var(--badge-hover, var(--color-badge-hover));
+    }
+
+    [data-type-family='knowledge'] {
+        --badge-fill: var(--color-badge-knowledge);
+        --badge-edge: var(--color-badge-knowledge-edge);
+        --badge-hover: var(--color-badge-knowledge-hover);
+    }
+
+    [data-type-family='work'] {
+        --badge-fill: var(--color-badge-work);
+        --badge-edge: var(--color-badge-work-edge);
+        --badge-hover: var(--color-badge-work-hover);
+    }
+
+    [data-type-family='reading'] {
+        --badge-fill: var(--color-badge-reading);
+        --badge-edge: var(--color-badge-reading-edge);
+        --badge-hover: var(--color-badge-reading-hover);
+    }
+
+    [data-type-family='screen'] {
+        --badge-fill: var(--color-badge-screen);
+        --badge-edge: var(--color-badge-screen-edge);
+        --badge-hover: var(--color-badge-screen-hover);
+    }
+
+    [data-type-family='music'] {
+        --badge-fill: var(--color-badge-music);
+        --badge-edge: var(--color-badge-music-edge);
+        --badge-hover: var(--color-badge-music-hover);
+    }
+
+    [data-type-family='people'] {
+        --badge-fill: var(--color-badge-people);
+        --badge-edge: var(--color-badge-people-edge);
+        --badge-hover: var(--color-badge-people-hover);
+    }
+
+    [data-type-family='others'] {
+        --badge-fill: var(--color-badge-others);
+        --badge-edge: var(--color-badge-others-edge);
+        --badge-hover: var(--color-badge-others-hover);
     }
 
     .badge-accent {

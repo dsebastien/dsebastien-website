@@ -30,6 +30,7 @@ import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
 import { readerHeadScript, readerScript } from '../../../reader.ts'
 import { READER_PANEL_ID } from '../../../rendering/anchors.ts'
 import { STORE_CATALOG_URL } from '../../../site.ts'
+import { typeFamilyOf } from '../../../type-labels.ts'
 
 // The page of a published note, in variant B of the mockups (R49): a title
 // band with the title, the type badge and the dates (issue 47), then three
@@ -113,7 +114,9 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                         data-type-badge
                         data-pagefind-meta='type'
                     >
-                        <span class='badge'>{header.type.one}</span>
+                        <span class='badge' data-type-family={typeFamilyOf(header.type.name)}>
+                            {header.type.one}
+                        </span>
                     </a>
                 )}
                 <span>

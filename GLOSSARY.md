@@ -260,6 +260,9 @@ The generated page that lists all published notes of one note type.
 **Type label**:
 The name of a note type on the site: a singular one for the badge and the title of a note page, a plural one for its type hub.
 
+**Type family**:
+A group of note types whose badges share one color: knowledge notes, my own work, reading, screen and games, music, people, and others for every type that no family names.
+
 **Library**:
 The generated page that lists the type hubs of the media types (movies, games, shows).
 

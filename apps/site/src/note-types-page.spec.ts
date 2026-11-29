@@ -23,6 +23,7 @@ import {
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { SITE_NAME } from './site.ts'
+import { TYPE_FAMILIES } from './type-labels.ts'
 
 // The generated pages on the built site: the note types (issue 49, decision
 // R61) and the home page, the recent pages and the 404 page (issue 50, R62).
@@ -291,6 +292,40 @@ describe('the type badge of a note page', () => {
         expect(badge?.properties['href']).toBe('/-/types/movies')
         expect(badge?.properties['ariaLabel']).toBe('Movie, all notes of this type')
         expect(badge?.properties['className']).toEqual(['badge-link'])
+    })
+
+    // Issue 140, R112: the badge takes the color of the family of the type,
+    // "others" for a type that no family names; its label stays.
+    test('names the family of its type, and "others" for a type that the table does not know', () => {
+        expect(select('[data-type-badge] .badge', noteOf(FILM))?.properties['dataTypeFamily']).toBe(
+            'screen'
+        )
+        expect(
+            select('[data-type-badge] .badge', noteOf(MULCH))?.properties['dataTypeFamily']
+        ).toBe('knowledge')
+        const recipe = noteOf('20 Library/20.02 Recipes/Mint.md')
+        expect(select('[data-type-badge] .badge', recipe)?.properties['dataTypeFamily']).toBe(
+            'others'
+        )
+        expect(textOf(select('[data-type-badge] .badge', recipe))).toBe('Recipes')
+    })
+
+    test('has the color of its family in the lists', async () => {
+        const badges = selectAll('[data-listed-note] .badge', await served('/-/recent/added'))
+        expect(badges.length).toBeGreaterThan(0)
+        for (const badge of badges) {
+            const family = badge.properties['dataTypeFamily']
+            expect(
+                TYPE_FAMILIES.some((name) => name === family),
+                textOf(badge)
+            ).toBe(true)
+        }
+        expect(
+            badges.find((badge) => textOf(badge) === 'Recipes')?.properties['dataTypeFamily']
+        ).toBe('others')
+        expect(badges.find((badge) => textOf(badge) === 'Book')?.properties['dataTypeFamily']).toBe(
+            'reading'
+        )
     })
 })
 

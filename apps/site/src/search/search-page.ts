@@ -1,6 +1,7 @@
 import { createSearch, type FullTextHit } from './engine.ts'
 import { createSession, type SearchView } from './session.ts'
 import { siteSources } from './site-sources.ts'
+import { typeFamilyOfLabel } from '../type-labels.ts'
 import type { TitleMatch } from './titles.ts'
 
 // The script of the search page (SRCH-01, SRCH-02, decision R63): the page
@@ -45,6 +46,7 @@ function resultRow(
     if (type !== undefined) {
         const badge = document.createElement('span')
         badge.className = 'badge'
+        badge.dataset['typeFamily'] = typeFamilyOfLabel(type)
         badge.textContent = type
         head.append(badge)
     }

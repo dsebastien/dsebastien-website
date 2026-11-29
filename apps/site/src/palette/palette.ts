@@ -13,6 +13,7 @@ import { designOf } from '../designs.ts'
 import { elementOf, type PaletteHandle } from './loader.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
+import { typeFamilyOfLabel } from '../type-labels.ts'
 
 // The command palette (SRCH-05 to SRCH-09, issue 122): one native dialog,
 // modal, with a field and a list of results. The search comes first: the
@@ -307,7 +308,11 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         const title = element(document, 'span', 'palette-option-title', row.title)
         title.setAttribute('data-palette-title', '')
         head.append(title)
-        if (row.badge !== undefined) head.append(element(document, 'span', 'badge', row.badge))
+        if (row.badge !== undefined) {
+            const badge = element(document, 'span', 'badge', row.badge)
+            badge.dataset['typeFamily'] = typeFamilyOfLabel(row.badge)
+            head.append(badge)
+        }
         for (const key of row.keys ?? []) head.append(element(document, 'kbd', 'key', key))
         option.append(head)
         if (row.under !== undefined) {
