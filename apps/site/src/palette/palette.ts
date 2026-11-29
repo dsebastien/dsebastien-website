@@ -166,6 +166,15 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             document.querySelector<HTMLElement>(`[data-design-choice][value="${design}"]`)?.click()
         },
         toggleProperties: () => {
+            // On a phone the panel is a sheet that its button opens (issue 141): it
+            // opens after the palette closed, which gives the focus back to the page.
+            const sheet = document.querySelector<HTMLElement>('[data-sheet-button="properties"]')
+            if (sheet !== null && sheet.offsetWidth > 0) {
+                setTimeout(() => {
+                    sheet.click()
+                })
+                return
+            }
             const panel = document.querySelector<HTMLDetailsElement>('details[data-properties]')
             if (panel === null) return
             panel.open = !panel.open

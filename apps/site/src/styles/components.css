@@ -1106,3 +1106,33 @@
 :root[data-reader][data-reader-width='80'] {
     --reader-width: 80ch;
 }
+
+/* The sheets of a phone (issue 141, R111): below the small breakpoint, and
+   only with scripts, the properties panel and the outline leave the column
+   above the text, and two buttons of the title band open each as a sheet
+   under the header, over the page. The media feature decides it before the
+   first paint, so nothing moves; without scripts, the folding blocks stay.
+   Out of the layers, so that a sheet wins over the margin of the block, and
+   the reader mode, which hides the properties, wins over a sheet. */
+.sheet-button {
+    display: none;
+}
+
+@media (width < 40rem) and (scripting: enabled) {
+    .sheet-button {
+        display: inline-flex;
+    }
+
+    :root[data-reader] .sheet-button[data-sheet-button='properties'],
+    [data-sheet]:not([data-sheet-open]) {
+        display: none;
+    }
+
+    [data-sheet][data-sheet-open] {
+        @apply fixed inset-x-4 top-[4.5rem] z-35 m-0 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-card shadow-raised;
+    }
+
+    [data-sheet][data-sheet-open] summary {
+        @apply sticky top-0 z-1 bg-surface;
+    }
+}

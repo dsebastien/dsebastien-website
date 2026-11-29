@@ -16,6 +16,7 @@ import { startServer, type Server } from '../server/serve.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { modeScript, modeSwitchScript } from './mode.ts'
 import { propertiesScript } from './properties-panel.ts'
+import { noteSheetsScript } from './note-sheets.ts'
 import { oldAnchorScript } from './rendering/anchors.ts'
 
 // The first slice (issue 31), from the content store to a served page: the
@@ -138,8 +139,12 @@ describe('build of a content store with one published note', () => {
         expect(html).toContain(
             '<a class="badge-link" href="/-/types/permanent-notes" aria-label="Permanent note, all notes of this type" data-type-badge data-pagefind-meta="type"><span class="badge" data-type-family="knowledge">Permanent note</span></a>'
         )
-        expect(html).toContain('Created <time datetime="2031-03-07">2031-03-07</time>')
-        expect(html).toContain('Updated <time datetime="2031-03-07">2031-03-07</time>')
+        expect(html).toContain(
+            '<span class="sr-only">Created</span> <time datetime="2031-03-07">2031-03-07</time>'
+        )
+        expect(html).toContain(
+            '<span class="sr-only">Updated</span> <time datetime="2031-03-07">2031-03-07</time>'
+        )
     })
 
     // A late font moves the text (CLS 0.18 on mobile in issue 25): the head
@@ -199,6 +204,8 @@ describe('build of a content store with one published note', () => {
         })
         expect(dataset).toMatchObject({ reader: 'on', readerSize: '24', readerFont: 'sans' })
         expect(rest[1]).toContain('[data-reader-toggle]')
+        // The same script runs the sheets of a phone (issue 141; its run is tested in note-sheets.spec.ts).
+        expect(rest[1]?.endsWith(noteSheetsScript)).toBe(true)
         // The script of the old anchors holds a function as the build writes it
         // (its run is tested in rendering/page.spec.ts).
         expect(rest[0]).toContain('function headingFor(headings, path)')

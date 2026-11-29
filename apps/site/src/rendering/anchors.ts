@@ -36,6 +36,12 @@ export const APPEARANCE_PANEL_ID = 'appearance-panel'
 /** The id of the panel of the reader settings of a note page (issue 4), which its button controls. */
 export const READER_PANEL_ID = 'reader-panel'
 
+/** The id of the properties panel of a note page, a sheet on a phone (issue 141), which its button controls. */
+export const PROPERTIES_SHEET_ID = 'properties-sheet'
+
+/** The id of the folding outline of a note page, a sheet on a phone (issue 141), which its button controls. */
+export const OUTLINE_SHEET_ID = 'outline-sheet'
+
 /**
  * The ids of the frame of a page, which no id of a note takes. A new fixed id
  * of the frame of a note page (`layouts/Page.astro`, its components, the
@@ -45,7 +51,9 @@ export const READER_PANEL_ID = 'reader-panel'
 export const FRAME_IDS: ReadonlySet<string> = new Set([
     MAIN_ID,
     APPEARANCE_PANEL_ID,
-    READER_PANEL_ID
+    READER_PANEL_ID,
+    PROPERTIES_SHEET_ID,
+    OUTLINE_SHEET_ID
 ])
 
 /** A heading of a note: its level, its text and its id. */

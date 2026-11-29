@@ -249,7 +249,7 @@ describe('properties of a note with the dates and the tags of a real vault', () 
         expect(rowOf(DATED, 'never')).toBeUndefined()
         // The title band keeps the day of the vault: it is the day before in UTC.
         expect(sources.get(DATED)).toContain(
-            'Created <time datetime="2031-03-09">2031-03-09</time>'
+            '<span class="sr-only">Created</span> <time datetime="2031-03-09">2031-03-09</time>'
         )
     })
 
@@ -427,6 +427,65 @@ describe('outline of a note page (PAGE-04)', () => {
 
     test('a note with few headings has no outline', () => {
         expect(selectAll('[data-outline]', pageOf(FROST))).toEqual([])
+    })
+})
+
+// Issue 141 (R111): the dates are two icons with their dates on one quiet
+// line, and on a phone the properties and the outline are sheets that two
+// icon buttons of the title band open.
+describe('the title band of a note page on every screen and on a phone', () => {
+    test('shows the dates as a calendar and a pencil, each with its name for a screen reader', () => {
+        const dates = select('.title-band [data-note-dates]', pageOf(FILM))
+        const parts = selectAll(':scope > span', dates ?? undefined)
+
+        expect(parts.map((part) => textOf(part))).toEqual([
+            'Created 2031-03-09',
+            'Updated 2031-03-09'
+        ])
+        expect(parts.map((part) => part.properties['title'])).toEqual(['Created', 'Updated'])
+        for (const part of parts) {
+            expect(select(':scope > svg', part)?.properties['ariaHidden']).toBe('true')
+            expect(select(':scope > .sr-only', part)).toBeDefined()
+            expect(select(':scope > time', part)?.properties['dateTime']).toBe('2031-03-09')
+        }
+        expect(dates?.properties['className']).toContain('whitespace-nowrap')
+        expect(sources.get(FILM)).toContain(
+            '<span class="sr-only">Created</span> <time datetime="2031-03-09">2031-03-09</time>'
+        )
+    })
+
+    test('has a button for the properties and one for the outline, in the row of the actions', () => {
+        const page = pageOf(HEADINGS)
+        const actions = select('.title-band span:has(> [data-reader-toggle])', page)
+        const buttons = selectAll(':scope > button[data-sheet-button]', actions ?? undefined)
+
+        expect(
+            buttons.map((button) => [
+                button.properties['dataSheetButton'],
+                button.properties['ariaLabel'],
+                button.properties['ariaControls'],
+                button.properties['ariaExpanded']
+            ])
+        ).toEqual([
+            ['outline', 'On this page', ['outline-sheet'], 'false'],
+            ['properties', 'Properties', ['properties-sheet'], 'false']
+        ])
+        // Each controls the folding block that it opens as a sheet, closed in the HTML.
+        const fold = select('details#outline-sheet[data-sheet="outline"]', page)
+        expect(fold?.properties['dataOutline']).toBe('fold')
+        expect(fold?.properties['open']).toBeUndefined()
+        const aside = select('aside#properties-sheet[data-sheet="properties"]', page)
+        expect(select('details[data-properties]', aside ?? undefined)?.properties['open']).toBe(
+            undefined
+        )
+    })
+
+    test('has no button for a part that the note does not have', () => {
+        expect(
+            selectAll('[data-sheet-button]', pageOf(FROST)).map(
+                (button) => button.properties['dataSheetButton']
+            )
+        ).toEqual(['properties'])
     })
 })
 

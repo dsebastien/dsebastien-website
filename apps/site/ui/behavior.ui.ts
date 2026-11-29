@@ -117,7 +117,11 @@ test.describe('the switch of the mode', () => {
 })
 
 test.describe('the properties panel', () => {
-    test('a click and the key p open and close it', async ({ page }) => {
+    test('a click and the key p open and close it', async ({ page }, info) => {
+        test.skip(
+            !isDesktop(info.project.name),
+            'a phone has the sheet: see "the sheets of a phone"'
+        )
         await openPage(page, 'person', 'dark')
         const panel = page.locator('[data-properties]')
         const summary = panel.locator('> summary')
@@ -136,13 +140,14 @@ test.describe('the properties panel', () => {
 
     test('it keeps no choice: it is closed at each load, and the old stored choice goes', async ({
         page
-    }) => {
+    }, info) => {
         await openPage(page, 'person', 'dark')
         await page.evaluate(() => {
             localStorage.setItem('properties', 'open')
         })
         const panel = page.locator('[data-properties]')
-        await panel.locator('> summary').click()
+        if (isDesktop(info.project.name)) await panel.locator('> summary').click()
+        else await page.getByRole('button', { name: 'Properties', exact: true }).click()
         await expect(panel).toHaveAttribute('open', '')
         await page.reload()
         await expect(panel).not.toHaveAttribute('open')
@@ -174,11 +179,15 @@ test.describe('the reader mode', () => {
         await expect(page.locator('[data-note-title]')).toBeVisible()
         await expect(page.locator('.title-band time').first()).toBeVisible()
         await expect(page.locator('[data-reader-end]')).toBeVisible()
+        // On a phone the outline keeps its button, and the properties lose theirs (issue 141).
         await expect(
             page.locator(
-                isDesktop(info.project.name) ? '[data-outline="rail"]' : '[data-outline="fold"]'
+                isDesktop(info.project.name)
+                    ? '[data-outline="rail"]'
+                    : '[data-sheet-button="outline"]'
             )
         ).toBeVisible()
+        await expect(page.locator('[data-sheet-button="properties"]')).toBeHidden()
         // The mode holds on another note page from its first paint, and leaves the parts there.
         await page.goto(PAGES.person)
         await expect(root).toHaveAttribute('data-reader', 'on')
@@ -187,7 +196,13 @@ test.describe('the reader mode', () => {
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
-        await expect(page.locator('[data-properties]')).toBeVisible()
+        await expect(
+            page.locator(
+                isDesktop(info.project.name)
+                    ? '[data-properties]'
+                    : '[data-sheet-button="properties"]'
+            )
+        ).toBeVisible()
         expect(await page.evaluate(() => localStorage.getItem('reader'))).toBeNull()
         // On a phone the toggle of the header leaves the mode with no scroll back to the title.
         if (!isDesktop(info.project.name)) {
@@ -275,11 +290,13 @@ test.describe('the outline', () => {
             await expect(page.locator('[data-outline="fold"]')).toBeHidden()
             outline = page.locator('[data-outline="rail"]')
         } else {
+            // A phone: the button of the title band opens the folding block as a sheet (issue 141).
             await expect(page.locator('[data-outline="rail"]')).toBeHidden()
             const fold = page.locator('[data-outline="fold"]')
-            await expect(fold).not.toHaveAttribute('open')
-            await fold.locator('> summary').click()
+            await expect(fold).toBeHidden()
+            await page.getByRole('button', { name: 'On this page' }).click()
             await expect(fold).toHaveAttribute('open', '')
+            await expect(fold).toBeVisible()
             outline = fold
         }
         const link = outline.locator('a').nth(2)
@@ -292,6 +309,111 @@ test.describe('the outline', () => {
         )
         const id = decodeURIComponent((href ?? '#').slice(1))
         await expect.poll(() => inTheScreen(page, `[id="${id.replace(/"/gu, '\\"')}"]`)).toBe(true)
+        // The link closes the sheet of a phone.
+        if (!isDesktop(info.project.name)) await expect(outline).toBeHidden()
+    })
+})
+
+// Issue 141 (R111): on a phone, the properties panel and the outline are
+// sheets that two buttons of the title band open; the text starts right
+// under the title band. A tablet and a desktop keep the blocks and the rails.
+test.describe('the sheets of a phone', () => {
+    test('the folding blocks leave the column, and the text starts under the title band', async ({
+        page
+    }, info) => {
+        await openPage(page, 'long', 'dark')
+        const outline = page.getByRole('button', { name: 'On this page' })
+        const properties = page.getByRole('button', { name: 'Properties', exact: true })
+        if (isDesktop(info.project.name)) {
+            await expect(outline).toBeHidden()
+            await expect(properties).toBeHidden()
+            return
+        }
+        await expect(outline).toBeVisible()
+        await expect(page.locator('[data-properties]')).toBeHidden()
+        await expect(page.locator('[data-outline="fold"]')).toBeHidden()
+        for (const button of [outline, properties]) {
+            const box = await button.boundingBox()
+            expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+            expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+        }
+        const gap = await page.evaluate(() => {
+            const band = document.querySelector('.title-band')?.getBoundingClientRect().bottom ?? 0
+            const text =
+                document.querySelector('[data-note-body]')?.getBoundingClientRect().top ?? 0
+            return text - band
+        })
+        expect(gap).toBeLessThanOrEqual(48)
+        // The dates hold one line, next to the badge.
+        const dates = page.locator('[data-note-dates]')
+        expect((await dates.boundingBox())?.height ?? 99).toBeLessThan(28)
+    })
+
+    test('the properties open as a sheet, and close on Escape, the key p and a tap outside', async ({
+        page
+    }, info) => {
+        test.skip(isDesktop(info.project.name), 'a desktop has the right rail')
+        await openPage(page, 'person', 'dark')
+        const button = page.getByRole('button', { name: 'Properties', exact: true })
+        const sheet = page.locator('[data-sheet="properties"]')
+        const panel = page.locator('[data-properties]')
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await button.click()
+        await expect(sheet).toBeVisible()
+        await expect(panel).toHaveAttribute('open', '')
+        await expect(button).toHaveAttribute('aria-expanded', 'true')
+        await expect(panel.locator('> summary')).toBeFocused()
+        expect(await sheet.evaluate((element) => getComputedStyle(element).position)).toBe('fixed')
+        // Opening the sheet scrolls nothing.
+        expect(await page.evaluate(() => scrollY)).toBe(0)
+        await page.keyboard.press('Escape')
+        await expect(sheet).toBeHidden()
+        await expect(panel).not.toHaveAttribute('open')
+        await expect(button).toBeFocused()
+        await page.keyboard.press('p')
+        await expect(sheet).toBeVisible()
+        await page.keyboard.press('p')
+        await expect(sheet).toBeHidden()
+        await expect(button).toBeFocused()
+        await button.click()
+        await expect(sheet).toBeVisible()
+        // The left edge of the screen: the sheet leaves 1rem on each side.
+        await page.mouse.click(4, 400)
+        await expect(sheet).toBeHidden()
+        // Its summary closes it too, and the page loads with it closed.
+        await button.click()
+        await panel.locator('> summary').click()
+        await expect(sheet).toBeHidden()
+        await expect(button).toBeFocused()
+        await button.click()
+        await page.reload()
+        await expect(sheet).toBeHidden()
+    })
+
+    test('the command of the palette opens the sheet of the properties', async ({ page }, info) => {
+        test.skip(isDesktop(info.project.name), 'a desktop has the right rail')
+        await openPage(page, 'person', 'dark')
+        await page.locator('[data-note-title]').click()
+        await page.keyboard.press('/')
+        await expect(page.locator('dialog [role="combobox"]')).toBeFocused()
+        await page.keyboard.type('properties')
+        await page.getByRole('option', { name: /properties of this note/u }).click()
+        await expect(page.locator('[data-sheet="properties"]')).toBeVisible()
+        await expect(page.locator('[data-properties] > summary')).toBeFocused()
+    })
+
+    test('a focus that leaves the sheet of the outline closes it', async ({ page }, info) => {
+        test.skip(isDesktop(info.project.name), 'a desktop has the left rail')
+        await openPage(page, 'long', 'dark')
+        const button = page.getByRole('button', { name: 'On this page' })
+        const sheet = page.locator('[data-sheet="outline"]')
+        await button.click()
+        await expect(sheet).toBeVisible()
+        // Firefox gives the focus to a box that scrolls: a focus moved by script, not by Tab.
+        await page.locator('[data-markdown-download]').focus()
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('[data-markdown-download]')).toBeFocused()
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
     })
 })
 
@@ -389,6 +511,9 @@ test.describe('with no script', () => {
             await expect(page.locator('[data-mode-switch]')).toBeHidden()
             await expect(page.locator('[data-design-switch]')).toBeHidden()
             await expect(page.locator('[data-reader-toggle="band"]')).toBeHidden()
+            for (const button of await page.locator('[data-sheet-button]').all()) {
+                await expect(button).toBeHidden()
+            }
             // Firefox runs no script of a test in a page with scripts off.
             if (browserName !== 'firefox') {
                 await settle(page)

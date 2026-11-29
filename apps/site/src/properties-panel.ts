@@ -4,7 +4,9 @@
 // whatever the reader did on another page. The script adds the key `p`, which
 // opens and closes the panel when the focus is not in a field, closes a panel
 // that the back and forward cache of the browser restores open, and removes
-// the choice that an older version of the script stored.
+// the choice that an older version of the script stored. On a phone, where the
+// panel is a sheet with a button in the title band (issue 141), the key
+// clicks that button instead (`note-sheets.ts`).
 
 /** The key of the choice that an older version stored. The script removes it. */
 export const PROPERTIES_KEY = 'properties'
@@ -27,6 +29,11 @@ export const propertiesScript = `{
         if (event.repeat || event.defaultPrevented) return
         const field = event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
         if (field) return
+        const sheet = document.querySelector('[data-sheet-button="properties"]')
+        if (sheet && sheet.offsetWidth > 0) {
+            sheet.click()
+            return
+        }
         panel.open = !panel.open
         if (panel.open) panel.scrollIntoView({ block: 'nearest' })
     })

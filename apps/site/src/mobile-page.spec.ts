@@ -200,10 +200,13 @@ function describeFindings(findings: readonly MobileFinding[]): string[] {
     return findings.map((finding) => `${finding.rule}: ${finding.detail}`)
 }
 
-/** Opens every folding block, so that what it holds is checked too. */
+/** Opens every folding block and every sheet of a phone (issue 141), so that what it holds is checked too. */
 async function openFolds(page: Page): Promise<void> {
     await page.evaluate(() => {
         for (const fold of document.querySelectorAll('details')) fold.open = true
+        for (const sheet of document.querySelectorAll('[data-sheet]')) {
+            sheet.setAttribute('data-sheet-open', '')
+        }
     })
 }
 
@@ -336,8 +339,10 @@ describe('the mobile rules (issue 91)', () => {
                 ).toBe(true)
                 // A link of the outline leads to a heading that neither the
                 // header nor the bar hides.
+                // On a phone the outline is a sheet that a button of the title band opens (issue 141).
                 const fold = page.locator('[data-outline="fold"]')
-                await fold.locator('summary').tap()
+                if (width < 640) await page.locator('[data-sheet-button="outline"]').tap()
+                else await fold.locator('summary').tap()
                 const link = fold.locator('a[href^="#"]').nth(3)
                 const text = (await link.textContent())?.trim() ?? ''
                 const id = decodeURIComponent((await link.getAttribute('href'))?.slice(1) ?? '')
@@ -356,7 +361,7 @@ describe('the mobile rules (issue 91)', () => {
                 )
                 expect(await check(page)).toEqual([])
                 await screenshot(page, `${String(width)}-section-bar`, false)
-                // A tap on the bar opens the outline and shows it.
+                // A tap on the bar opens the outline and shows it: the sheet on a phone.
                 await page.evaluate(() => {
                     const outline = document.querySelector('[data-outline="fold"]')
                     if (outline instanceof HTMLDetailsElement) outline.open = false

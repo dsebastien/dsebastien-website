@@ -28,7 +28,13 @@ import { languageOf } from '../../../rendering/language.ts'
 import { sectionBarScript } from '../../../section-bar.ts'
 import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
 import { readerHeadScript, readerScript } from '../../../reader.ts'
-import { READER_PANEL_ID } from '../../../rendering/anchors.ts'
+import {
+    OUTLINE_SHEET_ID,
+    PROPERTIES_SHEET_ID,
+    READER_PANEL_ID
+} from '../../../rendering/anchors.ts'
+import { noteSheetsScript } from '../../../note-sheets.ts'
+import { PROPERTIES_SHORTCUT } from '../../../properties-panel.ts'
 import { STORE_CATALOG_URL } from '../../../site.ts'
 import { typeFamilyOf } from '../../../type-labels.ts'
 
@@ -38,6 +44,8 @@ import { typeFamilyOf } from '../../../type-labels.ts'
 // backlinks, and the properties panel in the right rail (issue 48, R59). On a
 // small screen the panel and the outline are folding blocks above the text,
 // and a bar under the header names the current section (story 8, issue 91).
+// On a phone with scripts, the two blocks are sheets that two buttons of the
+// title band open (issue 141, R111).
 // Its file has the identity of the note as its name, which is plain ASCII on
 // every system and on every host. The resolver leads the canonical URL of the
 // note to this file. The full text of the search indexes the title, the
@@ -119,11 +127,43 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                         </span>
                     </a>
                 )}
-                <span>
-                    Created <time datetime={header.created.datetime}>{header.created.shown}</time>
-                </span>
-                <span>
-                    Updated <time datetime={header.updated.datetime}>{header.updated.shown}</time>
+                {/* The dates on one quiet line (R111): a calendar for the created date, a */}
+                {/* pencil for the updated date, each with its name for a screen reader. */}
+                <span class='flex items-center gap-x-3 whitespace-nowrap' data-note-dates>
+                    <span class='inline-flex items-center gap-1.5' title='Created'>
+                        <svg
+                            class='h-4 w-4 shrink-0'
+                            viewBox='0 0 24 24'
+                            fill='none'
+                            stroke='currentColor'
+                            stroke-width='2'
+                            stroke-linecap='round'
+                            stroke-linejoin='round'
+                            aria-hidden='true'
+                            focusable='false'
+                        >
+                            <path d='M4 6h16v14H4zM4 10h16M8 3v4M16 3v4'></path>
+                        </svg>
+                        <span class='sr-only'>Created</span>{' '}
+                        <time datetime={header.created.datetime}>{header.created.shown}</time>
+                    </span>
+                    <span class='inline-flex items-center gap-1.5' title='Updated'>
+                        <svg
+                            class='h-4 w-4 shrink-0'
+                            viewBox='0 0 24 24'
+                            fill='none'
+                            stroke='currentColor'
+                            stroke-width='2'
+                            stroke-linecap='round'
+                            stroke-linejoin='round'
+                            aria-hidden='true'
+                            focusable='false'
+                        >
+                            <path d='M4 20h4L19 9l-4-4L4 16zM13 7l4 4'></path>
+                        </svg>
+                        <span class='sr-only'>Updated</span>{' '}
+                        <time datetime={header.updated.datetime}>{header.updated.shown}</time>
+                    </span>
                 </span>
                 {/* The actions of the page, at the end of the row on every screen. A plain */}
                 {/* link saves the Markdown form of the note, named after its title, with no */}
@@ -133,7 +173,61 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
                 {/* script runs, so nothing moves when it shows them (R57); the style sheet */}
                 {/* gives the button of the settings its place only in the reader mode, which */}
                 {/* the head sets before the first paint. */}
+                {/* On a phone, the outline and the properties panel open as sheets from */}
+                {/* the first two buttons (issue 141, R111). The style sheet shows them only */}
+                {/* there and only with scripts, from the first paint (`note-sheets.ts`). */}
                 <span class='-my-2 ml-auto flex items-center gap-2'>
+                    {body.outline !== undefined && (
+                        <button
+                            type='button'
+                            class='button-quiet sheet-button h-11 w-11 p-0'
+                            aria-label='On this page'
+                            title='On this page'
+                            aria-expanded='false'
+                            aria-controls={OUTLINE_SHEET_ID}
+                            data-sheet-button='outline'
+                        >
+                            <svg
+                                class='h-5 w-5'
+                                viewBox='0 0 24 24'
+                                fill='none'
+                                stroke='currentColor'
+                                stroke-width='2'
+                                stroke-linecap='round'
+                                stroke-linejoin='round'
+                                aria-hidden='true'
+                                focusable='false'
+                            >
+                                <path d='M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01'></path>
+                            </svg>
+                        </button>
+                    )}
+                    {properties.length > 0 && (
+                        <button
+                            type='button'
+                            class='button-quiet sheet-button h-11 w-11 p-0'
+                            aria-label='Properties'
+                            title='Properties'
+                            aria-expanded='false'
+                            aria-controls={PROPERTIES_SHEET_ID}
+                            aria-keyshortcuts={PROPERTIES_SHORTCUT}
+                            data-sheet-button='properties'
+                        >
+                            <svg
+                                class='h-5 w-5'
+                                viewBox='0 0 24 24'
+                                fill='none'
+                                stroke='currentColor'
+                                stroke-width='2'
+                                stroke-linecap='round'
+                                stroke-linejoin='round'
+                                aria-hidden='true'
+                                focusable='false'
+                            >
+                                <path d='M4 4h7l9 9-7 7-9-9zM8 8h.01'></path>
+                            </svg>
+                        </button>
+                    )}
                     <button
                         type='button'
                         class='button-quiet invisible h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
@@ -203,7 +297,12 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
             </nav>
         )}
         {properties.length > 0 && (
-            <aside class='note-properties' aria-label='Properties'>
+            <aside
+                id={PROPERTIES_SHEET_ID}
+                class='note-properties'
+                aria-label='Properties'
+                data-sheet='properties'
+            >
                 <div class='rail'>
                     <Properties properties={properties} />
                 </div>
@@ -211,7 +310,12 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
         )}
         <div class='note-main'>
             {body.outline !== undefined && (
-                <details class='fold group mb-8 lg:hidden' data-outline='fold'>
+                <details
+                    id={OUTLINE_SHEET_ID}
+                    class='fold group mb-8 lg:hidden'
+                    data-outline='fold'
+                    data-sheet='outline'
+                >
                     <summary class='fold-summary'>
                         <span>On this page</span>
                         <span
@@ -265,7 +369,8 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
     {/* The newsletter bar, on note pages only (NEWS-01). */}
     <NewsletterBar />
     <script is:inline set:html={oldAnchorScript} />
-    <script is:inline set:html={readerScript} />
+    {/* One script for the controls of the title band: the reader mode and the sheets of a phone. */}
+    <script is:inline set:html={readerScript + noteSheetsScript} />
     {ad.length > 0 && <script is:inline set:html={ctaScript} />}
     {/* The player of the video cards, after a click (CARD-09). */}
     {body.videos === true && <script is:inline set:html={videoPlayerScript} />}

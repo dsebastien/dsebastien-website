@@ -1,0 +1,76 @@
+// The sheets of a note page on a phone (issue 141, R111). Below the small
+// breakpoint (`sm`, 40rem), the properties panel and the outline leave the
+// column above the text: two icon buttons of the title band open each of
+// them as a sheet over the page. The style sheet decides this from the first
+// paint, with the media feature `scripting`: without a script, or in a
+// browser that does not know the feature, the buttons stay hidden and the
+// two folding blocks stay above the text, as on a tablet. So nothing moves
+// when this script runs (CLS, R57).
+//
+// A sheet is the folding block itself (`data-sheet`), open, fixed under the
+// header. It keeps no state: every page loads with both closed. A click on
+// its button opens it and moves the focus to its summary; a second click,
+// its summary, Escape, a click outside, a link of the sheet or a focus that
+// leaves it closes it, and the focus goes back to the button (with no scroll)
+// unless it went to another control. A screen as wide as the breakpoint
+// closes it too.
+
+/**
+ * The script of the sheets, a part of the script of the controls of the
+ * title band (`readerScript`), so that a page keeps its count of inline
+ * scripts. The bar of the current section (`sectionBarScript`) clicks the
+ * button of the outline on a phone: a click on the bar is not a click outside.
+ */
+export const noteSheetsScript = `{
+    const wide = matchMedia('(min-width: 40rem)')
+    const bar = document.querySelector('[data-section-bar]')
+    for (const button of document.querySelectorAll('[data-sheet-button]')) {
+        const sheet = document.getElementById(button.getAttribute('aria-controls'))
+        const fold = sheet?.matches('details') ? sheet : sheet?.querySelector('details')
+        if (!sheet || !fold) continue
+        const summary = fold.querySelector('summary')
+        const openers = button.dataset.sheetButton === 'outline' && bar ? [button, bar] : [button]
+        const inside = (element) => element instanceof Node && (sheet.contains(element) || openers.some((each) => each.contains(element)))
+        const isOpen = () => sheet.hasAttribute('data-sheet-open')
+        const open = () => {
+            sheet.setAttribute('data-sheet-open', '')
+            fold.open = true
+            button.setAttribute('aria-expanded', 'true')
+            summary.focus({ preventScroll: true })
+        }
+        const close = (refocus = true) => {
+            if (!isOpen()) return
+            const focused = inside(document.activeElement) || document.activeElement === document.body
+            sheet.removeAttribute('data-sheet-open')
+            fold.open = false
+            button.setAttribute('aria-expanded', 'false')
+            if (refocus && focused) button.focus({ preventScroll: true })
+        }
+        button.addEventListener('click', () => (isOpen() ? close() : open()))
+        fold.addEventListener('toggle', () => {
+            if (!fold.open) close()
+        })
+        sheet.addEventListener('click', (event) => {
+            if (event.target.closest?.('a[href]')) close(false)
+        })
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && isOpen()) {
+                event.preventDefault()
+                if (!inside(document.activeElement)) button.focus({ preventScroll: true })
+                close()
+            }
+        })
+        sheet.addEventListener('focusout', (event) => {
+            if (event.relatedTarget !== null && !inside(event.relatedTarget)) close(false)
+        })
+        document.addEventListener('click', (event) => {
+            if (!inside(event.target)) close()
+        })
+        wide.addEventListener('change', (event) => {
+            if (event.matches) close(false)
+        })
+        addEventListener('pageshow', (event) => {
+            if (event.persisted) close(false)
+        })
+    }
+}`
