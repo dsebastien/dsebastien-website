@@ -99,12 +99,13 @@ const download = join(ROOT, '.cache', 'ui', 'accept')
 await rm(download, { recursive: true, force: true })
 await mkdir(download, { recursive: true })
 await output(['gh', 'run', 'download', run, '--name', ARTIFACT, '--dir', download])
+// Smaller before they enter the tree: a failure leaves the images of the tree as
+// they were. The job `ui` makes them smaller too; an artifact of an older run
+// may not be.
+const { count, after } = await smallerImages(download)
 await rm(IMAGES, { recursive: true, force: true })
 await cp(download, IMAGES, { recursive: true })
 await rm(download, { recursive: true, force: true })
-
-// The job `ui` makes them smaller too; an artifact of an older run may not be.
-const { count, after } = await smallerImages(IMAGES)
 console.error(
     `Accepted ${String(count)} reference images of run ${run} (${megabytes(after)}). Review them with git status and git diff, then commit them.`
 )

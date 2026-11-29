@@ -75,6 +75,33 @@ describe('smaller reference images', () => {
         expect((await pixelsOf(smaller)).rgba.equals(rgba)).toBe(true)
     })
 
+    test('read gray pixels as RGB with an alpha of 255', async () => {
+        const gray = Buffer.from([0, 64, 128, 255, 12, 200])
+        const png = await sharp(gray, { raw: { width: 3, height: 2, channels: 1 } })
+            .png()
+            .toBuffer()
+        const { rgba } = await pixelsOf(png)
+        expect([...rgba]).toEqual([...gray].flatMap((value) => [value, value, value, 255]))
+    })
+
+    // A reference image that a step of issue 139 did not make smaller fails here.
+    test('find the reference images of the repository as small as they get', async () => {
+        const files = (await readdir(UI_IMAGES, { recursive: true }))
+            .filter((name) => name.endsWith('.png'))
+            .map((name) => join(UI_IMAGES, name))
+        expect(files.length).toBeGreaterThan(0)
+        const larger: string[] = []
+        for (let start = 0; start < files.length; start += 8) {
+            await Promise.all(
+                files.slice(start, start + 8).map(async (file) => {
+                    const png = await readFile(file)
+                    if ((await smallerPng(png)) !== png) larger.push(file)
+                })
+            )
+        }
+        expect(larger).toEqual([])
+    }, 120_000)
+
     test('see a change of one pixel', async () => {
         const rgba = picture(() => 255)
         const other = Buffer.from(rgba)

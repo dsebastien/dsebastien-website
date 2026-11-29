@@ -1,5 +1,5 @@
 import { availableParallelism } from 'node:os'
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { losslessCompressPng } from '@napi-rs/image'
@@ -25,19 +25,33 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 /** The folder of the reference images of the UI tests. */
 export const UI_IMAGES = join(ROOT, 'apps', 'site', 'ui', '__screenshots__')
 
-/** The pixels of a PNG file: its size and its RGBA bytes, 8 bits per channel. */
+/**
+ * The pixels of a PNG file: its size and its RGBA bytes, 8 bits per channel.
+ * They are the decoded samples, with any ICC profile ignored and no change of
+ * color space, as Playwright compares them; gray becomes RGB, a missing alpha
+ * channel 255.
+ */
 export async function pixelsOf(
     png: Uint8Array
 ): Promise<{ width: number; height: number; rgba: Buffer }> {
-    const { data, info } = await sharp(png)
-        .toColourspace('srgb')
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true })
-    if (info.channels !== 4) {
-        throw new Error(`a PNG file decodes to ${String(info.channels)} channels, not 4`)
+    const image = sharp(png, { ignoreIcc: true })
+    const { depth } = await image.metadata()
+    if (depth !== 'uchar') {
+        throw new Error(`a PNG file has samples of type ${depth}, not 8 bits`)
     }
-    return { width: info.width, height: info.height, rgba: data }
+    const { data, info } = await image.raw().toBuffer({ resolveWithObject: true })
+    const { width, height, channels } = info
+    if (channels === 4) return { width, height, rgba: data }
+    const rgba = Buffer.alloc(width * height * 4)
+    for (let pixel = 0; pixel < width * height; pixel += 1) {
+        const at = pixel * channels
+        const gray = channels <= 2
+        rgba[pixel * 4] = data[at] ?? 0
+        rgba[pixel * 4 + 1] = data[gray ? at : at + 1] ?? 0
+        rgba[pixel * 4 + 2] = data[gray ? at : at + 2] ?? 0
+        rgba[pixel * 4 + 3] = channels === 2 ? (data[at + 1] ?? 0) : 255
+    }
+    return { width, height, rgba }
 }
 
 /** True when two PNG files hold the same pixels. */
@@ -80,7 +94,17 @@ export async function smallerImages(
                 } catch (error) {
                     throw new Error(`${file}: ${String(error)}`, { cause: error })
                 }
-                if (smaller !== png) await writeFile(file, smaller)
+                if (smaller !== png) {
+                    // A temporary file, then a rename: a stop in the middle of a
+                    // write never leaves a cut image in place of a good one.
+                    const temporary = `${file}.${String(process.pid)}.tmp`
+                    try {
+                        await writeFile(temporary, smaller)
+                        await rename(temporary, file)
+                    } finally {
+                        await rm(temporary, { force: true })
+                    }
+                }
                 // The size first: `after += await …` would read `after` before the wait.
                 const size = (await stat(file)).size
                 before += png.length
