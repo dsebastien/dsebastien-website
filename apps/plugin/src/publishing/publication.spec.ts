@@ -57,6 +57,15 @@ const MANIFEST_ENTRY = `{
   "attachments": [],
   "cleanedHash": "${NOTE_HASH}",
   "cleaningVersion": 5,
+  "fingerprints": {
+    "hashes": [
+      "sha256:4556df0aa453e15b0dc5dd05293fc6f57333c2ef45a24e79913eeb8376e5a600"
+    ],
+    "ignoredProperties": [
+      "created",
+      "updated"
+    ]
+  },
   "firstPublished": "${TIME}",
   "formerPaths": [],
   "id": "${NOTE_ID}",

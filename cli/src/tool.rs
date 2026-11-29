@@ -12,7 +12,7 @@ use crate::attachments::{
     Attachment, MAX_ATTACHMENT_SIZE, RemovedAttachment, TooLarge, key_of, removed_attachments,
 };
 use crate::canonical::to_canonical_json;
-use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, source_of};
+use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
 use crate::configuration::{CONFIGURATION_FILE, Configuration, is_vault_path, parse_configuration};
 use crate::device::{
     AttachmentStorage, ContentStore, Fetch, Lock, Recovery, Vault, crash_point, overwrite_point,
@@ -31,7 +31,8 @@ use crate::hash::{bytes_hash, content_hash, sha256_hex};
 use crate::json::parse_json;
 use crate::links::{NoteLink, links_of};
 use crate::manifest::{
-    MANIFEST_FOLDER, ManifestEntry, NOTES_FOLDER, State, manifest_file, note_id, read_manifest,
+    MANIFEST_FOLDER, ManifestEntry, NOTES_FOLDER, State, fingerprints_after, manifest_file,
+    note_id, read_manifest,
 };
 use crate::names::folded_form;
 use crate::note_types::{NoteType, StarterKit, note_type_of_entry, note_types_of};
@@ -464,6 +465,10 @@ struct NoteTexts {
     links: Vec<NoteLink>,
     attachments: Vec<Attachment>,
     note_type: Option<NoteType>,
+    /// The fingerprint of the text (R108), and the properties that it leaves
+    /// out.
+    fingerprint: String,
+    fingerprint_ignored: Vec<String>,
 }
 
 /// A plan with everything that its publication needs.
@@ -527,7 +532,7 @@ fn record_for(
     sort_by_code_point(&mut question);
     let new_types = note_types_of(&device.note_types, &question)?;
     let mut texts = BTreeMap::new();
-    for (path, source, links, attachments) in read {
+    for (path, source, links, attachments, fingerprint) in read {
         let cleaned = clean_note(&source);
         let note_type = new_types
             .get(&path)
@@ -542,6 +547,8 @@ fn record_for(
                 links,
                 attachments,
                 note_type,
+                fingerprint,
+                fingerprint_ignored: scan.configuration.fingerprint_ignored_properties.clone(),
             },
         );
     }
@@ -596,8 +603,8 @@ fn record_for(
 }
 
 /// A note of `publish` or `update` as the plan reads it: its path, its
-/// source, its links and its attachments.
-type ReadNote = (String, String, Vec<NoteLink>, Vec<Attachment>);
+/// source, its links, its attachments and its fingerprint (R108).
+type ReadNote = (String, String, Vec<NoteLink>, Vec<Attachment>, String);
 
 /// The hashes that each note of `publish` or `update` lists from a file under
 /// no guard, by its path.
@@ -631,7 +638,15 @@ fn read_planned(
                 .map(|attachment| attachment.hash.clone())
                 .collect(),
         );
-        read.push((path.clone(), source, targets.links, attachments));
+        // The fingerprint of the text, with the list of the configuration (R108).
+        let fingerprint = fingerprint_of(&text, &scan.configuration.fingerprint_ignored_properties);
+        read.push((
+            path.clone(),
+            source,
+            targets.links,
+            attachments,
+            fingerprint,
+        ));
     }
     Ok((read, open))
 }
@@ -1099,12 +1114,19 @@ fn entry_of(
 ) -> ManifestEntry {
     let cleaned_hash = content_hash(&texts.cleaned);
     let source_hash = content_hash(&texts.source);
+    // The fingerprint of the published text comes last (R108).
+    let fingerprints = Some(fingerprints_after(
+        before.and_then(|before| before.fingerprints.as_ref()),
+        &texts.fingerprint,
+        &texts.fingerprint_ignored,
+    ));
     let Some(before) = before else {
         return ManifestEntry {
             aliases: texts.aliases.aliases.clone(),
             attachments: texts.attachments.clone(),
             cleaned_hash,
             cleaning_version: CLEANING_VERSION,
+            fingerprints,
             first_published: time.to_owned(),
             former_paths: Vec::new(),
             id: note_id(path, time),
@@ -1127,6 +1149,7 @@ fn entry_of(
         attachments: texts.attachments.clone(),
         cleaned_hash,
         cleaning_version: CLEANING_VERSION,
+        fingerprints,
         last_published: if edited {
             time.to_owned()
         } else {

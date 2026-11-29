@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::attachments::{FileReader, TooLarge, attachments_of, sort_too_large, too_large_of};
-use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, source_of};
+use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, fingerprint_of, source_of};
 use crate::configuration::Configuration;
 use crate::device::{Entry, Vault};
 use crate::edits::{EditLog, Event};
@@ -16,7 +16,7 @@ use crate::frontmatter::{remove_property, set_property};
 use crate::guards::{guard_of, in_deny_list};
 use crate::hash::content_hash;
 use crate::links::{LinkIndex, link_paths_of, resolve_links, same_links};
-use crate::manifest::{ManifestEntry, State};
+use crate::manifest::{ManifestEntry, State, keeps_fingerprint};
 use crate::names::{
     first_part, folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
     is_reserved_root_name, obsidian_path, obsidian_twins,
@@ -78,6 +78,12 @@ pub struct PublicationQueue {
     pub moved_edited: Vec<String>,
     /// The candidates.
     pub new: Vec<String>,
+    /// The notes of `changed` whose source is not the published source and
+    /// whose fingerprint is one that their entry keeps, the current one
+    /// included: the text of an earlier publication, but for the properties
+    /// that the fingerprint leaves out (decision R108). A device that lags
+    /// behind has them. Their update waits until the selection includes them.
+    pub older_than_published: Vec<String>,
     /// The pairings to confirm: a published note that is missing and a
     /// candidate with no manifest entry, with the same source (PUB-62).
     pub pairings: Vec<Move>,
@@ -124,6 +130,7 @@ impl PublicationQueue {
             missing: Vec::new(),
             moved_edited: Vec::new(),
             new: Vec::new(),
+            older_than_published: Vec::new(),
             pairings: Vec::new(),
             proposals: Vec::new(),
             renamed: Vec::new(),
@@ -162,6 +169,9 @@ pub struct ScannedNote {
     /// What the post on the main site of a published note reads of its
     /// properties (issue 55). `None` for a candidate.
     pub post: Option<PostProperties>,
+    /// The fingerprint of the text, with the list of the configuration
+    /// (R108): only for a note at a path that a published entry can have.
+    pub fingerprint: Option<String>,
 }
 
 /// The result of one scan of the vault against the manifest.
@@ -740,6 +750,23 @@ fn moves_of(
     )
 }
 
+/// True when the note has the text of an earlier publication, but for the
+/// properties that the fingerprint leaves out: a device that lags behind
+/// (decision R108). Its source is not the published source.
+fn is_older_than_published(
+    note: &ScannedNote,
+    entry: &ManifestEntry,
+    configuration: &Configuration,
+) -> bool {
+    note.fingerprint.as_ref().is_some_and(|fingerprint| {
+        keeps_fingerprint(
+            entry,
+            fingerprint,
+            &configuration.fingerprint_ignored_properties,
+        )
+    })
+}
+
 /// Computes the queue from one read of the vault.
 fn queue_of(
     vault: &Vault,
@@ -814,6 +841,9 @@ fn queue_of(
                 queue.too_large.extend(too_large);
                 if note.source_hash != entry.source_hash {
                     queue.changed.push(path.clone());
+                    if is_older_than_published(note, entry, &configuration) {
+                        queue.older_than_published.push(path.clone());
+                    }
                 } else if held || is_technical_update(path, entry)? {
                     queue.changed.push(path.clone());
                     queue.technical_updates.push(path.clone());
@@ -928,6 +958,8 @@ fn read_notes(
                 state_is_set: set_property(&text, STATE_PROPERTY, "true") == text,
                 names_state: remove_property(&text, STATE_PROPERTY) != text,
                 post: published.then(|| post_properties_of(&source)),
+                fingerprint: published
+                    .then(|| fingerprint_of(&text, &configuration.fingerprint_ignored_properties)),
             },
         );
     }

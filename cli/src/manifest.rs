@@ -23,6 +23,23 @@ pub const MANIFEST_FOLDER: &str = "manifest";
 /// The folder of the cleaned notes in the content store.
 pub const NOTES_FOLDER: &str = "notes";
 
+/// The most fingerprints that an entry keeps (R108): the last texts that
+/// were published for the note.
+pub const KEPT_FINGERPRINTS: usize = 10;
+
+/// The fingerprints of the last texts that were published for a note
+/// (decision R108), with the properties that they leave out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fingerprints {
+    /// From 1 to 10 fingerprints, each one time, the oldest first: the last
+    /// one is the published text.
+    pub hashes: Vec<String>,
+    /// The properties that the fingerprints leave out, each one time, in the
+    /// order of the code points.
+    pub ignored_properties: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestEntry {
@@ -34,6 +51,11 @@ pub struct ManifestEntry {
     pub attachments: Vec<Attachment>,
     pub cleaned_hash: String,
     pub cleaning_version: u64,
+    /// The fingerprints of the last texts that were published for the note
+    /// (R108). An entry from before R108 has no such key until its next
+    /// publication.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprints: Option<Fingerprints>,
     /// The time of the run of the first publication.
     pub first_published: String,
     /// The paths that the note had before, in the order in which they were
@@ -145,6 +167,48 @@ pub fn manifest_file(id: &str) -> String {
     format!("{MANIFEST_FOLDER}/{id}.json")
 }
 
+/// The fingerprints of an entry after a publication of a text with this
+/// fingerprint, made with these properties left out (decision R108): the
+/// fingerprint comes last, once, and the entry keeps the last 10. Kept
+/// fingerprints made with another list are cleared: the old texts are not
+/// kept to compute them again.
+pub fn fingerprints_after(
+    before: Option<&Fingerprints>,
+    fingerprint: &str,
+    ignored_properties: &[String],
+) -> Fingerprints {
+    let mut hashes: Vec<String> = before
+        .filter(|before| before.ignored_properties == ignored_properties)
+        .map_or_else(Vec::new, |before| {
+            before
+                .hashes
+                .iter()
+                .filter(|hash| *hash != fingerprint)
+                .cloned()
+                .collect()
+        });
+    hashes.push(fingerprint.to_owned());
+    let start = hashes.len().saturating_sub(KEPT_FINGERPRINTS);
+    Fingerprints {
+        hashes: hashes.split_off(start),
+        ignored_properties: ignored_properties.to_vec(),
+    }
+}
+
+/// True when the entry keeps this fingerprint, made with these properties
+/// left out (decision R108): the note has the text of a publication of the
+/// note, the current one included, but for those properties.
+pub fn keeps_fingerprint(
+    entry: &ManifestEntry,
+    fingerprint: &str,
+    ignored_properties: &[String],
+) -> bool {
+    entry.fingerprints.as_ref().is_some_and(|fingerprints| {
+        fingerprints.ignored_properties == ignored_properties
+            && fingerprints.hashes.iter().any(|hash| hash == fingerprint)
+    })
+}
+
 /// The identity of a note that is published for the first time: 16 digits of
 /// the hash of its path and of the time of the run. Both are inputs, so both
 /// implementations give the same identity.
@@ -238,6 +302,34 @@ fn attachment_list(value: &Value) -> Option<Vec<Attachment>> {
         .collect()
 }
 
+/// Reads the `fingerprints` of an entry: exactly a list `hashes` of 1 to 10
+/// hashes, each one time, and a list `ignoredProperties` of names that are
+/// not empty, each one time, in the order of the code points. `None` for
+/// every other value.
+fn fingerprints_of(value: &Value) -> Option<Fingerprints> {
+    let fields = value.as_object().filter(|fields| fields.len() == 2)?;
+    let texts = |key: &str| -> Option<Vec<String>> {
+        fields
+            .get(key)?
+            .as_array()?
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect()
+    };
+    let hashes = texts("hashes")?;
+    let distinct: std::collections::BTreeSet<&String> = hashes.iter().collect();
+    let ignored_properties = texts("ignoredProperties")?;
+    let valid = (1..=KEPT_FINGERPRINTS).contains(&hashes.len())
+        && hashes.iter().all(|hash| is_attachment_hash(hash))
+        && distinct.len() == hashes.len()
+        && ignored_properties.iter().all(|name| !name.is_empty())
+        && ignored_properties.windows(2).all(|pair| pair[0] < pair[1]);
+    valid.then_some(Fingerprints {
+        hashes,
+        ignored_properties,
+    })
+}
+
 /// Reads one entry from the text of its file. The text is read as a JSON value
 /// and checked by hand, as the TypeScript twin does, so that both accept and
 /// refuse the same texts. The path and the id are checked, because the tool
@@ -273,6 +365,11 @@ fn parse_manifest_entry(text: &str) -> Option<ManifestEntry> {
         None => None,
         Some(value) => Some(original_of_entry(value)?),
     };
+    // No key: no fingerprint yet (an entry from before R108).
+    let fingerprints = match entry.get("fingerprints") {
+        None => None,
+        Some(value) => Some(fingerprints_of(value)?),
+    };
     // No key: no held update. The key holds `true` only.
     let update_held = match entry.get("updateHeld") {
         None => false,
@@ -284,6 +381,7 @@ fn parse_manifest_entry(text: &str) -> Option<ManifestEntry> {
         attachments: attachment_list(entry.get("attachments")?)?,
         cleaned_hash: text_of("cleanedHash")?,
         cleaning_version,
+        fingerprints,
         first_published: text_of("firstPublished")?,
         former_paths: former_path_list(entry.get("formerPaths")?)?,
         id: text_of("id").filter(|id| is_note_id(id))?,
@@ -331,8 +429,75 @@ pub fn read_manifest(store: &ContentStore) -> Result<BTreeMap<String, ManifestEn
 
 #[cfg(test)]
 mod tests {
-    use super::parse_manifest_entry;
+    use super::{
+        Fingerprints, KEPT_FINGERPRINTS, fingerprints_after, keeps_fingerprint,
+        parse_manifest_entry,
+    };
     use serde_json::Value;
+
+    /// A hash in the form of the manifest, from one digit.
+    fn hash(digit: char) -> String {
+        format!("sha256:{}", digit.to_string().repeat(64))
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn fingerprints(digits: &str) -> Fingerprints {
+        Fingerprints {
+            hashes: digits.chars().map(hash).collect(),
+            ignored_properties: names(&["created", "updated"]),
+        }
+    }
+
+    /// The fingerprints of an entry after a publication (R108), as the
+    /// TypeScript tests state them (`manifest.spec.ts`).
+    #[test]
+    fn keeps_the_fingerprints_of_the_last_published_texts() {
+        let default = names(&["created", "updated"]);
+        assert_eq!(
+            fingerprints_after(None, &hash('a'), &default),
+            fingerprints("a")
+        );
+        let before = fingerprints("ab");
+        assert_eq!(
+            fingerprints_after(Some(&before), &hash('c'), &default),
+            fingerprints("abc")
+        );
+        assert_eq!(
+            fingerprints_after(Some(&before), &hash('b'), &default),
+            before
+        );
+        assert_eq!(
+            fingerprints_after(Some(&before), &hash('a'), &default),
+            fingerprints("ba")
+        );
+        let full = fingerprints_after(Some(&fingerprints("0123456789")), &hash('a'), &default);
+        assert_eq!(full.hashes.len(), KEPT_FINGERPRINTS);
+        assert_eq!(full, fingerprints("123456789a"));
+        let updated = names(&["updated"]);
+        assert_eq!(
+            fingerprints_after(Some(&before), &hash('c'), &updated),
+            Fingerprints {
+                hashes: vec![hash('c')],
+                ignored_properties: updated,
+            }
+        );
+    }
+
+    #[test]
+    fn a_kept_fingerprint_counts_only_with_its_list_of_properties() {
+        let default = names(&["created", "updated"]);
+        let text = r#"{"aliases":[],"attachments":[],"cleanedHash":"sha256:00","cleaningVersion":5,"firstPublished":"2031-04-01T08:00:00Z","formerPaths":[],"id":"00000000000000aa","lastPublished":"2031-04-01T08:00:00Z","links":[],"path":"A.md","sourceHash":"sha256:00","state":"published"}"#;
+        let mut entry = parse_manifest_entry(text).expect("an entry");
+        assert!(!keeps_fingerprint(&entry, &hash('a'), &default));
+        entry.fingerprints = Some(fingerprints("ab"));
+        assert!(keeps_fingerprint(&entry, &hash('a'), &default));
+        assert!(keeps_fingerprint(&entry, &hash('b'), &default));
+        assert!(!keeps_fingerprint(&entry, &hash('c'), &default));
+        assert!(!keeps_fingerprint(&entry, &hash('a'), &names(&["updated"])));
+    }
 
     /// The cases that the TypeScript implementation reads too
     /// (`apps/plugin/src/publishing/json.spec.ts`).
@@ -380,6 +545,32 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// The key `fingerprints` of an entry (R108): the cases of the list
+    /// `fingerprints` of `fixtures/canonical/cases.json`, which the
+    /// TypeScript tests read too. An entry with no such key has none yet.
+    #[test]
+    fn reads_the_fingerprints_of_an_entry_as_the_file_states() {
+        let cases: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
+        let cases = cases["fingerprints"]["cases"]
+            .as_array()
+            .expect("the cases file has the list");
+        assert!(cases.len() > 10);
+        for case in cases {
+            let text = case["text"].as_str().expect("a text");
+            let entry = entry_with("5", "[]").replace(
+                r#""formerPaths""#,
+                &format!(r#""fingerprints":{text},"formerPaths""#),
+            );
+            assert_eq!(
+                Some(parse_manifest_entry(&entry).is_some()),
+                case["valid"].as_bool(),
+                "{text}"
+            );
+        }
+        let entry = parse_manifest_entry(&entry_with("5", "[]")).expect("an entry");
+        assert!(entry.fingerprints.is_none());
     }
 
     /// The key `original` of an entry (PUB-100): the cases of

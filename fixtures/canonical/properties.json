@@ -1,5 +1,5 @@
 {
-    "about": "Cases of the rules for the properties of a note (documentation/Canonical Form.md, section \"Notes and their properties\"). The TypeScript and the Rust implementation both read this file. Each expected result is written by hand.",
+    "about": "Cases of the rules for the properties of a note (documentation/Canonical Form.md, section \"Notes and their properties\"). The TypeScript and the Rust implementation both read this file. Each expected result is written by hand. The list \"fingerprint\" holds notes with the properties that the fingerprint leaves out (decision R108) and the text that the fingerprint is the hash of.",
     "ignored": [
         {
             "name": "the property with the value true",
@@ -810,6 +810,80 @@
             "note": "---\naliases:\n  - Cafe\u0301\n---\nText\n",
             "aliases": ["Cafe\u0301"],
             "reserved": []
+        }
+    ],
+    "fingerprint": [
+        {
+            "name": "the properties of the fingerprint are left out, with the state property",
+            "note": "---\ntags: a\ncreated: 2031-04-01\nupdated: 2031-05-02\npublic_note: true\n---\nText\n",
+            "ignored": ["created", "updated"],
+            "text": "---\ntags: a\n---\nText\n"
+        },
+        {
+            "name": "properties that hold no line after the removal go away",
+            "note": "---\nupdated: 2031-05-02\n---\nText\n",
+            "ignored": ["created", "updated"],
+            "text": "Text\n"
+        },
+        {
+            "name": "an empty list gives the source",
+            "note": "---\nupdated: 2031-05-02\npublic_note: true\n---\nText\n",
+            "ignored": [],
+            "text": "---\nupdated: 2031-05-02\n---\nText\n"
+        },
+        {
+            "name": "a property leaves with the lines below it",
+            "note": "---\nupdated:\n  - 2031-05-02\n  - 2031-05-03\ntags: a\n---\nText\n",
+            "ignored": ["updated"],
+            "text": "---\ntags: a\n---\nText\n"
+        },
+        {
+            "name": "a key in quotes is left out too",
+            "note": "---\n\"updated\": 2031-05-02\ntags: a\n---\nText\n",
+            "ignored": ["updated"],
+            "text": "---\ntags: a\n---\nText\n"
+        },
+        {
+            "name": "a key in another letter case stays",
+            "note": "---\nUpdated: 2031-05-02\n---\nText\n",
+            "ignored": ["updated"],
+            "text": "---\nUpdated: 2031-05-02\n---\nText\n"
+        },
+        {
+            "name": "an indented key stays: it is not a property of the note itself",
+            "note": "---\nmeta:\n  updated: 2031-05-02\n---\nText\n",
+            "ignored": ["updated"],
+            "text": "---\nmeta:\n  updated: 2031-05-02\n---\nText\n"
+        },
+        {
+            "name": "a line of the text below the properties stays",
+            "note": "---\ntags: a\n---\nupdated: 2031-05-02\n",
+            "ignored": ["updated"],
+            "text": "---\ntags: a\n---\nupdated: 2031-05-02\n"
+        },
+        {
+            "name": "Windows line ends and a byte order mark",
+            "note": "\ufeff---\r\nupdated: 2031-05-02\r\ntags: a\r\n---\r\nText\r\n",
+            "ignored": ["updated"],
+            "text": "---\ntags: a\n---\nText\n"
+        },
+        {
+            "name": "the text below removed properties that starts with a byte order mark",
+            "note": "---\nupdated: 2031-05-02\n---\n\ufeffText\n",
+            "ignored": ["updated"],
+            "text": "Text\n"
+        },
+        {
+            "name": "properties that are never closed stay",
+            "note": "---\nupdated: 2031-05-02\nText\n",
+            "ignored": ["updated"],
+            "text": "---\nupdated: 2031-05-02\nText\n"
+        },
+        {
+            "name": "the two lines stay when the text below them would be read as properties",
+            "note": "---\nupdated: 2031-05-02\n---\n---\nkept: b\n---\nText\n",
+            "ignored": ["updated"],
+            "text": "---\n---\n---\nkept: b\n---\nText\n"
         }
     ]
 }

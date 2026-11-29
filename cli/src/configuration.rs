@@ -9,13 +9,35 @@ use crate::json::parse_json;
 /// The path of the configuration in the content store.
 pub const CONFIGURATION_FILE: &str = "configuration.json";
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Configuration {
     /// The vault folders whose notes can never be published.
     pub deny_list: Vec<String>,
     /// The optional list `noindexFolders` of the site build (R103): the
     /// program only checks it, and the seal names a change of it (R104).
     pub noindex_folders: Vec<String>,
+    /// The properties that the fingerprint of a note leaves out (R108), each
+    /// one time, in the order of the code points. No key: `created` and
+    /// `updated`.
+    pub fingerprint_ignored_properties: Vec<String>,
+}
+
+/// The properties that the fingerprint of a note leaves out when the
+/// configuration names none (R108).
+pub const DEFAULT_FINGERPRINT_IGNORED_PROPERTIES: [&str; 2] = ["created", "updated"];
+
+impl Default for Configuration {
+    /// The configuration of a content store without the file: an empty deny
+    /// list, and the default properties of the fingerprint.
+    fn default() -> Self {
+        Self {
+            deny_list: Vec::new(),
+            noindex_folders: Vec::new(),
+            fingerprint_ignored_properties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
+                .map(str::to_owned)
+                .to_vec(),
+        }
+    }
 }
 
 /// True when the text is a path inside a vault: relative, with `/`, and with
@@ -54,10 +76,37 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         Some(noindex_folders) => folders_of(Some(noindex_folders), "noindex folders")?,
         None => Vec::new(),
     };
+    // An optional list (R108): the same on every device, as it lives in the
+    // content store.
+    let fingerprint_ignored_properties =
+        match object.and_then(|object| object.get("fingerprintIgnoredProperties")) {
+            Some(names) => property_names_of(names)?,
+            None => Configuration::default().fingerprint_ignored_properties,
+        };
     Ok(Configuration {
         deny_list,
         noindex_folders,
+        fingerprint_ignored_properties,
     })
+}
+
+/// The names of the list `fingerprintIgnoredProperties`, each one time and
+/// in the order of the code points, or an error.
+fn property_names_of(list: &Value) -> Result<Vec<String>, String> {
+    let wrong = || {
+        format!(
+            "{CONFIGURATION_FILE}: the fingerprint ignored properties must be a list of property names"
+        )
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for name in list.as_array().ok_or_else(wrong)? {
+        let name = name
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(wrong)?;
+        names.insert(name.to_owned());
+    }
+    Ok(names.into_iter().collect())
 }
 
 /// The folders of a list of the configuration, or an error that names the list.
@@ -108,6 +157,21 @@ mod tests {
                 .map(|folder| folder.as_str().expect("a folder").to_owned())
                 .collect();
             assert_eq!(configuration.deny_list, expected, "{}", case["name"]);
+            // No key: the default list (R108).
+            let ignored: Vec<String> = case["fingerprintIgnoredProperties"].as_array().map_or_else(
+                || vec!["created".to_owned(), "updated".to_owned()],
+                |names| {
+                    names
+                        .iter()
+                        .map(|name| name.as_str().expect("a property name").to_owned())
+                        .collect()
+                },
+            );
+            assert_eq!(
+                configuration.fingerprint_ignored_properties, ignored,
+                "{}",
+                case["name"]
+            );
         }
     }
 }

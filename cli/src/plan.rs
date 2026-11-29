@@ -337,8 +337,12 @@ fn planned_notes(scan: &Scan, selection: &Selection) -> (Vec<String>, Vec<String
         .iter()
         .filter(|path| !within(&selection.hold, path) && !within(&selection.remove, path))
         // The update of a moved note whose text changed waits for a tick
-        // (R67).
-        .filter(|path| !within(&queue.moved_edited, path) || within(&selection.include, path))
+        // (R67), and the update of a note that is older than the published
+        // version (R108).
+        .filter(|path| {
+            !(within(&queue.moved_edited, path) || within(&queue.older_than_published, path))
+                || within(&selection.include, path)
+        })
         .chain(
             selection
                 .pair

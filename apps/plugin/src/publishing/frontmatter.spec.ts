@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import { sourceOf, STATE_PROPERTY } from './clean.ts'
+import { fingerprintTextOf, sourceOf, STATE_PROPERTY } from './clean.ts'
 import {
     aliasesOf,
     hasFlowProperties,
@@ -24,6 +24,7 @@ interface Cases {
     removed: { name: string; note: string; result: string }[]
     flow: { name: string; note: string; flow: boolean }[]
     aliases: { name: string; note: string; aliases: string[]; reserved: string[] }[]
+    fingerprint: { name: string; note: string; ignored: string[]; text: string }[]
 }
 
 // The file is test data of this repository. The cast is the boundary: a wrong
@@ -51,6 +52,22 @@ describe('aliases of a note', () => {
             aliases: entry.aliases,
             reserved: entry.reserved
         })
+    })
+})
+
+// The text that the fingerprint of a note is the hash of (decision R108).
+describe('fingerprint of a note', () => {
+    test.each(cases.fingerprint.map((entry) => [entry.name, entry] as const))(
+        '%s',
+        (_name, entry) => {
+            expect(fingerprintTextOf(entry.note, entry.ignored)).toBe(entry.text)
+        }
+    )
+
+    test('with no property to leave out, the text of the fingerprint is the source', () => {
+        for (const entry of cases.source) {
+            expect(fingerprintTextOf(entry.note, [])).toBe(entry.source)
+        }
     })
 })
 
@@ -87,5 +104,6 @@ describe('state property of a note', () => {
         expect(cases.state.length).toBeGreaterThan(10)
         expect(cases.flow.length).toBeGreaterThan(10)
         expect(cases.aliases.length).toBeGreaterThan(20)
+        expect(cases.fingerprint.length).toBeGreaterThan(10)
     })
 })

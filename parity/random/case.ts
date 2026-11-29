@@ -146,6 +146,8 @@ class Model {
     readonly journals = new Map<string, string>()
     /** The noindex folders (R114): an edit of the command line applies at once. */
     noindexFolders: string[] = []
+    /** The texts that each note had, the oldest first: a device that lags behind writes one again (R108). */
+    readonly history = new Map<string, FileContent[]>()
     private version = 0
 
     constructor(
@@ -211,6 +213,10 @@ class Model {
         if (random.chance(0.1)) {
             lines.push(`aliases: [${random.pick(NAMES)} again]`)
         }
+        // A date that the fingerprint leaves out by default (R108).
+        if (random.chance(0.3)) {
+            lines.push(`updated: 2031-04-${String(random.between(10, 28))}`)
+        }
         const links = random
             .some(NAMES, 0.25)
             .map((name) => (random.chance(0.3) ? `[[${name}|the ${name}]]` : `[[${name}]]`))
@@ -240,6 +246,7 @@ class Model {
         this.files.set(path, content)
         if (path.endsWith('.md')) {
             this.seen.add(path)
+            this.history.set(path, [...(this.history.get(path) ?? []), content])
         }
     }
 
@@ -423,6 +430,20 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
             return undefined
         }
         const path = random.pick(published.length > 0 && random.chance(0.7) ? published : movable)
+        // A device that lags behind: an earlier text of the note, or its
+        // text with another date (R108).
+        const earlier = (model.history.get(path) ?? []).slice(0, -1)
+        const current = model.files.get(path)
+        if (earlier.length > 0 && random.chance(0.3)) {
+            const text = random.pick(earlier)
+            model.write(path, text)
+            return { do: 'write', why: `an earlier text of ${path}`, files: { [path]: text } }
+        }
+        if (typeof current === 'string' && current.includes('updated: ') && random.chance(0.3)) {
+            const text = current.replace(/updated: [0-9-]+/u, 'updated: 2031-05-01')
+            model.write(path, text)
+            return { do: 'write', why: `another date of ${path}`, files: { [path]: text } }
+        }
         const text = model.text(0.25)
         model.write(path, text)
         return { do: 'write', why: `an edit of ${path}`, files: { [path]: text } }
@@ -548,10 +569,14 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
     model.denyList = denyList
     // The configuration of the other device has no noindex folders.
     model.noindexFolders = []
+    // Sometimes the properties that the fingerprint leaves out too (R108).
+    const ignored = random.chance(0.3)
+        ? { fingerprintIgnoredProperties: random.pick([['updated'], ['tags', 'updated'], []]) }
+        : {}
     return {
         do: 'store',
         why: 'another device changes the deny list',
-        files: { 'configuration.json': JSON.stringify({ denyList }) }
+        files: { 'configuration.json': JSON.stringify({ denyList, ...ignored }) }
     }
 }
 

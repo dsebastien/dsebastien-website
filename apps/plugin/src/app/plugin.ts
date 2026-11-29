@@ -73,6 +73,7 @@ const STATE_ICONS: Record<NoteStateKind, string> = {
     technical: 'refresh-cw',
     moved: 'move-right',
     movedEdited: 'move-right',
+    older: 'history',
     new: 'circle',
     unpublish: 'minus-circle',
     forced: 'shield-alert',
@@ -433,7 +434,9 @@ export class VaultPublishPlugin extends Plugin {
                 const kind = path === undefined ? undefined : this.center.stateOf(path).kind
                 if (
                     path === undefined ||
-                    !['live', 'changed', 'technical', 'moved', 'movedEdited'].includes(kind ?? '')
+                    !['live', 'changed', 'technical', 'moved', 'movedEdited', 'older'].includes(
+                        kind ?? ''
+                    )
                 ) {
                     return false
                 }

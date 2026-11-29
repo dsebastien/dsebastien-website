@@ -2,6 +2,7 @@
 // content store (GATE-04 of the spec). The Rust twin is `cli/src/configuration.rs`.
 
 import { parseJson } from './json.ts'
+import { sortByCodePoint } from './order.ts'
 
 /** The path of the configuration in the content store. */
 export const CONFIGURATION_FILE = 'configuration.json'
@@ -24,7 +25,16 @@ export interface Configuration {
      * the site build applies them; the publishing tool only checks them.
      */
     readonly noindexFolders: readonly string[]
+    /**
+     * The properties that the fingerprint of a note leaves out (R108), each
+     * one time, in the order of the code points. No key: `created` and
+     * `updated`.
+     */
+    readonly fingerprintIgnoredProperties: readonly string[]
 }
+
+/** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
+export const DEFAULT_FINGERPRINT_IGNORED_PROPERTIES: readonly string[] = ['created', 'updated']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -38,7 +48,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function parseConfiguration(text: string | undefined): Configuration {
     if (text === undefined) {
-        return { denyList: [], noindexFolders: [] }
+        return {
+            denyList: [],
+            noindexFolders: [],
+            fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
+        }
     }
     let value: unknown
     try {
@@ -51,7 +65,25 @@ export function parseConfiguration(text: string | undefined): Configuration {
     // An optional list (R103), but a wrong one is never read as an empty one.
     const noindexFolders =
         'noindexFolders' in object ? foldersOf(object['noindexFolders'], 'noindex folders') : []
-    return { denyList, noindexFolders }
+    // An optional list (R108): the same on every device, as it lives in the content store.
+    const fingerprintIgnoredProperties =
+        'fingerprintIgnoredProperties' in object
+            ? propertyNamesOf(object['fingerprintIgnoredProperties'])
+            : DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
+    return { denyList, noindexFolders, fingerprintIgnoredProperties }
+}
+
+/** The names of the list `fingerprintIgnoredProperties`, each one time and sorted, or an error. */
+function propertyNamesOf(list: unknown): readonly string[] {
+    if (
+        !Array.isArray(list) ||
+        !list.every((name: unknown): name is string => typeof name === 'string' && name !== '')
+    ) {
+        throw new Error(
+            `${CONFIGURATION_FILE}: the fingerprint ignored properties must be a list of property names`
+        )
+    }
+    return sortByCodePoint([...new Set(list)])
 }
 
 /** The folders of a list of the configuration, or an error that names the list. */

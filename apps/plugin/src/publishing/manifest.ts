@@ -1,5 +1,5 @@
 import type { FormerPath } from '@dsebastien-website/resolver'
-import { isAttachmentList } from './attachments.ts'
+import { ATTACHMENT_HASH, isAttachmentList } from './attachments.ts'
 import type { Attachment } from './attachments.ts'
 import { isVaultPath } from './configuration.ts'
 import { sha256Hex } from './hash.ts'
@@ -21,6 +21,21 @@ export const MANIFEST_FOLDER = 'manifest'
 /** The folder of the cleaned notes in the content store. */
 export const NOTES_FOLDER = 'notes'
 
+/** The most fingerprints that an entry keeps (R108): the last texts that were published for the note. */
+export const KEPT_FINGERPRINTS = 10
+
+/**
+ * The fingerprints of the last texts that were published for a note
+ * (decision R108), with the properties that they leave out.
+ */
+// A type alias, not an interface: the canonical form takes any object of data.
+export type Fingerprints = {
+    /** From 1 to 10 fingerprints, each one time, the oldest first: the last one is the published text. */
+    readonly hashes: readonly string[]
+    /** The properties that the fingerprints leave out, each one time, in the order of the code points. */
+    readonly ignoredProperties: readonly string[]
+}
+
 // A type alias, not an interface: the canonical form takes any object of data.
 export type ManifestEntry = {
     /** The aliases of the note that get a URL, each one time, in the order of the code points. */
@@ -29,6 +44,12 @@ export type ManifestEntry = {
     readonly attachments: readonly Attachment[]
     readonly cleanedHash: string
     readonly cleaningVersion: number
+    /**
+     * The fingerprints of the last texts that were published for the note
+     * (R108). An entry from before R108 has no such key until its next
+     * publication.
+     */
+    readonly fingerprints?: Fingerprints
     /** The time of the run of the first publication. */
     readonly firstPublished: string
     /** The paths that the note had before, in the order in which they were added. */
@@ -58,6 +79,51 @@ export type ManifestEntry = {
      * it (decision R67). An entry with no held update has no such key.
      */
     readonly updateHeld?: true
+}
+
+/** True when the two lists of properties are the same list. */
+function sameNames(one: readonly string[], two: readonly string[]): boolean {
+    return one.length === two.length && one.every((name, index) => name === two[index])
+}
+
+/**
+ * The fingerprints of an entry after a publication of a text with this
+ * fingerprint, made with these properties left out (decision R108): the
+ * fingerprint comes last, once, and the entry keeps the last 10. Kept
+ * fingerprints made with another list are cleared: the old texts are not kept
+ * to compute them again.
+ */
+export function fingerprintsAfter(
+    before: Fingerprints | undefined,
+    fingerprint: string,
+    ignoredProperties: readonly string[]
+): Fingerprints {
+    const kept =
+        before !== undefined && sameNames(before.ignoredProperties, ignoredProperties)
+            ? before.hashes.filter((hash) => hash !== fingerprint)
+            : []
+    return {
+        hashes: [...kept, fingerprint].slice(-KEPT_FINGERPRINTS),
+        ignoredProperties: [...ignoredProperties]
+    }
+}
+
+/**
+ * True when the entry keeps this fingerprint, made with these properties left
+ * out (decision R108): the note has the text of a publication of the note,
+ * the current one included, but for those properties.
+ */
+export function keepsFingerprint(
+    entry: { readonly fingerprints?: Fingerprints },
+    fingerprint: string,
+    ignoredProperties: readonly string[]
+): boolean {
+    const { fingerprints } = entry
+    return (
+        fingerprints !== undefined &&
+        sameNames(fingerprints.ignoredProperties, ignoredProperties) &&
+        fingerprints.hashes.includes(fingerprint)
+    )
 }
 
 /**
@@ -128,6 +194,35 @@ function isOriginal(value: unknown): value is Original {
     )
 }
 
+/** True when the texts are each one time, in the order of the code points. */
+function isSortedOnce(texts: readonly string[]): boolean {
+    return texts.every(
+        (text, index) => index === 0 || compareCodePoints(texts[index - 1] ?? '', text) < 0
+    )
+}
+
+/**
+ * True when the value is the `fingerprints` of an entry: exactly a list
+ * `hashes` of 1 to 10 hashes, each one time, and a list `ignoredProperties`
+ * of names that are not empty, each one time, in the order of the code points.
+ */
+function isFingerprints(value: unknown): value is Fingerprints {
+    if (!isRecord(value) || Object.keys(value).length !== 2) {
+        return false
+    }
+    const { hashes, ignoredProperties } = value
+    return (
+        isTextList(hashes) &&
+        hashes.length >= 1 &&
+        hashes.length <= KEPT_FINGERPRINTS &&
+        hashes.every((hash) => ATTACHMENT_HASH.test(hash)) &&
+        new Set(hashes).size === hashes.length &&
+        isTextList(ignoredProperties) &&
+        ignoredProperties.every((name) => name !== '') &&
+        isSortedOnce(ignoredProperties)
+    )
+}
+
 /** The form of the identity of a note: 16 hexadecimal digits. It names the file of the entry. */
 const NOTE_ID = /^[0-9a-f]{16}$/
 
@@ -153,6 +248,7 @@ export function parseManifestEntry(text: string, file: string): ManifestEntry {
     }
     const { aliases, attachments, cleanedHash, cleaningVersion, firstPublished, formerPaths } =
         value
+    const { fingerprints } = value
     const { id, lastPublished, links, noteType, original, path, sourceHash, state, updateHeld } =
         value
     if (
@@ -162,6 +258,7 @@ export function parseManifestEntry(text: string, file: string): ManifestEntry {
         typeof cleaningVersion !== 'number' ||
         !Number.isSafeInteger(cleaningVersion) ||
         cleaningVersion < 0 ||
+        (fingerprints !== undefined && !isFingerprints(fingerprints)) ||
         typeof firstPublished !== 'string' ||
         !isFormerPathList(formerPaths) ||
         typeof id !== 'string' ||
@@ -190,6 +287,14 @@ export function parseManifestEntry(text: string, file: string): ManifestEntry {
         })),
         cleanedHash,
         cleaningVersion,
+        ...(fingerprints === undefined
+            ? {}
+            : {
+                  fingerprints: {
+                      hashes: [...fingerprints.hashes],
+                      ignoredProperties: [...fingerprints.ignoredProperties]
+                  }
+              }),
         firstPublished,
         formerPaths: formerPaths.map((item) =>
             typeof item === 'string' ? item : { path: item.path, time: item.time }

@@ -546,9 +546,12 @@ function listsOf(
     const pairTo = selection.pair.map((pairing) => pairing.to)
     const held = new Set(selection.hold)
     const removed = new Set(selection.remove)
-    // The update of a moved note whose text changed waits for a tick (R67).
+    // The update of a moved note whose text changed waits for a tick (R67),
+    // and the update of a note that is older than the published version (R108).
     const included = new Set(selection.include)
-    const waiting = new Set(queue.movedEdited.filter((path) => !included.has(path)))
+    const waiting = new Set(
+        [...queue.movedEdited, ...queue.olderThanPublished].filter((path) => !included.has(path))
+    )
     const forcedRemove = [...forced, ...queue.unpublishedUnderGuard]
     const remove = selection.remove.filter((path) => !underGuard.has(path))
     // The published entries that stay, at their paths after the plan, and

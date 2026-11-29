@@ -44,6 +44,8 @@ const SECTION_LINES = 200
 const LISTS: readonly { list: ViewList; label: string }[] = [
     { list: 'new', label: 'New' },
     { list: 'changed', label: 'Changed' },
+    // Shown only when it has a note: a narrow pane keeps its tabs (R108).
+    { list: 'older', label: 'Older than published' },
     { list: 'toRemove', label: 'To remove' },
     { list: 'unchanged', label: 'Unchanged' }
 ]
@@ -55,6 +57,7 @@ const GROUP_TEXT: Record<RowGroup, string> = {
     changed: '',
     technical: 'technical update',
     movedEdited: 'moved, its new text waits for a tick',
+    older: 'older than the published version',
     forced: 'a guard excludes it: every publication removes it',
     unpublishedUnderGuard: 'unpublished, a guard excludes it: its entry leaves the store',
     unpublish: 'will be unpublished',
@@ -67,6 +70,7 @@ const PUBLISHED_GROUPS = new Set<RowGroup>([
     'changed',
     'technical',
     'movedEdited',
+    'older',
     'forced',
     'unpublish',
     'missing',
@@ -439,6 +443,10 @@ export class PublicationCenterView extends ItemView {
         this.#tabs.empty()
         for (const { list, label } of LISTS) {
             const count = rows?.[list].length
+            // The list of the older notes shows only when it has one (R108).
+            if (list === 'older' && (count ?? 0) === 0 && this.#list !== 'older') {
+                continue
+            }
             const tab = this.#tabs.createEl('button', {
                 cls: list === this.#list ? 'vault-publish-tab is-active' : 'vault-publish-tab',
                 text: count === undefined ? label : `${label} ${count.toLocaleString()}`,
@@ -527,7 +535,14 @@ export class PublicationCenterView extends ItemView {
         this.#summary.createSpan({
             text: `Shown ${summary.shown.toLocaleString()} of ${summary.total.toLocaleString()} · Selected ${summary.selected.toLocaleString()}${summary.hidden > 0 ? ` (${summary.hidden.toLocaleString()} not shown)` : ''}`
         })
-        if (queue === undefined || this.#list === 'unchanged') {
+        // No bulk tick on the older notes: each one is a choice of its own (R108).
+        if (this.#list === 'older') {
+            this.#summary.createEl('p', {
+                cls: 'vault-publish-older',
+                text: 'Older than the published version: each note has the text of an earlier publication, but for its dates. This vault may lag behind another device, and a publication would put an older text live. A publication takes a note of this list only when you tick it.'
+            })
+        }
+        if (queue === undefined || this.#list === 'unchanged' || this.#list === 'older') {
             return
         }
         const paths = this.#shown.map((row) => row.path)
@@ -681,6 +696,7 @@ export class PublicationCenterView extends ItemView {
             row.group === 'changed' ||
             row.group === 'technical' ||
             row.group === 'movedEdited' ||
+            row.group === 'older' ||
             row.group === 'unchanged'
         ) {
             menu.addItem((item) =>

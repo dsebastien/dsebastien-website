@@ -828,5 +828,86 @@
             "stale": false
         },
         { "name": "half a text", "text": "{\"comm", "ageSeconds": 3600, "stale": false }
-    ]
+    ],
+    "fingerprints": {
+        "about": "The key fingerprints of a manifest entry, as it is written in the file (decision R108): an object with exactly the list hashes, from 1 to 10 hashes in the form sha256: and 64 small hexadecimal digits, each one time, the last one the fingerprint of the published text, and the list ignoredProperties, the property names that the fingerprints leave out, each one time, not empty, in the order of the code points. An entry with no such key is valid: it has no fingerprint yet.",
+        "cases": [
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"created\",\"updated\"]}",
+                "valid": true
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"ignoredProperties\":[\"created\",\"updated\"]}",
+                "valid": true
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[]}",
+                "valid": true
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"sha256:4444444444444444444444444444444444444444444444444444444444444444\",\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"sha256:6666666666666666666666666666666666666666666666666666666666666666\",\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"sha256:8888888888888888888888888888888888888888888888888888888888888888\",\"sha256:9999999999999999999999999999999999999999999999999999999999999999\"],\"ignoredProperties\":[\"updated\"]}",
+                "valid": true
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"sha256:4444444444444444444444444444444444444444444444444444444444444444\",\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"sha256:6666666666666666666666666666666666666666666666666666666666666666\",\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"sha256:8888888888888888888888888888888888888888888888888888888888888888\",\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[],\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"],\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:00\"],\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[3],\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"updated\",\"created\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"updated\",\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[3]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"ignoredProperties\":[\"updated\"]}",
+                "valid": false
+            },
+            {
+                "text": "{\"hashes\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"ignoredProperties\":[\"updated\"],\"list\":\"a\"}",
+                "valid": false
+            },
+            {
+                "text": "[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
+                "valid": false
+            },
+            {
+                "text": "\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+                "valid": false
+            }
+        ]
+    }
 }

@@ -493,6 +493,33 @@ describe('the publication center', () => {
         expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
     }, 60_000)
 
+    test('lists a note that is older than the published version apart, unticked, and publishes no ticked one that changed after the check (R108)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const first = await readFile(join(vault, NOTE), 'utf8')
+        await writeFile(join(vault, NOTE), `${first}A second paragraph.\n`)
+        await center.check()
+        await center.publish()
+        // A device that lags behind still has the first text.
+        await writeFile(join(vault, NOTE), first)
+        await center.check()
+        expect(center.state.queue?.olderThanPublished).toEqual([NOTE])
+        expect(center.label()).toBe('Nothing to publish')
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        expect(center.label()).toBe('Publish: 1 update')
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        await writeFile(join(vault, NOTE), `${first}A third paragraph.\n`)
+
+        await center.publish()
+
+        expect(center.state.error).toContain('changed after the check')
+        expect(center.state.choices.include).toEqual([])
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 60_000)
+
     test('a takedown after a rename with no check finds the note where the content store has it', async () => {
         await using stores = await makeTestStores()
         const { vault, center } = await setUp(stores)

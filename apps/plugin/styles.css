@@ -52,8 +52,13 @@
     font-size: var(--font-ui-small);
 }
 
-.vault-publish-technical {
+.vault-publish-technical,
+.vault-publish-older {
     flex-basis: 100%;
+}
+
+.vault-publish-older {
+    margin: 0;
 }
 
 .vault-publish-scroller {

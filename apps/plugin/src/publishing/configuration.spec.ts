@@ -15,6 +15,7 @@ interface Cases {
         text: string | null
         denyList?: string[]
         noindexFolders?: string[]
+        fingerprintIgnoredProperties?: string[]
         error?: string
     }[]
 }
@@ -32,7 +33,12 @@ describe('the configuration of the content store', () => {
         }
         expect(read()).toEqual({
             denyList: entry.denyList ?? [],
-            noindexFolders: entry.noindexFolders ?? []
+            noindexFolders: entry.noindexFolders ?? [],
+            // No key: the default list (R108).
+            fingerprintIgnoredProperties: entry.fingerprintIgnoredProperties ?? [
+                'created',
+                'updated'
+            ]
         })
     })
 
@@ -42,6 +48,17 @@ describe('the configuration of the content store', () => {
         )
         expect(
             cases.cases.filter((entry) => entry.error?.includes('noindex folders') === true).length
+        ).toBeGreaterThan(3)
+    })
+
+    test('the shared file has valid and refused texts of the properties of the fingerprint (R108)', () => {
+        expect(
+            cases.cases.filter((entry) => entry.fingerprintIgnoredProperties !== undefined).length
+        ).toBeGreaterThan(2)
+        expect(
+            cases.cases.filter(
+                (entry) => entry.error?.includes('fingerprint ignored properties') === true
+            ).length
         ).toBeGreaterThan(3)
     })
 })

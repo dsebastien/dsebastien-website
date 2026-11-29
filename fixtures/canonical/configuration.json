@@ -1,5 +1,5 @@
 {
-    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList` and `noindexFolders` are what a valid text gives, and `error` is the message that both give for a text that they refuse.",
+    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders` and `fingerprintIgnoredProperties` are what a valid text gives (no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse.",
     "cases": [
         {
             "name": "no file",
@@ -64,6 +64,52 @@
             "name": "a deny list entry that leaves the vault",
             "text": "{\"denyList\": [\"../Locked Shed\"]}",
             "error": "configuration.json: the deny list entry \"../Locked Shed\" is not a vault path. Write a folder as \"Folder/Sub folder\""
+        },
+        {
+            "name": "the properties that the fingerprint leaves out",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"updated\", \"modified\"]}",
+            "denyList": [],
+            "noindexFolders": [],
+            "fingerprintIgnoredProperties": ["modified", "updated"]
+        },
+        {
+            "name": "a fingerprint that leaves out no property",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": []}",
+            "denyList": [],
+            "noindexFolders": [],
+            "fingerprintIgnoredProperties": []
+        },
+        {
+            "name": "a property of the fingerprint named two times counts one time",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"updated\", \"created\", \"updated\"]}",
+            "denyList": [],
+            "noindexFolders": [],
+            "fingerprintIgnoredProperties": ["created", "updated"]
+        },
+        {
+            "name": "properties of the fingerprint that are not a list",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": \"updated\"}",
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+        },
+        {
+            "name": "properties of the fingerprint as null",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": null}",
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+        },
+        {
+            "name": "a property of the fingerprint that is not a text",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"updated\", 3]}",
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+        },
+        {
+            "name": "an empty property name of the fingerprint",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"\"]}",
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+        },
+        {
+            "name": "a wrong deny list comes before wrong properties of the fingerprint",
+            "text": "{\"denyList\": 3, \"fingerprintIgnoredProperties\": 3}",
+            "error": "configuration.json: the deny list must be a list of folders"
         },
         {
             "name": "a text that is not JSON",

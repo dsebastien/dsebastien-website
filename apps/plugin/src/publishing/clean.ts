@@ -1,4 +1,5 @@
 import { marksOf, withoutProperty } from './frontmatter.ts'
+import { contentHash } from './hash.ts'
 
 // The cleaning step: a selected note becomes one cleaned note (MOD-03 of the
 // spec). The Rust twin is `cli/src/clean.rs`.
@@ -17,13 +18,36 @@ export const STATE_PROPERTY = 'public_note'
  * the tool had to add the properties to write it.
  */
 export function sourceOf(text: string): string {
-    // The property is removed from the text as the vault has it, as the guard
-    // and the write read it. The line ends are converted after: a first
+    return fingerprintTextOf(text, [])
+}
+
+/**
+ * The text that the fingerprint of a note is the hash of (decision R108):
+ * the source, also without the properties of the list
+ * `fingerprintIgnoredProperties`, each removed as the state property is. With
+ * an empty list, it is the source.
+ */
+export function fingerprintTextOf(text: string, ignored: readonly string[]): string {
+    // The properties are removed from the text as the vault has it, as the
+    // guard and the write read it. The line ends are converted after: a first
     // line `---` with two carriage returns must not open properties here.
     const unmarked = text.slice(marksOf(text).length)
-    const source = withoutProperty(unmarked, STATE_PROPERTY).replaceAll('\r\n', '\n')
+    const kept = [STATE_PROPERTY, ...ignored].reduce(
+        (rest, key) => withoutProperty(rest, key),
+        unmarked
+    )
+    const source = kept.replaceAll('\r\n', '\n')
     // The text below removed properties can start with a mark too.
     return source.slice(marksOf(source).length)
+}
+
+/**
+ * The fingerprint of a note (decision R108): `sha256:` and the hash of the
+ * text of `fingerprintTextOf`. A text that differs from another one only in
+ * these properties has its fingerprint.
+ */
+export function fingerprintOf(text: string, ignored: readonly string[]): string {
+    return contentHash(fingerprintTextOf(text, ignored))
 }
 
 /**

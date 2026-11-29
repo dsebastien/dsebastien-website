@@ -163,6 +163,23 @@ describe('published notes of a content store', () => {
         expect((await readPublication()).removed.map((note) => note.vaultPath)).toEqual(['Gone.md'])
     })
 
+    test('read an entry with the fingerprints of its published texts as any other entry (issue 74)', async () => {
+        const fingerprints = {
+            hashes: [`sha256:${'a'.repeat(64)}`],
+            ignoredProperties: ['created', 'updated']
+        }
+        await contentStore({
+            'a.json': { ...ENTRY, id: 'aaaaaaaaaaaaaaaa', path: 'Kept.md', fingerprints }
+        })
+
+        const notes = await readPublishedNotes()
+
+        expect(notes.map((note) => [note.vaultPath, note.id])).toEqual([
+            ['Kept.md', 'aaaaaaaaaaaaaaaa']
+        ])
+        expect(Object.keys(notes[0] ?? {})).not.toContain('fingerprints')
+    })
+
     test('read the post that the tool verified as the original of a note (issue 55)', async () => {
         const original = {
             checked: '2031-04-01T08:00:00Z',

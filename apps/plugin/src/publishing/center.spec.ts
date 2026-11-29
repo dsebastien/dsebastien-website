@@ -39,6 +39,7 @@ function queueOf(lists: Partial<PublicationQueue>): PublicationQueue {
         changed: [],
         missing: [],
         movedEdited: [],
+        olderThanPublished: [],
         new: [],
         pairings: [],
         proposals: [],
@@ -454,5 +455,66 @@ describe('a moved note whose text is not the published text (R67)', () => {
         expect(stateOfNote(MOVED, NO_CHOICES, 'New place.md', false).label).toBe(
             'Live: moves to this path at the next publication, and its new text waits for a tick'
         )
+    })
+})
+
+describe('a note that is older than the published version (R108)', () => {
+    const OLDER = queueOf({
+        changed: ['Edited.md', 'Lagging.md'],
+        olderThanPublished: ['Lagging.md']
+    })
+
+    test('is listed apart, unticked by default, and a tick by hand includes it', () => {
+        const rows = rowsOf(OLDER, NO_CHOICES)
+        expect(rows.older).toEqual([
+            { path: 'Lagging.md', group: 'older', checkable: true, ticked: false, locked: false }
+        ])
+        expect(rows.changed.map((row) => row.path)).toEqual(['Edited.md'])
+        expect(planOfChoices(OLDER, NO_CHOICES, [], []).update).toEqual(['Edited.md'])
+        expect(describePlan(planOfChoices(OLDER, NO_CHOICES, [], []))).toBe('Publish: 1 update')
+        const ticked = toggleRow(OLDER, NO_CHOICES, 'Lagging.md')
+        expect(rowsOf(OLDER, ticked).older[0]?.ticked).toBe(true)
+        expect(selectionOf(OLDER, ticked).include).toEqual(['Lagging.md'])
+        expect(planOfChoices(OLDER, ticked, [], []).update).toEqual(['Edited.md', 'Lagging.md'])
+        expect(reconcile(OLDER, ticked)).toEqual(ticked)
+        expect(toggleRow(OLDER, ticked, 'Lagging.md')).toEqual({ ...ticked, include: [] })
+    })
+
+    test('is never in a bulk tick, and an untick of the changed notes does not hold it', () => {
+        expect(
+            selectionOf(OLDER, setTicks(OLDER, NO_CHOICES, ['Lagging.md'], true)).include
+        ).toEqual([])
+        const unticked = setTicks(OLDER, NO_CHOICES, ['Edited.md', 'Lagging.md'], false)
+        expect(selectionOf(OLDER, unticked).hold).toEqual(['Edited.md'])
+    })
+
+    test('a tick of it is dropped when a check finds it no more older', () => {
+        const ticked = toggleRow(OLDER, NO_CHOICES, 'Lagging.md')
+        const after = queueOf({ changed: ['Edited.md'], unchanged: ['Lagging.md'] })
+        expect(reconcile(after, ticked).include).toEqual([])
+    })
+
+    test('a mark for the unpublish takes it to the list of the notes to remove', () => {
+        const marked = markUnpublish(OLDER, NO_CHOICES, 'Lagging.md')
+        expect(rowsOf(OLDER, marked).older).toEqual([])
+        expect(rowsOf(OLDER, marked).toRemove.map((row) => row.path)).toEqual(['Lagging.md'])
+    })
+
+    test('a moved note that is also older is listed with the older notes', () => {
+        const both = queueOf({
+            changed: ['New place.md'],
+            movedEdited: ['New place.md'],
+            olderThanPublished: ['New place.md'],
+            renamed: [{ from: 'Old place.md', to: 'New place.md' }]
+        })
+        expect(rowsOf(both, NO_CHOICES).older.map((row) => row.group)).toEqual(['older'])
+        expect(rowsOf(both, NO_CHOICES).changed).toEqual([])
+    })
+
+    test('says that its text is older than the published version', () => {
+        expect(stateOfNote(OLDER, NO_CHOICES, 'Lagging.md', false)).toEqual({
+            kind: 'older',
+            label: 'Live: its text is older than the published version, and waits for a tick'
+        })
     })
 })

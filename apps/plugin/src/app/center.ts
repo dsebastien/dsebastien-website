@@ -1109,8 +1109,9 @@ export class PublicationCenter {
      * The check of the vault and of the copy: the four lists, the moves and
      * the pairings. The edits before it are no marks after it. With
      * `keepTicked` (a check after a run of an agent, issue 41), the new
-     * notes, the moved notes whose text changed, and the notes that the
-     * author ticked stay marked: the author did not look at the lists, and a
+     * notes, the moved notes whose text changed, the notes that are older
+     * than the published version and the notes that the author ticked stay
+     * marked: the author did not look at the lists, and a
      * publication of the view must stop on them.
      */
     async #check(keepTicked = false): Promise<void> {
@@ -1139,7 +1140,8 @@ export class PublicationCenter {
             ...choices.include,
             ...choices.pair.map((one) => one.to),
             ...(queue?.new ?? []),
-            ...(queue?.movedEdited ?? [])
+            ...(queue?.movedEdited ?? []),
+            ...(queue?.olderThanPublished ?? [])
         ])
         for (const path of before) {
             if (kept.has(path)) {
@@ -1856,8 +1858,9 @@ export class PublicationCenter {
         stored: StoredPlan
     ): void {
         // A ticked moved note whose text is not the published text can be
-        // another note too (R67).
-        const moved = new Set(queue.movedEdited)
+        // another note too (R67), and a ticked note that is older than the
+        // published version is a text that the author chose (R108).
+        const moved = new Set([...queue.movedEdited, ...queue.olderThanPublished])
         const fresh = [
             ...new Set([
                 ...expected.publish,

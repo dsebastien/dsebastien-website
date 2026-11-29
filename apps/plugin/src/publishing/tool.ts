@@ -1,11 +1,12 @@
 import { attachmentsOf, keyOf, MAX_ATTACHMENT_SIZE, removedAttachments } from './attachments.ts'
 import type { Attachment, RemovedAttachment, TooLarge } from './attachments.ts'
 import { toCanonicalJson } from './canonical.ts'
-import { CLEANING_VERSION, cleanNote, sourceOf, STATE_PROPERTY } from './clean.ts'
+import { CLEANING_VERSION, cleanNote, fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
 import { linksOf } from './links.ts'
 import type { CanonicalValue } from './canonical.ts'
 import {
     CONFIGURATION_FILE,
+    DEFAULT_FINGERPRINT_IGNORED_PROPERTIES,
     configurationText,
     isVaultPath,
     parseConfiguration
@@ -38,7 +39,14 @@ import { guardOfPath, IGNORE_PROPERTY } from './guards.ts'
 import { bytesHash, contentHash, sha256Hex } from './hash.ts'
 import { inexactNumberOf, parseJson } from './json.ts'
 import type { NoteLink } from './links.ts'
-import { MANIFEST_FOLDER, manifestFile, NOTES_FOLDER, noteId, readManifest } from './manifest.ts'
+import {
+    fingerprintsAfter,
+    MANIFEST_FOLDER,
+    manifestFile,
+    NOTES_FOLDER,
+    noteId,
+    readManifest
+} from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
 import { isNoteType, sameNoteType } from './note-types.ts'
 import type { NoteType } from './note-types.ts'
@@ -506,7 +514,10 @@ export async function statusWithEdits(given: Device): Promise<{
     readonly edits: readonly EditEvent[]
     /** The published entries whose attachments list a file under a guard now (`guardedAttachments` of a plan). */
     readonly guardedEntries: readonly GuardedEntry[]
-    /** The source hash of each candidate and of each note of `movedEdited`, as the scan read it (issue 111). */
+    /**
+     * The source hash of each candidate and of each note of `movedEdited` and
+     * of `olderThanPublished`, as the scan read it (issue 111, R108).
+     */
     readonly sources: ReadonlyMap<string, string>
     /** True when `configuration.json` is not the file of the last publication (issue 108). */
     readonly configurationChanged: boolean
@@ -537,12 +548,14 @@ export async function statusWithEdits(given: Device): Promise<{
         edits: eventsSince(state.scan.edits),
         guardedEntries: state.scan.guardedEntries,
         sources: new Map(
-            [...state.scan.queue.new, ...state.scan.queue.movedEdited].flatMap(
-                (path): [string, string][] => {
-                    const note = state.scan.notes.get(path)
-                    return note === undefined ? [] : [[path, note.sourceHash]]
-                }
-            )
+            [
+                ...state.scan.queue.new,
+                ...state.scan.queue.movedEdited,
+                ...state.scan.queue.olderThanPublished
+            ].flatMap((path): [string, string][] => {
+                const note = state.scan.notes.get(path)
+                return note === undefined ? [] : [[path, note.sourceHash]]
+            })
         ),
         configurationChanged: configurationChanged(state.scan.edits, state.configurationHash),
         ...(await foldersSincePublication(device, state.scan.edits, state.configurationHash)),
@@ -611,6 +624,9 @@ interface NoteTexts {
     readonly links: readonly NoteLink[]
     readonly attachments: readonly Attachment[]
     readonly noteType: NoteType | undefined
+    /** The fingerprint of the text (R108), and the properties that it leaves out. */
+    readonly fingerprint: string
+    readonly fingerprintIgnored: readonly string[]
 }
 
 /** A plan with everything that its publication needs. */
@@ -720,6 +736,7 @@ async function recordFor(
         const cleaned = cleanNote(source)
         const aliases = aliasesOf(source)
         const noteType = newTypes.get(path) ?? scan.noteTypes.get(path)
+        const fingerprintIgnored = scan.configuration.fingerprintIgnoredProperties
         texts.set(path, {
             source,
             textHash: contentHash(text),
@@ -727,7 +744,10 @@ async function recordFor(
             cleaned,
             links,
             attachments,
-            noteType
+            noteType,
+            // The fingerprint of the text, with the list of the configuration (R108).
+            fingerprint: fingerprintOf(text, fingerprintIgnored),
+            fingerprintIgnored
         })
         notes.push({
             aliases: aliases.aliases,
@@ -1084,6 +1104,12 @@ function entryOf(
         attachments: texts.attachments,
         cleanedHash: contentHash(texts.cleaned),
         cleaningVersion: CLEANING_VERSION,
+        // The fingerprint of the published text comes last (R108).
+        fingerprints: fingerprintsAfter(
+            before?.fingerprints,
+            texts.fingerprint,
+            texts.fingerprintIgnored
+        ),
         links: texts.links,
         ...(texts.noteType === undefined ? {} : { noteType: texts.noteType }),
         ...(original === undefined ? {} : { original }),
@@ -2794,7 +2820,11 @@ async function scansOfOneRead(
             manifest,
             journals,
             // The queue never reads the noindex folders (R103).
-            configuration: { denyList: present, noindexFolders: [] },
+            configuration: {
+                denyList: present,
+                noindexFolders: [],
+                fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
+            },
             noteTypes: NO_NOTE_TYPES,
             edits: log
         })

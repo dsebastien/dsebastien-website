@@ -6,7 +6,7 @@ import {
     tooLargeOf
 } from './attachments.ts'
 import type { TooLarge } from './attachments.ts'
-import { CLEANING_VERSION, sourceOf, STATE_PROPERTY } from './clean.ts'
+import { CLEANING_VERSION, fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
 import type { Configuration } from './configuration.ts'
 import { openProposals } from './edits.ts'
 import type { EditEvent, EditsLog } from './edits.ts'
@@ -14,6 +14,7 @@ import { removeProperty, setProperty } from './frontmatter.ts'
 import { guardOf, guardOfPath } from './guards.ts'
 import { contentHash } from './hash.ts'
 import { LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
+import { keepsFingerprint } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
 import {
     firstPart,
@@ -73,6 +74,14 @@ export type QueueLists = {
      * includes them (decision R67).
      */
     readonly movedEdited: readonly string[]
+    /**
+     * The notes of `changed` whose source is not the published source and
+     * whose fingerprint is one that their entry keeps, the current one
+     * included: the text of an earlier publication, but for the properties
+     * that the fingerprint leaves out (decision R108). A device that lags
+     * behind has them. Their update waits until the selection includes them.
+     */
+    readonly olderThanPublished: readonly string[]
     /** The candidates. */
     readonly new: readonly string[]
     /**
@@ -127,6 +136,11 @@ export interface ScannedNote {
     readonly stateIsSet: boolean
     /** True when the note itself names the state property, in any form. */
     readonly namesState: boolean
+    /**
+     * The fingerprint of the text, with the list of the configuration
+     * (R108): only for a note at a path that a published entry can have.
+     */
+    readonly fingerprint?: string
 }
 
 /**
@@ -400,7 +414,15 @@ export async function computeQueue(input: {
             textHash: contentHash(text),
             sourceHash: contentHash(source),
             stateIsSet: setProperty(text, STATE_PROPERTY, 'true') === text,
-            namesState: removeProperty(text, STATE_PROPERTY) !== text
+            namesState: removeProperty(text, STATE_PROPERTY) !== text,
+            ...(publishedPaths.has(path)
+                ? {
+                      fingerprint: fingerprintOf(
+                          text,
+                          input.configuration.fingerprintIgnoredProperties
+                      )
+                  }
+                : {})
         })
     }
 
@@ -447,6 +469,7 @@ export async function computeQueue(input: {
     const lists = {
         changed: [] as string[],
         new: [] as string[],
+        olderThanPublished: [] as string[],
         technicalUpdates: [] as string[],
         tooLarge: [] as TooLarge[],
         toRemove: [] as string[],
@@ -470,6 +493,18 @@ export async function computeQueue(input: {
         lists.tooLarge.push(...tooLarge)
         if (note.sourceHash !== entry.sourceHash) {
             lists.changed.push(path)
+            // The text of an earlier publication, but for the properties
+            // that the fingerprint leaves out: a device that lags behind (R108).
+            if (
+                note.fingerprint !== undefined &&
+                keepsFingerprint(
+                    entry,
+                    note.fingerprint,
+                    input.configuration.fingerprintIgnoredProperties
+                )
+            ) {
+                lists.olderThanPublished.push(path)
+            }
         } else if (
             // The attachments cannot be compared without a read of the file.
             tooLarge.length > 0 ||
@@ -615,6 +650,7 @@ export async function computeQueue(input: {
             lists.changed.filter((path) => manifest.get(path)?.updateHeld === true)
         ),
         new: sortByCodePoint(lists.new),
+        olderThanPublished: sortByCodePoint(lists.olderThanPublished),
         // A note at the new path of a move waits for the publication of the move.
         pairings: pairingsOf(
             missing.filter((path) => !moves.moves.some((move) => move.to === path)),

@@ -565,7 +565,7 @@ mod tests {
     use super::{
         aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
     };
-    use crate::clean::{STATE_PROPERTY, source_of};
+    use crate::clean::{STATE_PROPERTY, fingerprint_text_of, source_of};
     use crate::guards::IGNORE_PROPERTY;
     use serde_json::Value;
 
@@ -641,6 +641,31 @@ mod tests {
             assert_eq!(
                 Some(has_flow_properties(text(case, "note"))),
                 case["flow"].as_bool(),
+                "{}",
+                text(case, "name")
+            );
+        }
+    }
+
+    /// The text that the fingerprint of a note is the hash of (decision
+    /// R108).
+    #[test]
+    fn gives_the_text_of_the_fingerprint_as_the_file_states() {
+        let fingerprints = cases("fingerprint");
+        assert!(fingerprints.len() > 10);
+        for case in &fingerprints {
+            assert_eq!(
+                fingerprint_text_of(text(case, "note"), &texts(case, "ignored")),
+                text(case, "text"),
+                "{}",
+                text(case, "name")
+            );
+        }
+        // With no property to leave out, it is the source.
+        for case in &cases("source") {
+            assert_eq!(
+                fingerprint_text_of(text(case, "note"), &[]),
+                text(case, "source"),
                 "{}",
                 text(case, "name")
             );

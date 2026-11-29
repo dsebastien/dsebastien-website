@@ -17,7 +17,10 @@ import type { GuardedEntry, Move, QueueLists } from './queue.ts'
  * is missing from this vault are not, and a pairing is not confirmed.
  */
 export interface Choices {
-    /** The ticked candidates, and the ticked moved notes whose text changed (R67). */
+    /**
+     * The ticked candidates, the ticked moved notes whose text changed (R67)
+     * and the ticked notes that are older than the published version (R108).
+     */
     readonly include: readonly string[]
     /** The unticked changed notes that the author edited. */
     readonly hold: readonly string[]
@@ -65,15 +68,26 @@ function publishedOf(queue: QueueLists): Set<string> {
     return new Set([...queue.changed, ...queue.unchanged, ...queue.missing])
 }
 
-/** The changed notes that the author edited: a technical update has the one line of its own, a moved note whose text changed waits for a tick. */
+/**
+ * The changed notes that the author edited: a technical update has the one
+ * line of its own, a moved note whose text changed and a note that is older
+ * than the published version wait for a tick.
+ */
 function editedOf(queue: QueueLists): string[] {
-    const other = new Set([...queue.technicalUpdates, ...queue.movedEdited])
+    const other = new Set([
+        ...queue.technicalUpdates,
+        ...queue.movedEdited,
+        ...queue.olderThanPublished
+    ])
     return queue.changed.filter((path) => !other.has(path))
 }
 
-/** The paths that `include` can name: the candidates and the moved notes whose text changed. */
+/**
+ * The paths that `include` can name: the candidates, the moved notes whose
+ * text changed and the notes that are older than the published version.
+ */
 function includableOf(queue: QueueLists): Set<string> {
-    return new Set([...queue.new, ...queue.movedEdited])
+    return new Set([...queue.new, ...queue.movedEdited, ...queue.olderThanPublished])
 }
 
 /** The selection of the choices, for `plan` of the logic. Each list is sorted by path. */
@@ -184,8 +198,12 @@ export function describePlan(plan: PublicationPlan): string {
         .join(', ')}`
 }
 
-/** The lists of the view: the four lists of the queue, with the marks of the author. */
-export type ViewList = 'new' | 'changed' | 'toRemove' | 'unchanged'
+/**
+ * The lists of the view: the four lists of the queue, with the marks of the
+ * author, and apart the changed notes that are older than the published
+ * version (R108).
+ */
+export type ViewList = 'new' | 'changed' | 'older' | 'toRemove' | 'unchanged'
 
 /** Why a row is in its list. */
 export type RowGroup =
@@ -194,6 +212,7 @@ export type RowGroup =
     | 'changed'
     | 'technical'
     | 'movedEdited'
+    | 'older'
     | 'forced'
     | 'unpublishedUnderGuard'
     | 'unpublish'
@@ -218,7 +237,7 @@ function row(path: string, group: RowGroup, ticked: boolean, locked = false): Ro
     return { path, group, checkable: group !== 'unchanged', ticked, locked }
 }
 
-/** The rows of the four lists of the view. Each group is sorted by path. */
+/** The rows of the lists of the view. Each group is sorted by path. */
 export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Row[]> {
     const selection = selectionOf(queue, choices)
     const include = new Set(selection.include)
@@ -228,6 +247,7 @@ export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Ro
     const pairFrom = new Map(selection.pair.map((pairing) => [pairing.from, pairing.to]))
     const technical = new Set(queue.technicalUpdates)
     const movedEdited = new Set(queue.movedEdited)
+    const older = new Set(queue.olderThanPublished)
     const missing = new Set(queue.missing)
     const paired = (path: string, other: string): Row => ({
         ...row(path, 'paired', true, true),
@@ -244,7 +264,7 @@ export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Ro
                 : paired(path, other)
         }),
         changed: queue.changed
-            .filter((path) => !remove.has(path))
+            .filter((path) => !remove.has(path) && !older.has(path))
             .map((path) =>
                 movedEdited.has(path)
                     ? row(path, 'movedEdited', include.has(path))
@@ -252,6 +272,10 @@ export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Ro
                       ? row(path, 'technical', !hold.has(path), true)
                       : row(path, 'changed', !hold.has(path))
             ),
+        // Apart, unticked until the author ticks one by hand (R108).
+        older: queue.olderThanPublished
+            .filter((path) => !remove.has(path))
+            .map((path) => row(path, 'older', include.has(path))),
         toRemove: [
             ...queue.toRemove
                 .filter((path) => !missing.has(path))
@@ -287,13 +311,16 @@ function flip(paths: readonly string[], path: string): string[] {
  */
 export function toggleRow(queue: QueueLists, choices: Choices, path: string): Choices {
     const rows = rowsOf(queue, choices)
-    const found = [...rows.new, ...rows.changed, ...rows.toRemove].find((one) => one.path === path)
+    const found = [...rows.new, ...rows.changed, ...rows.older, ...rows.toRemove].find(
+        (one) => one.path === path
+    )
     if (found === undefined || found.locked || !found.checkable) {
         return choices
     }
     switch (found.group) {
         case 'candidate':
         case 'movedEdited':
+        case 'older':
             return { ...choices, include: flip(choices.include, path) }
         case 'changed':
             return { ...choices, hold: flip(choices.hold, path) }
@@ -308,8 +335,9 @@ export function toggleRow(queue: QueueLists, choices: Choices, path: string): Ch
 /**
  * The choices with every row of these paths ticked or unticked: "select
  * shown" and "unselect shown". A note that is missing from this vault
- * (PUB-95) and a moved note whose text is not the published text (R67) are
- * never in a bulk choice: each one is a choice of its own.
+ * (PUB-95), a moved note whose text is not the published text (R67) and a
+ * note that is older than the published version (R108) are never in a bulk
+ * choice: each one is a choice of its own.
  */
 export function setTicks(
     queue: QueueLists,
@@ -450,6 +478,7 @@ export type NoteStateKind =
     | 'technical'
     | 'moved'
     | 'movedEdited'
+    | 'older'
     | 'new'
     | 'unpublish'
     | 'forced'
@@ -469,6 +498,7 @@ const LABELS: Record<NoteStateKind, string> = {
     moved: 'Live: moves to this path at the next publication',
     movedEdited:
         'Live: moves to this path at the next publication, and its new text waits for a tick',
+    older: 'Live: its text is older than the published version, and waits for a tick',
     new: 'Not published',
     unpublish: 'Will be unpublished',
     forced: 'Removal forced: a guard excludes it',
@@ -484,6 +514,9 @@ function kindOf(queue: QueueLists, choices: Choices, path: string): NoteStateKin
     }
     if (queue.toRemove.includes(path)) {
         return queue.missing.includes(path) ? undefined : 'forced'
+    }
+    if (queue.olderThanPublished.includes(path)) {
+        return 'older'
     }
     if (queue.movedEdited.includes(path)) {
         return 'movedEdited'

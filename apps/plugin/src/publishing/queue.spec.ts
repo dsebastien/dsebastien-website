@@ -84,10 +84,11 @@ type Step = { why: string } & (
     | { do: 'store'; files: Record<string, string>; message?: string }
     | {
           do: 'status'
-          // A scenario before issue 72 has no list `tooLarge`, and a queue may
-          // have no list `unpublished`: both are empty then.
-          queue: Omit<PublicationQueue, 'tooLarge' | 'unpublished'> &
-              Partial<Pick<PublicationQueue, 'tooLarge' | 'unpublished'>>
+          // A scenario before issue 72 has no list `tooLarge`, one before
+          // issue 74 no list `olderThanPublished`, and a queue may have no
+          // list `unpublished`: they are empty then.
+          queue: Omit<PublicationQueue, 'olderThanPublished' | 'tooLarge' | 'unpublished'> &
+              Partial<Pick<PublicationQueue, 'olderThanPublished' | 'tooLarge' | 'unpublished'>>
           refused?: never
       }
     | { do: 'status'; refused: true; says?: string }
@@ -364,9 +365,11 @@ describe.each(scenarios.map((scenario) => [scenario.name, scenario] as const))(
                     if (step.refused === true) {
                         expect(await rejectionOf(status(device)), label).toContain(step.says ?? '')
                     } else {
-                        // A scenario before issue 72 states no list `tooLarge`, and a
-                        // queue with no list `unpublished` states an empty one.
+                        // A scenario before issue 72 states no list `tooLarge`, one
+                        // before issue 74 no list `olderThanPublished`, and a queue
+                        // with no list `unpublished` states an empty one.
                         expect(await status(device), label).toEqual({
+                            olderThanPublished: [],
                             tooLarge: [],
                             unpublished: [],
                             ...step.queue

@@ -12,11 +12,14 @@ interface Cases {
     json: { name: string; text: string; valid: boolean }[]
     cleaningVersions: { cases: { text: string; valid: boolean }[] }
     formerPaths: { cases: { text: string; valid: boolean }[] }
+    fingerprints: { cases: { text: string; valid: boolean }[] }
 }
 
 // The file is test data of this repository. The cast is the boundary: a wrong
 // shape fails the tests that read it.
-const { json, cleaningVersions, formerPaths } = (await Bun.file(CASES).json()) as Cases
+const { json, cleaningVersions, formerPaths, fingerprints } = (await Bun.file(
+    CASES
+).json()) as Cases
 
 /** True when the reader takes the text. */
 function accepts(text: string): boolean {
@@ -71,6 +74,40 @@ describe('the former paths of a manifest entry', () => {
             }
         }
     )
+})
+
+describe('the fingerprints of a manifest entry (R108)', () => {
+    /** An entry with the key `fingerprints` as it is written. */
+    const withFingerprints = (text: string): string =>
+        entryWith('5').replace('"formerPaths"', `"fingerprints":${text},"formerPaths"`)
+
+    test.each(fingerprints.cases.map((entry) => [entry.text, entry] as const))(
+        '%s',
+        (_text, entry) => {
+            const read = (): unknown =>
+                parseManifestEntry(withFingerprints(entry.text), 'manifest/x.json')
+            if (entry.valid) {
+                expect(read).not.toThrow()
+            } else {
+                expect(read).toThrow()
+            }
+        }
+    )
+
+    test('an entry with no key has no fingerprint yet, and the key is kept as it is read', () => {
+        expect(parseManifestEntry(entryWith('5'), 'manifest/x.json').fingerprints).toBeUndefined()
+        const hashes = [`sha256:${'a'.repeat(64)}`, `sha256:${'b'.repeat(64)}`]
+        const text = JSON.stringify({ hashes, ignoredProperties: ['created', 'updated'] })
+        expect(parseManifestEntry(withFingerprints(text), 'manifest/x.json').fingerprints).toEqual({
+            hashes,
+            ignoredProperties: ['created', 'updated']
+        })
+    })
+
+    test('the shared file has valid and refused texts', () => {
+        expect(fingerprints.cases.filter((entry) => entry.valid).length).toBeGreaterThan(3)
+        expect(fingerprints.cases.filter((entry) => !entry.valid).length).toBeGreaterThan(10)
+    })
 })
 
 describe('a number that both implementations cannot write again with the same bytes', () => {
