@@ -12,7 +12,8 @@ import sharp from 'sharp'
 //   80 KB (90th percentile);
 // - a media note: a cover of 142 KB (about the 95th percentile) first, then
 //   notes, highlights and three images of 80 KB;
-// - a hub note with 489 backlinks, the largest count of the published notes.
+// - a hub note with 489 backlinks, the largest count of the published notes;
+// - a short note with names whose letters need a second font file (issue 89).
 //
 // Every word is invented, and the same seed gives the same bytes (with one
 // version of sharp). The images are invented photos (issue 87): JPEG files
@@ -25,11 +26,13 @@ import sharp from 'sharp'
 /** The folder of the sample in the vault. */
 export const BUDGET_SAMPLE_FOLDER = '95 Budget sample'
 
-/** The vault paths of the three notes whose pages the budgets measure. */
+/** The vault paths of the notes whose pages the budgets measure. */
 export const BUDGET_SAMPLE = {
     long: `${BUDGET_SAMPLE_FOLDER}/Long note.md`,
     media: `${BUDGET_SAMPLE_FOLDER}/Media note.md`,
-    hub: `${BUDGET_SAMPLE_FOLDER}/Hub note.md`
+    hub: `${BUDGET_SAMPLE_FOLDER}/Hub note.md`,
+    /** A short note with letters outside the Latin font file (issue 89, R113). */
+    letters: `${BUDGET_SAMPLE_FOLDER}/Note with other letters.md`
 } as const
 
 /** The number of notes that link to the hub note. */
@@ -178,6 +181,25 @@ function hubNote(random: Random, targets: readonly string[]): string {
         )
     }
     return `${parts.join('\n\n')}\n`
+}
+
+/**
+ * The note with other letters (issue 89, R113): short, in English, with
+ * invented Polish and Czech names whose letters (Ł, ł, ś, ř, ů) are outside
+ * the Latin font file, so its page needs a second one. Fixed text: it takes
+ * no number of the random generator, so the other notes stay the same.
+ */
+function lettersNote(): string {
+    return [
+        properties('note', '2026-11-29T09:00', '2026-11-29T09:00'),
+        '# Note with other letters',
+        'Łucja Wróblewska keeps a small garden of herbs at the edge of a quiet town. ' +
+            'Her friend Tomáš Kořínek brings seeds from the hills each spring.',
+        '## The visit',
+        'We walked past the beds of mint with Michał Kowalczyk, then sat by the well. ' +
+            'Jiří Růžička asked how often she waters the sage; Łucja said once a week.',
+        ''
+    ].join('\n\n')
 }
 
 /**
@@ -347,6 +369,7 @@ export async function writeBudgetSample(vault: string, seed = 25): Promise<void>
     await write(BUDGET_SAMPLE.long.slice(folder), longNote(random, targets))
     await write(BUDGET_SAMPLE.media.slice(folder), mediaNote(random))
     await write(BUDGET_SAMPLE.hub.slice(folder), hubNote(random, targets))
+    await write(BUDGET_SAMPLE.letters.slice(folder), lettersNote())
     for (let index = 0; index < BUDGET_SAMPLE_BACKLINKS; index += 1) {
         await write(
             `Linking/Sample linking ${String(index)}.md`,

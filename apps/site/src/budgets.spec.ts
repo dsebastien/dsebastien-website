@@ -460,6 +460,201 @@ describe('the images of a note page (PERF-25)', () => {
     })
 })
 
+// Issue 89, PERF-20: a module script loads its static imports with it, so the
+// script budget counts them, and the files of the `modulepreload` links.
+describe('the imports of a module script of a note page', () => {
+    const js = (text: string): Uint8Array => new TextEncoder().encode(text)
+    const large = (seed: number): Uint8Array =>
+        js(`var big = "${noise(PAGE_BUDGET.scriptBrotli * 2, seed)}"`)
+
+    test('fail when a small module script imports a file above the script budget', async () => {
+        const body = '<script type="module" src="/_astro/page.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({
+                '/_astro/page.js': js('import{a as b}from"./chunk.js";b()'),
+                '/_astro/chunk.js': large(4)
+            })
+        )
+
+        expect(result.measure.scriptFiles).toEqual(['/_astro/page.js', '/_astro/chunk.js'])
+        expect(result.measure.script).toBeGreaterThan(PAGE_BUDGET.scriptBrotli)
+        expect(result.failures).toEqual([
+            `script: ${String(result.measure.script)} bytes with Brotli, the budget is 10000`
+        ])
+    })
+
+    test('follow the imports of each file, count each file once, and leave a dynamic import', async () => {
+        const body = '<script type="module" src="/_astro/page.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({
+                '/_astro/page.js': js(
+                    'import "./a.js";\nimport * as b from \'/_astro/b.js\'\nconst late = () => import("./late.js")'
+                ),
+                '/_astro/a.js': js('export{c}from"../_astro/b.js";import"./page.js"'),
+                '/_astro/b.js': js('import"./a.js";export const c=1')
+            })
+        )
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.scriptFiles).toEqual([
+            '/_astro/page.js',
+            '/_astro/a.js',
+            '/_astro/b.js'
+        ])
+    })
+
+    test('follow the imports of an inline module script', async () => {
+        const body = '<script type="module">import{x}from"/_astro/chunk.js";x()</script>'
+
+        const result = await checkNotePage(page({ body }), files({ '/_astro/chunk.js': large(5) }))
+
+        expect(result.measure.scriptFiles).toEqual(['/_astro/chunk.js'])
+        expect(result.failures).toEqual([
+            `script: ${String(result.measure.script)} bytes with Brotli, the budget is 10000`
+        ])
+    })
+
+    test('count the files of the modulepreload links and their imports', async () => {
+        const head =
+            `<link rel="preload" href="${FONT}" as="font" type="font/woff2" crossorigin>` +
+            `<link rel="stylesheet" href="${STYLE}">` +
+            '<link rel="modulepreload" href="/_astro/early.js">'
+
+        const result = await checkNotePage(
+            page({ head }),
+            files({
+                '/_astro/early.js': js('import"./chunk.js"'),
+                '/_astro/chunk.js': large(6)
+            })
+        )
+
+        expect(result.measure.scriptFiles).toEqual(['/_astro/early.js', '/_astro/chunk.js'])
+        expect(result.measure.requests).toEqual(['the page', FONT, STYLE])
+        expect(result.failures).toEqual([
+            `script: ${String(result.measure.script)} bytes with Brotli, the budget is 10000`
+        ])
+    })
+
+    test('fail when a module script imports a file of another host, and do not read it', async () => {
+        const body = '<script type="module" src="/_astro/page.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({ '/_astro/page.js': js('import"https://cdn.example.org/lib.js"') })
+        )
+
+        expect(result.failures).toEqual([
+            'files: https://cdn.example.org/lib.js is not on the host of the notes'
+        ])
+    })
+
+    test('do not follow the imports of a classic script', async () => {
+        const body = '<script defer src="/_astro/old.js"></script>'
+
+        const result = await checkNotePage(
+            page({ body }),
+            files({ '/_astro/old.js': js('var text = "import \\"./chunk.js\\""') })
+        )
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.scriptFiles).toEqual(['/_astro/old.js'])
+    })
+})
+
+// Issue 89, R113: the text of a page can need a font file besides the
+// preloaded one (a letter such as ł or ř is in the `latin-ext` subset). The
+// check shows each such file in its measure; it is never a failure.
+describe('the font files that the text of a note page needs', () => {
+    const EXT = '/_astro/noto-sans-latin-ext-wght-normal.def456.woff2'
+    const face = (src: string, range: string, family = 'Noto Sans Variable'): string =>
+        `@font-face{font-family:'${family}';font-display:swap;src:url(${src}) format('woff2-variations');unicode-range:${range}}`
+    const LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+2000-206F'
+    const sheet = (...faces: string[]): Record<string, Uint8Array> => ({
+        [STYLE]: new TextEncoder().encode(
+            `${faces.join('')}body{font-family:'Noto Sans Variable'}`
+        ),
+        [EXT]: new Uint8Array(22_400)
+    })
+    const twoSubsets = sheet(face(FONT, LATIN), face(EXT, 'U+0100-02BA, U+1E00-1E9F'))
+
+    test('show only the preloaded file for a text in its range', async () => {
+        const result = await checkNotePage(
+            page({ body: '<p>A visit to Zofia Wróbel, a café.</p>' }),
+            files(twoSubsets)
+        )
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.textFonts).toEqual([{ href: FONT, bytes: 35_820, preloaded: true }])
+    })
+
+    test('show a second file that the text needs, as a measure only', async () => {
+        const result = await checkNotePage(
+            page({ body: '<p>A visit to Łucja Dvořák.</p>' }),
+            files(twoSubsets)
+        )
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.textFonts).toEqual([
+            { href: FONT, bytes: 35_820, preloaded: true },
+            { href: EXT, bytes: 22_400, preloaded: false }
+        ])
+    })
+
+    test('read the characters of the text only, not of a script or a style element', async () => {
+        const result = await checkNotePage(
+            page({
+                body: '<p>Text.</p><script>var name = "Łucja"</script><style>p::after{content:"ř"}</style>'
+            }),
+            files(twoSubsets)
+        )
+
+        expect(result.measure.textFonts.map((font) => font.href)).toEqual([FONT])
+    })
+
+    test('read a single code point, a wildcard and a range in any case', async () => {
+        const css = sheet(face(FONT, LATIN), face(EXT, 'u+1e0?, U+0141'))
+
+        const wildcard = await checkNotePage(page({ body: '<p>Ḃ</p>' }), files(css))
+        const single = await checkNotePage(page({ body: '<p>Ł</p>' }), files(css))
+        const outside = await checkNotePage(page({ body: '<p>ł</p>' }), files(css))
+
+        expect(wildcard.measure.textFonts.map((font) => font.href)).toEqual([FONT, EXT])
+        expect(single.measure.textFonts.map((font) => font.href)).toEqual([FONT, EXT])
+        expect(outside.measure.textFonts.map((font) => font.href)).toEqual([FONT])
+    })
+
+    test('resolve the address of a file from the style sheet, and count a face with no range for every letter', async () => {
+        const result = await checkNotePage(
+            page({ body: '<p>Łucja</p>' }),
+            files({
+                [STYLE]: new TextEncoder().encode(
+                    face(FONT, LATIN) +
+                        '@font-face{font-family:\'Noto Sans Variable\';src:url("./noto-sans-latin-ext-wght-normal.def456.woff2")}'
+                ),
+                [EXT]: new Uint8Array(22_400)
+            })
+        )
+
+        expect(result.measure.textFonts).toEqual([
+            { href: FONT, bytes: 35_820, preloaded: true },
+            { href: EXT, bytes: 22_400, preloaded: false }
+        ])
+    })
+
+    test('count only the faces of the family of the preloaded font', async () => {
+        const result = await checkNotePage(
+            page({ body: '<p>Łucja</p>' }),
+            files(sheet(face(FONT, LATIN), face('/_astro/music.woff2', 'U+0000-FFFF', 'Bravura')))
+        )
+
+        expect(result.measure.textFonts.map((font) => font.href)).toEqual([FONT])
+    })
+})
+
 // Issue 87: an image of a note comes in sizes that fit the screen, in WebP.
 describe('the variants of the images of a note page (PERF-25)', () => {
     const KEY = 'a9526809f9da4f3a083bceb07247ac2633b41de1ddf9cad8d37e0a518b550a33'

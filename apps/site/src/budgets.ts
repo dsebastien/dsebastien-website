@@ -112,8 +112,22 @@ export interface PageMeasure {
     css: number
     /** The bytes of the script with Brotli. */
     script: number
+    /**
+     * The script files that count, in the order of the page: the files of the
+     * script elements and of the `modulepreload` links, then the static
+     * imports of each module, followed (issue 89).
+     */
+    scriptFiles: string[]
     /** The preloaded font files. */
     fonts: { href: string; bytes: number }[]
+    /**
+     * The font files that the text of the page needs (issue 89, R113): each
+     * `@font-face` of the CSS of the page, of the family of the preloaded font,
+     * whose `unicode-range` holds a character of the text of the body. A file
+     * that is not preloaded loads after the page shows and can move the text:
+     * it is a measure, never a failure.
+     */
+    textFonts: { href: string; bytes: number; preloaded: boolean }[]
     /** The requests before the page shows, in the order of the page. */
     requests: string[]
     /** The images of the page, and the address of the first. */
@@ -174,16 +188,41 @@ export async function checkNotePage(
     const inline = scripts
         .filter((script) => typeof script.properties['src'] !== 'string')
         .map((script) => toText(script))
-    const sources = scripts
-        .map((script) => script.properties['src'])
-        .filter((src) => typeof src === 'string')
-    const scriptFiles = await Promise.all(
-        sources.filter((src) => src !== analyticsScript).map((src) => readFile(src))
-    )
+    // A module script loads its static imports with it, and each of them its
+    // own (issue 89): every file counts once, with the files of the
+    // `modulepreload` links. A dynamic `import()` loads later and does not count.
+    const scriptFiles = new Map<string, Uint8Array>()
+    const visit = async (address: string, module: boolean): Promise<void> => {
+        if (scriptFiles.has(address)) return
+        // A file of another host is not read: it fails on its own (see below).
+        if (address === analyticsScript || !onHost(address)) {
+            scriptFiles.set(address, new Uint8Array(0))
+            return
+        }
+        const bytes = await read(withoutQuery(address))
+        scriptFiles.set(address, bytes)
+        if (!module) return
+        for (const target of importsOf(new TextDecoder().decode(bytes), address)) {
+            await visit(target, true)
+        }
+    }
+    for (const element of elements) {
+        const src = element.properties['src']
+        const isModule = typeOf(element).trim().toLowerCase() === 'module'
+        if (scripts.includes(element) && typeof src === 'string') {
+            await visit(src, isModule)
+        } else if (scripts.includes(element) && isModule) {
+            for (const target of importsOf(toText(element), '/')) await visit(target, true)
+        } else if (relOf(element).includes('modulepreload')) {
+            await visit(hrefOf(element), true)
+        }
+    }
     const script =
         (inline.length === 0 ? 0 : brotliSize(encoder.encode(inline.join('\n')))) +
-        scriptFiles.reduce((total, bytes) => total + brotliSize(bytes), 0) +
-        (sources.some((src) => src === analyticsScript) ? ANALYTICS_SCRIPT_BROTLI : 0)
+        [...scriptFiles]
+            .filter(([address]) => address !== analyticsScript)
+            .reduce((total, [, bytes]) => total + brotliSize(bytes), 0) +
+        (scriptFiles.has(analyticsScript ?? '') ? ANALYTICS_SCRIPT_BROTLI : 0)
 
     const fontLinks = elements.filter(
         (element) => relOf(element).includes('preload') && element.properties['as'] === 'font'
@@ -219,6 +258,23 @@ export async function checkNotePage(
         )
     ]
 
+    // The font files that the text needs (issue 89, R113): a measure, never a failure.
+    const body = elements.find((element) => element.tagName === 'body')
+    const faces = [
+        ...sheets.flatMap((sheet, index) => fontFacesOf(sheetTexts[index] ?? '', hrefOf(sheet))),
+        ...styleTexts.flatMap((text) => fontFacesOf(text, '/'))
+    ]
+    const textFonts = await Promise.all(
+        neededFaces(faces, body === undefined ? '' : toText(body), fonts).map(async ({ href }) => {
+            const preloaded = fonts.find((font) => withoutQuery(font.href) === withoutQuery(href))
+            return {
+                href,
+                bytes: preloaded?.bytes ?? (await readFile(href)).byteLength,
+                preloaded: preloaded !== undefined
+            }
+        })
+    )
+
     const measure: PageMeasure = {
         html: brotliSize(encoder.encode(html)),
         backlinks: elements.filter((element) => element.properties['dataBacklink'] !== undefined)
@@ -226,7 +282,9 @@ export async function checkNotePage(
         stylesheets: sheets.length,
         css,
         script,
+        scriptFiles: [...scriptFiles.keys()],
         fonts: fonts.map(({ href, bytes }) => ({ href, bytes })),
+        textFonts,
         requests,
         images: imagesOf(elements)
     }
@@ -298,9 +356,7 @@ export async function checkNotePage(
         ...sheets.map(hrefOf),
         ...fontLinks.map(hrefOf),
         ...elements.filter((element) => relOf(element).includes('preload')).map(hrefOf),
-        ...scripts
-            .map((script) => script.properties['src'])
-            .filter((src) => typeof src === 'string')
+        ...scriptFiles.keys()
     ])
     for (const address of addresses) {
         if (!allowed(address)) {
@@ -330,6 +386,105 @@ function withoutQuery(address: string): string {
 function onHost(address: string): boolean {
     return address.startsWith('/') && !address.startsWith('//')
 }
+
+/** A `@font-face` of a style sheet: its family, its first file, its code points. */
+interface FontFace {
+    family: string
+    href: string
+    /** The ranges of `unicode-range`, each from its first to its last code point. */
+    ranges: [number, number][]
+}
+
+/** Every code point, for a face with no `unicode-range`. */
+const ALL_CODE_POINTS: [number, number][] = [[0, 0x10ffff]]
+
+/** The `@font-face` rules of a style sheet, with their file from the address of the sheet. */
+function fontFacesOf(css: string, base: string): FontFace[] {
+    const faces: FontFace[] = []
+    for (const [, rule = ''] of css.matchAll(/@font-face\s*\{([^}]*)\}/giu)) {
+        const src = /url\(\s*(["']?)([^"')]+)\1\s*\)/iu.exec(rule)?.[2]
+        if (src === undefined) continue
+        const url = new URL(src.trim(), new URL(base, PAGE_ORIGIN))
+        const range = /unicode-range\s*:\s*([^;]+)/iu.exec(rule)?.[1]
+        faces.push({
+            family: (/font-family\s*:\s*([^;]+)/iu.exec(rule)?.[1] ?? '')
+                .trim()
+                .replace(/^(["'])(.*)\1$/su, '$2'),
+            href: url.origin === PAGE_ORIGIN ? `${url.pathname}${url.search}` : url.href,
+            ranges: range === undefined ? ALL_CODE_POINTS : rangesOf(range)
+        })
+    }
+    return faces
+}
+
+/** The ranges of a `unicode-range`: `U+0131`, `U+0000-00FF`, `U+4??`. */
+function rangesOf(value: string): [number, number][] {
+    return value
+        .split(',')
+        .map((part) => /^u\+([0-9a-f?]{1,6})(?:-([0-9a-f]{1,6}))?$/iu.exec(part.trim()))
+        .filter((match) => match !== null)
+        .map(([, first = '', last]): [number, number] =>
+            last === undefined
+                ? [
+                      Number.parseInt(first.replaceAll('?', '0'), 16),
+                      Number.parseInt(first.replaceAll('?', 'f'), 16)
+                  ]
+                : [Number.parseInt(first, 16), Number.parseInt(last, 16)]
+        )
+}
+
+/**
+ * The faces whose file the text needs, once per file, in the order of the
+ * CSS: the faces of the family of a preloaded font with a code point of the
+ * text in their range. With no face of a preloaded font (a failure already),
+ * none.
+ */
+function neededFaces(
+    faces: readonly FontFace[],
+    text: string,
+    preloaded: readonly { href: string }[]
+): FontFace[] {
+    const isPreloaded = (face: FontFace): boolean =>
+        preloaded.some((font) => withoutQuery(font.href) === withoutQuery(face.href))
+    const families = new Set(faces.filter(isPreloaded).map((face) => face.family))
+    // Code points, not letters as a reader sees them: a range holds code points.
+    const unique = new Set<number>()
+    for (const letter of text) unique.add(letter.codePointAt(0) ?? 0)
+    const codePoints = [...unique]
+    const needed = new Map<string, FontFace>()
+    for (const face of faces) {
+        if (!families.has(face.family)) continue
+        if (needed.has(withoutQuery(face.href))) continue
+        const used = codePoints.some((point) =>
+            face.ranges.some(([first, last]) => point >= first && point <= last)
+        )
+        if (used) needed.set(withoutQuery(face.href), face)
+    }
+    return [...needed.values()]
+}
+
+/**
+ * The static imports of a module (`import ... from`, `import "..."`,
+ * `export ... from`), as addresses from the address of the module. A bare
+ * name (no path, no URL) has no address on the page and is left.
+ */
+function importsOf(text: string, base: string): string[] {
+    const found: string[] = []
+    for (const match of text.matchAll(IMPORT)) {
+        const specifier = match[2] ?? ''
+        if (!/^(?:\.{0,2}\/|[a-z][a-z\d+.-]*:)/iu.test(specifier)) continue
+        const url = new URL(specifier, new URL(base, PAGE_ORIGIN))
+        found.push(url.origin === PAGE_ORIGIN ? `${url.pathname}${url.search}` : url.href)
+    }
+    return found
+}
+
+/** An origin that stands for the host of the notes, to resolve an address. */
+const PAGE_ORIGIN = 'https://notes.invalid'
+
+/** A static import or re-export of a module, with its specifier in group 2. */
+const IMPORT =
+    /\b(?:import\s*(?:[\w$*{}\s,]+?\s*from\s*)?|export\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*)(["'])([^"'\r\n]+)\1/gu
 
 /** The type attribute of an element, or an empty text. */
 function typeOf(element: Element): string {

@@ -226,6 +226,32 @@ describe('budgets of the note page', () => {
         expect(hub?.measure.html).toBeGreaterThan(0)
     })
 
+    // Issue 89, R113: a font file that the text needs besides the preloaded
+    // one is a measure, never a failure. The output names each such page.
+    test('the note with other letters shows its second font file in the measure, and passes', () => {
+        const extra = [...checks]
+            .map(
+                ([name, check]) =>
+                    [name, check.measure.textFonts.filter((font) => !font.preloaded)] as const
+            )
+            .filter(([, fonts]) => fonts.length > 0)
+        for (const [name, fonts] of extra) {
+            console.warn(
+                `${name}: the text needs ${fonts.map((font) => `${font.href} (${String(font.bytes)} bytes)`).join(', ')} besides the preloaded font`
+            )
+        }
+        const letters = checks.get(sampleFiles[BUDGET_SAMPLE.letters] ?? '')
+
+        expect(letters?.failures).toEqual([])
+        expect(letters?.measure.textFonts.filter((font) => font.preloaded)).toHaveLength(1)
+        const second = letters?.measure.textFonts.filter((font) => !font.preloaded) ?? []
+        expect(second).toHaveLength(1)
+        expect(second[0]?.href).toMatch(/\/noto-sans-latin-ext-wght-normal\.[^/]+\.woff2$/u)
+        expect(second[0]?.bytes).toBeGreaterThan(PAGE_BUDGET.fontBytes)
+        const long = checks.get(sampleFiles[BUDGET_SAMPLE.long] ?? '')
+        expect(long?.measure.textFonts.map((font) => font.preloaded)).toEqual([true])
+    })
+
     // Issue 86, CARD-06: a note page with link cards and their stored images
     // is in the budgets too; its first image is the image of a card.
     test('the pages with the images of their cards are measured', () => {

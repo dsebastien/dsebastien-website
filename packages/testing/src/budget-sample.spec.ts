@@ -70,6 +70,15 @@ describe('the budget sample', () => {
         expect(linking).toHaveLength(BUDGET_SAMPLE_BACKLINKS)
     }, 30_000)
 
+    // Issue 89, R113: the text of one note needs a second font file.
+    test('has a short note whose names need letters outside the Latin font file', async () => {
+        const vault = await sample()
+        const letters = await readFile(join(vault, BUDGET_SAMPLE.letters), 'utf8')
+
+        expect(letters).toContain('# Note with other letters')
+        expect(letters).toMatch(/[\u0100-\u024f]/u)
+    }, 30_000)
+
     test('has images of the size of a photo, that the tool reads with their width and height', async () => {
         const vault = await sample()
         const cover = new Uint8Array(
