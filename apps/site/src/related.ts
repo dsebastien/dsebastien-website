@@ -188,7 +188,7 @@ export class RelatedNotes {
     }
 
     /** Adds a weight of a family to a note, unless it is the note itself or a stub. */
-    #add(self: number, id: number, family: Family, weight: number): boolean {
+    #addWeight(self: number, id: number, family: Family, weight: number): boolean {
         if (id === self || this.#stub[id] === 1) return false
         if (this.#totalOf(id) === 0) this.#touched.push(id)
         const weights = this.#weights[family]
@@ -200,12 +200,12 @@ export class RelatedNotes {
         const out = this.#out[self] ?? NONE
         const linking = this.#in[self] ?? NONE
         for (const target of out) {
-            if (this.#add(self, target, 'direct', this.#direct)) {
+            if (this.#addWeight(self, target, 'direct', this.#direct)) {
                 this.#links[target] = (this.#links[target] ?? 0) | LINKED_FROM_HERE
             }
         }
         for (const from of linking) {
-            if (this.#add(self, from, 'direct', this.#direct)) {
+            if (this.#addWeight(self, from, 'direct', this.#direct)) {
                 this.#links[from] = (this.#links[from] ?? 0) | LINKS_HERE
             }
         }
@@ -214,14 +214,14 @@ export class RelatedNotes {
             const targets = this.#out[from] ?? NONE
             const weight = this.#weight(targets.length)
             if (weight === 0) continue
-            for (const target of targets) this.#add(self, target, 'cited', weight)
+            for (const target of targets) this.#addWeight(self, target, 'cited', weight)
         }
         // Its mirror: the other notes that link to each note that the note links to.
         for (const target of out) {
             const froms = this.#in[target] ?? NONE
             const weight = this.#weight(froms.length)
             if (weight === 0) continue
-            for (const from of froms) this.#add(self, from, 'citing', weight)
+            for (const from of froms) this.#addWeight(self, from, 'citing', weight)
         }
         const tags = this.#tagsOf[self] ?? NO_TAGS
         for (const tag of [...tags.keys()].sort(compareCodePoints)) {
@@ -234,7 +234,7 @@ export class RelatedNotes {
             const named = (this.#writtenOf[self] ?? NO_WRITTEN).has(tag)
             for (const other of tagged) {
                 if (
-                    this.#add(self, other, 'tags', weight) &&
+                    this.#addWeight(self, other, 'tags', weight) &&
                     named &&
                     (this.#writtenOf[other] ?? NO_WRITTEN).has(tag) &&
                     weight > (this.#tagWeight[other] ?? 0)

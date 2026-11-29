@@ -5,7 +5,7 @@
 //
 // The layout is deterministic: the start places come from a seeded generator
 // (no random source of the system), the nodes and edges are read in their
-// order, and the result is rounded to whole numbers and centered. So two
+// order, and the result is made of whole numbers and centered. So two
 // builds of the same content give the same bytes. Its steps use only the four
 // operations and `Math.sqrt`, which IEEE 754 rounds the same way everywhere;
 // the one `Math.pow` (the decay of the heat) runs once per layout, so one
