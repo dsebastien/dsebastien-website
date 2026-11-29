@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { commandsOf, matchCommands, type PageActions, type PageFacts } from './commands.ts'
+import {
+    commandsOf,
+    matchCommands,
+    type Command,
+    type PageActions,
+    type PageFacts
+} from './commands.ts'
 
 // The command registry of the palette (SRCH-05, SRCH-07, issue 122): which
 // commands a page offers, how a query finds them, and what each one does.
@@ -9,7 +15,8 @@ const NOTE: PageFacts = {
     notePath: '/10+Garden/Rain+barrel',
     mode: 'dark',
     design: 'aurora',
-    properties: true
+    properties: true,
+    reader: false
 }
 const PLAIN: PageFacts = { mode: 'light', design: 'signal', properties: false }
 
@@ -27,6 +34,7 @@ function recorder(): { actions: PageActions; done: string[] } {
             switchMode: () => done.push('mode'),
             chooseDesign: (design) => done.push(`design ${design}`),
             toggleProperties: () => done.push('properties'),
+            toggleReader: () => done.push('reader'),
             randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
         }
     }
@@ -45,7 +53,8 @@ describe('the commands of a page', () => {
             'theme-signal',
             'copy-link',
             'markdown',
-            'properties'
+            'properties',
+            'reader'
         ])
     })
 
@@ -63,6 +72,19 @@ describe('the commands of a page', () => {
         const bare = commandsOf({ properties: false }).map((command) => command.id)
         expect(bare).not.toContain('mode')
         expect(bare).not.toContain('theme-aurora')
+        expect(bare).not.toContain('reader')
+    })
+
+    // Issue 4 (R109): the toggle of the reader mode names what it does, with its key.
+    test('the toggle of the reader mode names the state that it gives, with its key', () => {
+        const reader = (facts: PageFacts): Command | undefined =>
+            commandsOf(facts).find((command) => command.id === 'reader')
+        expect(reader(NOTE)?.title).toBe('Turn on the reader mode')
+        expect(reader({ ...NOTE, reader: true })?.title).toBe('Turn off the reader mode')
+        expect(reader(NOTE)?.keys).toEqual(['r'])
+        expect(matchCommands('focus', commandsOf(NOTE)).map((command) => command.id)).toEqual([
+            'reader'
+        ])
     })
 
     // Issue 138: a command per theme (DES-10), at every size of the screen.
@@ -104,7 +126,8 @@ describe('the commands of a page', () => {
             'design signal',
             'copy https://notes.dsebastien.net/10+Garden/Rain+barrel',
             'go /-/md/10+Garden/Rain+barrel.md',
-            'properties'
+            'properties',
+            'reader'
         ])
         // Only the copy keeps the palette open, with a message.
         expect(messages.filter((message) => message !== undefined)).toEqual([

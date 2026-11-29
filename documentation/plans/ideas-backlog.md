@@ -49,7 +49,7 @@ All ideas for the website that are not part of the plan yet. None is committed. 
 
 - **S26** Hover previews.
 - **S27** Stacked pages.
-- **S28** Reader settings: font size, width, focus mode.
+- **S28** Reader settings: font size, width, focus mode. Done as the reader mode of a note page (issue 4, decision R109).
 - **S29** Footnote popovers and side notes.
 - **S30** Keyboard navigation (`/` to search, `g` then a letter to jump).
 - **S31** Print style and PDF export of a note.

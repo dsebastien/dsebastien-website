@@ -15,6 +15,7 @@ import Music from '../../../components/Music.astro'
 import NewsletterBar from '../../../components/NewsletterBar.astro'
 import Outline from '../../../components/Outline.astro'
 import Properties from '../../../components/Properties.astro'
+import ReaderPanel from '../../../components/ReaderPanel.astro'
 import Page from '../../../layouts/Page.astro'
 import { propertiesOf } from '../../../properties.ts'
 import { videoPlayerScript } from '../../../link-previews/player.ts'
@@ -24,6 +25,10 @@ import { musicOf } from '../../../music/languages.ts'
 import { musicProperties } from '../../../music/page.ts'
 import { languageOf } from '../../../rendering/language.ts'
 import { sectionBarScript } from '../../../section-bar.ts'
+import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
+import { readerHeadScript, readerScript, READER_SHORTCUT } from '../../../reader.ts'
+import { READER_PANEL_ID } from '../../../rendering/anchors.ts'
+import { STORE_CATALOG_URL } from '../../../site.ts'
 
 // The page of a published note, in variant B of the mockups (R49): a title
 // band with the title, the type badge and the dates (issue 47), then three
@@ -35,7 +40,9 @@ import { sectionBarScript } from '../../../section-bar.ts'
 // every system and on every host. The resolver leads the canonical URL of the
 // note to this file. The full text of the search indexes the title, the
 // values of the properties and the text (`data-pagefind-body`, R63), with the
-// label of the note type.
+// label of the note type. The reader mode (issue 4, R109) is a style switch
+// on this HTML: the head shows the stored mode before any style, and the
+// toggle, the panel of its settings and its end line are in the page.
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
     return site.notes.map((note) => ({ params: { id: note.id }, props: { note, site } }))
@@ -61,6 +68,10 @@ const signals = site.signalsOf(note.vaultPath)
 // The music blocks of the body and its embeds (REN-07): only then does the
 // page load the music code.
 const music = musicOf(body.html)
+// The end line of the reader mode (R109): the targets of the newsletter bar
+// (the signup of the main site) and of the ads (the store), as plain links.
+const newsletterLink = `${MEMBERS_SITE}/#/portal/signup`
+const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
 ---
 
 <Page
@@ -77,8 +88,10 @@ const music = musicOf(body.html)
     {/* two pages share one (issue 94). */}
     {/* The text of the page uses this file: a late font moves the text (PERF-20, R57). */}
     <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    {/* The stored reader mode and its settings, before the first paint (issue 4, R109). */}
+    <script slot='head' is:inline set:html={readerHeadScript} />
     <div class='title-band'>
-        <div class='mx-auto max-w-7xl px-4 py-6 sm:px-6'>
+        <div class='relative mx-auto max-w-7xl px-4 py-6 sm:px-6'>
             <h1
                 id={body.heading?.id}
                 data-note-title
@@ -109,31 +122,84 @@ const music = musicOf(body.html)
                 </span>
                 {/* The actions of the page, at the end of the row on every screen. A plain */}
                 {/* link saves the Markdown form of the note, named after its title, with no */}
-                {/* script (issue 137); the answer names the same file. */}
-                <a
-                    class='button-quiet -my-2 ml-auto h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
-                    href={markdownDownloadPath(note.vaultPath, header.heading)}
-                    download={downloadName(header.heading)}
-                    type='text/markdown'
-                    aria-label='Download as Markdown'
-                    title='Download as Markdown'
-                    data-markdown-download
-                >
-                    <svg
-                        class='h-5 w-5'
-                        viewBox='0 0 24 24'
-                        fill='none'
-                        stroke='currentColor'
-                        stroke-width='2'
-                        stroke-linecap='round'
-                        stroke-linejoin='round'
-                        aria-hidden='true'
-                        focusable='false'
+                {/* script (issue 137); the answer names the same file. Before it, the toggle */}
+                {/* of the reader mode and, in that mode, the button of its settings (issue 4, */}
+                {/* R109): both are hidden until their script runs, and show in the free space */}
+                {/* at the left, so nothing moves. */}
+                <span class='-my-2 ml-auto flex items-center gap-2'>
+                    <button
+                        type='button'
+                        class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                        aria-label='Reader settings'
+                        title='Reader settings'
+                        aria-expanded='false'
+                        aria-controls={READER_PANEL_ID}
+                        data-reader-settings
+                        hidden
                     >
-                        <path d='M12 3v12M7 10l5 5 5-5M5 21h14'></path>
-                    </svg>
-                </a>
+                        <svg
+                            class='h-5 w-5'
+                            viewBox='0 0 24 24'
+                            fill='none'
+                            stroke='currentColor'
+                            stroke-width='2'
+                            stroke-linecap='round'
+                            aria-hidden='true'
+                            focusable='false'
+                        >
+                            <path d='M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4'></path>
+                        </svg>
+                    </button>
+                    <button
+                        type='button'
+                        class='button-quiet reader-toggle h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                        aria-label='Reader mode'
+                        title='Reader mode'
+                        aria-pressed='false'
+                        aria-keyshortcuts={READER_SHORTCUT}
+                        data-reader-toggle
+                        hidden
+                    >
+                        <svg
+                            class='h-5 w-5'
+                            viewBox='0 0 24 24'
+                            fill='none'
+                            stroke='currentColor'
+                            stroke-width='2'
+                            stroke-linecap='round'
+                            stroke-linejoin='round'
+                            aria-hidden='true'
+                            focusable='false'
+                        >
+                            <path d='M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z'></path>
+                        </svg>
+                    </button>
+                    <a
+                        class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                        href={markdownDownloadPath(note.vaultPath, header.heading)}
+                        download={downloadName(header.heading)}
+                        type='text/markdown'
+                        aria-label='Download as Markdown'
+                        title='Download as Markdown'
+                        data-markdown-download
+                    >
+                        <svg
+                            class='h-5 w-5'
+                            viewBox='0 0 24 24'
+                            fill='none'
+                            stroke='currentColor'
+                            stroke-width='2'
+                            stroke-linecap='round'
+                            stroke-linejoin='round'
+                            aria-hidden='true'
+                            focusable='false'
+                        >
+                            <path d='M12 3v12M7 10l5 5 5-5M5 21h14'></path>
+                        </svg>
+                    </a>
+                </span>
             </p>
+            <ReaderPanel />
         </div>
     </div>
     {/* The bar of the current section comes before the parts of the note, as it */}
@@ -183,6 +249,12 @@ const music = musicOf(body.html)
                 data-pagefind-body
                 set:html={body.html}
             />
+            {/* The one quiet line of the reader mode at the end of the text (R109): */}
+            {/* hidden out of that mode, in place of the ad and the newsletter bar. */}
+            <p class='reader-end' data-reader-end>
+                Thanks for reading. <a href={newsletterLink}>Get the newsletter</a> or{' '}
+                <a href={storeLink}>visit the store</a>.
+            </p>
             {ad.length > 0 && <Ad products={ad} page={note.vaultPath} />}
             {backlinks.length > 0 && (
                 <section
@@ -210,6 +282,7 @@ const music = musicOf(body.html)
     {/* The newsletter bar, on note pages only (NEWS-01). */}
     <NewsletterBar />
     <script is:inline set:html={oldAnchorScript} />
+    <script is:inline set:html={readerScript} />
     {ad.length > 0 && <script is:inline set:html={ctaScript} />}
     {/* The player of the video cards, after a click (CARD-09). */}
     {body.videos === true && <script is:inline set:html={videoPlayerScript} />}

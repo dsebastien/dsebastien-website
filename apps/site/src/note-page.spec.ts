@@ -169,7 +169,7 @@ describe('build of a content store with one published note', () => {
     // the page: the loader of the command palette (SRCH-08), whose control
     // leads to the search page without it, and the newsletter bar (NEWS-01),
     // which is hidden without it.
-    test('makes a page without JavaScript, but for the mode, the properties panel and the old anchors', async () => {
+    test('makes a page without JavaScript, but for the mode, the properties panel, the old anchors and the reader mode', async () => {
         const html = await readOutput(NOTE_FILE)
         const all = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)]
         // The loader of the command palette (R93) is a module file: without
@@ -181,11 +181,24 @@ describe('build of a content store with one published note', () => {
         const scripts = all
             .filter((match) => !modules.includes(match))
             .map(([whole, attributes = '', text = '']) => (attributes.trim() === '' ? text : whole))
-        const [head = '', panel, ...rest] = scripts
+        const [head = '', readerHead = '', panel, ...rest] = scripts
         // The script of the panel as the build wrote it (its run is tested in properties-panel.spec.ts).
         expect(panel).toBe(propertiesScript)
-        expect(rest).toHaveLength(2)
-        expect(rest[1]).toBe(modeSwitchScript)
+        expect(rest).toHaveLength(3)
+        expect(rest[2]).toBe(modeSwitchScript)
+        // The reader mode (issue 4): the script of the head as the build wrote
+        // it shows the stored mode (its run is tested in reader.spec.ts), and the
+        // script of its controls comes before the script of the switches.
+        const dataset: Record<string, string> = {}
+        runInNewContext(readerHead, {
+            localStorage: {
+                getItem: (key: string) =>
+                    key === 'reader' ? 'on' : key === 'reader-settings' ? '{"size":99}' : null
+            },
+            document: { documentElement: { dataset } }
+        })
+        expect(dataset).toMatchObject({ reader: 'on', readerSize: '24', readerFont: 'sans' })
+        expect(rest[1]).toContain('[data-reader-toggle]')
         // The script of the old anchors holds a function as the build writes it
         // (its run is tested in rendering/page.spec.ts).
         expect(rest[0]).toContain('function headingFor(headings, path)')

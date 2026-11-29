@@ -150,6 +150,84 @@ test.describe('the properties panel', () => {
     })
 })
 
+// The reader mode of a note page (issue 4, R109): a style switch on the same HTML.
+test.describe('the reader mode', () => {
+    test('the toggle and the key r keep only the title, the dates, the text and the outline, on every note page', async ({
+        page
+    }, info) => {
+        await openPage(page, 'long', 'dark')
+        const root = page.locator('html')
+        const toggle = page.getByRole('button', { name: 'Reader mode' })
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+        await toggle.click()
+        await expect(root).toHaveAttribute('data-reader', 'on')
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+        for (const selector of ['.site-header', 'body > footer', '[data-type-badge]']) {
+            await expect(page.locator(selector)).toBeHidden()
+        }
+        await expect(page.locator('[data-note-title]')).toBeVisible()
+        await expect(page.locator('.title-band time').first()).toBeVisible()
+        await expect(page.locator('[data-reader-end]')).toBeVisible()
+        await expect(
+            page.locator(
+                isDesktop(info.project.name) ? '[data-outline="rail"]' : '[data-outline="fold"]'
+            )
+        ).toBeVisible()
+        // The mode holds on another note page from its first paint, and leaves the parts there.
+        await page.goto(PAGES.person)
+        await expect(root).toHaveAttribute('data-reader', 'on')
+        await expect(page.locator('[data-properties]')).toBeHidden()
+        await expect(page.locator('[data-backlinks]')).toBeHidden()
+        await page.locator('[data-note-title]').click()
+        await page.keyboard.press('r')
+        await expect(root).not.toHaveAttribute('data-reader', 'on')
+        await expect(page.locator('[data-properties]')).toBeVisible()
+        await expect(page.locator('.site-header')).toBeVisible()
+        expect(await page.evaluate(() => localStorage.getItem('reader'))).toBeNull()
+    })
+
+    test('the settings change the text and hold; the panel closes on Escape and outside', async ({
+        page
+    }, info) => {
+        await openPage(page, 'long', 'light')
+        await page.getByRole('button', { name: 'Reader mode' }).click()
+        const button = page.getByRole('button', { name: 'Reader settings' })
+        const panel = page.getByRole('group', { name: 'Reader settings' })
+        const text = page.locator('[data-note-body]')
+        const size = (): Promise<string> =>
+            text.evaluate((element) => getComputedStyle(element).fontSize)
+        await button.click()
+        await expect(panel).toBeVisible()
+        await expect(button).toHaveAttribute('aria-expanded', 'true')
+        await expect(panel.getByRole('radio', { name: 'Sans' })).toBeFocused()
+        // Every control of the panel is 44 px at least on a phone (DES-11).
+        if (!isDesktop(info.project.name)) {
+            for (const control of await panel.locator('button, label').all()) {
+                const box = await control.boundingBox()
+                expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+                expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+            }
+        }
+        expect(await size()).toBe('18px')
+        await panel.getByRole('button', { name: 'Larger text' }).click()
+        expect(await size()).toBe('20px')
+        await panel.getByRole('radio', { name: 'Serif' }).check()
+        expect(await text.evaluate((element) => getComputedStyle(element).fontFamily)).toContain(
+            'serif'
+        )
+        await page.keyboard.press('Escape')
+        await expect(panel).toBeHidden()
+        await expect(button).toBeFocused()
+        await button.click()
+        await expect(panel).toBeVisible()
+        await page.locator('[data-note-title]').click()
+        await expect(panel).toBeHidden()
+        await page.reload()
+        await expect(page.locator('html')).toHaveAttribute('data-reader-size', '20')
+        expect(await size()).toBe('20px')
+    })
+})
+
 test.describe('the outline', () => {
     test('it folds on a phone and is a rail on a desktop, and its link leads to the heading', async ({
         page
@@ -273,6 +351,7 @@ test.describe('with no script', () => {
             await expect(page.locator('main')).toBeVisible()
             await expect(page.locator('[data-mode-switch]')).toBeHidden()
             await expect(page.locator('[data-design-switch]')).toBeHidden()
+            await expect(page.locator('[data-reader-toggle]')).toBeHidden()
             // Firefox runs no script of a test in a page with scripts off.
             if (browserName !== 'firefox') {
                 await settle(page)

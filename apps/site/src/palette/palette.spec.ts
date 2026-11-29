@@ -86,6 +86,7 @@ const actions: PageActions = {
     switchMode: () => done.push('mode'),
     chooseDesign: (design) => done.push(`design ${design}`),
     toggleProperties: () => done.push('properties'),
+    toggleReader: () => done.push('reader'),
     randomNote: () => Promise.resolve('/20+Library/Seed+catalogue')
 }
 

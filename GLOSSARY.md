@@ -316,6 +316,10 @@ _Avoid_: mode (light and dark are modes of a theme)
 The small panel that the Appearance button of the header opens on a phone, with the theme and the mode. On a wider screen the header has the theme select and the mode button instead.
 _Avoid_: settings, theme menu
 
+**Reader mode**:
+A state of a note page that keeps only the title, the dates, the text with its images and the outline, in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
+_Avoid_: focus mode, reading view
+
 **Agent**:
 A program that reads or uses the site for a person: crawler, AI assistant, coding agent.
 _Avoid_: bot

@@ -109,6 +109,8 @@
         'Noto Sans Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
         sans-serif;
     --theme-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    /* The serif font of the reader mode (R109): fonts of the system, no download. */
+    --theme-font-serif: ui-serif, 'Iowan Old Style', 'Palatino Linotype', Georgia, Cambria, serif;
     --theme-font-display: var(--theme-font-sans);
     --theme-font-eyebrow: var(--theme-font-sans);
     --theme-display-weight: 800;

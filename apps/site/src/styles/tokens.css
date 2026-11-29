@@ -66,6 +66,8 @@
 
     --font-sans: var(--theme-font-sans);
     --font-mono: var(--theme-font-mono);
+    /* The serif font of the reader mode (issue 4, R109). */
+    --font-serif: var(--theme-font-serif);
     /* The titles: the H1 of a page and the site name. */
     --font-display: var(--theme-font-display);
     /* The small title over a section. */

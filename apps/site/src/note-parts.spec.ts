@@ -456,3 +456,97 @@ describe('download of the Markdown of a note page', () => {
         }
     })
 })
+
+// Issue 4 (R109): the reader mode is a style switch on the same HTML. Its
+// controls are in the title band, next to the download, hidden until their
+// script runs; the head shows the stored mode before any style.
+describe('the reader mode of a note page', () => {
+    test('has a toggle in the title band with its name, its pressed state and its key', () => {
+        const toggle = select('.title-band button[data-reader-toggle]', pageOf(BARREL))
+        expect(toggle?.properties['ariaLabel']).toBe('Reader mode')
+        expect(toggle?.properties['ariaPressed']).toBe('false')
+        expect(toggle?.properties['ariaKeyShortcuts']).toBe('r')
+        expect(toggle?.properties['hidden']).toBe(true)
+        // The toggle and the download share the end of the row.
+        const actions = select('.title-band span:has(> [data-reader-toggle])', pageOf(BARREL))
+        expect(actions?.properties['className']).toContain('ml-auto')
+        expect(actions).toBeDefined()
+        expect(
+            select(':scope > a[data-markdown-download]', actions ?? pageOf(BARREL))
+        ).toBeDefined()
+    })
+
+    test('has the button and the panel of the settings, closed, with the defaults', () => {
+        const page = pageOf(BARREL)
+        const button = select('.title-band button[data-reader-settings]', page)
+        expect(button?.properties['ariaControls']).toEqual(['reader-panel'])
+        expect(button?.properties['ariaExpanded']).toBe('false')
+        expect(button?.properties['hidden']).toBe(true)
+        const panel = select('.title-band #reader-panel[data-reader-panel]', page)
+        expect(panel?.properties['hidden']).toBe(true)
+        expect(
+            selectAll('input[data-reader-font]', page).map((input) => [
+                input.properties['value'],
+                input.properties['checked'] === true
+            ])
+        ).toEqual([
+            ['sans', true],
+            ['serif', false]
+        ])
+        expect(
+            selectAll('[data-reader-step]', page).map((step) => [
+                step.properties['dataReaderStep'],
+                textOf(select('output', step) ?? undefined)
+            ])
+        ).toEqual([
+            ['size', '18 px'],
+            ['leading', '1.75'],
+            ['width', '72 characters']
+        ])
+        expect(
+            selectAll('[data-reader-change]', page).map((change) => change.properties['ariaLabel'])
+        ).toEqual([
+            'Smaller text',
+            'Larger text',
+            'Less line height',
+            'More line height',
+            'Narrower column',
+            'Wider column'
+        ])
+    })
+
+    test('ends the text with one plain line to the newsletter and the store, with no event', () => {
+        const line = select('[data-reader-end]', pageOf(BARREL))
+        expect(textOf(line ?? undefined)).toBe(
+            'Thanks for reading. Get the newsletter or visit the store.'
+        )
+        expect(
+            selectAll('a', line ?? pageOf(BARREL)).map((link) => link.properties['href'])
+        ).toEqual([
+            'https://www.dsebastien.net/#/portal/signup',
+            'https://www.store.dsebastien.net/'
+        ])
+        for (const link of selectAll('a', line ?? pageOf(BARREL))) {
+            expect(Object.keys(link.properties).filter((name) => name.startsWith('data'))).toEqual(
+                []
+            )
+        }
+        // After the text, out of what the search indexes.
+        expect(select('[data-pagefind-body] [data-reader-end]', pageOf(BARREL))).toBeUndefined()
+    })
+
+    test('shows the stored mode in the head, before the style sheet', () => {
+        const source = sources.get(BARREL) ?? ''
+        const head = source.slice(0, source.indexOf('</head>'))
+        const script = head.indexOf('localStorage.getItem("reader")')
+        expect(script).toBeGreaterThan(0)
+        expect(script).toBeLessThan(head.indexOf('rel="stylesheet"'))
+    })
+
+    test('is on every note page', () => {
+        for (const [path, page] of pages) {
+            expect(selectAll('[data-reader-toggle]', page), path).toHaveLength(1)
+            expect(selectAll('[data-reader-end]', page), path).toHaveLength(1)
+        }
+    })
+})

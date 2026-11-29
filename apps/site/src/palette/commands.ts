@@ -1,5 +1,6 @@
 import { DESIGNS, type Design } from '../designs.ts'
 import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
+import { READER_SHORTCUT } from '../reader.ts'
 import { foldedWords } from '../search/titles.ts'
 import {
     HOME,
@@ -28,6 +29,8 @@ export interface PageFacts {
     readonly design?: Design
     /** True when the page has the properties panel of a note. */
     readonly properties: boolean
+    /** On a note page with the toggle of the reader mode (issue 4, R109): true when the mode is on. */
+    readonly reader?: boolean
 }
 
 /** What a command can do on the page. */
@@ -40,6 +43,8 @@ export interface PageActions {
     /** Shows a theme and stores it, as the controls of the theme of the header do. */
     chooseDesign(design: Design): void
     toggleProperties(): void
+    /** Turns the reader mode on or off, as its toggle does. */
+    toggleReader(): void
     /** The canonical path of a published note, picked by chance; `undefined` when none could be. */
     randomNote(): Promise<string | undefined>
 }
@@ -153,6 +158,18 @@ export function commandsOf(facts: PageFacts): Command[] {
             keys: [PROPERTIES_SHORTCUT],
             run: (actions) => {
                 actions.toggleProperties()
+                return undefined
+            }
+        })
+    }
+    if (facts.reader !== undefined) {
+        commands.push({
+            id: 'reader',
+            title: facts.reader ? 'Turn off the reader mode' : 'Turn on the reader mode',
+            keywords: ['read', 'focus', 'distraction', 'font', 'text', 'size', 'width'],
+            keys: [READER_SHORTCUT],
+            run: (actions) => {
+                actions.toggleReader()
                 return undefined
             }
         })

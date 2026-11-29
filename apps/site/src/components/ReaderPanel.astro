@@ -1,0 +1,67 @@
+---
+import { READER_DEFAULTS, READER_FONTS, READER_STEP_CONTROLS } from '../reader.ts'
+import { READER_PANEL_ID } from '../rendering/anchors.ts'
+
+// The panel of the reader settings of a note page (issue 4, R109): the font
+// as a radio group, then the text size, the line height and the width of the
+// column, each with a smaller and a larger step and its value. Its button in
+// the title band shows only in the reader mode. It hangs from the title band,
+// over the page, so it moves nothing. The script of the controls
+// (`readerScript`) marks the stored settings; the HTML gives the defaults.
+// Every control is 44 px, for a finger.
+---
+
+<div
+    id={READER_PANEL_ID}
+    class='reader-panel'
+    role='group'
+    aria-label='Reader settings'
+    data-reader-panel
+    hidden
+>
+    <fieldset class='appearance-group'>
+        <legend class='appearance-legend'>Font</legend>
+        <div class='flex gap-1'>
+            {READER_FONTS.map((font) => (
+                <label class='appearance-choice flex-1'>
+                    <input
+                        type='radio'
+                        name='reader-font'
+                        value={font.name}
+                        checked={font.name === READER_DEFAULTS.family}
+                        data-reader-font
+                    />
+                    {font.label}
+                </label>
+            ))}
+        </div>
+    </fieldset>
+    {READER_STEP_CONTROLS.map((step) => (
+        <fieldset class='appearance-group' data-reader-step={step.name}>
+            <legend class='appearance-legend'>{step.legend}</legend>
+            <div class='flex items-center gap-2'>
+                <button
+                    type='button'
+                    class='button-quiet h-11 w-11 p-0'
+                    aria-label={step.less}
+                    aria-disabled='false'
+                    data-reader-change='-1'
+                >
+                    <span aria-hidden='true'>−</span>
+                </button>
+                <output class='reader-value' data-reader-unit={step.unit}>
+                    {`${String(READER_DEFAULTS[step.name])}${step.unit}`}
+                </output>
+                <button
+                    type='button'
+                    class='button-quiet h-11 w-11 p-0'
+                    aria-label={step.more}
+                    aria-disabled='false'
+                    data-reader-change='1'
+                >
+                    <span aria-hidden='true'>+</span>
+                </button>
+            </div>
+        </fieldset>
+    ))}
+</div>

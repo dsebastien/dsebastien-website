@@ -134,7 +134,10 @@ function factsOf(document: Document): PageFacts {
         ...(notePath === undefined ? {} : { notePath }),
         ...(mode === undefined ? {} : { mode }),
         ...(design === undefined ? {} : { design }),
-        properties: document.querySelector('details[data-properties]') !== null
+        properties: document.querySelector('details[data-properties]') !== null,
+        ...(document.querySelector('[data-reader-toggle]') === null
+            ? {}
+            : { reader: document.documentElement.dataset['reader'] === 'on' })
     }
 }
 
@@ -166,6 +169,10 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             if (panel === null) return
             panel.open = !panel.open
             if (panel.open) panel.scrollIntoView({ block: 'nearest' })
+        },
+        // The toggle of the title band: its click runs the one function of the reader mode.
+        toggleReader: () => {
+            document.querySelector<HTMLElement>('[data-reader-toggle]')?.click()
         },
         randomNote: () => randomNote(sources)
     }

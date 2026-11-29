@@ -33,13 +33,20 @@ export const MAIN_ID = 'content'
 /** The id of the Appearance panel of the header (issue 138), which its button controls. */
 export const APPEARANCE_PANEL_ID = 'appearance-panel'
 
+/** The id of the panel of the reader settings of a note page (issue 4), which its button controls. */
+export const READER_PANEL_ID = 'reader-panel'
+
 /**
  * The ids of the frame of a page, which no id of a note takes. A new fixed id
  * of the frame of a note page (`layouts/Page.astro`, its components, the
  * title band of `pages/-/note/[id].astro`) goes into this set: a test of the
  * built site fails when the frame has an id that the set does not hold.
  */
-export const FRAME_IDS: ReadonlySet<string> = new Set([MAIN_ID, APPEARANCE_PANEL_ID])
+export const FRAME_IDS: ReadonlySet<string> = new Set([
+    MAIN_ID,
+    APPEARANCE_PANEL_ID,
+    READER_PANEL_ID
+])
 
 /** A heading of a note: its level, its text and its id. */
 export interface Heading {

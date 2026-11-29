@@ -924,3 +924,138 @@
         height: --spacing(5);
     }
 }
+
+/* The reader mode of a note page (issue 4, R109): a style switch on the same
+   HTML. The head sets `data-reader` on the root and the attributes of the
+   settings before the first paint (`reader.ts`). The colors stay those of the
+   theme and the mode. */
+@layer components {
+    /* The panel of the reader settings: it hangs from the title band, at its
+       right edge, over the page, so it moves nothing; as wide as a phone allows. */
+    .reader-panel {
+        @apply card absolute top-full right-4 z-30 -mt-4 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 sm:right-6;
+    }
+
+    /* The value of a step, between its two buttons. */
+    .reader-value {
+        @apply min-w-0 flex-1 text-center text-sm text-primary tabular-nums;
+    }
+
+    /* A step at the end of its range keeps the focus, and shows that it does nothing. */
+    .reader-panel [aria-disabled='true'] {
+        @apply cursor-not-allowed text-muted;
+    }
+
+    /* The toggle in the reader mode: pressed, with the fill and the edge of the accent. */
+    .reader-toggle[aria-pressed='true'] {
+        @apply border-secondary bg-surface-elevated;
+    }
+
+    /* The quiet line at the end of the text, only in the reader mode. */
+    .reader-end {
+        @apply mt-12 hidden max-w-[72ch] border-t border-border pt-6 text-sm text-muted;
+    }
+
+    .reader-end a {
+        @apply link;
+    }
+}
+
+/* Out of the layers, so that the reader mode wins over the utilities of the
+   markup (`max-w-[72ch]` of the text). In the reader mode, only the title,
+   the dates, the text with its images and the outline stay: the header and
+   the footer, the type badge, the properties, the backlinks, the ad and the
+   newsletter bar leave, and the line at the end of the text shows. */
+:root[data-reader] {
+    --reader-size: 1.125rem;
+    --reader-leading: 1.75;
+    --reader-width: 72ch;
+    /* No sticky header: a link to a heading only leaves a little room. */
+    scroll-padding-top: 1rem;
+}
+
+:root[data-reader]
+    :is(
+        .site-header,
+        body > footer,
+        [data-type-badge],
+        .note-properties,
+        [data-backlinks],
+        [data-ad],
+        [data-newsletter]
+    ) {
+    display: none;
+}
+
+:root[data-reader] .reader-end {
+    display: block;
+    max-width: var(--reader-width);
+}
+
+/* No right rail: the text keeps its place, and its column can grow. */
+:root[data-reader] .note-layout {
+    @apply xl:grid-cols-[13rem_minmax(0,1fr)];
+}
+
+/* The bar of the current section is at the top: there is no header above it. */
+:root[data-reader] .section-bar {
+    @apply top-0;
+}
+
+@media (width < 64rem) {
+    :root[data-reader]:has(.section-bar) {
+        /* The bar (min-h-11, 2.75rem) and 0.75rem of slack. */
+        scroll-padding-top: 3.5rem;
+    }
+}
+
+:root[data-reader] .note-text {
+    font-size: var(--reader-size);
+    line-height: var(--reader-leading);
+    max-width: var(--reader-width);
+}
+
+:root[data-reader][data-reader-font='serif'] .note-text {
+    @apply font-serif;
+}
+
+/* One rule for each step of `READER_STEPS`; the default of each is above. */
+:root[data-reader][data-reader-size='16'] {
+    --reader-size: 1rem;
+}
+
+:root[data-reader][data-reader-size='20'] {
+    --reader-size: 1.25rem;
+}
+
+:root[data-reader][data-reader-size='22'] {
+    --reader-size: 1.375rem;
+}
+
+:root[data-reader][data-reader-size='24'] {
+    --reader-size: 1.5rem;
+}
+
+:root[data-reader][data-reader-leading='1.5'] {
+    --reader-leading: 1.5;
+}
+
+:root[data-reader][data-reader-leading='2'] {
+    --reader-leading: 2;
+}
+
+:root[data-reader][data-reader-leading='2.25'] {
+    --reader-leading: 2.25;
+}
+
+:root[data-reader][data-reader-width='56'] {
+    --reader-width: 56ch;
+}
+
+:root[data-reader][data-reader-width='64'] {
+    --reader-width: 64ch;
+}
+
+:root[data-reader][data-reader-width='80'] {
+    --reader-width: 80ch;
+}
