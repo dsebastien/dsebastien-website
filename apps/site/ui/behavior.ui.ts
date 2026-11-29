@@ -402,6 +402,40 @@ test.describe('the sheets of a phone', () => {
         await expect(page.locator('[data-properties] > summary')).toBeFocused()
     })
 
+    test('the sheet of the outline is over the newsletter bar, and the reader mode closes it', async ({
+        page
+    }, info) => {
+        test.skip(isDesktop(info.project.name), 'a desktop has the left rail')
+        await openPage(page, 'long', 'dark')
+        const newsletter = page.locator('aside.newsletter-bar')
+        await page.evaluate(() => {
+            scrollTo(0, document.documentElement.scrollHeight * 0.6)
+        })
+        await expect(newsletter).toBeVisible()
+        await page.locator('[data-section-bar]').click()
+        const sheet = page.locator('[data-sheet="outline"]')
+        await expect(sheet).toBeVisible()
+        // The last row of the sheet, scrolled into its view, is not under the bar.
+        const last = sheet.locator('a').last()
+        await last.evaluate((element) => {
+            element.scrollIntoView({ block: 'end' })
+        })
+        expect(
+            await last.evaluate((element) => {
+                const box = element.getBoundingClientRect()
+                const top = document.elementFromPoint(box.left + 4, box.top + box.height / 2)
+                return top !== null && element.contains(top)
+            })
+        ).toBe(true)
+        await page.keyboard.press('r')
+        await expect(page.locator('html')).toHaveAttribute('data-reader', 'on')
+        await expect(sheet).toBeHidden()
+        await expect(page.locator('[data-sheet-button="outline"]')).toHaveAttribute(
+            'aria-expanded',
+            'false'
+        )
+    })
+
     test('a focus that leaves the sheet of the outline closes it', async ({ page }, info) => {
         test.skip(isDesktop(info.project.name), 'a desktop has the left rail')
         await openPage(page, 'long', 'dark')

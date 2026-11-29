@@ -99,6 +99,8 @@ class FakePage {
     readonly summary = this.sheet.add(new FakeNode('summary', this))
     readonly link = this.sheet.add(new FakeNode('a', this))
     readonly outside = this.body.add(new FakeNode('p', this))
+    readonly root = { dataset: {} as Record<string, string> }
+    observer: (() => void) | undefined
 
     constructor() {
         this.button.setAttribute('aria-controls', 'outline-sheet')
@@ -115,12 +117,30 @@ class FakePage {
             }
         }
         Object.defineProperty(document, 'activeElement', { get: () => this.active ?? this.body })
+        Object.defineProperty(document, 'documentElement', { get: () => this.root })
+        const page = { watch: (callback: () => void) => (this.observer = callback) }
         runInNewContext(noteSheetsScript, {
             Node: FakeNode,
+            MutationObserver: class {
+                constructor(callback: () => void) {
+                    page.watch(callback)
+                }
+
+                observe(): void {
+                    // The page calls the callback when the reader mode changes.
+                }
+            },
             matchMedia: () => ({ addEventListener: () => undefined }),
             addEventListener: () => undefined,
             document
         })
+    }
+
+    /** The reader mode turns on or off, as the script of the reader sets it on the root. */
+    reader(on: boolean): void {
+        if (on) this.root.dataset['reader'] = 'on'
+        else delete this.root.dataset['reader']
+        this.observer?.()
     }
 
     send(name: string, event: Record<string, unknown>): void {
@@ -185,7 +205,8 @@ describe('a sheet of a phone', () => {
     test('closes on a click outside, and on a link of the sheet without taking the focus back', () => {
         const page = new FakePage()
         page.button.click()
-        page.outside.click()
+        // A press outside closes it: iOS Safari sends no click on plain text.
+        page.send('pointerdown', { target: page.outside })
         expect(page.isOpen).toBe(false)
 
         page.button.click()
@@ -216,5 +237,26 @@ describe('a sheet of a phone', () => {
         }
 
         expect(page.isOpen).toBe(true)
+    })
+
+    test('a press on its button or inside it keeps it open', () => {
+        const page = new FakePage()
+        page.button.click()
+        page.send('pointerdown', { target: page.link })
+        page.send('pointerdown', { target: page.button })
+
+        expect(page.isOpen).toBe(true)
+    })
+
+    test('closes when the reader mode turns on, and stays closed when it turns off', () => {
+        const page = new FakePage()
+        page.button.click()
+        page.reader(true)
+
+        expect(page.isOpen).toBe(false)
+        expect(page.sheet.open).toBe(false)
+        expect(page.button.getAttribute('aria-expanded')).toBe('false')
+        page.reader(false)
+        expect(page.isOpen).toBe(false)
     })
 })

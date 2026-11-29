@@ -10,10 +10,11 @@
 // A sheet is the folding block itself (`data-sheet`), open, fixed under the
 // header. It keeps no state: every page loads with both closed. A click on
 // its button opens it and moves the focus to its summary; a second click,
-// its summary, Escape, a click outside, a link of the sheet or a focus that
-// leaves it closes it, and the focus goes back to the button (with no scroll)
-// unless it went to another control. A screen as wide as the breakpoint
-// closes it too.
+// its summary, Escape, a press outside (`pointerdown`: iOS Safari sends no
+// click on plain text), a link of the sheet or a focus that leaves it closes
+// it, and the focus goes back to the button (with no scroll) unless it went
+// to another control. A screen as wide as the breakpoint and the reader mode,
+// when it turns on (the key `r`, the palette), close it too.
 
 /**
  * The script of the sheets, a part of the script of the controls of the
@@ -63,9 +64,12 @@ export const noteSheetsScript = `{
         sheet.addEventListener('focusout', (event) => {
             if (event.relatedTarget !== null && !inside(event.relatedTarget)) close(false)
         })
-        document.addEventListener('click', (event) => {
+        document.addEventListener('pointerdown', (event) => {
             if (!inside(event.target)) close()
         })
+        new MutationObserver(() => {
+            if (document.documentElement.dataset.reader === 'on') close()
+        }).observe(document.documentElement, { attributeFilter: ['data-reader'] })
         wide.addEventListener('change', (event) => {
             if (event.matches) close(false)
         })
