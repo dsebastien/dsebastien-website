@@ -542,6 +542,9 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         }
     })
     dialog.addEventListener('close', () => {
+        // The browser fires this event as a later task: when the palette is
+        // open again by then, the focus and the class stay with it.
+        if (dialog.open) return
         document.documentElement.classList.remove('palette-open')
         if (opener?.isConnected === true) opener.focus()
         opener = null

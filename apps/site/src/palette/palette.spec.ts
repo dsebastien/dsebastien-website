@@ -422,6 +422,20 @@ describe('the closing and the focus', () => {
         expect(document.activeElement).toBe(opener)
     })
 
+    test('a palette opened again before the close event ends keeps the focus in its field', async () => {
+        const opener = document.querySelector<HTMLElement>('[data-palette]')
+        palette.open(opener, '')
+        palette.close()
+        palette.open(opener, '')
+        // A browser fires the close event as a later task: it can arrive
+        // after the next opening.
+        dialog().dispatchEvent(new window.Event('close') as unknown as Event)
+        await settle()
+        expect(dialog().open).toBe(true)
+        expect(document.activeElement).toBe(field())
+        expect(document.documentElement.classList.contains('palette-open')).toBe(true)
+    })
+
     test('a click on the backdrop closes it; a click in the panel or a drag out of it does not', async () => {
         const press = (target: Element): void => {
             target.dispatchEvent(
