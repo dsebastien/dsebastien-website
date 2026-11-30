@@ -184,7 +184,13 @@ export class GraphView {
             if (first || turned) this.fit()
             // A turn to the other arrangement keeps the selected node in the middle.
             if (turned && this.#selected !== undefined) this.select(this.#selected, true)
-            this.redraw()
+            // A new size clears the canvas: draw now, before the browser paints,
+            // and never leave a cleared canvas waiting for a frame (issue 152).
+            if (this.#frame !== 0) {
+                cancelAnimationFrame(this.#frame)
+                this.#frame = 0
+            }
+            this.#drawNow()
         })
         this.#resize.observe(canvas)
         this.#measure()
