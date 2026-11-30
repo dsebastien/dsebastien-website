@@ -10,10 +10,19 @@ export interface VaultEntry {
     readonly kind: 'file' | 'folder'
 }
 
-/** The size of a file and the time of its last change, in milliseconds since 1970, as the file system gives them. */
+/**
+ * What the file system says of a file without a read of its bytes (issue
+ * 151, R121): its size, the time of its last change of content and of its
+ * last change of any kind (in milliseconds since 1970), and the identity of
+ * the file on its file system (device and file number, `''` when the system
+ * gives none). A write, a `utimes`, a swap and a copy that keeps the time all
+ * change one of them.
+ */
 export interface FileStat {
     readonly size: number
     readonly mtime: number
+    readonly ctime: number
+    readonly file: string
 }
 
 /** The vault: the only source of content. */
@@ -105,6 +114,13 @@ export interface Verified {
     readonly head?: string
     /** The address of the origin of the copy: a stored state of another content store is dropped. */
     readonly origin?: string
+    /**
+     * The git object id of each file of `manifest/` (one level) of the
+     * commit `head`, from the listing that the check of the copy reads: a
+     * stored manifest is used only when each of its texts has the id of the
+     * file of the commit (R121).
+     */
+    readonly manifestBlobs?: ReadonlyMap<string, string>
 }
 
 /** What the copy did with the files of a publication that stopped halfway. */
@@ -215,7 +231,7 @@ export interface AttachmentStorage {
  * the files of the vault, the manifest of a commit of the copy, and the
  * lists of the last check that succeeded.
  */
-export type CheckStateFile = 'files' | 'manifest' | 'lists'
+export type CheckStateFile = 'state' | 'files' | 'manifest' | 'lists'
 
 /**
  * Who holds the lock of the device: a publication, a takedown or an edit of
@@ -266,17 +282,20 @@ export interface LocalStore {
     unlock(): Promise<boolean>
     /**
      * The text of a file of the stored state of a check (issue 151, R121),
-     * with the time of its last write from the file system (in milliseconds,
-     * as `FileStat.mtime`), or `undefined` when there is none or it cannot be
-     * read. A local store without it keeps no stored state.
+     * or `undefined` when there is none or it cannot be read. A local store
+     * without it keeps no stored state.
      */
-    loadCheckState?(
-        name: CheckStateFile
-    ): Promise<{ readonly text: string; readonly written: number } | undefined>
+    loadCheckState?(name: CheckStateFile): Promise<string | undefined>
     /** Writes a file of the stored state of a check whole: a temporary file, then a rename. */
     saveCheckState?(name: CheckStateFile, text: string): Promise<void>
-    /** Removes the files of the stored state of a check (a full check). The last known lists stay. */
+    /** Removes the files of the stored state of a check (a full check). */
     clearCheckState?(): Promise<void>
+    /**
+     * The time of now on the clock of the file system of the stored state, in
+     * milliseconds (the time of a file that it makes and removes): the start
+     * of a check, which the times of the files are compared with (R121).
+     */
+    fileClock?(): Promise<number>
     saveJournal(text: string): Promise<void>
     /** The text of the run journal, or `undefined` when there is none. */
     loadJournal(): Promise<string | undefined>

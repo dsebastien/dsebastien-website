@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import {
+    copyFile,
+    mkdir,
+    readdir,
+    readFile,
+    rename,
+    rm,
+    stat,
+    utimes,
+    writeFile
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
     copyFixtureVault,
@@ -14,8 +24,9 @@ import { toCanonicalJson } from './canonical.ts'
 import type { CanonicalValue } from './canonical.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
 import { compareCodePoints } from './order.ts'
-import type { Device, LocalStore } from './ports.ts'
+import type { Device, FileStat, LocalStore, Vault } from './ports.ts'
 import type { Progress } from './queue.ts'
+import { RACY_MARGIN } from './stored-state.ts'
 import { plan, publish, statusWithEdits } from './tool.ts'
 import type { Status } from './tool.ts'
 
@@ -28,16 +39,22 @@ import type { Status } from './tool.ts'
 // one. In world A, each check is also compared with a check of the same
 // files with no stored state.
 //
-// The times of the files are set into the past, as for files that an author
-// edited a while ago: a time that is not older than the write of the stored
-// state by the margin of R121 is racy, and the file is read again. The
-// rehearsal of the racy rule itself is in `stored-state.spec.ts`.
+// The changes include the hard ones: an edit that keeps the size and the
+// time of a note and changes a guard, a swap of two files, a copy that keeps
+// the times. A file whose times are not older than the start of a check by
+// the margin of R121 gets no record, so each case waits past the margin
+// after its changes: the next check takes every file that it can from the
+// stored state, and must see the changes through the size, the times and the
+// file number alone.
 
 const TIME = '2031-04-01T08:00:00Z'
 const RUN = { time: TIME, device: 'garden-shed', face: 'plugin' } as const
 
 /** The time of the files of the vault at the start: one day ago. */
 const BASE = Date.now() - 24 * 60 * 60 * 1000
+
+/** The folder of the deny list that the cases add and take away. */
+const MUSIC = '20 Library/20.03 Music'
 
 /** A random number generator from a seed (mulberry32): the same seed gives the same case. */
 function randomOf(seed: number): () => number {
@@ -49,6 +66,11 @@ function randomOf(seed: number): () => number {
         value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
         return ((value ^ (value >>> 14)) >>> 0) / 4294967296
     }
+}
+
+/** Waits past the margin of a racy time: the files changed before it get records. */
+async function pastTheMargin(): Promise<void> {
+    await Bun.sleep(RACY_MARGIN + 200)
 }
 
 interface World {
@@ -66,6 +88,13 @@ async function git(...args: string[]): Promise<void> {
     expect(await child.exited).toBe(0)
 }
 
+/** The same local store with no stored state: the methods of the stored state left out. */
+function withoutState(local: LocalStore): LocalStore {
+    return Object.fromEntries(
+        Object.entries(local).filter(([name]) => !name.endsWith('CheckState'))
+    ) as unknown as LocalStore
+}
+
 async function worldOf(stores: TestStores): Promise<World> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
@@ -75,12 +104,14 @@ async function worldOf(stores: TestStores): Promise<World> {
         attachmentStorage: stores.attachmentStorage,
         noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
     })
-    // The same local store with no stored state: the methods of the stored state left out.
-    const local = Object.fromEntries(
-        Object.entries(device.local).filter(([name]) => !name.endsWith('CheckState'))
-    ) as unknown as LocalStore
     await setTimes(vault, BASE)
-    return { stores, vault, copy, stored: device, none: { ...device, local } }
+    return {
+        stores,
+        vault,
+        copy,
+        stored: device,
+        none: { ...device, local: withoutState(device.local) }
+    }
 }
 
 /** Every file of the vault, by its vault path, in the order of the code points. */
@@ -107,6 +138,13 @@ async function setTime(vault: string, path: string, time: number): Promise<void>
     await utimes(join(vault, path), time / 1000, time / 1000)
 }
 
+/** Writes the text of a note and gives it back the time that it had: the same size and time, another text. */
+async function writeKeepingTime(vault: string, path: string, text: string): Promise<void> {
+    const before = await stat(join(vault, path))
+    await writeFile(join(vault, path), text, 'utf8')
+    await utimes(join(vault, path), before.atime, before.mtime)
+}
+
 /** The status as text: its maps as lists of pairs. */
 function textOf(status: Status): string {
     return toCanonicalJson({
@@ -131,19 +169,51 @@ async function check(device: Device): Promise<{ text: string; status: Status; no
     return { text: textOf(status), status, ...(notes === undefined ? {} : { notes }) }
 }
 
-/** One change of the vault, made the same way in both worlds. */
-type Change = (vault: string, time: number) => Promise<void>
+/** One change of a world, made the same way in both worlds. */
+type Change = (world: World, time: number) => Promise<void>
 
 /** The text of a note with one changed character, of the same size. */
-function sameSize(text: string, random: () => number): string {
+function sameSize(text: string, letter: number): string {
     const index = text.lastIndexOf('e')
     if (index < 0) {
         return `${text.slice(0, -1)}x`
     }
-    return `${text.slice(0, index)}${random() < 0.5 ? 'a' : 'o'}${text.slice(index + 1)}`
+    return `${text.slice(0, index)}${letter < 0.5 ? 'a' : 'o'}${text.slice(index + 1)}`
 }
 
-/** A random change of the vault: its reason and the change itself. */
+/**
+ * The text of a note with the ignore property in place of a line of its
+ * properties of at least the same length, padded to the same size: the
+ * guard of the note changes, and its size does not. The text as it is when
+ * it has no such line.
+ */
+function withIgnoreProperty(text: string): string {
+    if (!text.startsWith('---\n')) {
+        return text
+    }
+    const end = text.indexOf('\n---', 3)
+    const lines = text.slice(4, end).split('\n')
+    const index = lines.findIndex(
+        (line) => line.length >= 'publish_ignore: x'.length && !line.startsWith(' ')
+    )
+    const line = lines[index]
+    if (line === undefined) {
+        return text
+    }
+    lines[index] = `publish_ignore: ${'x'.repeat(line.length - 'publish_ignore: '.length)}`
+    return `---\n${lines.join('\n')}${text.slice(end)}`
+}
+
+/** Writes the configuration of the copy with the deny list, as another device would, sealed and pushed. */
+async function writeDenyList(copy: string, denyList: readonly string[]): Promise<void> {
+    await writeFile(join(copy, 'configuration.json'), `${JSON.stringify({ denyList })}\n`, 'utf8')
+    await git('-C', copy, 'add', 'configuration.json')
+    await git('-C', copy, 'commit', '--quiet', '--message', 'Another deny list')
+    await sealHead(copy)
+    await git('-C', copy, 'push', '--quiet', 'origin', 'HEAD:main')
+}
+
+/** A random change of the vault or of the deny list: its reason and the change itself. */
 async function changeOf(
     random: () => number,
     vault: string,
@@ -153,8 +223,12 @@ async function changeOf(
         (path) =>
             path.endsWith('.md') && !path.startsWith('80 Templates') && !path.startsWith('90 ')
     )
-    const pick = notes[Math.floor(random() * notes.length)] ?? 'Welcome.md'
-    const kind = Math.floor(random() * 9)
+    const pickOne = () => notes[Math.floor(random() * notes.length)] ?? 'Welcome.md'
+    const pick = pickOne()
+    const other = pickOne()
+    const name = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+    const kind = Math.floor(random() * 15)
+    const letter = random()
     const write = async (root: string, path: string, text: string, time: number) => {
         await mkdir(dirname(join(root, path)), { recursive: true })
         await writeFile(join(root, path), text, 'utf8')
@@ -165,106 +239,150 @@ async function changeOf(
         case 0:
             return {
                 why: `new note ${String(index)}`,
-                change: (root, time) =>
+                change: ({ vault: root }, time) =>
                     write(
                         root,
                         `10 Garden/New note ${String(index)}.md`,
-                        `# New note ${String(index)}\n\nA link to [[${pick.slice(pick.lastIndexOf('/') + 1, -3)}]].\n`,
+                        `# New note ${String(index)}\n\nA link to [[${name(pick).slice(0, -3)}]].\n`,
                         time
                     )
             }
         case 1:
             return {
                 why: `edit of ${pick}`,
-                change: async (root, time) => {
+                change: async ({ vault: root }, time) => {
                     await write(root, pick, `${await read(root, pick)}\nOne more line.\n`, time)
                 }
             }
         case 2:
-            return { why: `removal of ${pick}`, change: (root) => rm(join(root, pick)) }
+            return { why: `removal of ${pick}`, change: ({ vault: root }) => rm(join(root, pick)) }
         case 3:
             return {
                 why: `rename of ${pick}`,
-                change: async (root) => {
+                change: async ({ vault: root }) => {
                     await mkdir(join(root, '40 Writing/Moved'), { recursive: true })
-                    await rename(
-                        join(root, pick),
-                        join(root, '40 Writing/Moved', pick.slice(pick.lastIndexOf('/') + 1))
-                    )
+                    await rename(join(root, pick), join(root, '40 Writing/Moved', name(pick)))
                 }
             }
         case 4:
             return {
                 why: `another letter case for ${pick}`,
-                change: async (root) => {
-                    const name = pick.slice(pick.lastIndexOf('/') + 1)
-                    const other =
-                        name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase()
-                    const folder = pick.slice(0, pick.length - name.length)
+                change: async ({ vault: root }) => {
+                    const file = name(pick)
+                    const cased =
+                        file === file.toLowerCase() ? file.toUpperCase() : file.toLowerCase()
+                    const folder = pick.slice(0, pick.length - file.length)
                     // Through a name between the two: a system that ignores letter case.
-                    await rename(join(root, pick), join(root, `${folder}.case-${name}`))
-                    await rename(join(root, `${folder}.case-${name}`), join(root, folder, other))
+                    await rename(join(root, pick), join(root, `${folder}.case-${file}`))
+                    await rename(join(root, `${folder}.case-${file}`), join(root, folder, cased))
                 }
             }
-        case 5: {
-            const letter = random()
+        case 5:
             return {
                 why: `same size, new time for ${pick}`,
-                change: async (root, time) => {
-                    const text = await read(root, pick)
-                    await write(
-                        root,
-                        pick,
-                        sameSize(text, () => letter),
-                        time
-                    )
+                change: async ({ vault: root }, time) => {
+                    await write(root, pick, sameSize(await read(root, pick), letter), time)
                 }
             }
-        }
-        case 6: {
-            const letter = random()
+        case 6:
             return {
                 why: `same size, time set back for ${pick}`,
-                change: async (root, time) => {
-                    const text = await read(root, pick)
+                change: async ({ vault: root }, time) => {
                     await write(
                         root,
                         pick,
-                        sameSize(text, () => letter),
-                        BASE - time + BASE
+                        sameSize(await read(root, pick), letter),
+                        2 * BASE - time
                     )
                 }
             }
-        }
         case 7:
             return {
                 why: `only updated of ${pick}`,
-                change: async (root, time) => {
+                change: async ({ vault: root }, time) => {
                     const text = await read(root, pick)
                     const changed = text.replace(
                         /^updated: .*$/mu,
-                        `updated: 2031-05-0${String(index % 9)}T09:00`
+                        `updated: 2031-05-0${String((index % 9) + 1)}T09:00`
                     )
-                    await write(
+                    await write(root, pick, changed, time)
+                }
+            }
+        case 8:
+            return {
+                why: `the ignore property in ${pick}, with the same size and time`,
+                change: async ({ vault: root }) => {
+                    await writeKeepingTime(root, pick, withIgnoreProperty(await read(root, pick)))
+                }
+            }
+        case 9:
+            return {
+                why: `another value of public_note in ${pick}, with the same size and time`,
+                change: async ({ vault: root }) => {
+                    const text = await read(root, pick)
+                    await writeKeepingTime(
                         root,
                         pick,
-                        changed === text
-                            ? text.replace(/^---\n/u, '---\nupdated: 2031-05-01T09:00\n')
-                            : changed,
-                        time
+                        text.replace(/^public_note: true$/mu, 'public_note: nope')
                     )
+                }
+            }
+        case 10:
+            return {
+                why: `a swap of ${pick} and ${other}, with one time`,
+                change: async ({ vault: root }) => {
+                    if (pick === other) {
+                        return
+                    }
+                    const aside = join(root, '.swap')
+                    await rename(join(root, pick), aside)
+                    await rename(join(root, other), join(root, pick))
+                    await rename(aside, join(root, other))
+                    await setTime(root, pick, BASE)
+                    await setTime(root, other, BASE)
+                }
+            }
+        case 11:
+            return {
+                why: `${pick} into a folder of the deny list`,
+                change: async ({ vault: root }) => {
+                    await rename(join(root, pick), join(root, '90 Locked Shed', name(pick)))
+                }
+            }
+        case 12:
+            return {
+                why: `the deny list with or without ${MUSIC}`,
+                change: async ({ copy }) => {
+                    const text = await readFile(join(copy, 'configuration.json'), 'utf8')
+                    await writeDenyList(
+                        copy,
+                        text.includes(MUSIC)
+                            ? ['80 Templates', '90 Locked Shed']
+                            : ['80 Templates', '90 Locked Shed', MUSIC]
+                    )
+                }
+            }
+        case 13:
+            return {
+                why: `removal of ${pick}, and ${other} moved onto its path`,
+                change: async ({ vault: root }) => {
+                    if (pick === other) {
+                        return
+                    }
+                    await rm(join(root, pick))
+                    await rename(join(root, other), join(root, pick))
                 }
             }
         default:
             return {
-                why: 'the bytes of the garden plan, same size, new time',
-                change: async (root, time) => {
-                    const path = 'Attachments/garden-plan.png'
-                    const bytes = await readFile(join(root, path))
-                    const last = bytes.length - 1
-                    bytes[last] = ((bytes[last] ?? 0) + 1) % 256
-                    await writeFile(join(root, path), bytes)
-                    await setTime(root, path, time)
+                why: `a copy of ${other} onto ${pick} that keeps the times of ${pick}`,
+                change: async ({ vault: root }) => {
+                    if (pick === other) {
+                        return
+                    }
+                    const before = await stat(join(root, pick))
+                    await copyFile(join(root, other), join(root, pick))
+                    await utimes(join(root, pick), before.atime, before.mtime)
                 }
             }
     }
@@ -279,15 +397,14 @@ async function outcomeOf(run: () => Promise<unknown>): Promise<string> {
     }
 }
 
-/** Plans the new and changed notes of the check in both worlds, and publishes them. */
-async function publishBoth(one: World, two: World, status: Status): Promise<void> {
-    const include = [...status.queue.new, ...status.queue.changed]
+/** Plans the notes in both worlds (and with no stored state in world A), and publishes them. */
+async function publishBoth(one: World, two: World, include: readonly string[]): Promise<void> {
     if (include.length === 0) {
         return
     }
     const ids = { one: '', none: '', two: '' }
     const planOf = (device: Device, key: keyof typeof ids) => async () => {
-        const planned = await plan(device, { include })
+        const planned = await plan(device, { include: [...include] })
         ids[key] = planned.id
         return planned.plan
     }
@@ -303,14 +420,38 @@ async function publishBoth(one: World, two: World, status: Status): Promise<void
     expect(await outcomeOf(() => publish(two.none, ids.two, RUN))).toBe(report)
 }
 
+/**
+ * A vault whose stat says of these notes what it said the first time,
+ * whatever their bytes are now: a file system that keeps the size, the times
+ * and the file number of an edit. Only a full read can see the edit.
+ */
+function frozenStats(vault: Vault, paths: readonly string[]): Vault {
+    const kept = new Map<string, FileStat | undefined>()
+    const frozen = (inner: Vault): Vault => ({
+        ...inner,
+        stat: async (path) => {
+            if (!paths.includes(path)) {
+                return await inner.stat?.(path)
+            }
+            if (!kept.has(path)) {
+                kept.set(path, await inner.stat?.(path))
+            }
+            return kept.get(path)
+        },
+        forRun: () => frozen(inner.forRun())
+    })
+    return frozen(vault)
+}
+
 describe('the stored state of a check (issue 151, R121)', () => {
-    test.each([1, 2, 3])(
+    test.each([1, 2, 3, 4])(
         'seed %d: status, plan and publish are the same with the stored state and without',
         async (seed) => {
             await using storesOne = await makeTestStores()
             await using storesTwo = await makeTestStores()
             const one = await worldOf(storesOne)
             const two = await worldOf(storesTwo)
+            await pastTheMargin()
             const random = randomOf(seed)
             let taken = 0
             let read = 0
@@ -318,12 +459,14 @@ describe('the stored state of a check (issue 151, R121)', () => {
             // publishes every candidate.
             const first = await check(one.stored)
             expect(first.text).toBe((await check(two.none)).text)
-            await publishBoth(one, two, first.status)
-            for (let step = 1; step <= 10; step += 1) {
+            await publishBoth(one, two, [...first.status.queue.new])
+            await pastTheMargin()
+            for (let step = 1; step <= 12; step += 1) {
                 const time = BASE + step * 10_000
                 const { why, change } = await changeOf(random, one.vault, step)
-                await change(one.vault, time)
-                await change(two.vault, time)
+                await change(one, time)
+                await change(two, time)
+                await pastTheMargin()
                 const withState = await check(one.stored)
                 const withNone = await check(one.none)
                 const other = await check(two.none)
@@ -331,26 +474,151 @@ describe('the stored state of a check (issue 151, R121)', () => {
                 expect({ why, text: withState.text }).toEqual({ why, text: other.text })
                 taken += withState.notes?.stored ?? 0
                 read += withState.notes?.read ?? 0
-                if (random() < 0.3) {
-                    await publishBoth(one, two, withState.status)
+                if (random() < 0.35) {
+                    const { queue } = withState.status
+                    await publishBoth(one, two, [...queue.new, ...queue.changed])
+                    await pastTheMargin()
                 }
             }
             // The cases used the stored state, and read the files that changed.
             expect(taken).toBeGreaterThan(0)
             expect(read).toBeGreaterThan(0)
         },
-        240_000
+        300_000
     )
+
+    test('an edit that keeps the size and the time of a published note and adds the ignore property is a forced removal', async () => {
+        await using stores = await makeTestStores()
+        const world = await worldOf(stores)
+        const note = '10 Garden/Compost basics.md'
+        await pastTheMargin()
+        await check(world.stored)
+        const planned = await plan(world.stored, { include: [note] })
+        await publish(world.stored, planned.id, RUN)
+        await setTimes(world.vault, BASE)
+        await pastTheMargin()
+        const published = await check(world.stored)
+        expect(published.status.queue.unchanged).toContain(note)
+
+        const text = await readFile(join(world.vault, note), 'utf8')
+        expect(text).toContain('created: 2031-03-01T09:10')
+        await writeKeepingTime(
+            world.vault,
+            note,
+            text.replace('created: 2031-03-01T09:10', 'publish_ignore: xxxxxxxxx')
+        )
+        await pastTheMargin()
+        const edited = await check(world.stored)
+        expect(edited.status.queue.toRemove).toEqual([note])
+        expect(edited.text).toBe((await check(world.none)).text)
+    }, 120_000)
+
+    test('a swap of two notes of one size and one time, and a copy that keeps the times, are read again', async () => {
+        await using stores = await makeTestStores()
+        const world = await worldOf(stores)
+        const [one, two, three] = [
+            '10 Garden/Twin A.md',
+            '10 Garden/Twin B.md',
+            '10 Garden/Twin C.md'
+        ]
+        await writeFile(join(world.vault, one), '# Twin\n\nThe first.\n', 'utf8')
+        await writeFile(join(world.vault, two), '# Twin\n\nOther one.\n', 'utf8')
+        await writeFile(
+            join(world.vault, three),
+            '---\npublish_ignore: true\n---\nPrivate\n',
+            'utf8'
+        )
+        await setTimes(world.vault, BASE)
+        await pastTheMargin()
+        await check(world.stored)
+
+        await rename(join(world.vault, one), join(world.vault, '.aside'))
+        await rename(join(world.vault, two), join(world.vault, one))
+        await rename(join(world.vault, '.aside'), join(world.vault, two))
+        await setTime(world.vault, one, BASE)
+        await setTime(world.vault, two, BASE)
+        await pastTheMargin()
+        const swapped = await check(world.stored)
+        expect(swapped.status.sources.get(one)).not.toBe(swapped.status.sources.get(two))
+        expect(swapped.text).toBe((await check(world.none)).text)
+
+        // A copy of the ignored note onto the first twin that keeps its times.
+        const before = await stat(join(world.vault, one))
+        await writeFile(join(world.vault, three), '---\npublish_ignore: 1\n---\nPrivate.\n')
+        await copyFile(join(world.vault, three), join(world.vault, one))
+        await utimes(join(world.vault, one), before.atime, before.mtime)
+        await pastTheMargin()
+        const copied = await check(world.stored)
+        expect(copied.status.queue.new).not.toContain(one)
+        expect(copied.text).toBe((await check(world.none)).text)
+    }, 120_000)
+
+    test('a plan takes the guard of a note from its full read, also when a file record says otherwise: a new note', async () => {
+        await using stores = await makeTestStores()
+        const world = await worldOf(stores)
+        const note = '10 Garden/Compost basics.md'
+        await pastTheMargin()
+        const frozen: Device = {
+            ...world.stored,
+            vault: frozenStats(world.stored.vault, [note])
+        }
+        await check(frozen)
+        const text = await readFile(join(world.vault, note), 'utf8')
+        await writeKeepingTime(
+            world.vault,
+            note,
+            text.replace('created: 2031-03-01T09:10', 'publish_ignore: xxxxxxxxx')
+        )
+        await pastTheMargin()
+        const withState = await outcomeOf(() => plan(frozen, { include: [note] }))
+        expect(withState).toContain('publish_ignore')
+        expect(withState).toBe(await outcomeOf(() => plan(world.none, { include: [note] })))
+    }, 120_000)
+
+    test('a plan takes the guard of a note from its full read, also when a file record says otherwise: a published note', async () => {
+        await using stores = await makeTestStores()
+        const world = await worldOf(stores)
+        const note = '10 Garden/Compost basics.md'
+        await pastTheMargin()
+        await check(world.stored)
+        const planned = await plan(world.stored, { include: [note] })
+        await publish(world.stored, planned.id, RUN)
+        await setTimes(world.vault, BASE)
+        await pastTheMargin()
+        const frozen: Device = {
+            ...world.stored,
+            vault: frozenStats(world.stored.vault, [note])
+        }
+        await check(frozen)
+        const text = await readFile(join(world.vault, note), 'utf8')
+        await writeKeepingTime(
+            world.vault,
+            note,
+            text.replace('created: 2031-03-01T09:10', 'publish_ignore: xxxxxxxxx')
+        )
+        await pastTheMargin()
+        // The selection names the note as changed: the plan must find the guard.
+        const withState = await outcomeOf(
+            async () => (await plan(frozen, { include: [note] })).plan
+        )
+        const withNone = await outcomeOf(
+            async () => (await plan(world.none, { include: [note] })).plan
+        )
+        expect(withState).toBe(withNone)
+        expect(withState).not.toContain(`"update":["${note}"]`)
+    }, 120_000)
 
     test('a change of updated alone reads one note and lists it as today; a change of the list of the fingerprint reads every note (R108)', async () => {
         await using stores = await makeTestStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Frost dates explained.md'
+        await pastTheMargin()
         const first = await check(world.stored)
         const planned = await plan(world.stored, { include: [note] })
         await publish(world.stored, planned.id, RUN)
         // The publication wrote the state property: the times go back again.
         await setTimes(world.vault, BASE)
+        await pastTheMargin()
         const settled = await check(world.stored)
         expect(settled.text).toBe((await check(world.none)).text)
         expect(first.notes?.read).toBeGreaterThan(0)

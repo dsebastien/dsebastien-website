@@ -255,8 +255,17 @@ function folderVault(folder: string, run?: RunCache): Vault {
             return undefined
         }
         try {
-            const stats = await lstat(join(folder, path))
-            return stats.isFile() ? { size: stats.size, mtime: stats.mtimeMs } : undefined
+            // In big integers: the file number of NTFS can be above 2^53.
+            const stats = await lstat(join(folder, path), { bigint: true })
+            const ms = (ns: bigint): number => Number(ns / 1000n) / 1000
+            return stats.isFile()
+                ? {
+                      size: Number(stats.size),
+                      mtime: ms(stats.mtimeNs),
+                      ctime: ms(stats.ctimeNs),
+                      file: stats.ino === 0n ? '' : `${String(stats.dev)}:${String(stats.ino)}`
+                  }
+                : undefined
         } catch (error) {
             // A file that went away during the run is no file.
             if (codeOf(error) === 'ENOENT') {
@@ -939,6 +948,7 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
             // ends converted as the copy converts them. A link is compared by
             // git status alone.
             const edited: string[] = []
+            const manifestBlobs = new Map<string, string>()
             if (
                 await git('rev-parse', '--verify', '--quiet', 'HEAD').then(
                     () => true,
@@ -975,6 +985,16 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                     )
                 )
                 const present = committed.filter((_, index) => files[index] === true)
+                // The ids of the files of the manifest, for the stored manifest (R121).
+                for (const entry of committed) {
+                    if (
+                        /^manifest\/[^/]+$/u.test(entry.path) &&
+                        entry.hash !== undefined &&
+                        (entry.mode === '100644' || entry.mode === '100755')
+                    ) {
+                        manifestBlobs.set(entry.path, entry.hash)
+                    }
+                }
                 if (present.length > 0) {
                     // The bytes that the tool reads, with no filter and no
                     // attribute of git: a filter could make other bytes look
@@ -1018,7 +1038,12 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                 )
             }
             const head = hasHead ? await headOf() : undefined
-            return { behind, reached, origin, ...(head === undefined ? {} : { head }) }
+            return {
+                behind,
+                reached,
+                origin,
+                ...(head === undefined ? {} : { head, manifestBlobs })
+            }
         },
         async head() {
             return await headOf()
@@ -1756,19 +1781,23 @@ function folderLocalStore(contentStore: string): LocalStore {
                 throw error
             }
         },
-        async loadCheckState(name) {
-            const path = checkStateFile(name)
-            try {
-                const written = (await stat(path)).mtimeMs
-                return { text: await readFile(path, 'utf8'), written }
-            } catch {
-                return undefined
-            }
-        },
+        loadCheckState: (name) => textOrNothing(checkStateFile(name)),
         saveCheckState: (name, text) => writeWhole(checkStateFile(name), text),
         async clearCheckState() {
-            await rm(checkStateFile('files'), { force: true })
-            await rm(checkStateFile('manifest'), { force: true })
+            for (const name of ['state', 'files', 'manifest', 'lists'] as const) {
+                await rm(checkStateFile(name), { force: true })
+            }
+        },
+        async fileClock() {
+            // In the git folder of the copy, which exists: a check makes no
+            // folder, and a folder that is not a copy gets no file.
+            const probe = join(contentStore, '.git', `vault-publish-clock-${randomUUID()}.tmp`)
+            await writeFile(probe, '', { flag: 'wx' })
+            try {
+                return (await stat(probe)).mtimeMs
+            } finally {
+                await rm(probe, { force: true })
+            }
         },
         saveJournal: (text) => writeWhole(journalFile, text),
         loadJournal: () => textOrNothing(journalFile),

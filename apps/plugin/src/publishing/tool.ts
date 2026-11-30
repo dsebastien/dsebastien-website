@@ -301,12 +301,13 @@ interface State {
 async function manifestOf(
     device: Device,
     head: string | undefined,
+    blobs: ReadonlyMap<string, string> | undefined,
     stored: { readonly state: StoredState; readonly origin: string } | undefined
 ): Promise<{ entries: Map<string, ManifestEntry>; hash: string }> {
     const texts =
         stored === undefined || head === undefined
             ? undefined
-            : stored.state.manifestOf(stored.origin, head)
+            : stored.state.manifestOf(stored.origin, head, blobs)
     if (texts !== undefined) {
         return manifestOfTexts(texts)
     }
@@ -336,7 +337,7 @@ async function readState(
     const state =
         options.stored === 'none' ? undefined : (options.stored ?? (await StoredState.open(device)))
     progress?.({ step: 'reading the copy' })
-    const { behind, reached, head, origin } =
+    const { behind, reached, head, origin, manifestBlobs } =
         typeof fetch === 'string' ? await device.store.verify(fetch) : fetch
     if (typeof fetch === 'string' && fetch !== 'none') {
         refuseWhenBehind(behind)
@@ -357,6 +358,7 @@ async function readState(
     const { entries: manifest, hash: manifestHash } = await manifestOf(
         device,
         head,
+        manifestBlobs,
         stored === undefined
             ? undefined
             : { state: stored.state, origin: stored.records.place.origin }
@@ -632,9 +634,8 @@ export async function statusWithEdits(given: Device, options: StatusOptions = {}
     if (options.fetch !== 'try') {
         await refuseWhenLocked(device)
         await stopped()
-        if (options.full === true) {
-            await device.local.clearCheckState?.()
-        }
+        // A full check here clears nothing: it holds no lock. It reads every
+        // file, and its write replaces the file records.
         const { status, state } = await queueOf(undefined)
         // The stored state is written with the lock of a check (R121). This
         // check read the copy without it: it writes the file records and the
@@ -948,10 +949,77 @@ async function recordFor(
     selectionFor: (scan: Scan) => NormalSelection,
     fetch: Fetch
 ): Promise<Computed> {
-    const { scan, configurationHash, renamesHash, manifestHash, reached } = await readState(
-        device,
-        fetch
-    )
+    const state = await readState(device, fetch)
+    const records = state.stored?.records
+    if (records === undefined) {
+        return await recordOf(device, selectionFor, state)
+    }
+    // Every decision about a note that the run writes comes from the bytes
+    // of its full read, never from a file record (R121): a plan that took a
+    // fact from the stored state and finds a note or a file of the plan with
+    // other bytes than its record, or that stops, is made again with no
+    // stored state, as a run on a device with none.
+    try {
+        const computed = await recordOf(device, selectionFor, state)
+        if (records.counts.stored === 0 || !(await recordsDiffer(device, computed))) {
+            return computed
+        }
+    } catch (error) {
+        if (records.counts.stored === 0) {
+            throw error
+        }
+    }
+    return await recordOf(device, selectionFor, await readState(device, fetch, { stored: 'none' }))
+}
+
+/**
+ * True when a note or a file that the plan reads whole, or a note that its
+ * selection names or that it takes away, has other bytes than the scan took
+ * for it: the scan took them from a file record that is not the file of now.
+ */
+async function recordsDiffer(device: Device, computed: Computed): Promise<boolean> {
+    const { scan, selection, plan } = computed
+    // The notes that the selection names and the notes that the plan takes
+    // away: their decisions come from their bytes too.
+    const named = new Set([
+        ...selection.include,
+        ...selection.hold,
+        ...selection.remove,
+        ...selection.pair.flatMap((pairing) => [pairing.from, pairing.to]),
+        ...plan.remove,
+        ...plan.forcedRemove
+    ])
+    for (const path of named) {
+        const scanned = scan.notes.get(path)
+        if (scanned === undefined || computed.texts.has(path)) {
+            continue
+        }
+        const text = await device.vault.read(path).catch(() => undefined)
+        if (text === undefined || contentHash(text) !== scanned.textHash) {
+            return true
+        }
+    }
+    for (const [path, texts] of computed.texts) {
+        if (scan.notes.get(path)?.textHash !== texts.textHash) {
+            return true
+        }
+        for (const attachment of texts.attachments) {
+            const facts = await scan.files.facts(attachment.path).catch(() => undefined)
+            if (facts?.hash !== attachment.hash) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/** The plan of a selection and its record, from the state that the run read. */
+async function recordOf(
+    device: Device,
+    selectionFor: (scan: Scan) => NormalSelection,
+    state: State
+): Promise<Computed> {
+    const { scan, configurationHash, renamesHash, manifestHash, reached } = state
     // An unpublish holds every changed note that it does not name: its
     // selection comes from the queue of the same scan.
     const selection = selectionFor(scan)

@@ -1,47 +1,60 @@
+import { createHash } from 'node:crypto'
 import type { FileFacts } from './attachments.ts'
-import { fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
+import { CLEANING_VERSION, fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
 import { readsPublication } from './frozen.ts'
 import { namesInProperties, removeProperty, setProperty } from './frontmatter.ts'
 import { IGNORE_PROPERTY } from './guards.ts'
-import { contentHash } from './hash.ts'
+import { contentHash, sha256Hex } from './hash.ts'
 import { linkPathsOf } from './links.ts'
 import type { ManifestTexts } from './manifest.ts'
 import { postPropertiesOf } from './originals.ts'
 import type { PostProperties } from './originals.ts'
-import type { CheckStateFile, FileStat, LocalStore } from './ports.ts'
+import type { FileStat, LocalStore } from './ports.ts'
 import type { Status } from './tool.ts'
 
 // The stored state of a check (issue 151, decision R121): on this device,
-// for each file of the vault that a check read, its size, its time and what
-// the scan derives from its bytes; and the manifest of the last commit of
-// the copy that a check found clean. A check reads a file again only when
-// its size or its time changed. It is outside the parity rule: the Rust
-// program keeps no stored state (it stays the full check of R97). Nothing
-// here changes what a check gives: only what it reads.
+// for each file of the vault that a check read, its size, its times, its
+// identity on the file system and what the scan derives from its bytes; the
+// manifest of the last commit of the copy that a check found clean; and the
+// lists of that check. A check reads a file again unless all of these are
+// the same. It is outside the parity rule: the Rust program keeps no stored
+// state (it stays the full check of R97). Nothing here changes what a check
+// gives: only what it reads.
 
 /**
  * The version of the rules of the scan that a file record holds: raise it
  * with every change of what `noteFactsOf` or `factsOf` derive from the same
  * bytes (a new fact, a fact that is gone, another reading of a fact).
- * `stored-state.spec.ts` fails when the derived records of its sample notes
- * change and the version does not.
+ * `stored-state.spec.ts` fails when the derived records of the notes of the
+ * fixture vault change and the version does not.
  */
 export const SCAN_RULES_VERSION = 1
 
 /** The version of the form of the files of the stored state. */
-const STATE_FORM = 1
+const STATE_FORM = 2
 
-/** The version that a file of the stored state holds: another one is dropped. */
-export const STORED_STATE_VERSION = `${String(STATE_FORM)}.${String(SCAN_RULES_VERSION)}`
+// The build of the plugin, which `scripts/build.ts` gives as a hash of the
+// sources of the plugin: each new build checks every file one time. When the
+// sources run with no build (the tests, a script), it is `source`.
+declare const __VAULT_PUBLISH_BUILD__: string | undefined
+const BUILD = typeof __VAULT_PUBLISH_BUILD__ === 'string' ? __VAULT_PUBLISH_BUILD__ : 'source'
 
 /**
- * The rule of git for a racy time: a file whose time is not older than the
- * write of the stored state by this many milliseconds is read again. Its
+ * The version that the stored state holds: the form of its files, the
+ * rules of the scan, the version of the cleaning step and the build of the
+ * plugin. Another one is dropped.
+ */
+export const STORED_STATE_VERSION = `${String(STATE_FORM)}.${String(SCAN_RULES_VERSION)}.${String(CLEANING_VERSION)}.${BUILD}`
+
+/**
+ * The rule of git for a racy time: a file whose time of change (of its
+ * content or of any kind) is not older than the start of the check by this
+ * many milliseconds gets no record, and is read again by the next check. Its
  * bytes can have changed in the same tick of the clock as its read.
  */
 export const RACY_MARGIN = 2000
 
-/** Everything that the scan reads from the text of a note: the file record of a note. */
+/** Everything that the scan reads from the text of a note: the facts of the file record of a note. */
 // A type alias: the stored state is data.
 export type NoteFacts = {
     /** The hash of the whole text. */
@@ -83,19 +96,28 @@ export function noteFactsOf(text: string, fingerprintIgnored: readonly string[])
 /** What the stored state keeps of the bytes of a file that is not a note: its facts but its path and its size. */
 export type StoredFileFacts = Omit<FileFacts, 'path' | 'size'>
 
-/** The record of one file: its size and its time, and the facts of its bytes when a check derived them. */
+/** The record of one file: what the file system said of it, and the facts of its bytes when a check derived them. */
 interface FileRecord<Facts> {
-    readonly size: number
-    readonly mtime: number
+    readonly stat: FileStat
     readonly facts?: Facts
 }
 
-/** Where a stored state belongs: another vault, another content store or another list of the fingerprint is not it. */
+/** Where a stored state belongs: another vault or another content store is not it. */
 export interface StatePlace {
     /** The absolute path of the vault. */
     readonly vault: string
     /** The address of the origin of the copy. */
     readonly origin: string
+}
+
+/** True when the file system says the same of the file as the record. */
+function sameStat(one: FileStat, two: FileStat): boolean {
+    return (
+        one.size === two.size &&
+        one.mtime === two.mtime &&
+        one.ctime === two.ctime &&
+        one.file === two.file
+    )
 }
 
 /**
@@ -105,8 +127,8 @@ export interface StatePlace {
 export class CheckRecords {
     readonly #notes: ReadonlyMap<string, FileRecord<NoteFacts>>
     readonly #files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
-    /** When the stored state was written, from the file system. */
-    readonly #written: number
+    /** The time before which a time of a file is not racy: the start of the stored check and of this one, less the margin. */
+    readonly #settled: number
     readonly #nextNotes = new Map<string, FileRecord<NoteFacts>>()
     readonly #nextFiles = new Map<string, FileRecord<StoredFileFacts>>()
     /** The files that this check read, and the ones that it took from the stored state. */
@@ -115,38 +137,44 @@ export class CheckRecords {
     constructor(
         readonly place: StatePlace,
         readonly fingerprintIgnored: readonly string[],
+        /** The start of this check, on the clock of the file system. */
+        readonly start: number,
         stored?: {
             readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
             readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
-            readonly written: number
+            /** The start of the check that wrote them. */
+            readonly start: number
         }
     ) {
         this.#notes = stored?.notes ?? new Map()
         this.#files = stored?.files ?? new Map()
-        this.#written = stored?.written ?? Number.NEGATIVE_INFINITY
+        this.#settled =
+            stored === undefined
+                ? Number.NEGATIVE_INFINITY
+                : Math.min(stored.start, start) - RACY_MARGIN
     }
 
-    /** The stored record when the file has its size and its time, and that time is not racy. */
+    /** True when the times of the file are older than the start of both checks by the margin: never a time of the future. */
+    #settledStat(stat: FileStat): boolean {
+        return stat.mtime < this.#settled && stat.ctime < this.#settled
+    }
+
+    /** The stored facts when the file system says the same of the file, and its times are settled. */
     #usable<Facts>(record: FileRecord<Facts> | undefined, stat: FileStat): Facts | undefined {
-        if (
-            record === undefined ||
-            record.size !== stat.size ||
-            record.mtime !== stat.mtime ||
-            !(this.#written - stat.mtime >= RACY_MARGIN)
-        ) {
+        if (record === undefined || !sameStat(record.stat, stat) || !this.#settledStat(stat)) {
             return undefined
         }
         return record.facts
     }
 
-    /** The stored facts of a note with this size and time, or `undefined`: the note is read. */
+    /** The stored facts of a note with this stat, or `undefined`: the note is read. */
     note(path: string, stat: FileStat): NoteFacts | undefined {
         return this.#usable(this.#notes.get(path), stat)
     }
 
     /** Records the facts of a note for the next check, and counts where they came from. */
     keepNote(path: string, stat: FileStat, facts: NoteFacts, stored: boolean): void {
-        this.#nextNotes.set(path, { size: stat.size, mtime: stat.mtime, facts })
+        this.#nextNotes.set(path, { stat, facts })
         if (stored) {
             this.counts.stored += 1
         } else {
@@ -154,7 +182,7 @@ export class CheckRecords {
         }
     }
 
-    /** The stored facts of a file with this size and time, or `undefined`: the file is read. */
+    /** The stored facts of a file with this stat, or `undefined`: the file is read. */
     file(path: string, stat: FileStat): StoredFileFacts | undefined {
         return this.#usable(this.#files.get(path), stat)
     }
@@ -165,15 +193,17 @@ export class CheckRecords {
      */
     keepFile(path: string, stat: FileStat, facts?: StoredFileFacts): void {
         const kept = facts ?? this.file(path, stat) ?? this.#nextFiles.get(path)?.facts
-        this.#nextFiles.set(path, {
-            size: stat.size,
-            mtime: stat.mtime,
-            ...(kept === undefined ? {} : { facts: kept })
-        })
+        this.#nextFiles.set(path, { stat, ...(kept === undefined ? {} : { facts: kept }) })
+    }
+
+    /** True when a record of this check can be kept: its times are older than the start of this check by the margin. */
+    #keepable(stat: FileStat): boolean {
+        return stat.mtime < this.start - RACY_MARGIN && stat.ctime < this.start - RACY_MARGIN
     }
 
     /**
-     * The text of the file records for the next check. The usable stored
+     * The text of the file records for the next check. No record of a file
+     * whose time is racy against the start of this check. The usable stored
      * records of the files of `others` that this check did not look at stay:
      * a file that a later check compares can still be taken from them.
      */
@@ -184,27 +214,23 @@ export class CheckRecords {
             if (
                 !files.has(path) &&
                 record !== undefined &&
-                this.#usable(record, record) !== undefined
+                this.#usable(record, record.stat) !== undefined
             ) {
                 files.set(path, record)
             }
         }
+        const row = <Facts>([path, record]: [string, FileRecord<Facts>]): unknown[] => [
+            path,
+            record.stat.size,
+            record.stat.mtime,
+            record.stat.ctime,
+            record.stat.file,
+            record.facts ?? null
+        ]
         return JSON.stringify({
-            version: STORED_STATE_VERSION,
-            ...this.place,
             fingerprintIgnored: this.fingerprintIgnored,
-            notes: [...this.#nextNotes].map(([path, record]) => [
-                path,
-                record.size,
-                record.mtime,
-                record.facts
-            ]),
-            files: [...files].map(([path, record]) => [
-                path,
-                record.size,
-                record.mtime,
-                record.facts ?? null
-            ])
+            notes: [...this.#nextNotes].filter(([, one]) => this.#keepable(one.stat)).map(row),
+            files: [...files].filter(([, one]) => this.#keepable(one.stat)).map(row)
         })
     }
 }
@@ -281,15 +307,6 @@ function isFileFacts(value: unknown): value is StoredFileFacts {
     )
 }
 
-/** The header of a file of the stored state: its version and its place. */
-function isOfPlace(value: Record<string, unknown>, place: StatePlace): boolean {
-    return (
-        value['version'] === STORED_STATE_VERSION &&
-        value['vault'] === place.vault &&
-        value['origin'] === place.origin
-    )
-}
-
 function parsed(text: string): unknown {
     try {
         return JSON.parse(text) as unknown
@@ -298,71 +315,139 @@ function parsed(text: string): unknown {
     }
 }
 
+/** The records of the rows of a text of the file records, or `undefined` when a row is not one. */
+function rowsOf<Facts>(
+    rows: unknown,
+    isFacts: (value: unknown) => value is Facts,
+    factsRequired: boolean
+): Map<string, FileRecord<Facts>> | undefined {
+    if (!Array.isArray(rows)) {
+        return undefined
+    }
+    const records = new Map<string, FileRecord<Facts>>()
+    for (const item of rows as unknown[]) {
+        if (!Array.isArray(item) || item.length !== 6) {
+            return undefined
+        }
+        const [path, size, mtime, ctime, file, facts] = item as unknown[]
+        if (
+            typeof path !== 'string' ||
+            !isSize(size) ||
+            !isTime(mtime) ||
+            !isTime(ctime) ||
+            typeof file !== 'string' ||
+            (facts === null ? factsRequired : !isFacts(facts))
+        ) {
+            return undefined
+        }
+        const stat = { size, mtime, ctime, file }
+        records.set(path, facts === null ? { stat } : { stat, facts: facts as Facts })
+    }
+    return records
+}
+
 /**
- * The records of a text of the stored state, or `undefined` when it cannot
- * be read, has another version, or belongs to another place: it is dropped,
- * with no error. The records of the notes are dropped too when the list of
- * the fingerprint is not the list of the configuration of now: their
- * fingerprints were computed with the other list (R108).
+ * The records of a text of the file records, or `undefined` when it cannot
+ * be read: it is dropped, with no error. The records of the notes are
+ * dropped too when the list of the fingerprint is not the list of the
+ * configuration of now: their fingerprints were computed with the other list
+ * (R108).
  */
 function recordsOf(
     text: string,
-    place: StatePlace,
     fingerprintIgnored: readonly string[]
-): ConstructorParameters<typeof CheckRecords>[2] {
+):
+    | {
+          notes: Map<string, FileRecord<NoteFacts>>
+          files: Map<string, FileRecord<StoredFileFacts>>
+      }
+    | undefined {
     const value = parsed(text)
-    if (!isRecord(value) || !isOfPlace(value, place)) {
+    if (!isRecord(value)) {
         return undefined
     }
-    const { notes, files } = value
-    if (!Array.isArray(notes) || !Array.isArray(files)) {
+    const notes = rowsOf(value['notes'], isNoteFacts, true)
+    const files = rowsOf(value['files'], isFileFacts, false)
+    if (notes === undefined || files === undefined) {
         return undefined
     }
     const sameList =
         isTexts(value['fingerprintIgnored']) &&
         value['fingerprintIgnored'].length === fingerprintIgnored.length &&
         value['fingerprintIgnored'].every((name, index) => name === fingerprintIgnored[index])
-    const noteRecords = new Map<string, FileRecord<NoteFacts>>()
-    if (sameList) {
-        for (const item of notes as unknown[]) {
-            if (!Array.isArray(item) || item.length !== 4) {
-                return undefined
-            }
-            const [path, size, mtime, facts] = item as unknown[]
-            if (
-                typeof path !== 'string' ||
-                !isSize(size) ||
-                !isTime(mtime) ||
-                !isNoteFacts(facts)
-            ) {
-                return undefined
-            }
-            noteRecords.set(path, { size, mtime, facts })
-        }
-    }
-    const fileRecords = new Map<string, FileRecord<StoredFileFacts>>()
-    for (const item of files as unknown[]) {
-        if (!Array.isArray(item) || item.length !== 4) {
-            return undefined
-        }
-        const [path, size, mtime, facts] = item as unknown[]
-        if (
-            typeof path !== 'string' ||
-            !isSize(size) ||
-            !isTime(mtime) ||
-            (facts !== null && !isFileFacts(facts))
-        ) {
-            return undefined
-        }
-        fileRecords.set(path, facts === null ? { size, mtime } : { size, mtime, facts })
-    }
-    return { notes: noteRecords, files: fileRecords, written: 0 }
+    return { notes: sameList ? notes : new Map<string, FileRecord<NoteFacts>>(), files }
 }
 
-/** A file of the stored state as the local store gave it. */
-interface Loaded {
-    readonly text: string
-    readonly written: number
+/** The parts of the stored state that the header names by the hashes of their texts. */
+const PARTS = ['files', 'manifest', 'lists'] as const
+type Part = (typeof PARTS)[number]
+
+/**
+ * The header of the stored state (`state`): its version, its place, the
+ * start of the check that wrote it, and the hash of the text of each part.
+ * The parts are one set: a part whose text has another hash than the one of
+ * the header is a part of another check, and the whole set is dropped.
+ */
+interface Header {
+    readonly version: string
+    readonly vault: string
+    readonly origin: string
+    readonly start: number
+    readonly parts: Readonly<Record<Part, string | null>>
+}
+
+function headerOf(text: string | undefined): Header | undefined {
+    const value = text === undefined ? undefined : parsed(text)
+    if (!isRecord(value) || !isRecord(value['parts'])) {
+        return undefined
+    }
+    const { version, vault, origin, start, parts } = value
+    if (
+        version !== STORED_STATE_VERSION ||
+        typeof vault !== 'string' ||
+        typeof origin !== 'string' ||
+        !isTime(start) ||
+        !PARTS.every((part) => parts[part] === null || typeof parts[part] === 'string')
+    ) {
+        return undefined
+    }
+    return {
+        version,
+        vault,
+        origin,
+        start,
+        parts: parts as Record<Part, string | null>
+    }
+}
+
+/** The texts of the parts of a set, when each one has the hash that the header gives. */
+async function setOf(
+    local: LocalStore,
+    header: Header,
+    names: readonly Part[]
+): Promise<Partial<Record<Part, string>> | undefined> {
+    const texts: Partial<Record<Part, string>> = {}
+    for (const name of names) {
+        const hash = header.parts[name]
+        if (hash === null) {
+            continue
+        }
+        const text = await local.loadCheckState?.(name)
+        if (text === undefined || sha256Hex(text) !== hash) {
+            return undefined
+        }
+        texts[name] = text
+    }
+    return texts
+}
+
+/** The git object id of a text as the copy holds it: `sha1` or `sha256` of `blob <size>\0<bytes>`. */
+function blobIdOf(text: string, length: number): string {
+    const bytes = Buffer.from(text, 'utf8')
+    return createHash(length === 64 ? 'sha256' : 'sha1')
+        .update(`blob ${String(bytes.length)}\0`)
+        .update(bytes)
+        .digest('hex')
 }
 
 /**
@@ -372,19 +457,22 @@ interface Loaded {
  */
 export class StoredState {
     #manifest: { readonly commit: string; readonly texts: ManifestTexts } | undefined
-    #manifestChanged = false
 
     private constructor(
         readonly local: LocalStore,
         readonly vault: string,
-        readonly files: Loaded | undefined,
-        readonly manifest: Loaded | undefined
+        /** The start of this check, on the clock of the file system. */
+        readonly start: number,
+        readonly header: Header | undefined,
+        readonly texts: Partial<Record<Part, string>>
     ) {}
 
     /**
      * The stored state of the device, or `undefined` when the device keeps
-     * none (a face with no local store of it, a vault with no time of its
+     * none (a face with no local store of it, a vault with no stat of its
      * files). With `full`, it holds nothing: a full check reads every file.
+     * Call it at the start of the check: it reads the clock of the file
+     * system there.
      */
     static async open(
         device: {
@@ -399,71 +487,118 @@ export class StoredState {
             vaultLocation === undefined ||
             device.vault.stat === undefined ||
             local.loadCheckState === undefined ||
-            local.saveCheckState === undefined
+            local.saveCheckState === undefined ||
+            local.fileClock === undefined
         ) {
             return undefined
         }
-        const load = async (name: CheckStateFile): Promise<Loaded | undefined> =>
-            full ? undefined : await local.loadCheckState?.(name).catch(() => undefined)
-        return new StoredState(local, vaultLocation, await load('files'), await load('manifest'))
+        let start: number
+        try {
+            start = await local.fileClock()
+        } catch {
+            return undefined
+        }
+        let header: Header | undefined
+        let texts: Partial<Record<Part, string>> = {}
+        try {
+            const read = headerOf(await local.loadCheckState('state'))
+            const set =
+                read === undefined || read.vault !== vaultLocation
+                    ? undefined
+                    : await setOf(local, read, ['files', 'manifest'])
+            if (read !== undefined && set !== undefined) {
+                header = read
+                texts = full ? {} : set
+            }
+        } catch {
+            header = undefined
+        }
+        return new StoredState(local, vaultLocation, start, header, texts)
     }
 
-    /** The place of the state of a copy with this origin. */
     placeOf(origin: string): StatePlace {
         return { vault: this.vault, origin }
+    }
+
+    /** True when the stored set belongs to the copy of this origin. */
+    #ofOrigin(origin: string): boolean {
+        return this.header?.origin === origin
     }
 
     /** The file records of this check: the stored ones that belong to it, and none else. */
     records(origin: string, fingerprintIgnored: readonly string[]): CheckRecords {
         const place = this.placeOf(origin)
+        const text = this.texts.files
         const stored =
-            this.files === undefined
+            text === undefined || !this.#ofOrigin(origin)
                 ? undefined
-                : recordsOf(this.files.text, place, fingerprintIgnored)
+                : recordsOf(text, fingerprintIgnored)
         return new CheckRecords(
             place,
             fingerprintIgnored,
-            stored === undefined ? undefined : { ...stored, written: this.files?.written ?? 0 }
+            this.start,
+            stored === undefined || this.header === undefined
+                ? undefined
+                : { ...stored, start: this.header.start }
         )
     }
 
-    /** The stored manifest of this commit of the copy, or `undefined`: the manifest is read. */
-    manifestOf(origin: string, commit: string): ManifestTexts | undefined {
-        if (this.manifest === undefined) {
+    /**
+     * The stored manifest of this commit of the copy, or `undefined`: the
+     * manifest is read. It is used only when each of its texts has the git
+     * object id of the file of the commit, and it has every file of the
+     * folder of the commit, no more (`blobs`, from the check of the copy).
+     */
+    manifestOf(
+        origin: string,
+        commit: string,
+        blobs: ReadonlyMap<string, string> | undefined
+    ): ManifestTexts | undefined {
+        const text = this.texts.manifest
+        if (text === undefined || blobs === undefined || !this.#ofOrigin(origin)) {
             return undefined
         }
-        const value = parsed(this.manifest.text)
-        if (!isRecord(value) || !isOfPlace(value, this.placeOf(origin))) {
-            return undefined
-        }
-        const { files } = value
-        if (value['commit'] !== commit || !Array.isArray(files)) {
+        const value = parsed(text)
+        if (!isRecord(value) || value['commit'] !== commit || !Array.isArray(value['files'])) {
             return undefined
         }
         const texts: (readonly [string, string | undefined])[] = []
-        for (const item of files as unknown[]) {
+        for (const item of value['files'] as unknown[]) {
             if (!Array.isArray(item) || item.length !== 2) {
                 return undefined
             }
-            const [file, text] = item as unknown[]
-            if (typeof file !== 'string' || (text !== null && typeof text !== 'string')) {
+            const [file, content] = item as unknown[]
+            const blob = typeof file === 'string' ? blobs.get(file) : undefined
+            if (
+                typeof file !== 'string' ||
+                typeof content !== 'string' ||
+                blob === undefined ||
+                blobIdOf(content, blob.length) !== blob
+            ) {
                 return undefined
             }
-            texts.push([file, text ?? undefined])
+            texts.push([file, content])
         }
-        return texts
+        return texts.length === blobs.size &&
+            new Set(texts.map(([file]) => file)).size === blobs.size
+            ? texts
+            : undefined
     }
 
     /** Keeps the manifest that this check read from the files of a clean copy at this commit. */
     keepManifest(commit: string, texts: ManifestTexts): void {
-        this.#manifest = { commit, texts }
-        this.#manifestChanged = true
+        // A file that went away during the read is no state of the commit.
+        if (texts.every(([, text]) => text !== undefined)) {
+            this.#manifest = { commit, texts }
+        }
     }
 
     /**
      * Writes the stored state at the end of a check that succeeded, with the
      * lock of the check: the file records, the lists, and the manifest when
-     * this check read it (and `manifest` allows it).
+     * this check read it (and `manifest` allows it). A part whose text did not
+     * change is not written again; the header comes last, with the hash of
+     * each part, so the parts stay one set.
      */
     async save(
         records: CheckRecords,
@@ -471,53 +606,64 @@ export class StoredState {
         lists: unknown,
         manifest: boolean
     ): Promise<void> {
-        const save = async (name: CheckStateFile, text: string): Promise<void> => {
-            await this.local.saveCheckState?.(name, text)
-        }
+        const old = this.header?.vault === this.vault ? this.header : undefined
+        const sameOrigin = old?.origin === records.place.origin
         const kept = this.#manifest
-        if (manifest && this.#manifestChanged && kept !== undefined) {
-            await save(
-                'manifest',
-                JSON.stringify({
-                    version: STORED_STATE_VERSION,
-                    ...records.place,
-                    commit: kept.commit,
-                    files: kept.texts.map(([file, text]) => [file, text ?? null])
-                })
-            )
+        const texts: Record<Part, string | undefined> = {
+            files: records.text(others),
+            lists: JSON.stringify(lists),
+            manifest:
+                manifest && kept !== undefined
+                    ? JSON.stringify({ commit: kept.commit, files: kept.texts })
+                    : undefined
         }
-        await save('files', records.text(others))
-        await save(
-            'lists',
-            JSON.stringify({ version: STORED_STATE_VERSION, ...records.place, lists })
-        )
+        const parts: Record<Part, string | null> = { files: null, manifest: null, lists: null }
+        for (const part of PARTS) {
+            const text = texts[part]
+            if (text === undefined) {
+                // The stored manifest stays when this check did not read one.
+                parts[part] = sameOrigin ? old.parts[part] : null
+                continue
+            }
+            const hash = sha256Hex(text)
+            parts[part] = hash
+            if (!sameOrigin || old.parts[part] !== hash) {
+                await this.local.saveCheckState?.(part, text)
+            }
+        }
+        const header: Header = {
+            version: STORED_STATE_VERSION,
+            ...records.place,
+            start: records.start,
+            parts
+        }
+        await this.local.saveCheckState?.('state', JSON.stringify(header))
     }
 }
 
 /**
- * The lists of the last check that succeeded on this device, with the time
- * of their write, for the view while a check runs (PERF-01). `undefined`
- * when there are none, or they belong to another vault or another version.
- * The content store is not known before the check: the lists of another
- * origin are shown, and the check replaces them.
+ * The lists of the last check that succeeded on this device, with the start
+ * of that check, for the view while a check runs (PERF-01). `undefined`
+ * when there are none, or they are not of the set of the header, of this
+ * vault or of this version. The content store is not known before the
+ * check: the lists of another origin are shown, and the check replaces them.
  */
 export async function lastLists(device: {
     readonly local: LocalStore
     readonly vaultLocation?: string
 }): Promise<{ readonly lists: unknown; readonly written: number } | undefined> {
-    const loaded = await device.local.loadCheckState?.('lists').catch(() => undefined)
-    if (loaded === undefined || device.vaultLocation === undefined) {
+    const { local } = device
+    try {
+        const header = headerOf(await local.loadCheckState?.('state'))
+        if (header === undefined || header.vault !== device.vaultLocation) {
+            return undefined
+        }
+        const set = await setOf(local, header, ['lists'])
+        const text = set?.lists
+        return text === undefined ? undefined : { lists: parsed(text), written: header.start }
+    } catch {
         return undefined
     }
-    const value = parsed(loaded.text)
-    if (
-        !isRecord(value) ||
-        value['version'] !== STORED_STATE_VERSION ||
-        value['vault'] !== device.vaultLocation
-    ) {
-        return undefined
-    }
-    return { lists: value['lists'], written: loaded.written }
 }
 
 const LIST_KEYS = [

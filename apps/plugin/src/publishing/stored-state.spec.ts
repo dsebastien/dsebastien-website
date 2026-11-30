@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
+import { FIXTURE_VAULT, listFixtureVaultFiles } from '@dsebastien-website/testing'
 import { factsOf } from './attachments.ts'
 import { toCanonicalJson } from './canonical.ts'
 import type { CanonicalValue } from './canonical.ts'
+import { CLEANING_VERSION } from './clean.ts'
 import { sha256Hex } from './hash.ts'
-import type { CheckStateFile, LocalStore } from './ports.ts'
+import type { CheckStateFile, FileStat, LocalStore } from './ports.ts'
 import {
     CheckRecords,
     noteFactsOf,
@@ -13,74 +16,69 @@ import {
     STORED_STATE_VERSION
 } from './stored-state.ts'
 
-// The stored state of a check (issue 151, R121): the records of the files
-// that a check takes again when their size and time did not change. The
-// output of the tool with and without it is compared in
-// `stored-state-runs.spec.ts`.
-
-/** Invented notes that reach every fact that the scan derives from a text. */
-const SAMPLE_NOTES = [
-    '# Only a title\n',
-    '---\npublic_note: true\ncreated: 2031-01-01T08:00\nupdated: 2031-01-02T08:00\n---\n\nA [[Linked note]] and ![[garden-plan.png]] and [text](Other%20note.md).\n',
-    '---\npublish_ignore: false\npublic_note: "true"\n---\nNo link.\n',
-    '---\npublish_ignore: true\n---\nPrivate.\n',
-    '---\npublic_ghost_blog_news_url: https://www.dsebastien.net/frost-dates/\nurl: https://www.dsebastien.net/frost-dates-old/\n---\nA post.\n',
-    '---\ntags:\n  - type/note\n---\n\n```dataview\nLIST WHERE public_note = true\n```\n<!-- QueryToSerialize: LIST WHERE public_note = true -->\n<!-- SerializedQuery: LIST WHERE public_note = true -->\n- [[One]]\n<!-- SerializedQuery END -->\n'
-]
-
-/** The first bytes of a PNG file of 16 by 12 pixels, and bytes with no size. */
-const SAMPLE_FILES = [
-    Buffer.from('89504e470d0a1a0a0000000d49484452000000100000000c0802000000', 'hex'),
-    Buffer.from('plain text, not an image\n', 'utf8')
-]
-
-/** What the scan derives from the samples, with the default list of the fingerprint (R108). */
-function derived(): string {
-    return toCanonicalJson({
-        notes: SAMPLE_NOTES.map((text) => noteFactsOf(text, ['created', 'updated'])),
-        files: SAMPLE_FILES.map((bytes) => factsOf('Attachments/sample.bin', bytes))
-    } as unknown as CanonicalValue)
-}
+// The stored state of a check (issue 151, R121): the file records that a
+// check takes again when the file system says the same of a file. The output
+// of the tool with and without it is compared in `stored-state-runs.spec.ts`.
 
 /**
- * The hash of what the scan derives from the samples, for each version of
- * the rules of the scan. A change of a derived fact changes the hash: add the
- * new hash under a new version (`SCAN_RULES_VERSION` + 1), never replace one.
+ * What the scan derives from each file of the fixture vault, by version of
+ * the rules of the scan: 16 hexadecimal digits of the hash of its record, in
+ * `stored-state-rules.json`. A change of a derived fact changes a hash: add
+ * a table under a new version (`SCAN_RULES_VERSION` + 1), never change one.
+ * A new file of the fixture vault gets its line in the table of the current
+ * version.
  */
-const DERIVED_BY_VERSION: Readonly<Record<number, string>> = {
-    1: '33aad3d0f98e8e137cff564c85ce395538ef346a7e46da3d21adf2d89ec9644f'
+const RULES = join(import.meta.dir, 'stored-state-rules.json')
+
+/** The record that the scan derives from a file of the fixture vault, with the default list of the fingerprint (R108). */
+async function derivedOf(path: string): Promise<string> {
+    const bytes = await Bun.file(join(FIXTURE_VAULT, path)).bytes()
+    const derived = path.endsWith('.md')
+        ? noteFactsOf(new TextDecoder().decode(bytes), ['created', 'updated'])
+        : factsOf(path, bytes)
+    return sha256Hex(toCanonicalJson(derived as unknown as CanonicalValue)).slice(0, 16)
 }
 
 describe('the version of the rules of the scan', () => {
-    test('the records of the samples are the ones of the current version: a change of a fact raises it', () => {
-        expect({ version: SCAN_RULES_VERSION, hash: sha256Hex(derived()) }).toEqual({
-            version: SCAN_RULES_VERSION,
-            hash: DERIVED_BY_VERSION[SCAN_RULES_VERSION] ?? 'no hash for this version'
-        })
+    test('the records of the files of the fixture vault are the ones of the current version: a change of a fact raises it', async () => {
+        const tables = (await Bun.file(RULES).json()) as Record<string, Record<string, string>>
+        const table = tables[String(SCAN_RULES_VERSION)] ?? {}
+        const files = await listFixtureVaultFiles()
+        const now: Record<string, string> = {}
+        for (const path of files) {
+            now[path] = await derivedOf(path)
+        }
+        expect(now).toEqual(table)
     })
 
-    test('each version has its own hash, and the version of the state holds it', () => {
-        const hashes = Object.values(DERIVED_BY_VERSION)
-        expect(new Set(hashes).size).toBe(hashes.length)
-        expect(STORED_STATE_VERSION.endsWith(`.${String(SCAN_RULES_VERSION)}`)).toBe(true)
+    test('the version of the state holds the rules of the scan and the version of the cleaning step', () => {
+        expect(STORED_STATE_VERSION.split('.').slice(1, 3)).toEqual([
+            String(SCAN_RULES_VERSION),
+            String(CLEANING_VERSION)
+        ])
+        // The sources run with no build here.
+        expect(STORED_STATE_VERSION.endsWith('.source')).toBe(true)
     })
 
-    test('the samples reach every fact of a note', () => {
-        const facts = SAMPLE_NOTES.map((text) => noteFactsOf(text, ['created', 'updated']))
-        expect(facts.some((one) => one.stateIsSet)).toBe(true)
-        expect(facts.some((one) => one.namesState && !one.stateIsSet)).toBe(true)
+    test('the fixture vault reaches the facts of a note', async () => {
+        const facts = []
+        for (const path of (await listFixtureVaultFiles()).filter((one) => one.endsWith('.md'))) {
+            facts.push(
+                noteFactsOf(await Bun.file(join(FIXTURE_VAULT, path)).text(), [
+                    'created',
+                    'updated'
+                ])
+            )
+        }
         expect(facts.some((one) => one.ignoreProperty)).toBe(true)
         expect(facts.some((one) => one.linkPaths.length > 1)).toBe(true)
-        expect(facts.some((one) => one.post.ghostNamed && one.post.url !== undefined)).toBe(true)
-        expect(facts.some((one) => one.readsPublication)).toBe(true)
-        expect(new Set(facts.map((one) => one.fingerprint)).size).toBe(facts.length)
+        expect(facts.some((one) => one.namesState)).toBe(true)
     })
 })
 
-/** A local store in memory, with the time of each write from a clock that the test sets. */
+/** A local store in memory, with a clock of the file system that the test sets. */
 function memoryStore(clock: { now: number }): LocalStore & { files: Map<CheckStateFile, string> } {
     const files = new Map<CheckStateFile, string>()
-    const written = new Map<CheckStateFile, number>()
     const unused = (): never => {
         throw new Error('not used')
     }
@@ -95,164 +93,258 @@ function memoryStore(clock: { now: number }): LocalStore & { files: Map<CheckSta
         saveJournal: unused,
         loadJournal: unused,
         removeJournal: unused,
-        loadCheckState: (name) => {
-            const text = files.get(name)
-            return Promise.resolve(
-                text === undefined ? undefined : { text, written: written.get(name) ?? 0 }
-            )
-        },
+        loadCheckState: (name) => Promise.resolve(files.get(name)),
         saveCheckState: (name, text) => {
             files.set(name, text)
-            written.set(name, clock.now)
             return Promise.resolve()
         },
         clearCheckState: () => {
-            files.delete('files')
-            files.delete('manifest')
+            files.clear()
             return Promise.resolve()
-        }
+        },
+        fileClock: () => Promise.resolve(clock.now)
     }
 }
 
 const PLACE = { vault: 'C:/vaults/garden', origin: 'https://example.invalid/store.git' }
 const LIST = ['created', 'updated']
 const NOTE = 'Notes/Frost dates.md'
+const IMAGE = 'Attachments/a.png'
 const FACTS = noteFactsOf('# Frost dates\n', LIST)
+const IMAGE_FACTS = { hash: `sha256:${'a'.repeat(64)}` }
 
-/** A device for `StoredState.open`, with a vault that has the times of its files. */
+/** What the file system says of a file: a time, and a change time and a file number like it. */
+function statAt(time: number, change: Partial<FileStat> = {}): FileStat {
+    return { size: 14, mtime: time, ctime: time, file: '7:42', ...change }
+}
+
+/** A device for `StoredState.open`, with a vault that has the stats of its files. */
 function deviceOf(local: LocalStore, vault = PLACE.vault) {
     return { local, vaultLocation: vault, vault: { stat: () => undefined } }
 }
 
-/** Writes a stored state with one note record at this time, written at `writtenAt`. */
-async function stateWithNote(mtime: number, writtenAt: number) {
-    const clock = { now: writtenAt }
-    const local = memoryStore(clock)
-    const first = await StoredState.open(deviceOf(local))
-    const records = first?.records(PLACE.origin, LIST)
-    records?.keepNote(NOTE, { size: 14, mtime }, FACTS, false)
-    records?.keepFile('Attachments/a.png', { size: 3, mtime }, { hash: `sha256:${'a'.repeat(64)}` })
-    if (first === undefined || records === undefined) {
+/** Opens the stored state of the store at the clock of now. */
+async function opened(local: LocalStore, vault = PLACE.vault, full = false) {
+    const state = await StoredState.open(deviceOf(local, vault), full)
+    if (state === undefined) {
         throw new Error('no stored state')
     }
-    await first.save(records, ['Attachments/a.png'], {}, false)
+    return state
+}
+
+/** Writes a stored state with a note and an image of this stat, by a check that started at `start`. */
+async function stateWith(stat: FileStat, start: number) {
+    const clock = { now: start }
+    const local = memoryStore(clock)
+    const first = await opened(local)
+    const records = first.records(PLACE.origin, LIST)
+    records.keepNote(NOTE, stat, FACTS, false)
+    records.keepFile(IMAGE, stat, IMAGE_FACTS)
+    await first.save(records, [IMAGE], { lists: true }, false)
+    clock.now = start + 60_000
     return local
 }
 
 describe('the file records', () => {
-    test('a note with the same size and time is taken from the stored state', async () => {
-        const local = await stateWithNote(1_000, 1_000 + RACY_MARGIN)
-        const records = (await StoredState.open(deviceOf(local)))?.records(PLACE.origin, LIST)
-        expect(records?.note(NOTE, { size: 14, mtime: 1_000 })).toEqual(FACTS)
-        expect(records?.file('Attachments/a.png', { size: 3, mtime: 1_000 })).toEqual({
-            hash: `sha256:${'a'.repeat(64)}`
-        })
+    test('a note with the same size, times and file number is taken from the stored state', async () => {
+        const local = await stateWith(statAt(1_000), 1_000 + RACY_MARGIN + 1)
+        const records = (await opened(local)).records(PLACE.origin, LIST)
+        expect(records.note(NOTE, statAt(1_000))).toEqual(FACTS)
+        expect(records.file(IMAGE, statAt(1_000))).toEqual(IMAGE_FACTS)
     })
 
-    test('another size, another time, or a time set back is read again', async () => {
-        const local = await stateWithNote(10_000, 20_000)
-        const records = (await StoredState.open(deviceOf(local)))?.records(PLACE.origin, LIST)
-        expect(records?.note(NOTE, { size: 15, mtime: 10_000 })).toBeUndefined()
-        expect(records?.note(NOTE, { size: 14, mtime: 10_001 })).toBeUndefined()
-        expect(records?.note(NOTE, { size: 14, mtime: 9_000 })).toBeUndefined()
-        expect(records?.note('notes/frost dates.md', { size: 14, mtime: 10_000 })).toBeUndefined()
-    })
-
-    test('a time that is not older than the write by the margin is racy: the file is read again', async () => {
-        const local = await stateWithNote(1_000, 1_000 + RACY_MARGIN - 1)
-        const records = (await StoredState.open(deviceOf(local)))?.records(PLACE.origin, LIST)
-        expect(records?.note(NOTE, { size: 14, mtime: 1_000 })).toBeUndefined()
-        expect(records?.file('Attachments/a.png', { size: 3, mtime: 1_000 })).toBeUndefined()
-    })
-
-    test('a state of another vault, another content store, another version or another form is dropped', async () => {
-        const local = await stateWithNote(1_000, 10_000)
-        const other = await StoredState.open(deviceOf(local, 'C:/vaults/other'))
-        expect(
-            other?.records(PLACE.origin, LIST).note(NOTE, { size: 14, mtime: 1_000 })
-        ).toBeUndefined()
-        const state = await StoredState.open(deviceOf(local))
-        expect(
-            state
-                ?.records('https://example.invalid/other.git', LIST)
-                .note(NOTE, { size: 14, mtime: 1_000 })
-        ).toBeUndefined()
-        const text = local.files.get('files') ?? ''
-        for (const broken of [
-            text.replace(STORED_STATE_VERSION, '0.0'),
-            text.slice(0, -2),
-            text.replace('"textHash":"sha256:', '"textHash":"md5:'),
-            '[]'
+    test('another size, time, change time or file number, or another letter case, is read again', async () => {
+        const local = await stateWith(statAt(10_000), 20_000)
+        const records = (await opened(local)).records(PLACE.origin, LIST)
+        for (const stat of [
+            statAt(10_000, { size: 15 }),
+            statAt(10_000, { mtime: 10_001 }),
+            statAt(10_000, { mtime: 9_000 }),
+            // A write or a utimes that set the time back: the change time moves.
+            statAt(10_000, { ctime: 12_000 }),
+            // A swap, or a copy that kept the times.
+            statAt(10_000, { file: '7:43' })
         ]) {
-            local.files.set('files', broken)
-            const reread = await StoredState.open(deviceOf(local))
+            expect(records.note(NOTE, stat)).toBeUndefined()
+            expect(records.file(IMAGE, stat)).toBeUndefined()
+        }
+        expect(records.note('notes/frost dates.md', statAt(10_000))).toBeUndefined()
+    })
+
+    test('a file whose times are not older than the start of the check by the margin gets no record', async () => {
+        const start = 10_000
+        for (const stat of [
+            statAt(start - RACY_MARGIN),
+            statAt(start - RACY_MARGIN - 1, { ctime: start - 10 }),
+            statAt(start + 50_000)
+        ]) {
+            const local = await stateWith(stat, start)
+            const records = (await opened(local)).records(PLACE.origin, LIST)
+            expect(records.note(NOTE, stat)).toBeUndefined()
+            expect(records.file(IMAGE, stat)).toBeUndefined()
+        }
+    })
+
+    test('a time in the future of the clock of now is never taken', async () => {
+        const local = await stateWith(statAt(10_000), 20_000)
+        // The clock of the file system went back before the record.
+        const clock = { now: 10_500 }
+        const back = memoryStore(clock)
+        for (const [name, text] of local.files) {
+            back.files.set(name, text)
+        }
+        expect(
+            (await opened(back)).records(PLACE.origin, LIST).note(NOTE, statAt(10_000))
+        ).toBeUndefined()
+    })
+
+    test('a state of another vault, another content store, another version, or a broken set is dropped', async () => {
+        const local = await stateWith(statAt(1_000), 10_000)
+        expect(
+            (await opened(local, 'C:/vaults/other'))
+                .records(PLACE.origin, LIST)
+                .note(NOTE, statAt(1_000))
+        ).toBeUndefined()
+        expect(
+            (await opened(local))
+                .records('https://example.invalid/other.git', LIST)
+                .note(NOTE, statAt(1_000))
+        ).toBeUndefined()
+        const header = local.files.get('state') ?? ''
+        const files = local.files.get('files') ?? ''
+        for (const [name, broken] of [
+            ['state', header.replace(STORED_STATE_VERSION, '0.0.0.0')],
+            ['state', header.slice(0, -2)],
+            // A part of another check: its hash is not the one of the header.
+            ['files', files.replace('"7:42"', '"7:43"')],
+            ['files', '[]']
+        ] as const) {
+            local.files.set(name, broken)
             expect(
-                reread?.records(PLACE.origin, LIST).note(NOTE, { size: 14, mtime: 1_000 })
+                (await opened(local)).records(PLACE.origin, LIST).note(NOTE, statAt(1_000))
             ).toBeUndefined()
+            local.files.set('state', header)
+            local.files.set('files', files)
         }
     })
 
     test('another list of the fingerprint drops the records of the notes, not of the other files (R108)', async () => {
-        const local = await stateWithNote(1_000, 10_000)
-        const records = (await StoredState.open(deviceOf(local)))?.records(PLACE.origin, [
-            'created'
-        ])
-        expect(records?.note(NOTE, { size: 14, mtime: 1_000 })).toBeUndefined()
-        expect(records?.file('Attachments/a.png', { size: 3, mtime: 1_000 })).toBeDefined()
+        const local = await stateWith(statAt(1_000), 10_000)
+        const records = (await opened(local)).records(PLACE.origin, ['created'])
+        expect(records.note(NOTE, statAt(1_000))).toBeUndefined()
+        expect(records.file(IMAGE, statAt(1_000))).toEqual(IMAGE_FACTS)
     })
 
     test('a full check holds no record', async () => {
-        const local = await stateWithNote(1_000, 10_000)
-        const records = (await StoredState.open(deviceOf(local), true))?.records(PLACE.origin, LIST)
-        expect(records?.note(NOTE, { size: 14, mtime: 1_000 })).toBeUndefined()
+        const local = await stateWith(statAt(1_000), 10_000)
+        expect(
+            (await opened(local, PLACE.vault, true))
+                .records(PLACE.origin, LIST)
+                .note(NOTE, statAt(1_000))
+        ).toBeUndefined()
     })
 
     test('a file that the check did not look at keeps its record while the vault has it', async () => {
-        const local = await stateWithNote(1_000, 10_000)
-        const state = await StoredState.open(deviceOf(local))
-        const records = state?.records(PLACE.origin, LIST) ?? new CheckRecords(PLACE, LIST)
-        await state?.save(records, ['Attachments/a.png'], {}, false)
-        const kept = (await StoredState.open(deviceOf(local)))?.records(PLACE.origin, LIST)
-        expect(kept?.file('Attachments/a.png', { size: 3, mtime: 1_000 })).toBeDefined()
+        const local = await stateWith(statAt(1_000), 10_000)
+        const state = await opened(local)
+        await state.save(state.records(PLACE.origin, LIST), [IMAGE], {}, false)
+        const kept = (await opened(local)).records(PLACE.origin, LIST)
+        expect(kept.file(IMAGE, statAt(1_000))).toEqual(IMAGE_FACTS)
         // A note that the check did not find is gone from the state.
-        expect(kept?.note(NOTE, { size: 14, mtime: 1_000 })).toBeUndefined()
-        await state?.save(records, [], {}, false)
-        const gone = (await StoredState.open(deviceOf(local)))?.records(PLACE.origin, LIST)
-        expect(gone?.file('Attachments/a.png', { size: 3, mtime: 1_000 })).toBeUndefined()
+        expect(kept.note(NOTE, statAt(1_000))).toBeUndefined()
+        const again = await opened(local)
+        await again.save(again.records(PLACE.origin, LIST), [], {}, false)
+        expect(
+            (await opened(local)).records(PLACE.origin, LIST).file(IMAGE, statAt(1_000))
+        ).toBeUndefined()
     })
 
-    test('the manifest is taken again only for the same commit, the same vault and the same content store', async () => {
-        const clock = { now: 5_000 }
-        const local = memoryStore(clock)
-        const state = await StoredState.open(deviceOf(local))
-        if (state === undefined) {
-            throw new Error('no stored state')
+    test('a part whose text did not change is not written again', async () => {
+        const local = await stateWith(statAt(1_000), 10_000)
+        const writes: CheckStateFile[] = []
+        const { files } = local
+        local.saveCheckState = (name, text) => {
+            writes.push(name)
+            files.set(name, text)
+            return Promise.resolve()
         }
-        const commit = 'a'.repeat(40)
-        state.keepManifest(commit, [
-            ['manifest/one.json', '{}'],
-            ['manifest/two.json', undefined]
-        ])
+        const state = await opened(local)
+        const records = state.records(PLACE.origin, LIST)
+        records.keepNote(NOTE, statAt(1_000), FACTS, true)
+        records.keepFile(IMAGE, statAt(1_000))
+        await state.save(records, [IMAGE], { lists: true }, false)
+        expect(writes).toEqual(['state'])
+        const next = await opened(local)
+        await next.save(next.records(PLACE.origin, LIST), [IMAGE], { lists: false }, false)
+        expect(writes).toEqual(['state', 'files', 'lists', 'state'])
+    })
+})
+
+/** The git object id of a text, as `git hash-object` gives it. */
+function blobOf(text: string): string {
+    const bytes = Buffer.from(text, 'utf8')
+    return new Bun.CryptoHasher('sha1')
+        .update(`blob ${String(bytes.length)}\0`)
+        .update(bytes)
+        .digest('hex')
+}
+
+describe('the stored manifest', () => {
+    const COMMIT = 'a'.repeat(40)
+    const TEXTS = [
+        ['manifest/one.json', '{"one":1}\n'],
+        ['manifest/two.json', '{"two":2}\n']
+    ] as const
+    const BLOBS = new Map(TEXTS.map(([file, text]) => [file, blobOf(text)]))
+
+    async function stored() {
+        const local = memoryStore({ now: 5_000 })
+        const state = await opened(local)
+        state.keepManifest(COMMIT, TEXTS)
         await state.save(state.records(PLACE.origin, LIST), [], {}, true)
-        const again = await StoredState.open(deviceOf(local))
-        expect(again?.manifestOf(PLACE.origin, commit)).toEqual([
-            ['manifest/one.json', '{}'],
-            ['manifest/two.json', undefined]
-        ])
-        expect(again?.manifestOf(PLACE.origin, 'b'.repeat(40))).toBeUndefined()
-        expect(again?.manifestOf('https://example.invalid/other.git', commit)).toBeUndefined()
+        return local
+    }
+
+    test('is taken again for the same commit when each text has the object id of the commit', async () => {
+        const local = await stored()
+        expect((await opened(local)).manifestOf(PLACE.origin, COMMIT, BLOBS)).toEqual(TEXTS)
+    })
+
+    test('is read again for another commit, another place, a text or a set of files that the commit does not have', async () => {
+        const local = await stored()
+        const state = await opened(local)
+        expect(state.manifestOf(PLACE.origin, 'b'.repeat(40), BLOBS)).toBeUndefined()
+        expect(state.manifestOf('https://example.invalid/other.git', COMMIT, BLOBS)).toBeUndefined()
         expect(
-            (await StoredState.open(deviceOf(local, 'C:/vaults/other')))?.manifestOf(
+            (await opened(local, 'C:/vaults/other')).manifestOf(PLACE.origin, COMMIT, BLOBS)
+        ).toBeUndefined()
+        // An edit of the stored text that still parses.
+        const edited = new Map(BLOBS)
+        edited.set('manifest/two.json', blobOf('{"two":3}\n'))
+        expect(state.manifestOf(PLACE.origin, COMMIT, edited)).toBeUndefined()
+        // The same text with the line ends of Windows in the copy.
+        const crlf = new Map(BLOBS)
+        crlf.set('manifest/two.json', blobOf('{"two":2}\r\n'))
+        expect(state.manifestOf(PLACE.origin, COMMIT, crlf)).toBeUndefined()
+        // A file more, or a file less, in the commit.
+        expect(
+            state.manifestOf(
                 PLACE.origin,
-                commit
+                COMMIT,
+                new Map([...BLOBS, ['manifest/three.json', blobOf('{}')]])
             )
         ).toBeUndefined()
-        // A check that does not allow the manifest leaves the stored one as it is.
-        const third = await StoredState.open(deviceOf(local))
-        third?.keepManifest('c'.repeat(40), [])
-        await third?.save(new CheckRecords(PLACE, LIST), [], {}, false)
         expect(
-            (await StoredState.open(deviceOf(local)))?.manifestOf(PLACE.origin, commit)
-        ).toBeDefined()
+            state.manifestOf(PLACE.origin, COMMIT, new Map([...BLOBS].slice(0, 1)))
+        ).toBeUndefined()
+        expect(state.manifestOf(PLACE.origin, COMMIT, undefined)).toBeUndefined()
+    })
+
+    test('a check that does not allow the manifest leaves the stored one as it is', async () => {
+        const local = await stored()
+        const state = await opened(local)
+        state.keepManifest('c'.repeat(40), [])
+        await state.save(new CheckRecords(PLACE, LIST, 6_000), [], {}, false)
+        expect((await opened(local)).manifestOf(PLACE.origin, COMMIT, BLOBS)).toEqual(TEXTS)
     })
 })

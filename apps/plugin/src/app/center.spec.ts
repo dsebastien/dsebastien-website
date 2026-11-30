@@ -39,6 +39,7 @@ import type {
     TakedownMarker
 } from '../publishing/deploy.ts'
 import { contentHash } from '../publishing/hash.ts'
+import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import { configurationChangeText, onlyProgressChanged, PublicationCenter } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
@@ -2509,6 +2510,8 @@ describe('the stored state of a check in the publication center (issue 151, R121
         const { vault, copy } = await setUp(stores)
         const center = restarted(stores, vault, copy)
         await ageVault(vault)
+        // Past the margin of a racy time: the files get records (R121).
+        await Bun.sleep(RACY_MARGIN + 200)
         const seen = counts(center)
 
         await center.check()
@@ -2538,10 +2541,13 @@ describe('the stored state of a check in the publication center (issue 151, R121
 
         const after = restarted(stores, vault, copy)
         const marked: { asOf: Date | undefined; activity: string }[] = []
+        const stale: string[] = []
         after.subscribe(() => {
             const { listsAsOf, queue, activity } = after.state
             if (queue !== undefined && marked.length === 0) {
                 marked.push({ asOf: listsAsOf, activity })
+                // The status bar gives no state from the last known lists.
+                stale.push(after.stateOf(NOTE).kind)
                 // A tick on the last known lists, while the check runs.
                 after.choose((known, choices) => toggleRow(known, choices, NOTE))
             }
@@ -2549,6 +2555,8 @@ describe('the stored state of a check in the publication center (issue 151, R121
         await after.check()
 
         expect(marked[0]?.activity).toBe('checking')
+        expect(stale).toEqual(['unknown'])
+        expect(after.stateOf(NOTE).kind).toBe('new')
         expect(marked[0]?.asOf).toBeInstanceOf(Date)
         expect(after.state.queue).toEqual(lists)
         expect(after.state.listsAsOf).toBeUndefined()

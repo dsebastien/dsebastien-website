@@ -65,9 +65,28 @@ async function readPluginId(): Promise<string> {
     return id
 }
 
+/**
+ * The build of the plugin: a hash of its sources and of its manifest. The
+ * stored state of a check holds it, so each new build checks every file one
+ * time (issue 151, R121).
+ */
+async function buildId(): Promise<string> {
+    const hash = new Bun.CryptoHasher('sha256')
+    const files = [...new Bun.Glob('**/*.ts').scanSync({ cwd: SRC })]
+        .filter((file) => !file.endsWith('.spec.ts'))
+        .map((file) => file.replaceAll('\\', '/'))
+        .sort()
+    for (const file of [...files.map((one) => `${SRC}/${one}`), 'manifest.json']) {
+        hash.update(`${file}\n`)
+        hash.update(await Bun.file(file).bytes())
+    }
+    return hash.digest('hex').slice(0, 16)
+}
+
 async function build(): Promise<void> {
     await mkdir(outDir, { recursive: true })
     await Bun.build({
+        define: { __VAULT_PUBLISH_BUILD__: JSON.stringify(await buildId()) },
         banner: BANNER,
         entrypoints: [`${SRC}/main.ts`],
         outdir: outDir,

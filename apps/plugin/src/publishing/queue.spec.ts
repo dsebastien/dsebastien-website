@@ -714,9 +714,9 @@ describe('status of the fixture vault', () => {
         expect(await picture(setup.vault)).toEqual(before.vault)
         // The stored state of a check is a file of the device, outside the
         // tracked files of the copy (issue 151, R121).
-        const stored = /^\.git[\\/]vault-publish[\\/]check-(?:files|lists)\.json$/u
+        const stored = /^\.git[\\/]vault-publish[\\/]check-(?:files|lists|state)\.json$/u
         const after = await picture(setup.copy)
-        expect(Object.keys(after).filter((path) => stored.test(path))).toHaveLength(2)
+        expect(Object.keys(after).filter((path) => stored.test(path))).toHaveLength(3)
         expect(
             Object.fromEntries(Object.entries(after).filter(([path]) => !stored.test(path)))
         ).toEqual(before.copy)

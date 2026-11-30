@@ -844,6 +844,10 @@ export class PublicationCenter {
 
     /** The state of a note at the last check (TOOL-23). */
     stateOf(path: string): NoteState {
+        // The last known lists are no state of now (R121): no state until a check ends.
+        if (this.#state.listsAsOf !== undefined) {
+            return stateOfNote(undefined, this.#state.choices, path, false)
+        }
         return stateOfNote(this.#state.queue, this.#state.choices, path, this.#changed.has(path))
     }
 
