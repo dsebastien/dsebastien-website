@@ -87,8 +87,14 @@ if (MEASURED.length === 0) {
 
 const COMPRESSED = /^(text\/|application\/(javascript|json|xml)|image\/svg)/u
 
-/** A proxy in front of the local server that compresses text with Brotli, as the host does. */
+/**
+ * A proxy in front of the local server that compresses text with Brotli, as the host does.
+ * It compresses each file once and keeps the bytes, as a cache of the host does: Brotli at
+ * quality 11 takes tens of milliseconds a file, and Lighthouse counts that wait as the time of
+ * the server, so a slow runner moved the LCP of a page with no change of the site.
+ */
 function compressingProxy(origin: string): { url: string; stop: () => Promise<void> } {
+    const kept = new Map<string, Uint8Array<ArrayBuffer>>()
     const server = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
@@ -102,9 +108,14 @@ function compressingProxy(origin: string): { url: string; stop: () => Promise<vo
             if (!COMPRESSED.test(headers.get('content-type') ?? '') || answer.status !== 200) {
                 return new Response(answer.body, { status: answer.status, headers })
             }
-            const compressed = brotliCompressSync(new Uint8Array(await answer.arrayBuffer()), {
-                params: { [constants.BROTLI_PARAM_QUALITY]: 11 }
-            })
+            const key = `${url.pathname}${url.search}`
+            const bytes = new Uint8Array(await answer.arrayBuffer())
+            const compressed =
+                kept.get(key) ??
+                new Uint8Array(
+                    brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } })
+                )
+            kept.set(key, compressed)
             headers.set('content-encoding', 'br')
             headers.set('content-length', String(compressed.byteLength))
             headers.delete('etag')
