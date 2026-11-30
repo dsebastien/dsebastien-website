@@ -63,7 +63,8 @@ import {
     statusWithEdits,
     takedown,
     unlock,
-    unpublish
+    unpublish,
+    lastKnownStatus
 } from '../publishing/tool.ts'
 import type {
     EditRequest,
@@ -291,6 +292,13 @@ export interface CenterState {
     readonly obsidianNames?: ObsidianNames
     /** When the last check ended. */
     readonly checkedAt?: Date
+    /**
+     * When the lists were written, while they are the last known lists of
+     * the stored state of the device (issue 151, R121, PERF-01): the view
+     * shows them at once with a mark, and no publication is made from them.
+     * `undefined` once a check of this load succeeded.
+     */
+    readonly listsAsOf?: Date
     /** The step of the check that runs now, also a check at the end of a run; `undefined` when none runs (issue 149). */
     readonly progress?: CheckProgress
     readonly activity: Activity
@@ -340,6 +348,13 @@ interface PendingDeploy {
     kind: DeployKind
     done: Promise<Deployment>
 }
+
+/**
+ * The refusal of a dry run or a publication from the last known lists (R121):
+ * only the lists of a check of this load are ever published.
+ */
+export const STALE_LISTS =
+    'the lists are the last known ones of this device, from the stored state: wait for the end of the check, then try again'
 
 /** The most lines that the run log keeps. */
 const LOG_LINES = 200
@@ -1169,9 +1184,9 @@ export class PublicationCenter {
      * marked: the author did not look at the lists, and a
      * publication of the view must stop on them.
      */
-    async #check(keepTicked = false): Promise<void> {
+    async #check(keepTicked = false, full = false): Promise<void> {
         const startedAt = this.host.now()
-        this.#log('Check started', startedAt)
+        this.#log(full ? 'Full check started' : 'Check started', startedAt)
         // The edits before this check: they are marks again when it fails.
         const before = this.#changed
         this.#changed = new Set()
@@ -1180,9 +1195,13 @@ export class PublicationCenter {
         const texts = new Map(this.#refreshedTexts)
         const unhashed = new Set(this.#writtenWithoutHash)
         try {
-            await this.#checkWith(undefined, (progress) => {
-                this.#progress(progress, startedAt)
-            })
+            await this.#checkWith(
+                undefined,
+                (progress) => {
+                    this.#progress(progress, startedAt)
+                },
+                full
+            )
         } catch (error) {
             for (const path of before) {
                 this.#changed.add(path)
@@ -1250,12 +1269,18 @@ export class PublicationCenter {
     /** With no device, the check takes the device of the settings, as its first prerequisite. */
     async #checkWith(
         given: Device | undefined,
-        progress: ProgressListener = () => {}
+        progress: ProgressListener = () => {},
+        full = false
     ): Promise<void> {
         // The prerequisites first (issue 149): the settings of the device,
         // then the Starter Kit, before the fetch and the read of the vault.
         progress({ step: 'testing the prerequisites' })
         const device = given ?? this.#device()
+        // The first check of this load shows the last known lists at once,
+        // marked, while it runs (R121, PERF-01).
+        if (this.#state.queue === undefined) {
+            await this.#showLastKnown(device)
+        }
         await noteTypesReady(device.noteTypes)
         await device.attachments.ready?.()
         // The copy is fetched first, when the network allows it, so that
@@ -1267,6 +1292,7 @@ export class PublicationCenter {
         try {
             status = await statusWithEdits(device, {
                 fetch: 'try',
+                full,
                 progress,
                 settings: (settings) => {
                     read.settings = true
@@ -1292,8 +1318,15 @@ export class PublicationCenter {
             configurationFolders,
             openHashes,
             twins,
-            changedByObsidian
+            changedByObsidian,
+            publicationReaders
         } = status
+        // The check after a run gives the refresh after the run the notes
+        // whose list reads the publication, also the ones that it did not
+        // read: their facts came from the stored state (R84, R121).
+        for (const path of publicationReaders) {
+            this.#seen?.reader(path)
+        }
         this.#checkedSources = sources
         this.#refreshedTexts.clear()
         this.#writtenWithoutHash.clear()
@@ -1307,12 +1340,47 @@ export class PublicationCenter {
             openHashes,
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
+            // The choices that the author made on the last known lists too.
             choices: reconcile(queue, this.#state.choices)
         })
+        if (this.#state.listsAsOf !== undefined) {
+            const { listsAsOf: _known, ...rest } = this.#state
+            this.#state = rest
+            this.#set({})
+        }
         const { counts } = queue
         this.#log(
             `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${reached ? '' : ' (no network: the last fetch)'}`
         )
+    }
+
+    /**
+     * Shows the last known lists of the stored state of the device (R121,
+     * PERF-01), marked with the time of their write. Lists that cannot be
+     * read are no lists: the view waits for the check.
+     */
+    async #showLastKnown(device: Device): Promise<void> {
+        let last: Awaited<ReturnType<typeof lastKnownStatus>>
+        try {
+            last = await lastKnownStatus(device)
+        } catch {
+            return
+        }
+        if (last === undefined || this.#state.queue !== undefined) {
+            return
+        }
+        const { status, written } = last
+        this.#set({
+            queue: status.queue,
+            edits: status.edits,
+            guardedEntries: status.guardedEntries,
+            configurationChanged: status.configurationChanged,
+            configurationFolders: status.configurationFolders,
+            openHashes: status.openHashes,
+            obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
+            listsAsOf: new Date(written),
+            choices: reconcile(status.queue, this.#state.choices)
+        })
     }
 
     /**
@@ -1342,7 +1410,26 @@ export class PublicationCenter {
         if (running !== undefined) {
             return fresh ? running.then(() => this.check()) : running
         }
-        const started = this.#run('checking', 'Check', () => this.#check())
+        return this.#startCheck(false)
+    }
+
+    /**
+     * A full check (R121): the stored state of the device is removed, and
+     * every file of the vault is read. A check that runs is waited for first.
+     */
+    async fullCheck(): Promise<RunResult> {
+        const running = this.#checking
+        if (running !== undefined) {
+            await running
+            return await this.fullCheck()
+        }
+        return await this.#startCheck(true)
+    }
+
+    #startCheck(full: boolean): Promise<RunResult> {
+        const started = this.#run('checking', full ? 'Full check' : 'Check', () =>
+            this.#check(false, full)
+        )
         this.#checking = started
         // A refused check never reaches the end of `#run`.
         void started.finally(() => {
@@ -1363,6 +1450,9 @@ export class PublicationCenter {
             const { queue, choices } = this.#state
             if (queue === undefined) {
                 throw new Error('check the vault first')
+            }
+            if (this.#state.listsAsOf !== undefined) {
+                throw new Error(STALE_LISTS)
             }
             const device = this.#device()
             const stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
@@ -1389,6 +1479,10 @@ export class PublicationCenter {
                 const { queue, choices, edits, guardedEntries, openHashes } = this.#state
                 if (queue === undefined) {
                     throw new Error('check the vault first')
+                }
+                // A publication never runs from the last known lists (R121).
+                if (this.#state.listsAsOf !== undefined) {
+                    throw new Error(STALE_LISTS)
                 }
                 const expected = planOfChoices(
                     queue,

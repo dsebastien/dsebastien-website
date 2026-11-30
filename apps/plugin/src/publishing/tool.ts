@@ -44,6 +44,7 @@ import {
     manifestFile,
     NOTES_FOLDER,
     noteId,
+    manifestOfTexts,
     readManifest,
     readManifestWithHash
 } from './manifest.ts'
@@ -85,6 +86,8 @@ import {
 } from './seal.ts'
 import type { ConfigurationFolders, StoreDifference } from './seal.ts'
 import { parseWithdrawn, WITHDRAWN_FILE, withdrawnKeys, withdrawnText } from './withdrawn.ts'
+import { lastLists, statusOfLists, StoredState } from './stored-state.ts'
+import type { CheckRecords } from './stored-state.ts'
 import type { JournalState } from './renames.ts'
 import { FACES, isCanonicalTime, isOneLine } from './run.ts'
 import type { Face } from './run.ts'
@@ -265,6 +268,11 @@ export interface StateOptions {
     readonly progress?: ProgressListener
     /** Takes the settings as soon as the configuration is read, also when a later step stops the run. */
     readonly settings?: (settings: StoreSettings) => void
+    /**
+     * The stored state of a check on this device (issue 151, R121), or
+     * `none`: every file is read. By default, the stored state of the device.
+     */
+    readonly stored?: StoredState | 'none'
 }
 
 /** The state of the device that the queue is computed from. */
@@ -279,6 +287,34 @@ interface State {
     readonly behind: number
     /** False when the run tried to fetch and the content store could not be reached. */
     readonly reached: boolean
+    /** The commit of the copy that the check of the copy found clean. */
+    readonly head: string | undefined
+    /** The stored state of the run and its file records for the next check, when the device keeps one (R121). */
+    readonly stored?: { readonly state: StoredState; readonly records: CheckRecords }
+}
+
+/**
+ * The manifest of the copy: from the stored state when the check of the copy
+ * found it clean at the commit of the stored manifest (R121), else from its
+ * files, which the stored state then keeps.
+ */
+async function manifestOf(
+    device: Device,
+    head: string | undefined,
+    stored: { readonly state: StoredState; readonly origin: string } | undefined
+): Promise<{ entries: Map<string, ManifestEntry>; hash: string }> {
+    const texts =
+        stored === undefined || head === undefined
+            ? undefined
+            : stored.state.manifestOf(stored.origin, head)
+    if (texts !== undefined) {
+        return manifestOfTexts(texts)
+    }
+    const read = await readManifestWithHash(device.store)
+    if (head !== undefined) {
+        stored?.state.keepManifest(head, read.texts)
+    }
+    return read
 }
 
 /**
@@ -296,8 +332,12 @@ async function readState(
     options: StateOptions = {}
 ): Promise<State> {
     const { progress } = options
+    // The stored state is read first, before the copy is checked (R121).
+    const state =
+        options.stored === 'none' ? undefined : (options.stored ?? (await StoredState.open(device)))
     progress?.({ step: 'reading the copy' })
-    const { behind, reached } = typeof fetch === 'string' ? await device.store.verify(fetch) : fetch
+    const { behind, reached, head, origin } =
+        typeof fetch === 'string' ? await device.store.verify(fetch) : fetch
     if (typeof fetch === 'string' && fetch !== 'none') {
         refuseWhenBehind(behind)
     }
@@ -310,7 +350,17 @@ async function readState(
     parseWithdrawn(await device.store.read(WITHDRAWN_FILE))
     // The state of the copy is trusted only when a commit of the tool sealed it (R104).
     await refuseUnsealed(device)
-    const { entries: manifest, hash: manifestHash } = await readManifestWithHash(device.store)
+    const stored =
+        state === undefined || origin === undefined
+            ? undefined
+            : { state, records: state.records(origin, configuration.fingerprintIgnoredProperties) }
+    const { entries: manifest, hash: manifestHash } = await manifestOf(
+        device,
+        head,
+        stored === undefined
+            ? undefined
+            : { state: stored.state, origin: stored.records.place.origin }
+    )
     return {
         scan: await computeQueue({
             vault: device.vault,
@@ -319,13 +369,16 @@ async function readState(
             configuration,
             noteTypes: device.noteTypes,
             edits,
-            ...(progress === undefined ? {} : { progress })
+            ...(progress === undefined ? {} : { progress }),
+            ...(stored === undefined ? {} : { records: stored.records })
         }),
         configurationHash: hash,
         renamesHash: renames === undefined ? 'none' : contentHash(renames),
         manifestHash,
         behind,
-        reached
+        reached,
+        head,
+        ...(stored === undefined ? {} : { stored })
     }
 }
 
@@ -541,6 +594,12 @@ export interface StatusOptions extends StateOptions {
      * default) reads no network, as `status`.
      */
     readonly fetch?: 'none' | 'try'
+    /**
+     * A full check (R121): the stored state of the device is removed first,
+     * with the lock of the check, and every file is read. A check that
+     * succeeds writes it again.
+     */
+    readonly full?: boolean
 }
 
 /**
@@ -558,23 +617,37 @@ export async function statusWithEdits(given: Device, options: StatusOptions = {}
             )
         }
     }
-    const queueOf = async (verified: Verified | undefined): Promise<Status> => {
+    const queueOf = async (
+        verified: Verified | undefined
+    ): Promise<{ status: Status; state: State }> => {
         const state = await readState(device, verified ?? 'none', {
             ...(progress === undefined ? {} : { progress }),
-            ...(settings === undefined ? {} : { settings })
+            ...(settings === undefined ? {} : { settings }),
+            stored:
+                options.stored ?? (await StoredState.open(device, options.full === true)) ?? 'none'
         })
         progress?.({ step: 'reading the history of the copy' })
-        return await statusOf(device, state)
+        return { status: await statusOf(device, state), state }
     }
     if (options.fetch !== 'try') {
         await refuseWhenLocked(device)
         await stopped()
-        return await queueOf(undefined)
+        if (options.full === true) {
+            await device.local.clearCheckState?.()
+        }
+        const { status, state } = await queueOf(undefined)
+        // The stored state is written with the lock of a check (R121). This
+        // check read the copy without it: it writes the file records and the
+        // lists only when it takes the lock and the copy is still at the
+        // commit that it checked, and never the manifest.
+        await saveWithLock(device, state, status)
+        return status
     }
     // The one check of the copy of the run (issue 151), with its fetch. The
     // check holds the lock of the device from that check to its last read of
     // the copy: no run changes the copy meanwhile, so the check still holds
-    // when the copy is read. A check writes nothing. The lock of a run stops
+    // when the copy is read. A check writes nothing but the stored state of
+    // the device (R121), at its end, with the lock. The lock of a run stops
     // the check with its message.
     progress?.({ step: 'fetching the content store' })
     const lock = await device.local.lock({ command: 'check' })
@@ -583,10 +656,95 @@ export async function statusWithEdits(given: Device, options: StatusOptions = {}
     }
     try {
         await stopped()
-        return await queueOf(await device.store.verify('try'))
+        if (options.full === true) {
+            await device.local.clearCheckState?.()
+        }
+        const { status, state } = await queueOf(await device.store.verify('try'))
+        await saveStored(state, status, true)
+        return status
     } finally {
         await device.local.release(lock.text)
     }
+}
+
+/**
+ * Writes the stored state of a check that succeeded (R121): the file
+ * records, the lists of the check and, with `manifest`, the manifest that it
+ * read. A write that fails leaves the state as it was: the check still
+ * succeeded, and the next one reads more.
+ */
+async function saveStored(state: State, status: Status, manifest: boolean): Promise<void> {
+    if (state.stored === undefined) {
+        return
+    }
+    try {
+        await state.stored.state.save(
+            state.stored.records,
+            state.scan.others,
+            listsOf(status),
+            manifest
+        )
+    } catch {
+        // The next check reads the files again.
+    }
+}
+
+/** `saveStored` for a check that read the copy without the lock: only with the lock, and the copy at the same commit. */
+async function saveWithLock(device: Device, state: State, status: Status): Promise<void> {
+    if (state.stored === undefined) {
+        return
+    }
+    let lock: { readonly taken: boolean; readonly text: string }
+    try {
+        lock = await device.local.lock({ command: 'check' })
+    } catch {
+        return
+    }
+    if (!lock.taken) {
+        return
+    }
+    try {
+        if (
+            (await device.store.head()) === state.head &&
+            (await readJournal(device)) === undefined
+        ) {
+            await saveStored(state, status, false)
+        }
+    } catch {
+        // The next check reads the files again.
+    } finally {
+        await device.local.release(lock.text)
+    }
+}
+
+/**
+ * The lists of a check as the stored state keeps them, for the view of the
+ * next start (PERF-01): the status, with its maps as lists of pairs.
+ */
+function listsOf(status: Status): unknown {
+    return {
+        ...status,
+        sources: [...status.sources],
+        openHashes: [...status.openHashes].map(([path, hashes]) => [path, [...hashes]]),
+        twins: [...status.twins]
+    }
+}
+
+/**
+ * The lists of the last check that succeeded on this device (R121, PERF-01),
+ * with the time of their write, or `undefined` when there are none or they
+ * cannot be read. The view shows them, marked, while a check runs; no
+ * publication is ever made from them.
+ */
+export async function lastKnownStatus(
+    device: Device
+): Promise<{ readonly status: Status; readonly written: number } | undefined> {
+    const last = await lastLists(device)
+    if (last === undefined) {
+        return undefined
+    }
+    const status = statusOfLists(last.lists)
+    return status === undefined ? undefined : { status, written: last.written }
 }
 
 /** What `statusWithEdits` gives. */
@@ -618,6 +776,11 @@ export type Status = {
     readonly twins: ReadonlyMap<string, string>
     /** The notes of the scan whose path Obsidian changes: Obsidian knows them by their Obsidian path (issue 114). */
     readonly changedByObsidian: readonly string[]
+    /**
+     * The notes with a list to refresh whose query names a property of the
+     * publication (R84): the refresh after a run asks for them. Sorted by path.
+     */
+    readonly publicationReaders: readonly string[]
 }
 
 /** What `statusWithEdits` gives, from the state that it read. */
@@ -641,7 +804,8 @@ async function statusOf(device: Device, state: State): Promise<Status> {
         ...(await foldersSincePublication(device, state.scan.edits, state.configurationHash)),
         openHashes: await openHashesOf(device, state.scan),
         twins: state.scan.twins,
-        changedByObsidian: [...state.scan.notes.keys()].filter((path) => isChangedByObsidian(path))
+        changedByObsidian: [...state.scan.notes.keys()].filter((path) => isChangedByObsidian(path)),
+        publicationReaders: state.scan.publicationReaders
     }
 }
 
@@ -761,7 +925,9 @@ async function readNotes(
         }
         const source = sourceOf(text)
         const { links, files } = linksOf(source, path, scan.index, scan.guarded)
-        const attachments = await attachmentsOf(files, scan.files)
+        // The files of a note that a plan reads are read whole, never taken
+        // from the stored state of a check (R121).
+        const attachments = await attachmentsOf(files, scan.files, 'full')
         const open = new Set<string>()
         for (const attachment of attachments) {
             if (!(await scan.isGuardedFile(attachment.path, attachment.hash))) {

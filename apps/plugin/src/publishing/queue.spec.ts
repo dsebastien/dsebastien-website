@@ -703,7 +703,7 @@ describe('status of the fixture vault', () => {
         expect(queue.new.filter((path) => !path.endsWith('.md'))).toEqual([])
     })
 
-    test('writes nothing into the vault and into the copy of the content store', async () => {
+    test('writes nothing into the vault and into the copy of the content store, but the stored state of the device', async () => {
         await using stores = await makeTestStores()
         const setup = await setUp(stores)
         await publishNotes(setup, { include: [NOTE] })
@@ -712,7 +712,14 @@ describe('status of the fixture vault', () => {
         await status(setup.device)
 
         expect(await picture(setup.vault)).toEqual(before.vault)
-        expect(await picture(setup.copy)).toEqual(before.copy)
+        // The stored state of a check is a file of the device, outside the
+        // tracked files of the copy (issue 151, R121).
+        const stored = /^\.git[\\/]vault-publish[\\/]check-(?:files|lists)\.json$/u
+        const after = await picture(setup.copy)
+        expect(Object.keys(after).filter((path) => stored.test(path))).toHaveLength(2)
+        expect(
+            Object.fromEntries(Object.entries(after).filter(([path]) => !stored.test(path)))
+        ).toEqual(before.copy)
     })
 
     test('stops when a note cannot be read, and names it', async () => {
@@ -795,14 +802,19 @@ describe('status of the fixture vault', () => {
         expect(reading[0]).toEqual({
             step: 'reading the notes',
             done: 0,
-            total: reading[0]?.total ?? -1
+            total: reading[0]?.total ?? -1,
+            // The notes read and the notes taken from the stored state (issue 151, R121).
+            read: 0,
+            stored: 0
         })
         expect(reading.map((one) => one.done)).toEqual([...Array(reading.length).keys()])
         expect(reading.at(-1)?.done).toBe(reading.at(-1)?.total)
         expect(reading.at(-1)?.total).toBeGreaterThanOrEqual(notes)
+        const last = reading.at(-1)
+        expect((last?.read ?? 0) + (last?.stored ?? 0)).toBe(last?.done ?? -1)
         expect(
             seen.filter((one) => one.step === 'comparing with the published notes').at(-1)
-        ).toEqual({ step: 'comparing with the published notes', done: 2, total: 2 })
+        ).toMatchObject({ step: 'comparing with the published notes', done: 2, total: 2 })
     })
 
     // The check of the copy holds while the copy is read (issue 151): a

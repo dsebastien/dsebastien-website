@@ -23,8 +23,10 @@ import { compareCodePoints, sortByCodePoint } from '../order.ts'
 import { mapInPool } from '../pool.ts'
 import type {
     AttachmentStorage,
+    CheckStateFile,
     ContentStore,
     Device,
+    FileStat,
     MainSite,
     NoteTypes,
     LocalStore,
@@ -247,6 +249,23 @@ function folderVault(folder: string, run?: RunCache): Vault {
         }
     }
 
+    /** The size and the time of the file with exactly this vault path, or `undefined` when there is none (issue 151). */
+    async function statOf(path: string): Promise<FileStat | undefined> {
+        if ((await exactEntry(path)) !== 'file') {
+            return undefined
+        }
+        try {
+            const stats = await lstat(join(folder, path))
+            return stats.isFile() ? { size: stats.size, mtime: stats.mtimeMs } : undefined
+        } catch (error) {
+            // A file that went away during the run is no file.
+            if (codeOf(error) === 'ENOENT') {
+                return undefined
+            }
+            throw error
+        }
+    }
+
     return {
         async list(path) {
             return [...(await listing(path))].map(([name, kind]): VaultEntry => ({ name, kind }))
@@ -274,6 +293,7 @@ function folderVault(folder: string, run?: RunCache): Vault {
         },
         readBytes: (path) => bytesOf(path),
         size: sizeOf,
+        stat: statOf,
         hasFolder: async (path) => (await exactEntry(path)) === 'folder',
         async write(path, text, before) {
             // The note is read again right before the write, with every part
@@ -997,7 +1017,8 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                         )}. Nothing can be published until the copy is corrected. ${waysOut(different, folder)}: ${folder}`
                 )
             }
-            return { behind, reached }
+            const head = hasHead ? await headOf() : undefined
+            return { behind, reached, origin, ...(head === undefined ? {} : { head }) }
         },
         async head() {
             return await headOf()
@@ -1631,6 +1652,8 @@ function folderLocalStore(contentStore: string): LocalStore {
     const plans = join(folder, 'plans')
     const lockFile = join(folder, 'lock')
     const journalFile = join(folder, 'journal.json')
+    /** The files of the stored state of a check (issue 151, R121). */
+    const checkStateFile = (name: CheckStateFile): string => join(folder, `check-${name}.json`)
     /**
      * Removes the lock when it still holds this text. It is renamed first, so
      * that a lock that another run took meanwhile is never removed: that one
@@ -1732,6 +1755,20 @@ function folderLocalStore(contentStore: string): LocalStore {
                 }
                 throw error
             }
+        },
+        async loadCheckState(name) {
+            const path = checkStateFile(name)
+            try {
+                const written = (await stat(path)).mtimeMs
+                return { text: await readFile(path, 'utf8'), written }
+            } catch {
+                return undefined
+            }
+        },
+        saveCheckState: (name, text) => writeWhole(checkStateFile(name), text),
+        async clearCheckState() {
+            await rm(checkStateFile('files'), { force: true })
+            await rm(checkStateFile('manifest'), { force: true })
         },
         saveJournal: (text) => writeWhole(journalFile, text),
         loadJournal: () => textOrNothing(journalFile),
@@ -1966,6 +2003,7 @@ export function nodeDevice(options: {
         local: folderLocalStore(options.contentStore),
         noteTypes: options.noteTypes ?? NO_NOTE_TYPES,
         seal: vaultSealSource(options.vault),
+        vaultLocation: resolve(options.vault),
         ...(options.mainSite === undefined ? {} : { mainSite: options.mainSite })
     }
 }

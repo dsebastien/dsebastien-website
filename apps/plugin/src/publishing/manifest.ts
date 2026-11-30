@@ -345,33 +345,68 @@ export async function readManifest(store: ContentStore): Promise<Map<string, Man
  */
 export async function readManifestWithHash(
     store: ContentStore
-): Promise<{ entries: Map<string, ManifestEntry>; hash: string }> {
-    const entries = new Map<string, ManifestEntry>()
-    let lines = ''
+): Promise<{ entries: Map<string, ManifestEntry>; hash: string; texts: ManifestTexts }> {
+    const taken = new ManifestReading()
+    const texts: [string, string | undefined][] = []
     await eachInPool(
         await store.list(MANIFEST_FOLDER),
         async (file) => {
             const text = await store.read(file)
             return {
                 file,
-                hash: contentHash(text ?? ''),
+                text,
                 entry: text === undefined ? undefined : parseManifestEntry(text, file)
             }
         },
-        ({ file, hash, entry }) => {
-            // A file that went away since the listing counts with an empty text.
-            lines += `${file}\n${hash}\n`
-            if (entry === undefined) {
-                return
-            }
-            if (file !== manifestFile(entry.id)) {
-                throw new Error(`${file} does not have the name of its manifest entry`)
-            }
-            if (entries.has(entry.path)) {
-                throw new Error(`two manifest entries have the path "${entry.path}"`)
-            }
-            entries.set(entry.path, entry)
+        ({ file, text, entry }) => {
+            texts.push([file, text])
+            taken.take(file, text, entry)
         }
     )
-    return { entries, hash: contentHash(lines) }
+    return { ...taken.result(), texts }
+}
+
+/** The files of the manifest as a read gave them, in the order of the listing: a file that went away has no text. */
+export type ManifestTexts = readonly (readonly [string, string | undefined])[]
+
+/**
+ * The manifest of these texts, as `readManifestWithHash` gives it from the
+ * files: the stored manifest of a commit of the copy (issue 151, R121).
+ */
+export function manifestOfTexts(texts: ManifestTexts): {
+    entries: Map<string, ManifestEntry>
+    hash: string
+} {
+    const taken = new ManifestReading()
+    for (const [file, text] of texts) {
+        taken.take(file, text, text === undefined ? undefined : parseManifestEntry(text, file))
+    }
+    return taken.result()
+}
+
+/** The entries and the hash of a manifest, from its files in the order of the listing. */
+class ManifestReading {
+    readonly #entries = new Map<string, ManifestEntry>()
+    #lines = ''
+
+    take(file: string, text: string | undefined, entry: ManifestEntry | undefined): void {
+        // A file that went away since the listing counts with an empty text.
+        this.#lines += `${file}
+${contentHash(text ?? '')}
+`
+        if (entry === undefined) {
+            return
+        }
+        if (file !== manifestFile(entry.id)) {
+            throw new Error(`${file} does not have the name of its manifest entry`)
+        }
+        if (this.#entries.has(entry.path)) {
+            throw new Error(`two manifest entries have the path "${entry.path}"`)
+        }
+        this.#entries.set(entry.path, entry)
+    }
+
+    result(): { entries: Map<string, ManifestEntry>; hash: string } {
+        return { entries: this.#entries, hash: contentHash(this.#lines) }
+    }
 }

@@ -11,7 +11,8 @@ import {
     togglePairing,
     toggleRow,
     toggleTechnical,
-    progressText
+    progressText,
+    lastKnownText
 } from '../publishing/center.ts'
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
@@ -512,6 +513,20 @@ export class PublicationCenterView extends ItemView {
                     : `Checked at ${timeOf(state.checkedAt)}`
                 : `${state.activity[0]?.toUpperCase() ?? ''}${state.activity.slice(1)}…`
         line.createSpan({ text: activity })
+        // The last known lists of the stored state, marked, while the first
+        // check of this load runs (issue 151, R121, PERF-01).
+        if (state.listsAsOf !== undefined) {
+            line.createSpan({
+                cls: 'vault-publish-progress',
+                text: ` · ${lastKnownText(
+                    state.listsAsOf.toLocaleString(undefined, {
+                        dateStyle: 'short',
+                        timeStyle: 'short'
+                    }),
+                    state.activity === 'checking'
+                )}`
+            })
+        }
         // The step of the check that runs, also of the check at the end of a
         // run, with its count and its time (issue 149).
         const { progress } = state
@@ -543,6 +558,12 @@ export class PublicationCenterView extends ItemView {
         refresh.disabled = state.activity !== 'idle'
         refresh.addEventListener('click', () => {
             void center.check()
+        })
+        // A full check reads every file again, with no stored state (R121).
+        const full = this.#header.createEl('button', { text: 'Full check' })
+        full.disabled = state.activity !== 'idle'
+        full.addEventListener('click', () => {
+            void center.fullCheck()
         })
         const behind = state.queue?.behind ?? 0
         if (behind > 0) {

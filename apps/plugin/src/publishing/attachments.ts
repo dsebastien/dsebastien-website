@@ -2,7 +2,7 @@ import { bytesHash } from './hash.ts'
 import { imageSize } from './images.ts'
 import type { NoteLink } from './links.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
-import type { Vault } from './ports.ts'
+import type { FileStat, Vault } from './ports.ts'
 import { smallLetters } from '@dsebastien-website/resolver'
 
 // The attachments of a note (documentation/Canonical Form.md, sections "The
@@ -115,32 +115,65 @@ export function factsOf(path: string, bytes: Uint8Array): FileFacts {
     }
 }
 
+/** What a reader of the files of a run needs of the stored state of a check (issue 151, R121). */
+export interface FileRecords {
+    /** The stored facts of the file when it has this size and this time, and the time is not racy. */
+    file(path: string, stat: FileStat): Omit<FileFacts, 'path' | 'size'> | undefined
+    /** Records the file for the next check, with the facts of its bytes when the run has them. */
+    keepFile(path: string, stat: FileStat, facts?: Omit<FileFacts, 'path' | 'size'>): void
+    /** The files that the run read, and the ones that it took from the stored state. */
+    readonly counts: { read: number; stored: number }
+}
+
 /**
  * The files of the vault that the notes of one run link to. Each file is read
  * one time per run: two notes that link to one image read it one time. Its
- * size is asked first, and a file above the size limit is never read.
+ * size is asked first, and a file above the size limit is never read. With
+ * the records of a stored state (R121), `facts` reads a file only when its
+ * size or its time changed; `fullFacts` always reads its bytes, for the files
+ * that a plan publishes.
  */
 export class FileReader {
     readonly #vault: Vault
+    readonly #records: FileRecords | undefined
     readonly #facts = new Map<string, Promise<FileFacts>>()
-    readonly #sizes = new Map<string, Promise<number>>()
+    readonly #full = new Map<string, Promise<FileFacts>>()
+    readonly #sizes = new Map<string, Promise<{ size: number; stat?: FileStat }>>()
 
-    constructor(vault: Vault) {
+    constructor(vault: Vault, records?: FileRecords) {
         this.#vault = vault
+        this.#records = vault.stat === undefined ? undefined : records
     }
 
     /** The facts of a file. It throws when the file cannot be read, or went away during the run. */
     facts(path: string): Promise<FileFacts> {
         let facts = this.#facts.get(path)
         if (facts === undefined) {
-            facts = this.#read(path)
+            facts = this.#read(path, this.#records !== undefined)
             this.#facts.set(path, facts)
         }
         return facts
     }
 
+    /** The facts of a file from a read of its bytes in this run, never from the stored state. */
+    fullFacts(path: string): Promise<FileFacts> {
+        if (this.#records === undefined) {
+            return this.facts(path)
+        }
+        let facts = this.#full.get(path)
+        if (facts === undefined) {
+            facts = this.#read(path, false)
+            this.#full.set(path, facts)
+        }
+        return facts
+    }
+
     /** The number of bytes of a file, from the file system: no byte is read. It throws as `facts`. */
-    size(path: string): Promise<number> {
+    async size(path: string): Promise<number> {
+        return (await this.#sized(path)).size
+    }
+
+    #sized(path: string): Promise<{ size: number; stat?: FileStat }> {
         let size = this.#sizes.get(path)
         if (size === undefined) {
             size = this.#size(path)
@@ -149,10 +182,17 @@ export class FileReader {
         return size
     }
 
-    async #size(path: string): Promise<number> {
+    async #size(path: string): Promise<{ size: number; stat?: FileStat }> {
+        const records = this.#records
         let size: number | undefined
+        let stat: FileStat | undefined
         try {
-            size = await this.#vault.size(path)
+            if (records !== undefined && this.#vault.stat !== undefined) {
+                stat = await this.#vault.stat(path)
+                size = stat?.size
+            } else {
+                size = await this.#vault.size(path)
+            }
         } catch (error) {
             throw new Error(
                 `"${path}" cannot be read: it ${error instanceof Error ? error.message : 'failed'}`,
@@ -162,15 +202,25 @@ export class FileReader {
         if (size === undefined) {
             throw new Error(`"${path}" cannot be read: it went away during the run`)
         }
-        return size
+        if (stat !== undefined) {
+            records?.keepFile(path, stat)
+            return { size, stat }
+        }
+        return { size }
     }
 
-    async #read(path: string): Promise<FileFacts> {
-        const size = await this.size(path)
+    async #read(path: string, stored: boolean): Promise<FileFacts> {
+        const { size, stat } = await this.#sized(path)
         if (size > MAX_ATTACHMENT_SIZE) {
             throw new Error(
                 `"${path}" is not read: its ${String(size)} bytes are above the size limit`
             )
+        }
+        const records = this.#records
+        const kept = stored && stat !== undefined ? records?.file(path, stat) : undefined
+        if (kept !== undefined && records !== undefined) {
+            records.counts.stored += 1
+            return { ...kept, path, size }
         }
         let bytes: Uint8Array | undefined
         try {
@@ -184,7 +234,22 @@ export class FileReader {
         if (bytes === undefined) {
             throw new Error(`"${path}" cannot be read: it went away during the run`)
         }
-        return factsOf(path, bytes)
+        const facts = factsOf(path, bytes)
+        // A read of the bytes in this run is a full read: a plan takes it again.
+        if (!this.#full.has(path)) {
+            this.#full.set(path, Promise.resolve(facts))
+        }
+        if (records !== undefined && stat !== undefined) {
+            records.counts.read += 1
+            // The bytes of the run are kept only when the file still has the
+            // size of its time: a file that changed between the two is read again
+            // by the next check.
+            if (bytes.length === stat.size) {
+                const { path: _path, size: _size, ...derived } = facts
+                records.keepFile(path, stat, derived)
+            }
+        }
+        return facts
     }
 }
 
@@ -194,11 +259,14 @@ export class FileReader {
  */
 export async function attachmentsOf(
     files: readonly NoteLink[],
-    reader: FileReader
+    reader: FileReader,
+    read: 'stored' | 'full' = 'stored'
 ): Promise<Attachment[]> {
     const attachments: Attachment[] = []
     for (const file of files) {
-        const facts = await reader.facts(file.path)
+        const facts = await (read === 'full'
+            ? reader.fullFacts(file.path)
+            : reader.facts(file.path))
         attachments.push({ ...facts, link: file.link })
     }
     return attachments

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
     appendFile,
     mkdir,
+    readdir,
     readFile,
     rename,
     rm,
@@ -51,6 +52,7 @@ import type { Device, Vault } from '../publishing/ports.ts'
 
 const NOTE = '10 Garden/Frost dates explained.md'
 const SECOND = '10 Garden/Compost basics.md'
+const NEW_BED = '10 Garden/A new bed.md'
 
 async function git(...args: string[]): Promise<string> {
     const child = Bun.spawn(['git', ...args], { env: gitEnvironment(), stdout: 'pipe' })
@@ -2457,4 +2459,131 @@ describe('the line of a change of the configuration (R117)', () => {
         )
         expect(configurationChangeText(undefined)).toContain('read the deny list')
     })
+})
+
+describe('the stored state of a check in the publication center (issue 151, R121)', () => {
+    /** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
+    async function ageVault(vault: string): Promise<void> {
+        const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
+        for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
+            if (entry.isFile()) {
+                await utimes(join(entry.parentPath, entry.name), day, day)
+            }
+        }
+    }
+
+    /** A second center on the same folders: the plugin after a restart of Obsidian. */
+    function restarted(stores: TestStores, vault: string, copy: string): PublicationCenter {
+        let minute = 0
+        let tick = 0
+        return new PublicationCenter({
+            // Every count reaches the state: a clock of ticks a second apart.
+            ticks: () => (tick += 1000),
+            device: () =>
+                nodeDevice({
+                    vault,
+                    contentStore: copy,
+                    attachmentStorage: stores.attachmentStorage,
+                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+                }),
+            pull: () => pullContentStore({ contentStore: copy }),
+            now: () => new Date(Date.UTC(2031, 3, 2, 8, minute++)),
+            deviceName: 'garden-shed'
+        })
+    }
+
+    /** The counts of the notes read of the checks of the center. */
+    function counts(center: PublicationCenter): CheckProgress[] {
+        const seen: CheckProgress[] = []
+        center.subscribe(() => {
+            const { progress } = center.state
+            if (progress?.step === 'reading the notes' && seen.at(-1) !== progress) {
+                seen.push(progress)
+            }
+        })
+        return seen
+    }
+
+    test('a second check reads only the files that changed, with its counts, and a full check reads them all again', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy } = await setUp(stores)
+        const center = restarted(stores, vault, copy)
+        await ageVault(vault)
+        const seen = counts(center)
+
+        await center.check()
+        const first = seen.at(-1)
+        expect(first?.stored).toBe(0)
+        expect(first?.read).toBe(first?.total)
+
+        await writeFile(join(vault, NEW_BED), '# A new bed\n', 'utf8')
+        await center.check()
+        const second = seen.at(-1)
+        expect(second?.read).toBe(1)
+        expect(second?.stored).toBe((second?.total ?? 0) - 1)
+        expect(center.state.queue?.new).toContain(NEW_BED)
+
+        await center.fullCheck()
+        const full = seen.at(-1)
+        expect(full?.stored).toBe(0)
+        expect(full?.read).toBe(full?.total)
+        expect(center.state.log.some((line) => line.text === 'Full check started')).toBe(true)
+    }, 120_000)
+
+    test('after a restart, the view gets the last known lists at once, marked, and the ticks made on them are kept by the check', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, copy } = await setUp(stores)
+        await center.check()
+        const lists = center.state.queue
+
+        const after = restarted(stores, vault, copy)
+        const marked: { asOf: Date | undefined; activity: string }[] = []
+        after.subscribe(() => {
+            const { listsAsOf, queue, activity } = after.state
+            if (queue !== undefined && marked.length === 0) {
+                marked.push({ asOf: listsAsOf, activity })
+                // A tick on the last known lists, while the check runs.
+                after.choose((known, choices) => toggleRow(known, choices, NOTE))
+            }
+        })
+        await after.check()
+
+        expect(marked[0]?.activity).toBe('checking')
+        expect(marked[0]?.asOf).toBeInstanceOf(Date)
+        expect(after.state.queue).toEqual(lists)
+        expect(after.state.listsAsOf).toBeUndefined()
+        expect(after.state.choices.include).toContain(NOTE)
+    }, 120_000)
+
+    test('a dry run and a publication never run from the last known lists', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, copy } = await setUp(stores)
+        await center.check()
+
+        // Another run holds the lock: the check of the restarted plugin fails.
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+        const lock = await device.local.lock({
+            command: 'publish',
+            device: 'garden-shed',
+            face: 'cli',
+            time: '2031-04-02T08:00:00Z'
+        })
+        expect(lock.taken).toBe(true)
+        const after = restarted(stores, vault, copy)
+        await after.check()
+        expect(after.state.listsAsOf).toBeInstanceOf(Date)
+        expect(after.state.queue?.new).toContain(NOTE)
+        after.choose((known, choices) => toggleRow(known, choices, NOTE))
+
+        await after.dryRun()
+        expect(after.state.error).toContain('the lists are the last known ones')
+        await after.publish()
+        expect(after.state.error).toContain('the lists are the last known ones')
+        expect(await readdir(join(copy, 'manifest')).catch(() => [])).toEqual([])
+        await device.local.release(lock.text)
+    }, 120_000)
 })

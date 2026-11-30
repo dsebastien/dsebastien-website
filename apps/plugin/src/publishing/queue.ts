@@ -6,13 +6,11 @@ import {
     tooLargeOf
 } from './attachments.ts'
 import type { TooLarge } from './attachments.ts'
-import { CLEANING_VERSION, fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
+import { CLEANING_VERSION, sourceOf } from './clean.ts'
 import type { Configuration } from './configuration.ts'
 import { openProposals } from './edits.ts'
 import type { EditEvent, EditsLog } from './edits.ts'
-import { removeProperty, setProperty } from './frontmatter.ts'
-import { guardOf, guardOfPath } from './guards.ts'
-import { contentHash } from './hash.ts'
+import { guardOfPath } from './guards.ts'
 import { LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
 import type { Targets } from './links.ts'
 import { keepsFingerprint } from './manifest.ts'
@@ -30,12 +28,14 @@ import {
 import { askable, readNoteTypes, sameNoteType } from './note-types.ts'
 import type { NoteType } from './note-types.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
-import { postFrom, postPropertiesOf } from './originals.ts'
+import { postFrom } from './originals.ts'
 import type { PostProperties } from './originals.ts'
 import { BYTES_LIMIT, eachInPool, mapInPool, mapWithinWeight } from './pool.ts'
 import type { NoteTypes, Vault } from './ports.ts'
 import { foldMoves, formerPathsAfter } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
+import { noteFactsOf } from './stored-state.ts'
+import type { CheckRecords, NoteFacts } from './stored-state.ts'
 import { guardName } from '@dsebastien-website/resolver'
 
 // The publication queue: what waits for a publication (PUB-18 of the spec).
@@ -223,6 +223,45 @@ export interface Scan {
     readonly edits: EditsLog
     /** The note type of each published note that the scan found and that no guard excludes, when it has one. */
     readonly noteTypes: ReadonlyMap<string, NoteType>
+    /**
+     * The notes of the scan with a list to refresh whose query names a
+     * property of the publication, sorted by path: the refresh after a run
+     * asks for them (R84), also when the scan took them from the stored state.
+     */
+    readonly publicationReaders: readonly string[]
+    /** The other files of the vault (not notes), outside the folders of the deny list. */
+    readonly others: readonly string[]
+}
+
+/**
+ * The facts of the note at this path: from the stored state when its size
+ * and its time did not change (R121), else from a read. `undefined` when the
+ * note went away. It throws when the note cannot be read.
+ */
+async function noteFactsAt(
+    vault: Vault,
+    path: string,
+    fingerprintIgnored: readonly string[],
+    records: CheckRecords | undefined
+): Promise<NoteFacts | undefined> {
+    const stat = records === undefined ? undefined : await vault.stat?.(path)
+    if (records !== undefined && vault.stat !== undefined && stat === undefined) {
+        return undefined
+    }
+    const kept = stat === undefined ? undefined : records?.note(path, stat)
+    if (kept !== undefined && stat !== undefined) {
+        records?.keepNote(path, stat, kept, true)
+        return kept
+    }
+    const text = await vault.read(path)
+    if (text === undefined) {
+        return undefined
+    }
+    const facts = noteFactsOf(text, fingerprintIgnored)
+    if (stat !== undefined) {
+        records?.keepNote(path, stat, facts, false)
+    }
+    return facts
 }
 
 /**
@@ -245,6 +284,12 @@ export interface Progress {
     readonly step: CheckStep
     readonly done?: number
     readonly total?: number
+    /**
+     * With a stored state (issue 151, R121): of the files done, the ones
+     * that the check read, and the ones that it took from the stored state.
+     */
+    readonly read?: number
+    readonly stored?: number
 }
 
 /** Takes the progress of a run. It must be cheap: the scan calls it once per note. */
@@ -407,6 +452,11 @@ export async function computeQueue(input: {
     edits: EditsLog
     /** Takes the steps of the scan, for the view of a check (issue 149). */
     progress?: ProgressListener
+    /**
+     * The file records of the stored state of a check (issue 151, R121): a
+     * file whose size and time did not change is not read.
+     */
+    records?: CheckRecords
 }): Promise<Scan> {
     const progress = input.progress ?? ((): void => {})
     // A missing Starter Kit stops the scan before it reads the vault (issue 149).
@@ -437,17 +487,27 @@ export async function computeQueue(input: {
     progress({ step: 'listing the vault' })
     const scanned = await scanVault(input.vault, input.configuration)
     const total = scanned.notes.length
+    const records = input.vault.stat === undefined ? undefined : input.records
+    const counted = (): { read?: number; stored?: number } =>
+        records === undefined ? {} : { read: records.counts.read, stored: records.counts.stored }
     let done = 0
-    progress({ step: 'reading the notes', done, total })
+    progress({ step: 'reading the notes', done, total, ...counted() })
+    const publicationReaders: string[] = []
     // The notes are read side by side (issue 151); each read keeps only the
     // hashes and the facts of its note, and the results are taken in the
-    // order of the scan.
+    // order of the scan. With a stored state, a note whose size and time
+    // did not change is not read: its facts are the stored ones (R121).
     await eachInPool(
         scanned.notes,
         async (path) => {
-            let text: string | undefined
+            let facts: NoteFacts | undefined
             try {
-                text = await input.vault.read(path)
+                facts = await noteFactsAt(
+                    input.vault,
+                    path,
+                    input.configuration.fingerprintIgnoredProperties,
+                    records
+                )
             } catch (error) {
                 // A note that cannot be read is never taken for a note without the ignore property.
                 throw new Error(
@@ -455,37 +515,29 @@ export async function computeQueue(input: {
                     { cause: error }
                 )
             }
-            if (text === undefined) {
+            if (facts === undefined) {
                 // The file went away during the scan.
                 return undefined
             }
-            const source = sourceOf(text)
             const published = publishedPaths.has(path)
             return {
                 // The scan left the folders of the deny list out, so only the ignore property is left.
-                ignored: guardOf(path, text, input.configuration) !== undefined,
-                ...(published
-                    ? { linkPaths: linkPathsOf(source), post: postPropertiesOf(source) }
-                    : {}),
+                ignored:
+                    guardOfPath(path, input.configuration) !== undefined || facts.ignoreProperty,
+                ...(published ? { linkPaths: [...facts.linkPaths], post: facts.post } : {}),
+                readsPublication: facts.readsPublication,
                 note: {
-                    textHash: contentHash(text),
-                    sourceHash: contentHash(source),
-                    stateIsSet: setProperty(text, STATE_PROPERTY, 'true') === text,
-                    namesState: removeProperty(text, STATE_PROPERTY) !== text,
-                    ...(published
-                        ? {
-                              fingerprint: fingerprintOf(
-                                  text,
-                                  input.configuration.fingerprintIgnoredProperties
-                              )
-                          }
-                        : {})
+                    textHash: facts.textHash,
+                    sourceHash: facts.sourceHash,
+                    stateIsSet: facts.stateIsSet,
+                    namesState: facts.namesState,
+                    ...(published ? { fingerprint: facts.fingerprint } : {})
                 } satisfies ScannedNote
             }
         },
         (read, index) => {
             done += 1
-            progress({ step: 'reading the notes', done, total })
+            progress({ step: 'reading the notes', done, total, ...counted() })
             const path = scanned.notes[index] as string
             if (read === undefined) {
                 return
@@ -498,6 +550,9 @@ export async function computeQueue(input: {
             }
             if (read.post !== undefined) {
                 posts.set(path, read.post)
+            }
+            if (read.readsPublication) {
+                publicationReaders.push(path)
             }
             notes.set(path, read.note)
         }
@@ -531,7 +586,7 @@ export async function computeQueue(input: {
         ...denied,
         ...scanned.others.filter((path) => twins.has(path))
     ])
-    const files = new FileReader(input.vault)
+    const files = new FileReader(input.vault, records)
     const others = new Set(scanned.others)
     // The type that each published note has now, in one question: never for
     // a note under a guard, and never for a note with a twin, because
@@ -615,7 +670,12 @@ export async function computeQueue(input: {
         if (entry.state !== 'published') {
             continue
         }
-        progress({ step: 'comparing with the published notes', done: compared, total: published })
+        progress({
+            step: 'comparing with the published notes',
+            done: compared,
+            total: published,
+            ...counted()
+        })
         compared += 1
         const note = notes.get(path)
         if (note === undefined || ignored.has(path) || moves.underGuard.has(path)) {
@@ -665,7 +725,12 @@ export async function computeQueue(input: {
             lists.unchanged.push(path)
         }
     }
-    progress({ step: 'comparing with the published notes', done: published, total: published })
+    progress({
+        step: 'comparing with the published notes',
+        done: published,
+        total: published,
+        ...counted()
+    })
     for (const path of notes.keys()) {
         if (manifest.get(path)?.state !== 'published' && !ignored.has(path)) {
             lists.new.push(path)
@@ -842,7 +907,9 @@ export async function computeQueue(input: {
         renameWarnings: [...input.journals.warnings, ...moves.warnings],
         configuration: input.configuration,
         edits: input.edits,
-        noteTypes
+        noteTypes,
+        publicationReaders,
+        others: scanned.others
     }
 }
 

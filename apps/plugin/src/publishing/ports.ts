@@ -10,6 +10,12 @@ export interface VaultEntry {
     readonly kind: 'file' | 'folder'
 }
 
+/** The size of a file and the time of its last change, in milliseconds since 1970, as the file system gives them. */
+export interface FileStat {
+    readonly size: number
+    readonly mtime: number
+}
+
 /** The vault: the only source of content. */
 export interface Vault {
     /**
@@ -46,6 +52,14 @@ export interface Vault {
      * cannot be read.
      */
     size(path: string): Promise<number | undefined>
+    /**
+     * The size and the time of the last change of the file with exactly this
+     * vault path, from the file system, without a read of its bytes: the same
+     * rules as `read`. `undefined` when the vault has no such file. It throws
+     * when they cannot be read. A vault without it has no stored state of a
+     * check (issue 151, R121): every check reads every file.
+     */
+    stat?(path: string): Promise<FileStat | undefined>
     /** True when the vault has a folder with exactly this vault path, which is not a symbolic link. */
     hasFolder(path: string): Promise<boolean>
     /**
@@ -83,6 +97,14 @@ export interface Verified {
     readonly behind: number
     /** False when the check tried to fetch and the content store could not be reached. */
     readonly reached: boolean
+    /**
+     * The last commit of the copy, whose files of the state the check found
+     * clean, or `undefined` when the copy has no commit: the stored manifest
+     * of that commit can be used (issue 151, R121).
+     */
+    readonly head?: string
+    /** The address of the origin of the copy: a stored state of another content store is dropped. */
+    readonly origin?: string
 }
 
 /** What the copy did with the files of a publication that stopped halfway. */
@@ -189,6 +211,13 @@ export interface AttachmentStorage {
 }
 
 /**
+ * The files of the stored state of a check (issue 151, R121): the records of
+ * the files of the vault, the manifest of a commit of the copy, and the
+ * lists of the last check that succeeded.
+ */
+export type CheckStateFile = 'files' | 'manifest' | 'lists'
+
+/**
  * Who holds the lock of the device: a publication, a takedown or an edit of
  * the guards, with its device, its face and its time, a plan while it puts the copy back, or the plugin while it
  * fetches for a check or pulls the copy.
@@ -235,6 +264,19 @@ export interface LocalStore {
     readLock(): Promise<string | undefined>
     /** Removes the lock. True when a lock existed. */
     unlock(): Promise<boolean>
+    /**
+     * The text of a file of the stored state of a check (issue 151, R121),
+     * with the time of its last write from the file system (in milliseconds,
+     * as `FileStat.mtime`), or `undefined` when there is none or it cannot be
+     * read. A local store without it keeps no stored state.
+     */
+    loadCheckState?(
+        name: CheckStateFile
+    ): Promise<{ readonly text: string; readonly written: number } | undefined>
+    /** Writes a file of the stored state of a check whole: a temporary file, then a rename. */
+    saveCheckState?(name: CheckStateFile, text: string): Promise<void>
+    /** Removes the files of the stored state of a check (a full check). The last known lists stay. */
+    clearCheckState?(): Promise<void>
     saveJournal(text: string): Promise<void>
     /** The text of the run journal, or `undefined` when there is none. */
     loadJournal(): Promise<string | undefined>
@@ -355,6 +397,12 @@ export interface Device {
     readonly noteTypes: NoteTypes
     /** The source of the seal key of the content store (R104). */
     readonly seal: SealSource
+    /**
+     * The absolute path of the folder of the vault on this device: a stored
+     * state of a check made for another vault is dropped (R121). Without it,
+     * no stored state is used.
+     */
+    readonly vaultLocation?: string
     /** The refresh of the frozen lists, in Obsidian only. Without it, every list is published as saved. */
     readonly lists?: ListRefresh
     /**

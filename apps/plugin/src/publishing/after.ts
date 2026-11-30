@@ -1,7 +1,7 @@
-import { fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
+import { fingerprintOf, sourceOf } from './clean.ts'
 import { configurationText, parseConfiguration } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
-import { hasListToRefresh, queryNamesProperty } from './frozen.ts'
+import { readsPublication } from './frozen.ts'
 import { guardOf } from './guards.ts'
 import { contentHash } from './hash.ts'
 import { keepsFingerprint, readManifest } from './manifest.ts'
@@ -15,8 +15,7 @@ import { scanDenied, scanVault } from './queue.ts'
 // no refresh (PUB-101). The run is done when it starts: what it reports
 // fails no run.
 
-/** The properties that a publication writes into the vault: it sets and removes the state property. */
-export const PUBLICATION_PROPERTIES: readonly string[] = [STATE_PROPERTY]
+export { PUBLICATION_PROPERTIES } from './frozen.ts'
 
 /** What the refresh after a run did, for the author. Outside the parity rule. */
 export interface ListsAfterRun {
@@ -30,23 +29,26 @@ function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
 }
 
-/** True when the text has a list to refresh (rule 4) whose query names a property of the publication. */
-function readsPublication(text: string): boolean {
-    return queryNamesProperty(text, PUBLICATION_PROPERTIES) && hasListToRefresh(text)
-}
-
 /**
- * What a scan of the vault read, for the refresh after a run: the text of
- * the rare notes whose list reads a property of the publication. So the
- * refresh reads the texts of the vault no second time.
+ * What a scan of the vault found, for the refresh after a run: the rare
+ * notes whose list reads a property of the publication. So the refresh
+ * reads the texts of the vault no second time.
  */
 export class SeenNotes {
-    readonly candidates = new Map<string, string>()
+    readonly candidates = new Set<string>()
 
     note(path: string, text: string): void {
         if (readsPublication(text)) {
-            this.candidates.set(path, text)
+            this.candidates.add(path)
         }
+    }
+
+    /**
+     * A note whose list reads a property of the publication, as the check
+     * found it, also from the stored state, where no text is read (R121).
+     */
+    reader(path: string): void {
+        this.candidates.add(path)
     }
 }
 
@@ -105,6 +107,9 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
         },
         readBytes: (path) => vault.readBytes(path),
         size: (path) => vault.size(path),
+        ...(vault.stat === undefined
+            ? {}
+            : { stat: (path: string) => vault.stat?.(path) ?? Promise.resolve(undefined) }),
         hasFolder: (path) => vault.hasFolder(path),
         write: (path, text, before) => vault.write(path, text, before),
         forRun: () => seeingVault(vault.forRun(), seen)
@@ -162,7 +167,7 @@ export async function notesToRefreshAfter(
         }
         candidates = found
     } else {
-        candidates = seen.candidates.keys()
+        candidates = seen.candidates
     }
     const { files: denied } = await scanDenied(vault, configuration)
     const twins = obsidianTwins([...notes, ...others, ...denied])

@@ -427,6 +427,13 @@ export class VaultPublishPlugin extends Plugin {
             }
         })
         this.addCommand({
+            id: 'full-check',
+            name: 'Full check: read every file again',
+            callback: () => {
+                void this.center.fullCheck()
+            }
+        })
+        this.addCommand({
             id: 'unpublish-open-note',
             name: 'Unpublish the open note with the next publication',
             checkCallback: (checking) => {

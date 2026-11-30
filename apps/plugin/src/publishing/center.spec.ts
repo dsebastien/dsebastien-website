@@ -15,7 +15,8 @@ import {
     toggleTechnical,
     togglePairing,
     markUnpublish,
-    progressText
+    progressText,
+    lastKnownText
 } from './center.ts'
 import type { Choices } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
@@ -539,6 +540,25 @@ describe('the progress of a check', () => {
                 after(125)
             )
         ).toBe('Reading the notes: 12,345 of 20,735 · 2 min 5 s')
+    })
+
+    test('gives the files read and the files taken from the stored state (issue 151, R121)', () => {
+        expect(
+            progressText(
+                { step: 'reading the notes', done: 20735, total: 20735, read: 12, stored: 20723 },
+                START,
+                after(3)
+            )
+        ).toBe('Reading the notes: 20,735 of 20,735 (12 read, 20,723 from the stored state) · 3 s')
+    })
+
+    test('marks the last known lists with their time, while a check runs and after it failed', () => {
+        expect(lastKnownText('30/11/2026 08:00', true)).toBe(
+            'Last known lists, as of 30/11/2026 08:00, checking…'
+        )
+        expect(lastKnownText('30/11/2026 08:00', false)).toBe(
+            'Last known lists, as of 30/11/2026 08:00: check to publish'
+        )
     })
 
     test('says the hours of a long check, and never a time before the start', () => {

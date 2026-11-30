@@ -136,6 +136,17 @@ _Avoid_: rename journal (another record)
 **Lock of the device**:
 The mark that a publication runs on a device. One publication at a time per device; between devices, the refused push is the lock.
 
+**Stored state of a check**:
+What a device keeps of its last check that succeeded, outside the vault and outside the content of the store: a file record for each file that the check looked at, the manifest of the commit of the copy that it checked, and the last known lists. A check reads a file again only when its size or its time of change differs from its file record. A full check starts with none. The command line program keeps none.
+_Avoid_: fingerprint (the hash of R108), cache, index
+
+**File record**:
+One entry of the stored state of a check: the size and the time of change of a file of the vault, and what the check derived from its bytes (the hashes and the facts that the queue and the guards read).
+_Avoid_: fingerprint
+
+**Last known lists**:
+The four lists of the last check that succeeded on a device, from its stored state. The view shows them, marked with their time, while a new check runs. Nothing is published from them.
+
 **Missing from this vault**:
 A published note whose file this device does not have, and that no guard excludes. It is never selected by default.
 

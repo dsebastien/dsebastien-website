@@ -1,3 +1,4 @@
+import { STATE_PROPERTY } from './clean.ts'
 import { sortByCodePoint } from './order.ts'
 
 // The frozen lists of a note (documentation/Canonical Form.md, section "The
@@ -163,4 +164,15 @@ export function listsNotRefreshed(
             return source !== undefined && !refreshed.has(path) && hasListToRefresh(source)
         })
     )
+}
+
+/** The properties that a publication writes into the vault: it sets and removes the state property (R84). */
+export const PUBLICATION_PROPERTIES: readonly string[] = [STATE_PROPERTY]
+
+/**
+ * True when the text has a list to refresh (rule 4) whose query names a
+ * property of the publication: the refresh after a run asks for it (R84).
+ */
+export function readsPublication(text: string): boolean {
+    return queryNamesProperty(text, PUBLICATION_PROPERTIES) && hasListToRefresh(text)
 }

@@ -587,5 +587,19 @@ export function progressText(progress: Progress, startedAt: Date, now: Date): st
             : progress.total === undefined
               ? `: ${progress.done.toLocaleString('en-US')}`
               : `: ${progress.done.toLocaleString('en-US')} of ${progress.total.toLocaleString('en-US')}`
-    return `${step}${count} · ${durationText(now.getTime() - startedAt.getTime())}`
+    const sources =
+        progress.read === undefined || progress.stored === undefined
+            ? ''
+            : ` (${progress.read.toLocaleString('en-US')} read, ${progress.stored.toLocaleString('en-US')} from the stored state)`
+    return `${step}${count}${sources} · ${durationText(now.getTime() - startedAt.getTime())}`
+}
+
+/**
+ * The mark of the last known lists of the stored state (issue 151, R121,
+ * PERF-01): when they were written, and whether a check runs to replace them.
+ */
+export function lastKnownText(asOf: string, checking: boolean): string {
+    return checking
+        ? `Last known lists, as of ${asOf}, checking…`
+        : `Last known lists, as of ${asOf}: check to publish`
 }
