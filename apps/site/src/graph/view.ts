@@ -600,17 +600,20 @@ export class GraphView {
             },
             { signal }
         )
-        // A mouse or a pen that leaves the canvas takes the light of its node away.
-        canvas.addEventListener(
-            'pointerleave',
-            () => {
-                if (this.#hovered !== undefined) {
-                    this.#hovered = undefined
-                    this.redraw()
-                }
-            },
-            { signal }
-        )
+        // A mouse or a pen that leaves the canvas takes the light of its node
+        // away. A screen with no hover gets no such listener (the mobile rules, R95).
+        if (matchMedia('(any-hover: hover)').matches) {
+            canvas.addEventListener(
+                'pointerleave',
+                () => {
+                    if (this.#hovered !== undefined) {
+                        this.#hovered = undefined
+                        this.redraw()
+                    }
+                },
+                { signal }
+            )
+        }
         if (!this.#options.movable) return
         canvas.addEventListener(
             'wheel',

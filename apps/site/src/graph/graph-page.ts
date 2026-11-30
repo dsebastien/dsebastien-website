@@ -220,12 +220,15 @@ export async function startGraphPage(document: Document): Promise<void> {
                 button.addEventListener('blur', () => {
                     preview(false)
                 })
-                button.addEventListener('pointerenter', (event) => {
-                    if (event.pointerType !== 'touch') preview(true)
-                })
-                button.addEventListener('pointerleave', (event) => {
-                    if (event.pointerType !== 'touch') preview(false)
-                })
+                // A screen with no hover gets no such listener (the mobile rules, R95).
+                if (matchMedia('(any-hover: hover)').matches) {
+                    button.addEventListener('pointerenter', (event) => {
+                        if (event.pointerType !== 'touch') preview(true)
+                    })
+                    button.addEventListener('pointerleave', (event) => {
+                        if (event.pointerType !== 'touch') preview(false)
+                    })
+                }
                 item.append(button)
                 return item
             })

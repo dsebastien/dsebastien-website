@@ -122,12 +122,15 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
     list?.addEventListener('focusout', () => {
         view.preview(undefined)
     })
-    list?.addEventListener('pointerover', (event) => {
-        if (event.pointerType !== 'touch') view.preview(entryOf(event.target))
-    })
-    list?.addEventListener('pointerout', (event) => {
-        if (event.pointerType !== 'touch') view.preview(undefined)
-    })
+    // A screen with no hover gets no such listener (the mobile rules, R95).
+    if (matchMedia('(any-hover: hover)').matches) {
+        list?.addEventListener('pointerover', (event) => {
+            if (event.pointerType !== 'touch') view.preview(entryOf(event.target))
+        })
+        list?.addEventListener('pointerout', (event) => {
+            if (event.pointerType !== 'touch') view.preview(undefined)
+        })
+    }
     block.querySelector('[data-graph-zoom="in"]')?.addEventListener('click', () => {
         view.zoomBy(1.25)
     })
