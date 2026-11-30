@@ -69,3 +69,59 @@ export async function mapInPool<T, R>(
     )
     return results
 }
+
+/**
+ * The most bytes that the reads of the hashes of the attachments hold at once
+ * (issue 151): one attachment can have 100 MB.
+ */
+export const BYTES_LIMIT = 64 * 1024 * 1024
+
+/**
+ * `mapInPool` with a bound on the weight of the items whose results are not
+ * taken yet: a task starts only when its weight fits under `most` beside the
+ * ones that run, or when it is the only one. Results in the order of the
+ * inputs, and the first error in that order, as `eachInPool`.
+ */
+export async function mapWithinWeight<T, R>(
+    items: readonly T[],
+    weightOf: (item: T) => number,
+    most: number,
+    task: (item: T, index: number) => Promise<R>,
+    limit = POOL_LIMIT
+): Promise<R[]> {
+    const results: R[] = []
+    const window: { running: Promise<R>; weight: number }[] = []
+    let held = 0
+    let next = 0
+    const fits = (): boolean => {
+        if (next >= items.length || window.length >= limit) {
+            return false
+        }
+        return window.length === 0 || held + weightOf(items[next] as T) <= most
+    }
+    const start = (): void => {
+        const index = next
+        next += 1
+        const item = items[index] as T
+        const weight = weightOf(item)
+        const running = (async () => await task(item, index))()
+        running.catch(() => undefined)
+        held += weight
+        window.push({ running, weight })
+    }
+    try {
+        while (results.length < items.length) {
+            while (fits()) {
+                start()
+            }
+            const first = window.shift() as { running: Promise<R>; weight: number }
+            const result = await first.running
+            held -= first.weight
+            results.push(result)
+        }
+    } catch (error) {
+        await Promise.allSettled(window.map((one) => one.running))
+        throw error
+    }
+    return results
+}

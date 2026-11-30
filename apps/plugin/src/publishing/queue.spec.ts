@@ -805,6 +805,70 @@ describe('status of the fixture vault', () => {
         ).toEqual({ step: 'comparing with the published notes', done: 2, total: 2 })
     })
 
+    // The check of the copy holds while the copy is read (issue 151): a
+    // check writes nothing, and holds the lock of the device from its check
+    // of the copy to its last read, so no run changes the copy meanwhile.
+    test('a check with a fetch holds the lock of the device until its last read of the copy', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        await publishNotes(setup, { include: [NOTE] })
+        const { device } = setup
+        const order: string[] = []
+        let other: { taken: boolean; text: string } | undefined
+        const watched: Device = {
+            ...device,
+            local: {
+                ...device.local,
+                lock: async (holder) => {
+                    const lock = await device.local.lock(holder)
+                    order.push(`lock ${holder.command}`)
+                    return lock
+                },
+                release: async (text) => {
+                    order.push('release')
+                    await device.local.release(text)
+                }
+            },
+            store: {
+                ...device.store,
+                verify: (fetch) => {
+                    order.push(`verify ${fetch}`)
+                    return device.store.verify(fetch)
+                },
+                read: async (path) => {
+                    order.push('read')
+                    // Another run asks for the lock while the check reads.
+                    other ??= await device.local.lock({ command: 'pull' })
+                    return device.store.read(path)
+                },
+                list: (path) => {
+                    order.push('read')
+                    return device.store.list(path)
+                }
+            }
+        }
+
+        await statusWithEdits(watched, { fetch: 'try' })
+
+        expect(order.slice(0, 2)).toEqual(['lock check', 'verify try'])
+        expect(order.at(-1)).toBe('release')
+        expect(order.filter((step) => step === 'release')).toHaveLength(1)
+        expect(order.filter((step) => step.startsWith('verify'))).toEqual(['verify try'])
+        expect(order.slice(2, -1).every((step) => step === 'read')).toBe(true)
+        expect(other?.taken).toBe(false)
+    })
+
+    test('a check with a fetch stops with the message of the run that holds the lock', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const held = await setup.device.local.lock({ command: 'pull' })
+        expect(held.taken).toBe(true)
+
+        expect(await rejectionOf(statusWithEdits(setup.device, { fetch: 'try' }))).toContain(
+            'a publication runs on this device'
+        )
+    })
+
     // Each run lists each folder of the vault one time (issue 69). A listing
     // must not live longer than its run: the same device runs again after the
     // author renames a folder of the deny list to another letter case.

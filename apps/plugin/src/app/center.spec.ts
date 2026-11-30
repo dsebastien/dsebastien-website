@@ -1359,6 +1359,26 @@ describe('the settings of the content store in the publication center (R114)', (
         expect(center.state.queue?.proposals.map((one) => one.action)).toEqual(['index'])
     }, 120_000)
 
+    // A check that stops before it reads the configuration (issue 151) still
+    // shows the settings, read as the guards read them.
+    test('a check that stops before it reads the configuration still shows the settings', async () => {
+        await using stores = await makeTestStores()
+        const { center, copy } = await setUp(stores)
+        await mkdir(join(copy, '.git', 'vault-publish'), { recursive: true })
+        await writeFile(
+            join(copy, '.git', 'vault-publish', 'journal.json'),
+            '{"step":"write","correctionOwed":false,"paths":[],"plan":"0000000000000000"}\n'
+        )
+
+        await center.check()
+
+        expect(center.state.error).toContain('stopped halfway')
+        expect(center.state.settings).toEqual({
+            denyList: ['80 Templates', LOCKED],
+            noindexFolders: []
+        })
+    }, 120_000)
+
     test('a check that a deny list entry with no folder stops still shows the settings, and the author corrects it', async () => {
         await using stores = await makeTestStores()
         const { center, copy } = await setUp(stores)

@@ -12,6 +12,7 @@ import {
 import type { TestStores } from '@dsebastien-website/testing'
 import type { Device } from '../ports.ts'
 import {
+    gitEnvironment as toolGitEnvironment,
     isStaleEmptyLock,
     lockHolderOf,
     nodeDevice,
@@ -367,6 +368,26 @@ describe('the folders of a path in the vault of a run', () => {
         expect(await run.read('Shelf/Box/Note 0.md/x')).toBeUndefined()
     })
 
+    // A write checks every folder of its path again (issue 151): a folder
+    // that became a link during the run would lead the write out of the vault.
+    test('a write of a run refuses a folder that became a link after a read of the same run', async () => {
+        await using stores = await makeTestStores()
+        const vault = await vaultWith(stores)
+        const run = nodeDevice({
+            vault,
+            contentStore: stores.contentStore,
+            attachmentStorage: stores.attachmentStorage
+        }).vault.forRun()
+        expect(await run.read('Shelf/Box/Note 3.md')).toBe('3\n')
+
+        const outside = join(stores.root, 'outside-box')
+        await rename(join(vault, 'Shelf', 'Box'), outside)
+        await symlink(outside, join(vault, 'Shelf', 'Box'), 'junction')
+
+        expect(await run.write('Shelf/Box/Note 3.md', 'changed\n', '3\n')).toBe(false)
+        expect(await Bun.file(join(outside, 'Note 3.md')).text()).toBe('3\n')
+    })
+
     test('a folder renamed between two runs is seen by the second run', async () => {
         await using stores = await makeTestStores()
         const vault = await vaultWith(stores)
@@ -429,6 +450,47 @@ describe('a fetch that does not end', () => {
         expect(performance.now() - started).toBeLessThan(5000)
         // The programs of the remote end before the folder of the test is removed.
         await Bun.sleep(6500)
+    }, 60_000)
+
+    test('a pull that does not end stops with its time limit, and gives the lock back', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        await git('-C', copy, 'config', 'protocol.ext.allow', 'always')
+        await git('-C', copy, 'remote', 'set-url', 'origin', 'ext::bun -e setTimeout(()=>{},6000)')
+
+        const message = await rejectionOf(pullContentStore({ contentStore: copy, limit: 300 }))
+
+        expect(message).toContain('did not end within')
+        expect(await Bun.file(join(copy, '.git', 'vault-publish', 'lock')).exists()).toBe(false)
+        await Bun.sleep(6500)
+    }, 60_000)
+
+    // A question for a password that nobody sees would wait with no end.
+    test('git never asks a question in a terminal', () => {
+        expect(toolGitEnvironment()['GIT_TERMINAL_PROMPT']).toBe('0')
+        expect(toolGitEnvironment()['GCM_INTERACTIVE']).toBe('never')
+    })
+
+    // A fetch that git stopped can leave the lock file of origin/main: every
+    // later fetch then fails. The message names it; the tool never removes it.
+    test('a fetch that fails names a lock file of git that a stopped fetch left', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        await git('-C', copy, 'remote', 'set-url', 'origin', join(stores.root, 'no-such-store'))
+        const left = join(copy, '.git', 'refs', 'remotes', 'origin', 'main.lock')
+        await mkdir(join(copy, '.git', 'refs', 'remotes', 'origin'), { recursive: true })
+        await writeFile(left, '')
+        const device = nodeDevice({
+            vault: await copyFixtureVault(stores),
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+
+        const message = await rejectionOf(device.store.verify('must'))
+
+        expect(message).toContain('the content store cannot be reached')
+        expect(message).toContain('main.lock')
+        expect(await Bun.file(left).exists()).toBe(true)
     }, 60_000)
 })
 

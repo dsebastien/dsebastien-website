@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import type { PromiseWithChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
     appendFile,
@@ -159,9 +160,11 @@ function folderVault(folder: string, run?: RunCache): Vault {
      * the vault. The listing is the one of the run. The kind of the last part
      * is read again now, so an entry that became a link since is nothing too;
      * the kind of each folder before it is the one of the run (issue 151), as
-     * its listing is.
+     * its listing is. With `fresh` (a write), every part is read now: a folder
+     * that became a link during the run must never lead a write out of the
+     * vault.
      */
-    async function exactEntry(path: string): Promise<'file' | 'folder' | undefined> {
+    async function exactEntry(path: string, fresh = false): Promise<'file' | 'folder' | undefined> {
         let parent = ''
         let kind: 'file' | 'folder' | undefined
         const parts = path.split('/')
@@ -179,7 +182,7 @@ function folderVault(folder: string, run?: RunCache): Vault {
                 return undefined
             }
             parent = parent === '' ? part : `${parent}/${part}`
-            kind = await (index < parts.length - 1 ? folderKind(parent) : kindNow(parent))
+            kind = await (index < parts.length - 1 && !fresh ? folderKind(parent) : kindNow(parent))
             if (kind === undefined) {
                 return undefined
             }
@@ -209,9 +212,12 @@ function folderVault(folder: string, run?: RunCache): Vault {
         return read
     }
 
-    /** The bytes of the file with exactly this vault path, or `undefined` when there is none. */
-    async function bytesOf(path: string): Promise<Uint8Array | undefined> {
-        if ((await exactEntry(path)) !== 'file') {
+    /**
+     * The bytes of the file with exactly this vault path, or `undefined` when
+     * there is none. `fresh` for a write: see `exactEntry`.
+     */
+    async function bytesOf(path: string, fresh = false): Promise<Uint8Array | undefined> {
+        if ((await exactEntry(path, fresh)) !== 'file') {
             return undefined
         }
         try {
@@ -266,13 +272,14 @@ function folderVault(folder: string, run?: RunCache): Vault {
             const bytes = await bytesOf(path)
             return bytes === undefined ? undefined : decode(bytes)
         },
-        readBytes: bytesOf,
+        readBytes: (path) => bytesOf(path),
         size: sizeOf,
         hasFolder: async (path) => (await exactEntry(path)) === 'folder',
         async write(path, text, before) {
-            // The note is read again right before the write: a note that
-            // changed since the tool read it is not written.
-            const bytes = await bytesOf(path)
+            // The note is read again right before the write, with every part
+            // of its path checked now: a note that changed since the tool
+            // read it is not written.
+            const bytes = await bytesOf(path, true)
             let now: string | undefined
             try {
                 now = bytes === undefined ? undefined : decode(bytes)
@@ -290,11 +297,53 @@ function folderVault(folder: string, run?: RunCache): Vault {
 }
 
 /** The environment without the variables that point git to another repository. */
-function gitEnvironment(): NodeJS.ProcessEnv {
-    return Object.fromEntries(
-        Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
-    )
+export function gitEnvironment(): NodeJS.ProcessEnv {
+    return {
+        ...Object.fromEntries(
+            Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
+        ),
+        // Git fails at once in place of a question for a user name or a
+        // password that nobody sees: the run would else wait with no end
+        // (issue 151). The same for the Git Credential Manager of Windows.
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never'
+    }
 }
+
+/** A git command that did not end within its time limit, and was stopped (issue 151). */
+class TimedOut extends Error {}
+
+/**
+ * Waits for a git command at most `limit` milliseconds, then stops it and
+ * throws `TimedOut`. A program that git started can keep the pipes open
+ * after git stops: the run does not wait for them.
+ */
+async function endsWithin<T>(
+    running: PromiseWithChild<T>,
+    limit: number,
+    name: string
+): Promise<T> {
+    running.catch(() => undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            running.child.kill()
+            reject(
+                new TimedOut(
+                    `git ${name} did not end within ${String(Math.round(limit / 1000))} s, so it was stopped`
+                )
+            )
+        }, limit)
+    })
+    try {
+        return await Promise.race([running, late])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/** The longest wait for a push or a pull of the content store (issue 151). */
+export const PUSH_LIMIT = 10 * 60 * 1000
 
 /** The files and the folders of the content store that the tool reads or writes. */
 const STATE_PATHS = [
@@ -491,24 +540,25 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
         if (limit === undefined) {
             return (await running).stdout
         }
-        // A program that git started can keep the pipes open after git
-        // stops: the run does not wait for them.
-        running.catch(() => undefined)
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const late = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-                running.child.kill()
-                reject(
-                    new Error(
-                        `git ${args[0] ?? ''} did not end within ${String(Math.round(limit / 1000))} s`
-                    )
-                )
-            }, limit)
-        })
+        return (await endsWithin(running, limit, args[0] ?? '')).stdout
+    }
+    /**
+     * The push of a commit of a run, at most `PUSH_LIMIT`. The message says
+     * whether git refused it or did not end.
+     */
+    const push = async (commit: string): Promise<string | undefined> => {
         try {
-            return (await Promise.race([running, late])).stdout
-        } finally {
-            clearTimeout(timer)
+            await gitWith(
+                ['push', '--quiet', 'origin', `${commit}:refs/heads/main`],
+                '',
+                GIT_OPTIONS,
+                PUSH_LIMIT
+            )
+            return undefined
+        } catch (error) {
+            return error instanceof TimedOut
+                ? `the push to the content store did not end within ${String(Math.round(PUSH_LIMIT / 1000))} s, so it was stopped: fetch, and check whether it arrived`
+                : 'the push to the content store was refused'
         }
     }
     const gitRaw = (...args: string[]): Promise<string> => gitWith(args, '')
@@ -560,8 +610,15 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                 )
             }
         } catch (error) {
+            // A fetch that git stopped can leave the lock file of the branch,
+            // and every later fetch then fails: it is named, never removed.
+            const left = join(folder, '.git', 'refs', 'remotes', 'origin', 'main.lock')
+            const lockLeft =
+                (await lstat(left).catch(() => undefined)) === undefined
+                    ? ''
+                    : `. The lock file ${left} is in the copy: a git command that stopped can have left it. When no git command runs in the copy, remove it, then try again`
             throw new Unreachable(
-                `the content store cannot be reached (git fetch origin failed: ${error instanceof Error ? error.message.trim() : 'git failed'}). A publication fetches it first, so that a copy that is behind is never used: ${folder}`,
+                `the content store cannot be reached (git fetch origin failed: ${error instanceof Error ? error.message.trim() : 'git failed'})${lockLeft}. A publication fetches it first, so that a copy that is behind is never used: ${folder}`,
                 { cause: error }
             )
         }
@@ -1244,9 +1301,8 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                         []
                     )
                 }
-                try {
-                    await git('push', '--quiet', 'origin', `${made}:refs/heads/main`)
-                } catch {
+                const refused = await push(made)
+                if (refused !== undefined) {
                     // No path to unstage: only the branch goes back.
                     const commit = made
                     const failures = await git('update-ref', 'HEAD', last, commit).then(
@@ -1255,7 +1311,7 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                             error instanceof Error ? error.message.trim() : 'git failed'
                         ]
                     )
-                    throw failed('the push to the content store was refused', failures)
+                    throw failed(refused, failures)
                 }
                 await markSealed(made)
                 return
@@ -1330,13 +1386,12 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                     )
                 }
             }
-            try {
-                // Never with force: when another device pushed first, git
-                // refuses. The commit of this run, by its hash: another run can
-                // have moved the branch of the copy.
-                await git('push', '--quiet', 'origin', `${made}:refs/heads/main`)
-            } catch {
-                throw failed('the push to the content store was refused', await undo(true))
+            // Never with force: when another device pushed first, git
+            // refuses. The commit of this run, by its hash: another run can
+            // have moved the branch of the copy.
+            const refused = await push(made)
+            if (refused !== undefined) {
+                throw failed(refused, await undo(true))
             }
             if (seal !== undefined) {
                 await markSealed(made)
@@ -1927,6 +1982,8 @@ export function nodeDevice(options: {
  * @param options.git the git program; by default `git` of the path of the system
  */
 export async function pullContentStore(options: {
+    /** The longest wait for the pull, in milliseconds (`PUSH_LIMIT`). */
+    limit?: number
     contentStore: string
     git?: string
 }): Promise<void> {
@@ -1958,11 +2015,18 @@ export async function pullContentStore(options: {
         }
         const program = options.git ?? 'git'
         try {
-            await run(program, [...GIT_OPTIONS, 'pull', '--quiet', '--ff-only', 'origin', 'main'], {
-                cwd: options.contentStore,
-                env: gitEnvironment()
-            })
+            await endsWithin(
+                run(program, [...GIT_OPTIONS, 'pull', '--quiet', '--ff-only', 'origin', 'main'], {
+                    cwd: options.contentStore,
+                    env: gitEnvironment()
+                }),
+                options.limit ?? PUSH_LIMIT,
+                'pull'
+            )
         } catch (error) {
+            if (error instanceof TimedOut) {
+                throw new Error(`${error.message}: ${options.contentStore}`, { cause: error })
+            }
             const stderr =
                 error instanceof Error && 'stderr' in error && typeof error.stderr === 'string'
                     ? error.stderr.trim()

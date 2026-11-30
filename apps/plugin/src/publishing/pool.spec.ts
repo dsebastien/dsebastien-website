@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
-import { eachInPool, mapInPool, POOL_LIMIT } from './pool.ts'
+import { eachInPool, mapInPool, mapWithinWeight, POOL_LIMIT } from './pool.ts'
 
 // The pool of the reads of a run (issue 151): a file operation costs about
 // 0.5 ms in Obsidian, so the reads of a check run side by side, with the
@@ -161,5 +161,55 @@ describe('eachInPool', () => {
         expect(await rejectionOf(result)).toContain('two entries have the path')
         await result.catch(() => undefined)
         expect(last).toBeLessThan(10)
+    })
+})
+
+// An attachment can have 100 MB (issue 151): the hashes are read with a bound
+// on the bytes that the reads hold at once, one file alone always allowed.
+describe('mapWithinWeight', () => {
+    test('holds at most the weight of the bound at once, and a heavier item alone', async () => {
+        const weights = [30, 30, 30, 100, 10, 10, 50, 5]
+        let held = 0
+        let most = 0
+        let alone = true
+        const result = await mapWithinWeight(
+            weights.map((weight, index) => ({ weight, index })),
+            (item) => item.weight,
+            64,
+            async (item) => {
+                held += item.weight
+                most = Math.max(most, held)
+                if (item.weight > 64 && held !== item.weight) {
+                    alone = false
+                }
+                await new Promise((resolve) => setTimeout(resolve, 5))
+                held -= item.weight
+                return item.index
+            }
+        )
+
+        expect(result).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+        expect(alone).toBe(true)
+        expect(most).toBe(100)
+    })
+
+    test('never holds more than the bound for items under it', async () => {
+        let held = 0
+        let most = 0
+        await mapWithinWeight(
+            Array.from({ length: 40 }, (_, index) => (index % 4) * 10 + 5),
+            (weight) => weight,
+            64,
+            async (weight) => {
+                held += weight
+                most = Math.max(most, held)
+                await new Promise((resolve) => setTimeout(resolve, 2))
+                held -= weight
+                return weight
+            }
+        )
+
+        expect(most).toBeLessThanOrEqual(64)
+        expect(most).toBeGreaterThan(35)
     })
 })

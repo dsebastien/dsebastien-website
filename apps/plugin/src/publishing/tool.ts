@@ -548,10 +548,50 @@ export interface StatusOptions extends StateOptions {
  * next plan shows (R69), from one read of the copy: the publication center
  * states the plan of the choices with both.
  */
-export async function statusWithEdits(
-    given: Device,
-    options: StatusOptions = {}
-): Promise<{
+export async function statusWithEdits(given: Device, options: StatusOptions = {}): Promise<Status> {
+    const device = forRun(given)
+    const { progress, settings } = options
+    const stopped = async (): Promise<void> => {
+        if ((await readJournal(device))?.step === 'write') {
+            throw new Error(
+                'a publication stopped halfway on this device. status writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
+            )
+        }
+    }
+    const queueOf = async (verified: Verified | undefined): Promise<Status> => {
+        const state = await readState(device, verified ?? 'none', {
+            ...(progress === undefined ? {} : { progress }),
+            ...(settings === undefined ? {} : { settings })
+        })
+        progress?.({ step: 'reading the history of the copy' })
+        return await statusOf(device, state)
+    }
+    if (options.fetch !== 'try') {
+        await refuseWhenLocked(device)
+        await stopped()
+        return await queueOf(undefined)
+    }
+    // The one check of the copy of the run (issue 151), with its fetch. The
+    // check holds the lock of the device from that check to its last read of
+    // the copy: no run changes the copy meanwhile, so the check still holds
+    // when the copy is read. A check writes nothing. The lock of a run stops
+    // the check with its message.
+    progress?.({ step: 'fetching the content store' })
+    const lock = await device.local.lock({ command: 'check' })
+    if (!lock.taken) {
+        throw new Error(lockMessage(lock.text))
+    }
+    try {
+        await stopped()
+        return await queueOf(await device.store.verify('try'))
+    } finally {
+        await device.local.release(lock.text)
+    }
+}
+
+/** What `statusWithEdits` gives. */
+// A type alias, as the other results of the tool.
+export type Status = {
     readonly queue: PublicationQueue
     /** False when the check fetched and the content store could not be reached: the queue uses the last fetch. */
     readonly reached: boolean
@@ -578,41 +618,10 @@ export async function statusWithEdits(
     readonly twins: ReadonlyMap<string, string>
     /** The notes of the scan whose path Obsidian changes: Obsidian knows them by their Obsidian path (issue 114). */
     readonly changedByObsidian: readonly string[]
-}> {
-    const device = forRun(given)
-    const { progress, settings } = options
-    const stopped = async (): Promise<void> => {
-        if ((await readJournal(device))?.step === 'write') {
-            throw new Error(
-                'a publication stopped halfway on this device. status writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
-            )
-        }
-    }
-    let verified: Verified | undefined
-    if (options.fetch === 'try') {
-        // The one check of the copy of the run (issue 151), with its fetch:
-        // with the lock of the device, so that no run changes the copy
-        // meanwhile. The lock of a run stops the check with its message.
-        progress?.({ step: 'fetching the content store' })
-        const lock = await device.local.lock({ command: 'check' })
-        if (!lock.taken) {
-            throw new Error(lockMessage(lock.text))
-        }
-        try {
-            await stopped()
-            verified = await device.store.verify('try')
-        } finally {
-            await device.local.release(lock.text)
-        }
-    } else {
-        await refuseWhenLocked(device)
-        await stopped()
-    }
-    const state = await readState(device, verified ?? 'none', {
-        ...(progress === undefined ? {} : { progress }),
-        ...(settings === undefined ? {} : { settings })
-    })
-    progress?.({ step: 'reading the history of the copy' })
+}
+
+/** What `statusWithEdits` gives, from the state that it read. */
+async function statusOf(device: Device, state: State): Promise<Status> {
     return {
         queue: { ...state.scan.queue, behind: state.behind },
         reached: state.reached,

@@ -1262,6 +1262,26 @@ export class PublicationCenter {
         // `behind` is the state of now (PUB-30, PERF-16), in the one check of
         // the copy of the check (issue 151). The settings of the view come
         // from the configuration that the check reads (R114).
+        const read = { settings: false }
+        let status: Awaited<ReturnType<typeof statusWithEdits>>
+        try {
+            status = await statusWithEdits(device, {
+                fetch: 'try',
+                progress,
+                settings: (settings) => {
+                    read.settings = true
+                    this.#set({ settings })
+                }
+            })
+        } catch (error) {
+            // A check that stopped before it read the configuration (a run
+            // that stopped halfway, a rename journal that is not valid)
+            // still shows the settings, read as the guards read them.
+            if (!read.settings) {
+                await this.#readSettings(device)
+            }
+            throw error
+        }
         const {
             queue,
             reached,
@@ -1273,13 +1293,7 @@ export class PublicationCenter {
             openHashes,
             twins,
             changedByObsidian
-        } = await statusWithEdits(device, {
-            fetch: 'try',
-            progress,
-            settings: (settings) => {
-                this.#set({ settings })
-            }
-        })
+        } = status
         this.#checkedSources = sources
         this.#refreshedTexts.clear()
         this.#writtenWithoutHash.clear()
@@ -1299,6 +1313,21 @@ export class PublicationCenter {
         this.#log(
             `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${reached ? '' : ' (no network: the last fetch)'}`
         )
+    }
+
+    /**
+     * Reads the settings of the content store for the view (R114), after a
+     * check that stopped before it read the configuration. A copy that
+     * cannot be read keeps the last settings: the error of the check says
+     * why.
+     */
+    async #readSettings(device: Device): Promise<void> {
+        try {
+            const { denyList, noindexFolders } = await guards(device)
+            this.#set({ settings: { denyList, noindexFolders } })
+        } catch {
+            // The error of the check names the cause.
+        }
     }
 
     /**

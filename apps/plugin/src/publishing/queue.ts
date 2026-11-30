@@ -32,7 +32,7 @@ import type { NoteType } from './note-types.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { postFrom, postPropertiesOf } from './originals.ts'
 import type { PostProperties } from './originals.ts'
-import { eachInPool, mapInPool } from './pool.ts'
+import { BYTES_LIMIT, eachInPool, mapInPool, mapWithinWeight } from './pool.ts'
 import type { NoteTypes, Vault } from './ports.ts'
 import { foldMoves, formerPathsAfter } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
@@ -596,7 +596,17 @@ export async function computeQueue(input: {
                 }
             }
         }
-        await mapInPool([...hashed], (file) => files.facts(file))
+        // One attachment can have 100 MB: the reads hold at most
+        // `BYTES_LIMIT` bytes at once, a larger file alone.
+        const sizes = new Map(
+            await mapInPool([...hashed], async (file) => [file, await files.size(file)] as const)
+        )
+        await mapWithinWeight(
+            [...hashed],
+            (file) => sizes.get(file) ?? 0,
+            BYTES_LIMIT,
+            (file) => files.facts(file)
+        )
     } catch {
         // The loop below meets the same error, in its order.
     }

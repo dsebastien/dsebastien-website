@@ -1832,6 +1832,11 @@ impl ContentStore {
                 git.env_remove(name);
             }
         }
+        // Git fails at once in place of a question for a user name or a
+        // password that nobody sees (issue 151), also the Git Credential
+        // Manager of Windows.
+        git.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never");
         let mut child = git
             .spawn()
             .map_err(|error| format!("git could not start: {error}"))?;

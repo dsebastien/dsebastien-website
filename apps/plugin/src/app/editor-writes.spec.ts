@@ -157,3 +157,41 @@ describe('the open editors that a write saves first', () => {
         expect(note.text).toBe('Older, and typed\n')
     })
 })
+
+// Every wait of a run has an end (issue 151): an editor of Obsidian that
+// never saves, or a write that never ends, stops the run with the name of the
+// note.
+describe('the time limit of the writes through Obsidian', () => {
+    const never = (): Promise<never> => new Promise(() => undefined)
+
+    test('an open editor that does not save within the limit stops the write', async () => {
+        const files = new Map([['A.md', { text: 'old\n' }]])
+        const editor: EditorVault<Note> = {
+            ...obsidian(files, []),
+            saveOpenEditors: never
+        }
+        const vault = editorWrites(logicVault(new Map(), []), editor, 30)
+
+        const message = await vault.write('A.md', 'new\n', 'old\n').then(
+            () => 'no error',
+            (error: unknown) => (error instanceof Error ? error.message : String(error))
+        )
+
+        expect(message).toContain('"A.md"')
+        expect(message).toContain('did not save')
+    })
+
+    test('a write of Obsidian that does not end within the limit stops the run', async () => {
+        const files = new Map([['A.md', { text: 'old\n' }]])
+        const editor: EditorVault<Note> = { ...obsidian(files, []), process: never }
+        const vault = editorWrites(logicVault(new Map(), []), editor, 30)
+
+        const message = await vault.write('A.md', 'new\n', 'old\n').then(
+            () => 'no error',
+            (error: unknown) => (error instanceof Error ? error.message : String(error))
+        )
+
+        expect(message).toContain('"A.md"')
+        expect(message).toContain('did not end within')
+    })
+})

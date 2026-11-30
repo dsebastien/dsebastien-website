@@ -18,11 +18,36 @@ export interface EditorVault<File> {
     process(file: File, change: (text: string) => string): Promise<string>
 }
 
+/** The longest wait for a save of an open editor or a write of Obsidian (issue 151). */
+export const EDITOR_LIMIT = 60 * 1000
+
+/** Waits at most `limit` milliseconds for the step, then throws with the message. */
+async function within<T>(step: Promise<T>, limit: number, message: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(message))
+        }, limit)
+    })
+    try {
+        return await Promise.race([step, late])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
 /**
  * The vault of the logic, whose writes go through the vault of Obsidian. A
  * note that Obsidian does not know is written through the vault of the logic.
+ * Every wait for Obsidian ends after `limit` milliseconds and stops the run
+ * with the name of the note (issue 151).
  */
-export function editorWrites<File>(vault: Vault, editor: EditorVault<File>): Vault {
+export function editorWrites<File>(
+    vault: Vault,
+    editor: EditorVault<File>,
+    limit = EDITOR_LIMIT
+): Vault {
+    const seconds = String(Math.round(limit / 1000))
     return {
         ...vault,
         async write(path, text, before) {
@@ -33,20 +58,28 @@ export function editorWrites<File>(vault: Vault, editor: EditorVault<File>): Vau
             // The typing that an open editor did not save yet goes into the
             // note first: it makes the note another text than the one that
             // the tool read, so the write does not happen.
-            await editor.saveOpenEditors(file)
+            await within(
+                editor.saveOpenEditors(file),
+                limit,
+                `Obsidian did not save the open editor of "${path}" within ${seconds} s: the note was not written`
+            )
             // The text of the note in Obsidian, at the moment of the write:
             // a note that changed since the tool read it stays as it is.
             let wrote = false
-            await editor.process(file, (now) => {
-                if (now !== before) {
-                    return now
-                }
-                wrote = true
-                return text
-            })
+            await within(
+                editor.process(file, (now) => {
+                    if (now !== before) {
+                        return now
+                    }
+                    wrote = true
+                    return text
+                }),
+                limit,
+                `the write of "${path}" through Obsidian did not end within ${seconds} s: Obsidian can still write it later, so check the note`
+            )
             return wrote
         },
-        forRun: () => editorWrites(vault.forRun(), editor)
+        forRun: () => editorWrites(vault.forRun(), editor, limit)
     }
 }
 
