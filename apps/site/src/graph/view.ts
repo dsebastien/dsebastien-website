@@ -145,6 +145,10 @@ export class GraphView {
     #y: Float32Array
     #tall = false
     readonly #map: MapState | undefined
+    // The nodes from the most links to the fewest (a tie: in their order), made once.
+    #order: number[] | undefined
+    // The neighbors of the lit node, from the most links, made once per node.
+    #litOrder: { node: number; order: number[] } | undefined
     // The transform: a screen point is (x * scale + panX, y * scale + panY), in CSS pixels.
     #scale = 1
     #panX = 0
@@ -200,6 +204,7 @@ export class GraphView {
     /** Shows only the nodes marked 1, and the edges between them. */
     setVisible(visible: Uint8Array): void {
         this.#visible = visible
+        this.#litOrder = undefined
         if (this.#selected !== undefined && visible[this.#selected] !== 1) {
             this.select(undefined)
         }
@@ -510,6 +515,19 @@ export class GraphView {
         this.#mark(focus, neighbors)
     }
 
+    /** Some nodes from the most links to the fewest; a tie keeps their order. */
+    #byLinks(nodes: Iterable<number>): number[] {
+        return [...nodes].sort((one, two) => (this.#degree[two] ?? 0) - (this.#degree[one] ?? 0))
+    }
+
+    /** The neighbors of the lit node from the most links, sorted once per node. */
+    #litByLinks(focus: number, neighbors: readonly number[]): number[] {
+        if (this.#litOrder?.node !== focus || this.#litOrder.order.length !== neighbors.length) {
+            this.#litOrder = { node: focus, order: this.#byLinks(neighbors) }
+        }
+        return this.#litOrder.order
+    }
+
     /** Marks the picture as drawn, with its zoom and its lit neighborhood, for the tests. */
     #mark(focus: number | undefined, neighbors: readonly number[]): void {
         this.#drawn = true
@@ -773,9 +791,7 @@ export class GraphView {
         }
         if (focus !== undefined) {
             nodeLabel(focus, true)
-            const sorted = [...neighbors].sort(
-                (one, two) => (this.#degree[two] ?? 0) - (this.#degree[one] ?? 0)
-            )
+            const sorted = this.#litByLinks(focus, neighbors)
             for (const node of sorted.slice(0, 60)) nodeLabel(node, false)
             return
         }
@@ -871,23 +887,26 @@ export class GraphView {
         add(this.#hovered)
         add(this.#options.center)
         for (const node of marked.slice(0, 20)) add(node)
-        // A lit neighborhood, or zoomed in: the labels of the nodes in view, the most linked first.
+        // A lit neighborhood, or zoomed in: the labels of the nodes in view, the
+        // most linked first (the order of the nodes by their links is made once).
         const fitted = this.#fitScale()
         const candidates =
             focus !== undefined
-                ? neighbors
+                ? this.#litByLinks(focus, neighbors)
                 : this.#scale > fitted * 3 || graph.count <= 60
-                  ? graph.x.keys()
+                  ? (this.#order ??= this.#byLinks(graph.x.keys()))
                   : []
-        const inView: number[] = []
+        let inView = 0
         for (const node of candidates) {
+            if (inView >= LABELS) break
             if (this.#visible[node] !== 1) continue
             const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
             const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
-            if (sx >= 0 && sy >= 0 && sx <= this.#width && sy <= this.#height) inView.push(node)
+            if (sx >= 0 && sy >= 0 && sx <= this.#width && sy <= this.#height) {
+                add(node)
+                inView += 1
+            }
         }
-        inView.sort((one, two) => (this.#degree[two] ?? 0) - (this.#degree[one] ?? 0))
-        for (const node of inView.slice(0, LABELS)) add(node)
         context.font = `600 12px ${FONT}`
         context.textBaseline = 'middle'
         context.lineJoin = 'round'

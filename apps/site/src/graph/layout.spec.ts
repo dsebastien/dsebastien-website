@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { clustersOf, type Clusters } from './clusters.ts'
 import { layoutRadius } from './highlight.ts'
-import { layoutOf, type GraphLayout } from './layout.ts'
+import { checkedLayout, layoutOf, type GraphLayout } from './layout.ts'
 
 // The layout of the global graph at build time (issue 152, R123): each
 // cluster laid out on its own in a disc, the discs placed by their links, a
@@ -175,6 +175,74 @@ describe('the layout of the graph', () => {
         })
         const mean = others.reduce((sum, value) => sum + value, 0) / others.length
         expect(gapOf(first, last)).toBeLessThan(mean / 2)
+    })
+
+    // Issue 152: a second run in the same process gave NaN discs in Bun (its
+    // optimizing compiler, FTL, on the logarithm inside the loop of the
+    // discs). The isolation of the test runner hides it: the runs go in a
+    // process of their own, as in a build.
+    test('gives the same bytes on every run in one process', async () => {
+        const random = numbers(11)
+        const keys = new Set<string>()
+        const pairs: Pairs = []
+        const add = (a: number, b: number): void => {
+            const one = Math.min(a, b)
+            const two = Math.max(a, b)
+            if (one === two || keys.has(`${String(one)},${String(two)}`)) return
+            keys.add(`${String(one)},${String(two)}`)
+            pairs.push([one, two])
+        }
+        for (let part = 0; part < 20; part += 1) {
+            for (let node = 1; node < 30; node += 1) {
+                add(part * 30, part * 30 + node)
+                add(part * 30 + node, part * 30 + Math.floor(random() * 30))
+            }
+        }
+        for (let link = 0; link < 400; link += 1) {
+            const one = Math.floor(random() * 20)
+            const two = Math.floor(random() * 20)
+            add(one * 30 + 1 + (link % 5), two * 30 + 2 + (link % 7))
+        }
+        pairs.sort(([a1, b1], [a2, b2]) => a1 - a2 || b1 - b2)
+        const folder = import.meta.dir.replaceAll('\\', '/')
+        const script = [
+            `import { clustersOf } from '${folder}/clusters.ts'`,
+            `import { layoutOf } from '${folder}/layout.ts'`,
+            `const pairs = ${JSON.stringify(pairs)}`,
+            'const clusters = clustersOf(600, pairs)',
+            'for (let run = 0; run < 6; run += 1) {',
+            '    let text = ""',
+            '    try {',
+            '        const layout = layoutOf(600, pairs, clusters)',
+            '        text = JSON.stringify({ ...layout, places: [...layout.places] })',
+            '    } catch (error) {',
+            '        text = String(error)',
+            '    }',
+            '    console.log(text)',
+            '}'
+        ].join('\n')
+        const child = Bun.spawn([process.execPath, '--eval', script], { stdout: 'pipe' })
+        const runs = (await new Response(child.stdout).text()).trim().split('\n')
+        expect(await child.exited).toBe(0)
+        expect(runs).toHaveLength(6)
+        expect(runs[0]).toContain('"discs"')
+        for (const run of runs) expect(run).toBe(runs[0] ?? '')
+    }, 60_000)
+
+    test('refuses a place or a disc that is not a finite whole number', () => {
+        const disc = { x: 0, y: 0, radius: 3, tallX: 0, tallY: 0 }
+        expect(() =>
+            checkedLayout({ places: Int32Array.from([0, 0]), discs: [disc] })
+        ).not.toThrow()
+        expect(() =>
+            checkedLayout({ places: Int32Array.from([0, 0]), discs: [{ ...disc, tallX: NaN }] })
+        ).toThrow()
+        expect(() =>
+            checkedLayout({ places: Int32Array.from([0, 0]), discs: [{ ...disc, x: 1.5 }] })
+        ).toThrow()
+        expect(() =>
+            checkedLayout({ places: Int32Array.from([0, 0]), discs: [{ ...disc, y: Infinity }] })
+        ).toThrow()
     })
 
     test('handles a graph with no node, with one node and with no edge', () => {

@@ -225,6 +225,52 @@ function failingPairs(values: ReadonlyMap<string, string>): string[] {
     })
 }
 
+/** Two colors mixed: `part` of the way from `one` to `two`, by channel, as the graph page mixes them. */
+function mixed(one: string, two: string, part: number): string {
+    return `#${[1, 3, 5]
+        .map((at) => {
+            const from = Number.parseInt(one.slice(at, at + 2), 16)
+            const to = Number.parseInt(two.slice(at, at + 2), 16)
+            return Math.round(from + (to - from) * part)
+                .toString(16)
+                .padStart(2, '0')
+        })
+        .join('')}`
+}
+
+/**
+ * The pairs of the map of the global graph that fail in one mode of a theme
+ * (issue 152, R123), as `view.ts` draws them: a disc is its color at 5
+ * percent over the background, a pill the surface at 88 percent over the
+ * background or a disc, a label of a hub the text on its halo (the
+ * background) or on a disc, and a node, in the dark mode, the fill of its
+ * family 45 percent of the way to its edge. Text 4.5:1, a node 3:1.
+ */
+function failingMapPairs(values: ReadonlyMap<string, string>): string[] {
+    const get = (name: string): string => values.get(name) ?? '#000000'
+    const background = get('background')
+    const disc = mixed(background, get('badge-knowledge-edge'), 0.05)
+    const dark = luminance(background) < 0.2
+    const pairs: [string, string, string, number][] = [
+        ['pill text on a pill', get('primary'), mixed(background, get('surface'), 0.88), 4.5],
+        ['pill text on a pill on a disc', get('primary'), mixed(disc, get('surface'), 0.88), 4.5],
+        ['hub label on its halo', get('primary'), background, 4.5],
+        ['hub label on a disc', get('primary'), disc, 4.5],
+        ...TYPE_FAMILIES.flatMap((family): [string, string, string, number][] => {
+            const fill = get(`badge-${family}`)
+            const node = dark ? mixed(fill, get(`badge-${family}-edge`), 0.45) : fill
+            return [
+                [`${family} node on the background`, node, background, 3],
+                [`${family} node on a disc`, node, disc, 3]
+            ]
+        })
+    ]
+    return pairs.flatMap(([name, one, two, minimum]) => {
+        const ratio = contrast(one, two)
+        return ratio < minimum ? [`${name}: ${ratio.toFixed(2)}`] : []
+    })
+}
+
 describe('token contract', () => {
     // Tailwind writes only the variables that the markup uses, so the built
     // CSS cannot show a missing reset: the contract must hold it.
@@ -250,6 +296,18 @@ describe('contrast of the themes', () => {
         const values = await themeValues(selector, join(THEMES_FOLDER, `${name}.css`))
         expect(failingPairs(values)).toEqual([])
     })
+
+    test.each(
+        THEMES.flatMap((theme) =>
+            (['dark', 'light'] as const).map((mode) => [theme.name, mode, theme[mode]] as const)
+        )
+    )(
+        'the map of the global graph in %s passes WCAG AA in the %s mode',
+        async (name, _mode, selector) => {
+            const values = await themeValues(selector, join(THEMES_FOLDER, `${name}.css`))
+            expect(failingMapPairs(values)).toEqual([])
+        }
+    )
 
     // A second theme gives every value of the contract, in each mode (DES-02):
     // its dark block the dark and the shared values of the default theme, its

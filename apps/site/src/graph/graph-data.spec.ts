@@ -161,6 +161,23 @@ describe('the graph data', () => {
         expect(() => graphDataFrom({ ...data, discs: data.discs.slice(1) })).toThrow()
     })
 
+    test('refuses a cluster outside the discs and a label outside the nodes', () => {
+        const data = graphDataOf(NOTES, LINKS)
+        const clusters = data.discs.length / CLUSTER_FIELDS
+        const withCluster = (value: number) => ({
+            ...data,
+            clusters: [value, ...data.clusters.slice(1)]
+        })
+        expect(() => graphDataFrom(withCluster(clusters))).toThrow()
+        expect(() => graphDataFrom(withCluster(-1))).toThrow()
+        expect(() => graphDataFrom(withCluster(0.5))).toThrow()
+        const withLabel = (value: number) => ({ ...data, discs: [value, ...data.discs.slice(1)] })
+        expect(() => graphDataFrom(withLabel(NOTES.length))).toThrow()
+        expect(() => graphDataFrom(withLabel(-2))).toThrow()
+        expect(() => graphDataFrom(withLabel(-1))).not.toThrow()
+        expect(() => graphDataFrom(withLabel(NOTES.length - 1))).not.toThrow()
+    })
+
     // Issue 152 (R123): the clusters, their labels and their discs.
     test('puts each node in a cluster, with a disc and a label per cluster', () => {
         const data = graphDataOf(NOTES, LINKS)

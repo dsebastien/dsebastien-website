@@ -544,7 +544,13 @@ function placeDiscs(
     let maxLink = 1
     for (const disc of links)
         for (const weight of disc.values()) maxLink = Math.max(maxLink, weight)
+    // The pull of each link, before the steps: Bun 1.4 (its optimizing compiler, FTL)
+    // gave NaN from the logarithm inside the loop of the steps, from the second layout
+    // of a process on (issue 152). Out of the loop, every run gives the same bits.
     const logMax = fixedLog(1 + maxLink)
+    const pulls = links.map(
+        (own) => new Map([...own].map(([b, weight]) => [b, (0.08 * fixedLog(1 + weight)) / logMax]))
+    )
     const vx = new Float64Array(count)
     const vy = new Float64Array(count)
     const steps = 600
@@ -552,14 +558,13 @@ function placeDiscs(
         const heat = 1 - step / steps
         vx.fill(0)
         vy.fill(0)
-        links.forEach((own, a) => {
-            for (const [b, weight] of own) {
+        pulls.forEach((own, a) => {
+            for (const [b, pull] of own) {
                 if (b <= a) continue
                 const dx = (x[b] ?? 0) - (x[a] ?? 0)
                 const dy = (y[b] ?? 0) - (y[a] ?? 0)
                 const distance = Math.sqrt(dx * dx + dy * dy) || 1
                 const rest = (radius[a] ?? 0) + (radius[b] ?? 0) + DISC_GAP
-                const pull = (0.08 * fixedLog(1 + weight)) / logMax
                 const move = ((distance - rest) / distance) * pull * heat
                 const ra = radius[a] ?? 1
                 const rb = radius[b] ?? 1
@@ -617,6 +622,23 @@ interface Piece {
     readonly x: Float64Array
     readonly y: Float64Array
     readonly radius: number
+}
+
+/**
+ * The layout itself, or an error when a place or a disc is not a finite
+ * whole number: a build never writes a wrong data file.
+ */
+export function checkedLayout(layout: GraphLayout): GraphLayout {
+    for (const disc of layout.discs) {
+        for (const value of [disc.x, disc.y, disc.radius, disc.tallX, disc.tallY]) {
+            if (!Number.isInteger(value)) {
+                throw new Error(
+                    `the layout of the graph gave a disc that is not whole: ${String(value)}`
+                )
+            }
+        }
+    }
+    return layout
 }
 
 /** The places of a graph, by its clusters. */
@@ -728,5 +750,5 @@ export function layoutOf(
             places[node * 2 + 1] = (disc?.y ?? 0) + Math.round(piece.y[at] ?? 0)
         })
     })
-    return { places, discs }
+    return checkedLayout({ places, discs })
 }

@@ -119,6 +119,17 @@ export function graphDataFrom(value: unknown): GraphData {
     ) {
         throw new Error('the graph data file does not have the form of the site')
     }
+    // Each node in a cluster that has a disc, each label a node (or -1, the loose notes).
+    const clusters = data.discs.length / CLUSTER_FIELDS
+    const nodes = data.titles.length
+    const index = (value: unknown, from: number, below: number): boolean =>
+        Number.isInteger(value) && (value as number) >= from && (value as number) < below
+    if (
+        !data.clusters.every((cluster) => index(cluster, 0, clusters)) ||
+        !data.discs.every((value, at) => at % CLUSTER_FIELDS !== 0 || index(value, -1, nodes))
+    ) {
+        throw new Error('the graph data file names a cluster or a label that it does not hold')
+    }
     return data as GraphData
 }
 
