@@ -39,7 +39,14 @@ import {
     outcomeOfTakedown
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
-import type { GuardedEntry, Move, PublicationQueue } from '../publishing/queue.ts'
+import { noteTypesReady } from '../publishing/queue.ts'
+import type {
+    GuardedEntry,
+    Move,
+    Progress,
+    ProgressListener,
+    PublicationQueue
+} from '../publishing/queue.ts'
 import type { ConfigurationFolders } from '../publishing/seal.ts'
 import {
     changeStoreSetting,
@@ -85,6 +92,11 @@ export interface CenterHost {
     /** Pulls the content store into the copy (`pullContentStore`). */
     pull(): Promise<void>
     now(): Date
+    /**
+     * The milliseconds of a clock that only goes forward, for the pace of the
+     * progress of a check (issue 149). By default `performance.now()`.
+     */
+    ticks?(): number
     /** The name of this device, for the commit of a publication. One line of text. */
     readonly deviceName: string
     /**
@@ -138,6 +150,15 @@ export interface FileStat {
 interface NoteEvent {
     readonly path: string
     readonly stat: FileStat | undefined
+}
+
+/** The least time between two counts of a step of a check that the view gets: 4 per second at most (issue 149). */
+export const PROGRESS_INTERVAL = 250
+
+/** Where the check that runs is (issue 149): its step, its count, and when it started. */
+export interface CheckProgress extends Progress {
+    /** When the check started, from the clock of the host. */
+    readonly startedAt: Date
 }
 
 /** The result of one activity: refused, failed, or done. */
@@ -269,6 +290,8 @@ export interface CenterState {
     readonly obsidianNames?: ObsidianNames
     /** When the last check ended. */
     readonly checkedAt?: Date
+    /** The step of the check that runs now, also a check at the end of a run; `undefined` when none runs (issue 149). */
+    readonly progress?: CheckProgress
     readonly activity: Activity
     /** The message of the last failure, until the next activity. */
     readonly error?: string
@@ -292,6 +315,23 @@ export interface CenterState {
      */
     readonly outcome?: string
     readonly choices: Choices
+}
+
+/**
+ * True when `after` differs from `before` only by the progress of a check
+ * (issue 149): the view then renders the line of the check alone.
+ */
+export function onlyProgressChanged(before: CenterState | undefined, after: CenterState): boolean {
+    if (before === undefined || before.progress === after.progress) {
+        return false
+    }
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+    keys.delete('progress')
+    return [...keys].every(
+        (key) =>
+            (before as unknown as Record<string, unknown>)[key] ===
+            (after as unknown as Record<string, unknown>)[key]
+    )
 }
 
 /** A deploy that waits for the end of the current one. */
@@ -421,6 +461,10 @@ export class PublicationCenter {
     #duringRun: NoteEvent[] | undefined
     /** The activity that runs now, so that a takedown can wait for its end. */
     #current: Promise<void> = Promise.resolve()
+    /** The check that the author or a command asked and that runs now: a second request joins it (issue 149). */
+    #checking: Promise<RunResult> | undefined
+    /** The tick of the last count of a step that the state got (`PROGRESS_INTERVAL`). */
+    #progressAt = 0
     /** False after a run changed the copy, until the next check: the queue is old then. */
     #fresh = false
     /** The deploy that runs now. */
@@ -460,8 +504,8 @@ export class PublicationCenter {
         }
     }
 
-    #log(text: string): void {
-        const line = { time: canonicalTime(this.host.now()), text }
+    #log(text: string, time: Date = this.host.now()): void {
+        const line = { time: canonicalTime(time), text }
         this.#set({ log: [...this.#state.log, line].slice(-LOG_LINES) })
     }
 
@@ -1121,8 +1165,8 @@ export class PublicationCenter {
      * publication of the view must stop on them.
      */
     async #check(keepTicked = false): Promise<void> {
-        this.#log('Check started')
-        const device = this.#device()
+        const startedAt = this.host.now()
+        this.#log('Check started', startedAt)
         // The edits before this check: they are marks again when it fails.
         const before = this.#changed
         this.#changed = new Set()
@@ -1131,12 +1175,17 @@ export class PublicationCenter {
         const texts = new Map(this.#refreshedTexts)
         const unhashed = new Set(this.#writtenWithoutHash)
         try {
-            await this.#checkWith(device)
+            await this.#checkWith(undefined, (progress) => {
+                this.#progress(progress, startedAt)
+            })
         } catch (error) {
             for (const path of before) {
                 this.#changed.add(path)
             }
             throw error
+        } finally {
+            const { progress: _ended, ...rest } = this.#state
+            this.#state = rest
         }
         if (!keepTicked) {
             return
@@ -1174,10 +1223,37 @@ export class PublicationCenter {
         this.#checkedSources = now
     }
 
-    async #checkWith(device: Device): Promise<void> {
+    /**
+     * Gives the state a step of the check that runs (issue 149): a new step
+     * at once, a new count of the same step at most every
+     * `PROGRESS_INTERVAL` milliseconds, so the view renders little.
+     */
+    #progress(progress: Progress, startedAt: Date): void {
+        const ticks = this.host.ticks?.() ?? performance.now()
+        if (
+            this.#state.progress?.step === progress.step &&
+            ticks - this.#progressAt < PROGRESS_INTERVAL
+        ) {
+            return
+        }
+        this.#progressAt = ticks
+        this.#set({ progress: { ...progress, startedAt } })
+    }
+
+    /** With no device, the check takes the device of the settings, as its first prerequisite. */
+    async #checkWith(
+        given: Device | undefined,
+        progress: ProgressListener = () => {}
+    ): Promise<void> {
+        // The prerequisites first (issue 149): the settings of the device,
+        // then the Starter Kit, before the fetch and the read of the vault.
+        progress({ step: 'testing the prerequisites' })
+        const device = given ?? this.#device()
+        await noteTypesReady(device.noteTypes)
         // The copy is fetched first, when the network allows it, so that
         // `behind` is the state of now (PUB-30, PERF-16). Not while a run
         // holds the lock of the device: `status` then stops with its message.
+        progress({ step: 'fetching the content store' })
         const lock = await device.local.lock({ command: 'check' })
         let fetched = { reached: true }
         if (lock.taken) {
@@ -1187,6 +1263,7 @@ export class PublicationCenter {
                 await device.local.release(lock.text)
             }
         }
+        progress({ step: 'reading the settings' })
         await this.#readSettings(device)
         const {
             queue,
@@ -1198,7 +1275,7 @@ export class PublicationCenter {
             openHashes,
             twins,
             changedByObsidian
-        } = await statusWithEdits(device)
+        } = await statusWithEdits(device, progress)
         this.#checkedSources = sources
         this.#refreshedTexts.clear()
         this.#writtenWithoutHash.clear()
@@ -1234,9 +1311,23 @@ export class PublicationCenter {
         }
     }
 
-    /** Checks the vault (PUB-30, PUB-31). The result says when another activity refused it, or why it failed. */
+    /**
+     * Checks the vault (PUB-30, PUB-31). The result says when another
+     * activity refused it, or why it failed. A request while a check that
+     * was asked runs joins that check and gets its result (issue 149).
+     */
     check(): Promise<RunResult> {
-        return this.#run('checking', 'Check', () => this.#check())
+        if (this.#checking !== undefined) {
+            return this.#checking
+        }
+        const running = this.#run('checking', 'Check', () => this.#check())
+        this.#checking = running
+        void running.finally(() => {
+            if (this.#checking === running) {
+                this.#checking = undefined
+            }
+        })
+        return running
     }
 
     /**

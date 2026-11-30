@@ -224,6 +224,51 @@ export interface Scan {
 }
 
 /**
+ * A step of a check (issue 149), as the publication center shows it while the
+ * check runs: the center has the first three, the logic the others.
+ */
+export type CheckStep =
+    | 'testing the prerequisites'
+    | 'fetching the content store'
+    | 'reading the settings'
+    | 'reading the copy'
+    | 'listing the vault'
+    | 'reading the notes'
+    | 'asking the note types'
+    | 'comparing with the published notes'
+    | 'reading the history of the copy'
+
+/** Where a check is: its step, and for a step that counts, how many of how many are done. */
+export interface Progress {
+    readonly step: CheckStep
+    readonly done?: number
+    readonly total?: number
+}
+
+/** Takes the progress of a run. It must be cheap: the scan calls it once per note. */
+export type ProgressListener = (progress: Progress) => void
+
+/** The message of a Starter Kit that cannot give the note types. */
+function noteTypesError(error: unknown): Error {
+    return new Error(
+        `the Obsidian Starter Kit cannot give the note types: ${error instanceof Error ? error.message : 'it failed'}. Nothing can be planned or published without it`,
+        { cause: error }
+    )
+}
+
+/**
+ * Tests the Starter Kit before the vault is read (issue 149): it throws with
+ * the message of `noteTypesOf` when the port says that it cannot be asked.
+ */
+export async function noteTypesReady(port: NoteTypes): Promise<void> {
+    try {
+        await port.ready?.()
+    } catch (error) {
+        throw noteTypesError(error)
+    }
+}
+
+/**
  * The note type of each of these notes, from the Starter Kit, in one
  * question (decision R61). A note with no type is not in the result. It
  * throws when the Starter Kit is missing, fails or gives an answer that the
@@ -238,10 +283,7 @@ export async function noteTypesOf(
     try {
         answer = await port.recognize(question)
     } catch (error) {
-        throw new Error(
-            `the Obsidian Starter Kit cannot give the note types: ${error instanceof Error ? error.message : 'it failed'}. Nothing can be planned or published without it`,
-            { cause: error }
-        )
+        throw noteTypesError(error)
     }
     return readNoteTypes(question, answer)
 }
@@ -361,7 +403,12 @@ export async function computeQueue(input: {
     noteTypes: NoteTypes
     /** The log of the edits of the guards (R69). */
     edits: EditsLog
+    /** Takes the steps of the scan, for the view of a check (issue 149). */
+    progress?: ProgressListener
 }): Promise<Scan> {
+    const progress = input.progress ?? ((): void => {})
+    // A missing Starter Kit stops the scan before it reads the vault (issue 149).
+    await noteTypesReady(input.noteTypes)
     const notes = new Map<string, ScannedNote>()
     const ignored = new Set<string>()
     // The paths that a published entry can have after the moves.
@@ -385,8 +432,13 @@ export async function computeQueue(input: {
     const linkPaths = new Map<string, string[]>()
     // What the post on the main site of each published note reads of its properties (issue 55).
     const posts = new Map<string, PostProperties>()
+    progress({ step: 'listing the vault' })
     const scanned = await scanVault(input.vault, input.configuration)
+    const total = scanned.notes.length
+    let done = 0
     for (const path of scanned.notes) {
+        progress({ step: 'reading the notes', done, total })
+        done += 1
         let text: string | undefined
         try {
             text = await input.vault.read(path)
@@ -426,6 +478,8 @@ export async function computeQueue(input: {
         })
     }
 
+    progress({ step: 'reading the notes', done: total, total })
+
     // A link that Obsidian leads to a file under a guard must not lead to
     // another file of the same name. So the files of the deny list folders
     // are candidates too, by their paths alone, and such a target gives no item.
@@ -459,6 +513,7 @@ export async function computeQueue(input: {
     // The type that each published note has now, in one question: never for
     // a note under a guard, and never for a note with a twin, because
     // Obsidian can answer for the twin (R72).
+    progress({ step: 'asking the note types' })
     const noteTypes = await noteTypesOf(
         input.noteTypes,
         [...notes.keys()].filter(
@@ -475,10 +530,14 @@ export async function computeQueue(input: {
         toRemove: [] as string[],
         unchanged: [] as string[]
     }
+    const published = [...manifest.values()].filter((entry) => entry.state === 'published').length
+    let compared = 0
     for (const [path, entry] of manifest) {
         if (entry.state !== 'published') {
             continue
         }
+        progress({ step: 'comparing with the published notes', done: compared, total: published })
+        compared += 1
         const note = notes.get(path)
         if (note === undefined || ignored.has(path) || moves.underGuard.has(path)) {
             // Missing from this vault, in a folder of the deny list, with the
@@ -526,6 +585,7 @@ export async function computeQueue(input: {
             lists.unchanged.push(path)
         }
     }
+    progress({ step: 'comparing with the published notes', done: published, total: published })
     for (const path of notes.keys()) {
         if (manifest.get(path)?.state !== 'published' && !ignored.has(path)) {
             lists.new.push(path)

@@ -107,6 +107,25 @@ fn stops_when_the_program_of_the_starter_kit_is_missing() {
     assert!(errors_of(&output).contains("no-osk-cli"));
 }
 
+// A missing program stops the scan before it reads a note (issue 149): a
+// note that cannot be read is not what the error names.
+#[test]
+fn tests_the_program_of_the_starter_kit_before_it_reads_the_vault() {
+    let published = Published::new();
+    fs::write(published.vault.join("Broken.md"), [0xff, 0xfe]).expect("the note can be written");
+    let missing = published.stores.root().join("no-osk-cli");
+
+    let output = published.status_with(Some(&missing));
+
+    assert_eq!(output.status.code(), Some(1));
+    let errors = errors_of(&output);
+    assert!(
+        errors.contains("the Obsidian Starter Kit cannot give the note types"),
+        "{errors}"
+    );
+    assert!(!errors.contains("Broken.md"), "{errors}");
+}
+
 #[test]
 fn stops_when_the_starter_kit_is_not_in_the_vault() {
     let published = Published::new();

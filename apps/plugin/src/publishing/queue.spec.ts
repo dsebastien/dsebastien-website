@@ -29,8 +29,18 @@ import { fileMainSite, fileNoteTypes, nodeDevice } from './node/device.ts'
 import type { PublicationPlan, Selection } from './plan.ts'
 import type { Device, Vault } from './ports.ts'
 import type { RemovedAttachment, TooLarge } from './attachments.ts'
-import type { PublicationQueue } from './queue.ts'
-import { edit, guards, plan, publish, status, takedown, unlock, unpublish } from './tool.ts'
+import type { Progress, PublicationQueue } from './queue.ts'
+import {
+    edit,
+    guards,
+    plan,
+    publish,
+    status,
+    statusWithEdits,
+    takedown,
+    unlock,
+    unpublish
+} from './tool.ts'
 import type { Face, GuardsReport, Run } from './tool.ts'
 
 // The publication queue (issue 33): the four lists, the selection, the plan,
@@ -719,6 +729,78 @@ describe('status of the fixture vault', () => {
         await rm(join(setup.vault, '90 Locked Shed'), { recursive: true })
 
         expect(await rejectionOf(status(setup.device))).toContain('90 Locked Shed')
+    })
+
+    // A vault of 20,000 notes takes minutes to read: a missing Starter Kit
+    // must stop the run before the first note is read (issue 149).
+    test('tests the Starter Kit before it reads the vault, and stops with its message', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const touched: string[] = []
+        const counting = (vault: Vault): Vault => ({
+            ...vault,
+            async list(folder) {
+                touched.push(folder)
+                return await vault.list(folder)
+            },
+            async read(path) {
+                touched.push(path)
+                return await vault.read(path)
+            },
+            forRun: () => counting(vault.forRun())
+        })
+        const asked: string[][] = []
+        const device: Device = {
+            ...setup.device,
+            vault: counting(setup.device.vault),
+            noteTypes: {
+                ready: () => Promise.reject(new Error('the plugin is not enabled')),
+                recognize: (paths) => {
+                    asked.push([...paths])
+                    return Promise.resolve({ noteTypes: [], notes: [] })
+                }
+            }
+        }
+
+        expect(await rejectionOf(status(device))).toBe(
+            'the Obsidian Starter Kit cannot give the note types: the plugin is not enabled. Nothing can be planned or published without it'
+        )
+        expect(touched).toEqual([])
+        expect(asked).toEqual([])
+    })
+
+    test('reports its steps, with the count of the notes read and of the published notes compared (issue 149)', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        await publishNotes(setup, { include: [NOTE, SECOND] })
+        const seen: Progress[] = []
+
+        const { queue } = await statusWithEdits(setup.device, (progress) => {
+            seen.push(progress)
+        })
+
+        const steps = seen.map((one) => one.step).filter((step, at, all) => all[at - 1] !== step)
+        expect(steps).toEqual([
+            'reading the copy',
+            'listing the vault',
+            'reading the notes',
+            'asking the note types',
+            'comparing with the published notes',
+            'reading the history of the copy'
+        ])
+        const notes = queue.counts.new + queue.counts.changed + queue.counts.unchanged
+        const reading = seen.filter((one) => one.step === 'reading the notes')
+        expect(reading[0]).toEqual({
+            step: 'reading the notes',
+            done: 0,
+            total: reading[0]?.total ?? -1
+        })
+        expect(reading.map((one) => one.done)).toEqual([...Array(reading.length).keys()])
+        expect(reading.at(-1)?.done).toBe(reading.at(-1)?.total)
+        expect(reading.at(-1)?.total).toBeGreaterThanOrEqual(notes)
+        expect(
+            seen.filter((one) => one.step === 'comparing with the published notes').at(-1)
+        ).toEqual({ step: 'comparing with the published notes', done: 2, total: 2 })
     })
 
     // Each run lists each folder of the vault one time (issue 69). A listing

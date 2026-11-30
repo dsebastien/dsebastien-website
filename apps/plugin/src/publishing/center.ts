@@ -2,7 +2,7 @@ import type { EditEvent } from './edits.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { planLists, withGuardedAfterPlan } from './plan.ts'
 import type { NormalSelection, PublicationPlan } from './plan.ts'
-import type { GuardedEntry, Move, QueueLists } from './queue.ts'
+import type { GuardedEntry, Move, Progress, QueueLists } from './queue.ts'
 
 // The model of the publication center of the plugin (issue 39, decision
 // R67): the ticks of the author, the selection that they give, the plan that
@@ -560,4 +560,32 @@ export function stateOfNote(
         kind,
         label: edited && kind !== 'unchecked' ? `${label} (edited since the check)` : label
     }
+}
+
+/** A time since a start, in the units that a person reads at a glance. */
+function durationText(milliseconds: number): string {
+    const seconds = Math.max(0, Math.floor(milliseconds / 1000))
+    if (seconds < 60) {
+        return `${String(seconds)} s`
+    }
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) {
+        return `${String(minutes)} min ${String(seconds % 60)} s`
+    }
+    return `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`
+}
+
+/**
+ * The line of a check that runs (issue 149): its step, its count when the
+ * step has one, and the time since its start.
+ */
+export function progressText(progress: Progress, startedAt: Date, now: Date): string {
+    const step = `${progress.step[0]?.toUpperCase() ?? ''}${progress.step.slice(1)}`
+    const count =
+        progress.done === undefined
+            ? ''
+            : progress.total === undefined
+              ? `: ${progress.done.toLocaleString('en-US')}`
+              : `: ${progress.done.toLocaleString('en-US')} of ${progress.total.toLocaleString('en-US')}`
+    return `${step}${count} · ${durationText(now.getTime() - startedAt.getTime())}`
 }

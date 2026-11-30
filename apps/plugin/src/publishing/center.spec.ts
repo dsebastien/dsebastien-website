@@ -14,7 +14,8 @@ import {
     toggleRow,
     toggleTechnical,
     togglePairing,
-    markUnpublish
+    markUnpublish,
+    progressText
 } from './center.ts'
 import type { Choices } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
@@ -516,5 +517,36 @@ describe('a note that is older than the published version (R108)', () => {
             kind: 'older',
             label: 'Live: its text is older than the published version, and waits for a tick'
         })
+    })
+})
+
+// The line of a check that runs (issue 149): its step, its count, its time.
+describe('the progress of a check', () => {
+    const START = new Date(Date.UTC(2031, 3, 1, 8, 0, 0))
+    const after = (seconds: number): Date => new Date(START.getTime() + seconds * 1000)
+
+    test('names the step, with the time since the start', () => {
+        expect(progressText({ step: 'fetching the content store' }, START, after(4))).toBe(
+            'Fetching the content store · 4 s'
+        )
+    })
+
+    test('gives the count of a step that counts', () => {
+        expect(
+            progressText(
+                { step: 'reading the notes', done: 12345, total: 20735 },
+                START,
+                after(125)
+            )
+        ).toBe('Reading the notes: 12,345 of 20,735 · 2 min 5 s')
+    })
+
+    test('says the hours of a long check, and never a time before the start', () => {
+        expect(progressText({ step: 'asking the note types' }, START, after(3720))).toBe(
+            'Asking the note types · 1 h 2 min'
+        )
+        expect(progressText({ step: 'reading the copy' }, START, after(-3))).toBe(
+            'Reading the copy · 0 s'
+        )
     })
 })

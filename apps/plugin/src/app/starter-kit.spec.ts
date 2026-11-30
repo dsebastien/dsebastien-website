@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
-import { noteTypesOf } from '../publishing/queue.ts'
+import { noteTypesOf, noteTypesReady } from '../publishing/queue.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
 
@@ -46,6 +46,29 @@ describe('the Starter Kit in Obsidian', () => {
     test('stops when the plugin is too old for the batch API', async () => {
         const old = { api: { recognizeNoteType: () => Promise.resolve(null) } }
         expect(await rejectionOf(noteTypesOf(starterKitNoteTypes(host(old)), []))).toContain(
+            'it needs a newer version'
+        )
+    })
+
+    // A check tests the plugin before it reads the vault (issue 149).
+    test('is ready when the plugin has the batch API, and asks it nothing then', async () => {
+        const asked: unknown[] = []
+        const api = {
+            recognizeNoteTypes: (paths: string[]) => {
+                asked.push(paths)
+                return Promise.resolve({ success: true, data: ANSWER })
+            }
+        }
+        await noteTypesReady(starterKitNoteTypes(host({ api })))
+        expect(asked).toEqual([])
+    })
+
+    test('is not ready when the plugin is not enabled or too old, with the message of a question', async () => {
+        expect(await rejectionOf(noteTypesReady(starterKitNoteTypes(host(undefined))))).toBe(
+            'the Obsidian Starter Kit cannot give the note types: the Obsidian Starter Kit plugin is not enabled in this vault. Nothing can be planned or published without it'
+        )
+        const old = { api: { recognizeNoteType: () => Promise.resolve(null) } }
+        expect(await rejectionOf(noteTypesReady(starterKitNoteTypes(host(old))))).toContain(
             'it needs a newer version'
         )
     })

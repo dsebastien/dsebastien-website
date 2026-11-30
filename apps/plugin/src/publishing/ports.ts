@@ -247,6 +247,13 @@ export interface NoteTypes {
      * the Starter Kit is missing or fails.
      */
     recognize(paths: readonly string[]): Promise<unknown>
+    /**
+     * Tests that the Starter Kit can be asked, without a question: a scan
+     * calls it before it reads the vault, so a missing Starter Kit stops the
+     * run at once (issue 149). It throws as `recognize` would. A port without
+     * it is tested by its first question.
+     */
+    ready?(): Promise<void>
 }
 
 /**

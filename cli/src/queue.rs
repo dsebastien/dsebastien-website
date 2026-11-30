@@ -487,6 +487,8 @@ pub fn compute_queue(
     configuration: Configuration,
     kit: &StarterKit,
 ) -> Result<Scan, String> {
+    // A missing Starter Kit stops the scan before it reads the vault (issue 149).
+    kit.ready()?;
     let read = read_vault(vault, entries, &journals, &configuration)?;
     queue_of(
         vault,

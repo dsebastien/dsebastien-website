@@ -38,8 +38,9 @@ import type {
     TakedownMarker
 } from '../publishing/deploy.ts'
 import { contentHash } from '../publishing/hash.ts'
-import { configurationChangeText, PublicationCenter } from './center.ts'
-import type { CenterHost, FileStat } from './center.ts'
+import { configurationChangeText, onlyProgressChanged, PublicationCenter } from './center.ts'
+import type { CenterHost, CheckProgress, FileStat } from './center.ts'
+import { starterKitNoteTypes } from './starter-kit.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
 // The controller of the publication center (issue 39, R67): what the view
@@ -360,18 +361,160 @@ describe('the publication center', () => {
         expect(center.state.error).toContain('is the path of no manifest entry')
     }, 60_000)
 
-    test('runs one activity at a time', async () => {
+    // The view opens again, the command runs, or the button is clicked while a
+    // check runs: each one waits for that check and gets its result (issue 149).
+    test('a check asked while a check runs joins it and gets its result', async () => {
         await using stores = await makeTestStores()
-        const { center } = await setUp(stores)
+        const { center } = await setUp(stores, false)
 
         const first = center.check()
         const second = center.check()
         expect(center.state.activity).toBe('checking')
-        await Promise.all([first, second])
+        const results = await Promise.all([first, second])
 
-        expect(center.state.log.map((line) => line.text)).toContain(
-            'Check refused: a check runs already'
-        )
+        expect(results[1]).toEqual(results[0])
+        expect(results[0].failure).toContain('in the settings')
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text.startsWith('Check failed'))).toHaveLength(1)
+        expect(texts.some((text) => text.includes('refused'))).toBe(false)
+    }, 60_000)
+
+    test('a check asked while a check runs adds no check of its own', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        await Promise.all([center.check(), center.check(), center.check()])
+
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text === 'Check started')).toHaveLength(1)
+        expect(center.state.queue?.new).toContain(NOTE)
+    }, 60_000)
+
+    // A check of 20,000 notes takes minutes: the view shows where it is,
+    // also when it opens again during the check (issue 149).
+    test('a check shows its steps, the count of the notes read and when it started', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        const seen: CheckProgress[] = []
+        center.subscribe(() => {
+            const { progress } = center.state
+            if (progress !== undefined && seen.at(-1) !== progress) {
+                seen.push(progress)
+            }
+        })
+
+        await center.check()
+
+        const steps = seen.map((one) => one.step).filter((step, at, all) => all[at - 1] !== step)
+        expect(steps).toEqual([
+            'testing the prerequisites',
+            'fetching the content store',
+            'reading the settings',
+            'reading the copy',
+            'listing the vault',
+            'reading the notes',
+            'asking the note types',
+            'comparing with the published notes',
+            'reading the history of the copy'
+        ])
+        const reading = seen.filter((one) => one.step === 'reading the notes')
+        expect(reading[0]?.done).toBe(0)
+        expect(reading[0]?.total).toBeGreaterThan(0)
+        // One start for the whole check, from the clock of the host.
+        expect(new Set(seen.map((one) => one.startedAt.getTime())).size).toBe(1)
+        expect(center.state.progress).toBeUndefined()
+    }, 60_000)
+
+    async function countsOf(stores: TestStores, ticks: () => number): Promise<number[]> {
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        const center = new PublicationCenter({
+            device: () =>
+                nodeDevice({
+                    vault,
+                    contentStore: copy,
+                    attachmentStorage: stores.attachmentStorage,
+                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+                }),
+            pull: () => pullContentStore({ contentStore: copy }),
+            now: () => new Date(Date.UTC(2031, 3, 1, 8, 0)),
+            ticks,
+            deviceName: 'garden-shed'
+        })
+        const counts: number[] = []
+        center.subscribe(() => {
+            const { progress } = center.state
+            if (progress?.step === 'reading the notes' && counts.at(-1) !== progress.done) {
+                counts.push(progress.done ?? -1)
+            }
+        })
+        await center.check()
+        return counts
+    }
+
+    test('a check gives the view at most 4 counts per second', async () => {
+        await using still = await makeTestStores()
+        await using moving = await makeTestStores()
+
+        // A clock that stands still: only the change of step reaches the view.
+        expect(await countsOf(still, () => 0)).toEqual([0])
+        // A clock that moves 250 ms between two counts: each one reaches it.
+        let tick = 0
+        const counts = await countsOf(moving, () => (tick += 250))
+        expect(counts).toEqual([...Array(counts.length).keys()])
+        expect(counts.length).toBeGreaterThan(2)
+    }, 60_000)
+
+    test('a change of the progress alone is told apart from any other change', () => {
+        const startedAt = new Date(Date.UTC(2031, 3, 1, 8, 0))
+        const before = {
+            activity: 'checking' as const,
+            log: [],
+            choices: NO_CHOICES,
+            progress: { step: 'reading the notes' as const, done: 1, total: 9, startedAt }
+        }
+        const counted = { ...before, progress: { ...before.progress, done: 2 } }
+
+        expect(onlyProgressChanged(before, counted)).toBe(true)
+        expect(onlyProgressChanged(undefined, counted)).toBe(false)
+        expect(onlyProgressChanged(before, before)).toBe(false)
+        expect(onlyProgressChanged(before, { ...counted, log: [] })).toBe(false)
+        const { progress: _ended, ...idle } = { ...before, activity: 'idle' as const }
+        expect(onlyProgressChanged(before, idle)).toBe(false)
+    })
+
+    test('a check without the Starter Kit stops before it reads the vault, with its message', async () => {
+        await using stores = await makeTestStores()
+        const touched: string[] = []
+        const counting = (vault: Vault): Vault => ({
+            ...vault,
+            async list(folder) {
+                touched.push(folder)
+                return await vault.list(folder)
+            },
+            async read(path) {
+                touched.push(path)
+                return await vault.read(path)
+            },
+            forRun: () => counting(vault.forRun())
+        })
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            vault: counting(device.vault),
+            noteTypes: starterKitNoteTypes({ plugins: { plugins: {} } })
+        }))
+
+        const result = await center.check()
+
+        const message =
+            'the Obsidian Starter Kit cannot give the note types: the Obsidian Starter Kit plugin is not enabled in this vault. Nothing can be planned or published without it'
+        expect(result).toEqual({ failure: message })
+        expect(center.state.error).toBe(message)
+        expect(touched).toEqual([])
+        expect(center.state.log.map((line) => line.text)).toEqual([
+            'Check started',
+            `Check failed: ${message}`
+        ])
     }, 60_000)
 
     test('pulls a copy that is behind, then checks again', async () => {
@@ -720,17 +863,14 @@ describe('the publication center', () => {
     test('a check that another activity refuses says so in its result, and leaves the error as it was', async () => {
         await using stores = await makeTestStores()
         const { center } = await setUp(stores)
-        await center.dryRun()
-        expect(center.state.error).toBe('check the vault first')
+        await center.check()
 
-        const checking = center.check()
+        const planning = center.dryRun()
         const refused = await center.check()
-        const checked = await checking
+        await planning
 
-        expect(refused).toEqual({ refused: 'Check refused: a check runs already' })
-        expect(checked).toEqual({})
+        expect(refused).toEqual({ refused: 'Check refused: a dry run runs already' })
         expect(center.state.error).toBeUndefined()
-        expect(await center.dryRun()).toEqual({})
     }, 60_000)
 
     test('says that a publication started only when its plan is the plan of the label', async () => {

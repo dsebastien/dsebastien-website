@@ -10,7 +10,8 @@ import {
     summaryOf,
     togglePairing,
     toggleRow,
-    toggleTechnical
+    toggleTechnical,
+    progressText
 } from '../publishing/center.ts'
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
@@ -18,8 +19,8 @@ import type { PublicationPlan } from '../publishing/plan.ts'
 import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
-import { addressOf, configurationChangeText } from './center.ts'
-import type { PublicationCenter, Report } from './center.ts'
+import { addressOf, configurationChangeText, onlyProgressChanged } from './center.ts'
+import type { CenterState, PublicationCenter, Report } from './center.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
@@ -155,6 +156,8 @@ export class PublicationCenterView extends ItemView {
     #list: ViewList = 'changed'
     #filter: Filter = { text: '', folder: '' }
     #unsubscribe: (() => void) | undefined
+    /** The state of the last full render: a change of the progress alone renders the header only (issue 149). */
+    #rendered: CenterState | undefined
     /** The moment of the last change of a filter or of a tick, for PERF-07. */
     #changeStart: number | undefined
     #rows: Row[] = []
@@ -224,9 +227,24 @@ export class PublicationCenterView extends ItemView {
         this.#unsubscribe = this.host.center.subscribe(() => {
             cancelAnimationFrame(this.#renderFrame)
             this.#renderFrame = requestAnimationFrame(() => {
-                this.#render()
+                // A new step or count of a check changes only its line
+                // (issue 149): the lists stay as they are, so a long check
+                // costs one small render at most 4 times per second.
+                if (onlyProgressChanged(this.#rendered, this.host.center.state)) {
+                    this.#renderHeader()
+                } else {
+                    this.#render()
+                }
             })
         })
+        // The time since the start of a check that runs, once per second.
+        this.registerInterval(
+            window.setInterval(() => {
+                if (this.host.center.state.progress !== undefined) {
+                    this.#renderHeader()
+                }
+            }, 1000)
+        )
         // The lists show the last check at once, with its time (PERF-01). The
         // command that opens the view starts a new check: a view that
         // Obsidian restores at its start runs none (R67, PERF-06).
@@ -385,6 +403,7 @@ export class PublicationCenterView extends ItemView {
     #renderAll(): void {
         const { center } = this.host
         const { state } = center
+        this.#rendered = state
         const rows = this.#allRows()
         this.#renderHeader()
         this.#message.empty()
@@ -493,6 +512,15 @@ export class PublicationCenterView extends ItemView {
                     : `Checked at ${timeOf(state.checkedAt)}`
                 : `${state.activity[0]?.toUpperCase() ?? ''}${state.activity.slice(1)}…`
         line.createSpan({ text: activity })
+        // The step of the check that runs, also of the check at the end of a
+        // run, with its count and its time (issue 149).
+        const { progress } = state
+        if (progress !== undefined) {
+            line.createSpan({
+                cls: 'vault-publish-progress',
+                text: ` · ${progressText(progress, progress.startedAt, new Date())}`
+            })
+        }
         // The deploy runs apart from the activities (issue 32): the view stays usable.
         if (state.deployment?.running === true) {
             line.createSpan({ cls: 'vault-publish-deploying', text: ' · Deploying the site…' })
@@ -508,7 +536,10 @@ export class PublicationCenterView extends ItemView {
                 void center.deploy()
             })
         }
-        const refresh = this.#header.createEl('button', { text: 'Refresh' })
+        // While a check runs, a new request joins it (issue 149): the button says so.
+        const refresh = this.#header.createEl('button', {
+            text: state.activity === 'checking' ? 'Checking…' : 'Refresh'
+        })
         refresh.disabled = state.activity !== 'idle'
         refresh.addEventListener('click', () => {
             void center.check()
@@ -593,7 +624,12 @@ export class PublicationCenterView extends ItemView {
         if (this.#shown.length === 0) {
             this.#body.createDiv({
                 cls: 'vault-publish-empty',
-                text: this.host.center.state.queue === undefined ? 'No check yet.' : 'No note.'
+                text:
+                    this.host.center.state.queue !== undefined
+                        ? 'No note.'
+                        : this.host.center.state.progress === undefined
+                          ? 'No check yet.'
+                          : 'The first check runs: the lists show when it ends.'
             })
             return
         }

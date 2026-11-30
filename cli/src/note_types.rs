@@ -292,6 +292,32 @@ impl StarterKit {
         }
     }
 
+    /// Tests that the program of the Starter Kit is there, with no question:
+    /// a scan calls it before it reads the vault, so a missing program stops
+    /// the run at once (issue 149). The file of the switch of the tests
+    /// stands for the program, so it is tested by its first question.
+    ///
+    /// # Errors
+    ///
+    /// The program is not a file.
+    pub fn ready(&self) -> Result<(), String> {
+        if !self.asked {
+            return Ok(());
+        }
+        #[cfg(debug_assertions)]
+        if std::env::var_os("DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES").is_some() {
+            return Ok(());
+        }
+        if self.program.is_file() {
+            Ok(())
+        } else {
+            Err(kit_error(&format!(
+                "its program {} cannot be started (it is missing)",
+                self.program.display()
+            )))
+        }
+    }
+
     /// The answer of the Starter Kit for these vault paths, as data.
     ///
     /// # Errors
@@ -479,12 +505,17 @@ pub fn note_types_of(
         return Ok(BTreeMap::new());
     }
     let question = askable(paths);
-    let answer = kit.recognize(&question).map_err(|error| {
-        format!(
-            "the Obsidian Starter Kit cannot give the note types: {error}. Nothing can be planned or published without it"
-        )
-    })?;
+    let answer = kit
+        .recognize(&question)
+        .map_err(|error| kit_error(&error))?;
     read_note_types(&question, &answer)
+}
+
+/// The message of a Starter Kit that cannot give the note types.
+fn kit_error(error: &str) -> String {
+    format!(
+        "the Obsidian Starter Kit cannot give the note types: {error}. Nothing can be planned or published without it"
+    )
 }
 
 #[cfg(test)]

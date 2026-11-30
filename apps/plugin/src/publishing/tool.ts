@@ -64,7 +64,7 @@ import type { NormalSelection, PublicationPlan, Selection } from './plan.ts'
 import { hasListToRefresh, listsNotRefreshed, liveQueries } from './frozen.ts'
 import type { Device, Fetch, LockHolder, NoteTypes, RefreshResult, Sealer } from './ports.ts'
 import { computeQueue, movedEntry, noteTypesOf } from './queue.ts'
-import type { GuardedEntry, Move, PublicationQueue, Scan } from './queue.ts'
+import type { GuardedEntry, Move, ProgressListener, PublicationQueue, Scan } from './queue.ts'
 import { foldMoves, movedFolder, parseMarkers, readJournals, RENAMES_FILE } from './renames.ts'
 import {
     checkSeal,
@@ -269,7 +269,12 @@ interface State {
  * would stay live (issue 70). A copy that was behind at the last fetch stops
  * a plan also without a network.
  */
-async function readState(device: Device, fetch: Fetch): Promise<State> {
+async function readState(
+    device: Device,
+    fetch: Fetch,
+    progress?: ProgressListener
+): Promise<State> {
+    progress?.({ step: 'reading the copy' })
     const { behind, reached } = await device.store.verify(fetch)
     if (fetch !== 'none') {
         refuseWhenBehind(behind)
@@ -291,7 +296,8 @@ async function readState(device: Device, fetch: Fetch): Promise<State> {
             journals,
             configuration,
             noteTypes: device.noteTypes,
-            edits
+            edits,
+            ...(progress === undefined ? {} : { progress })
         }),
         configurationHash: hash,
         renamesHash: renames === undefined ? 'none' : contentHash(renames),
@@ -508,7 +514,11 @@ export async function status(given: Device): Promise<PublicationQueue> {
  * next plan shows (R69), from one read of the copy: the publication center
  * states the plan of the choices with both.
  */
-export async function statusWithEdits(given: Device): Promise<{
+export async function statusWithEdits(
+    given: Device,
+    /** Takes the steps of the run, for the view of a check (issue 149). */
+    progress?: ProgressListener
+): Promise<{
     readonly queue: PublicationQueue
     readonly edits: readonly EditEvent[]
     /** The published entries whose attachments list a file under a guard now (`guardedAttachments` of a plan). */
@@ -541,7 +551,8 @@ export async function statusWithEdits(given: Device): Promise<{
             'a publication stopped halfway on this device. status writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
         )
     }
-    const state = await readState(device, 'none')
+    const state = await readState(device, 'none', progress)
+    progress?.({ step: 'reading the history of the copy' })
     return {
         queue: { ...state.scan.queue, behind: state.behind },
         edits: eventsSince(state.scan.edits),
