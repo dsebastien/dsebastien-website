@@ -5,6 +5,7 @@ import { LOCAL_GRAPH_NEIGHBORS } from '../graph/neighbors.ts'
 import type { GraphNeighbor } from '../published-site.ts'
 import { GRAPH_SHEET_ID } from '../rendering/anchors.ts'
 import GraphCard from './GraphCard.astro'
+import GraphFullScreen from './GraphFullScreen.astro'
 
 // The local graph of a note (issue 52, PAGE-06, R115): a folding block after
 // the properties panel, in the right rail from 1280 px, above the text on a
@@ -15,6 +16,9 @@ import GraphCard from './GraphCard.astro'
 // browser with no script; the picture draws from it when the block opens,
 // and its script loads only then (R57). A note with more neighbors than the
 // page holds links to the global graph, which opens on the note.
+// The picture zooms and pans as the global graph does, with buttons under it
+// for the zoom, the whole graph and the full screen (issue 150, R122); the
+// size of a node follows its number of neighbors (`data-graph-degree`).
 interface Props {
     /** The canonical path of the note. */
     path: string
@@ -38,6 +42,7 @@ const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Lin
     data-sheet='graph'
     data-graph-title={title}
     data-graph-family={family}
+    data-graph-degree={neighbors.length}
 >
     <summary class='fold-summary' aria-keyshortcuts={LOCAL_GRAPH_SHORTCUT}>
         <span>Local graph</span>
@@ -48,24 +53,92 @@ const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Lin
         </span>
     </summary>
     <div class='local-graph'>
-        <div class='local-graph-stage'>
-            <canvas
-                class='graph-canvas'
-                data-graph-canvas
-                role='img'
-                aria-label={
-                    shown.length < neighbors.length
-                        ? `The local graph of this note: ${String(shown.length)} of its ${String(neighbors.length)} neighbors, listed below.`
-                        : `The local graph of this note: ${String(shown.length)} ${shown.length === 1 ? 'neighbor' : 'neighbors'}, listed below.`
-                }
-            ></canvas>
-            <GraphCard />
-            <span
-                class='graph-swatch'
-                data-graph-swatch={family}
-                data-type-family={family}
-                hidden
-            ></span>
+        <div class='local-graph-view' data-graph-full>
+            <div class='local-graph-stage'>
+                <canvas
+                    class='graph-canvas'
+                    data-graph-canvas
+                    tabindex='0'
+                    role='application'
+                    aria-roledescription='graph'
+                    aria-label={
+                        (shown.length < neighbors.length
+                            ? `The local graph of this note: ${String(shown.length)} of its ${String(neighbors.length)} neighbors, listed below.`
+                            : `The local graph of this note: ${String(shown.length)} ${shown.length === 1 ? 'neighbor' : 'neighbors'}, listed below.`) +
+                        ' Drag or use the arrow keys to move, pinch, scroll or press plus and minus to zoom.'
+                    }
+                ></canvas>
+                <GraphCard />
+                <span
+                    class='graph-swatch'
+                    data-graph-swatch={family}
+                    data-type-family={family}
+                    hidden
+                ></span>
+            </div>
+            <div class='flex justify-end gap-1 border-t border-border px-3 py-1'>
+                <button
+                    type='button'
+                    class='button-quiet h-11 w-11 shrink-0 p-0'
+                    aria-label='Zoom out'
+                    title='Zoom out'
+                    data-graph-zoom='out'
+                >
+                    <svg
+                        class='h-5 w-5'
+                        viewBox='0 0 24 24'
+                        fill='none'
+                        stroke='currentColor'
+                        stroke-width='2'
+                        stroke-linecap='round'
+                        aria-hidden='true'
+                        focusable='false'
+                    >
+                        <path d='M5 12h14'></path>
+                    </svg>
+                </button>
+                <button
+                    type='button'
+                    class='button-quiet h-11 w-11 shrink-0 p-0'
+                    aria-label='Zoom in'
+                    title='Zoom in'
+                    data-graph-zoom='in'
+                >
+                    <svg
+                        class='h-5 w-5'
+                        viewBox='0 0 24 24'
+                        fill='none'
+                        stroke='currentColor'
+                        stroke-width='2'
+                        stroke-linecap='round'
+                        aria-hidden='true'
+                        focusable='false'
+                    >
+                        <path d='M12 5v14M5 12h14'></path>
+                    </svg>
+                </button>
+                <button
+                    type='button'
+                    class='button-quiet h-11 w-11 shrink-0 p-0'
+                    aria-label='Show the whole graph'
+                    title='Show the whole graph'
+                    data-graph-fit
+                >
+                    <svg
+                        class='h-5 w-5'
+                        viewBox='0 0 24 24'
+                        fill='none'
+                        stroke='currentColor'
+                        stroke-width='2'
+                        stroke-linecap='round'
+                        aria-hidden='true'
+                        focusable='false'
+                    >
+                        <path d='M12 3v4M12 17v4M3 12h4M17 12h4M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6'></path>
+                    </svg>
+                </button>
+                <GraphFullScreen />
+            </div>
         </div>
         <ul class='local-graph-list' aria-label='Neighbors in the graph' data-graph-neighbors>
             {shown.map((neighbor) => (
@@ -83,6 +156,7 @@ const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Lin
                         data-graph-family={neighbor.family}
                         data-graph-type={neighbor.type}
                         data-graph-way={neighbor.way}
+                        data-graph-degree={neighbor.degree}
                     >
                         {neighbor.title}
                     </a>

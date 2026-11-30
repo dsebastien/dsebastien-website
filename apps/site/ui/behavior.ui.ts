@@ -551,6 +551,135 @@ test.describe('the graph', () => {
         const list = await block.locator('[data-graph-neighbors]').boundingBox()
         expect((list?.y ?? 0) >= (canvas?.y ?? 0) + (canvas?.height ?? 0) - 1).toBe(true)
     })
+    // Issue 150 (R122): a pointer over a node, or a tap on it, lights its links
+    // and its neighbors; the canvas names the lit node for the tests.
+    test('a pointer over a node or a tap on it lights its neighborhood', async ({ page }, info) => {
+        await openPage(page, 'graph', 'dark')
+        await page.locator('[data-graph-search]').fill('Rain barrel')
+        await page.locator('.graph-answer').first().click()
+        await page.locator('[data-graph-card-close]').click()
+        const canvas = page.locator('[data-graph-canvas]')
+        await expect(canvas).not.toHaveAttribute('data-graph-focus')
+        const box = await canvas.boundingBox()
+        if (box === null) throw new Error('no canvas')
+        const middle = { x: box.width / 2, y: box.height / 2 }
+        if (isDesktop(info.project.name)) {
+            await page.mouse.move(box.x + middle.x, box.y + middle.y)
+        } else {
+            await canvas.tap({ position: middle })
+        }
+        await expect(canvas).toHaveAttribute('data-graph-focus', /^\d+$/u)
+        expect(Number(await canvas.getAttribute('data-graph-near'))).toBeGreaterThan(0)
+        if (isDesktop(info.project.name)) {
+            // The pointer leaves: nothing is lit, as no node is selected.
+            await page.mouse.move(0, 0)
+            await expect(canvas).not.toHaveAttribute('data-graph-focus')
+        }
+    })
+
+    test('the local graph zooms, shows the whole graph again, and lights a neighbor of its list', async ({
+        page
+    }, info) => {
+        await openPage(page, 'short', 'dark')
+        const block = page.locator('[data-local-graph]')
+        if (isDesktop(info.project.name)) await block.locator('> summary').click()
+        else await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+        await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+        const canvas = block.locator('[data-graph-canvas]')
+        const zoom = async (): Promise<number> =>
+            Number(await canvas.getAttribute('data-graph-zoom'))
+        const start = await zoom()
+        await block.getByRole('button', { name: 'Zoom in' }).click()
+        await expect.poll(zoom).toBeGreaterThan(start)
+        await block.getByRole('button', { name: 'Show the whole graph' }).click()
+        await expect.poll(zoom).toBeCloseTo(start, 3)
+        await block.getByRole('button', { name: 'Zoom out' }).click()
+        await expect.poll(zoom).toBeLessThan(start)
+        if (isDesktop(info.project.name)) {
+            const box = await canvas.boundingBox()
+            if (box === null) throw new Error('no canvas')
+            // The block fills the width of the rail, at a height that shows the rings.
+            expect(box.height).toBeGreaterThanOrEqual(280)
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+            const before = await zoom()
+            await page.mouse.wheel(0, -200)
+            await expect.poll(zoom).toBeGreaterThan(before)
+            await page.mouse.move(0, 0)
+            // The focus of an entry of the list lights its node.
+            await block.locator('[data-graph-neighbors] a').first().focus()
+            await expect(canvas).toHaveAttribute('data-graph-focus', '1')
+        } else {
+            // A tap on the note in the middle lights it and its neighbors.
+            await block.getByRole('button', { name: 'Show the whole graph' }).click()
+            const box = await canvas.boundingBox()
+            if (box === null) throw new Error('no canvas')
+            await canvas.tap({ position: { x: box.width / 2, y: box.height / 2 } })
+            await expect(canvas).toHaveAttribute('data-graph-focus', '0')
+            expect(Number(await canvas.getAttribute('data-graph-near'))).toBe(
+                await block.locator('[data-graph-neighbors] a').count()
+            )
+        }
+    })
+
+    test('the graph and the local graph go full screen with their button', async ({
+        page
+    }, info) => {
+        await openPage(page, 'graph', 'dark')
+        const button = page.getByRole('button', { name: 'Full screen' })
+        await button.click()
+        await expect(button).toHaveAttribute('aria-pressed', 'true')
+        const covered = async (selector: string): Promise<boolean> =>
+            page.evaluate((selector) => {
+                const element = document.querySelector(selector)
+                const box = element?.getBoundingClientRect()
+                return (
+                    box !== undefined &&
+                    Math.round(box.top) === 0 &&
+                    Math.round(box.height) >= innerHeight - 1 &&
+                    Math.round(box.width) >= document.documentElement.clientWidth - 1
+                )
+            }, selector)
+        await expect.poll(() => covered('[data-graph]')).toBe(true)
+        await button.click()
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+        await expect.poll(() => covered('[data-graph]')).toBe(false)
+        // The local graph of a note, from its block or its sheet.
+        await openPage(page, 'short', 'dark')
+        const block = page.locator('[data-local-graph]')
+        if (isDesktop(info.project.name)) await block.locator('> summary').click()
+        else await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+        await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+        const local = block.getByRole('button', { name: 'Full screen' })
+        await local.click()
+        await expect(local).toHaveAttribute('aria-pressed', 'true')
+        await expect.poll(() => covered('[data-graph-full]')).toBe(true)
+        await local.click()
+        await expect(local).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    test('where the browser has no full screen, the graph covers the window and Escape leaves it', async ({
+        page
+    }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+        })
+        await openPage(page, 'graph', 'dark')
+        const button = page.getByRole('button', { name: 'Full screen' })
+        await button.click()
+        const stage = page.locator('[data-graph]')
+        await expect(stage).toHaveAttribute('data-graph-maximized', '')
+        expect(await stage.evaluate((element) => getComputedStyle(element).position)).toBe('fixed')
+        // Over the header.
+        const top = await page.evaluate(() => {
+            const header = document.querySelector('header')?.getBoundingClientRect()
+            const hit = document.elementFromPoint(innerWidth / 2, (header?.top ?? 0) + 8)
+            return hit?.closest('[data-graph]') !== null
+        })
+        expect(top).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(stage).not.toHaveAttribute('data-graph-maximized')
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+    })
 })
 
 test.describe('the backlinks', () => {

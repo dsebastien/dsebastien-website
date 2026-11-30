@@ -12,6 +12,11 @@
     @apply graph-colors relative flex h-[calc(100dvh-4rem-1px)] min-h-80 flex-col;
 }
 
+/* In full screen, or over the window where the browser has none (issue 150, R122). */
+.graph-stage:is(:fullscreen, [data-graph-maximized]) {
+    @apply h-dvh;
+}
+
 .graph-area {
     @apply relative min-h-0 flex-1 overflow-hidden bg-background;
 }

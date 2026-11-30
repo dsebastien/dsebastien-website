@@ -161,6 +161,8 @@ export interface GraphNeighbor {
     readonly type?: string | undefined
     /** The way of the links between the two notes. */
     readonly way: NeighborWay
+    /** Its own number of neighbors: the size of its node (R122). */
+    readonly degree: number
 }
 
 async function read(): Promise<PublishedSite> {
@@ -480,7 +482,8 @@ async function read(): Promise<PublishedSite> {
                             ? ('others' as const)
                             : typeFamilyOf(header.type.name),
                     type: header.type?.one,
-                    way: neighbor.way
+                    way: neighbor.way,
+                    degree: graphLinks.degreeOf(neighbor.vaultPath)
                 }
             })
         ).map(({ vaultPath: _, ...neighbor }) => neighbor)

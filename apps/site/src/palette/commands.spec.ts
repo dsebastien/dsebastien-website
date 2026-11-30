@@ -102,7 +102,12 @@ describe('the commands of a page', () => {
             commandsOf(graph)
                 .filter((command) => command.id.startsWith('graph-'))
                 .map((command) => command.title)
-        ).toEqual(['Find a note in the graph', 'Filter the graph', 'Reset the view of the graph'])
+        ).toEqual([
+            'Find a note in the graph',
+            'Filter the graph',
+            'Reset the view of the graph',
+            'Show the graph full screen'
+        ])
         expect(matchCommands('network', commandsOf(NOTE)).map((command) => command.id)).toEqual([
             'graph',
             'local-graph'
@@ -116,7 +121,7 @@ describe('the commands of a page', () => {
         )) {
             await command.run(actions, { newTab: false })
         }
-        expect(done).toEqual(['graph search', 'graph filters', 'graph reset'])
+        expect(done).toEqual(['graph search', 'graph filters', 'graph reset', 'graph fullscreen'])
     })
 
     // Issue 4 (R109): the toggle of the reader mode names what it does, with its key.

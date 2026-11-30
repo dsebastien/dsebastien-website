@@ -2,6 +2,7 @@
 import { GRAPH_DATA_PATH, GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
 import '../../styles/graph-page.css'
 import GraphCard from '../../components/GraphCard.astro'
+import GraphFullScreen from '../../components/GraphFullScreen.astro'
 import Page from '../../layouts/Page.astro'
 import { fullTitle } from '../../page-titles.ts'
 import { publishedSite } from '../../published-site.ts'
@@ -15,7 +16,9 @@ import { TYPE_FAMILIES, TYPE_FAMILY_LABELS } from '../../type-labels.ts'
 // the header, on a phone as on a desktop; the bar of its controls is under
 // the picture (the search, the filters, the reset of the view), so it covers
 // nothing of the graph, and a finger on the bar scrolls the page. A tap or a
-// click on a node shows its card. The search is the text alternative: each
+// click on a node shows its card; a pointer over a node, or a tap, lights its
+// links and its neighbors, and the button of the bar shows the graph on the
+// whole screen (issue 150, R122). The search is the text alternative: each
 // answer selects its note and gives the focus to its card, a link. Search
 // engines do not index the page (item 179).
 const site = await publishedSite()
@@ -45,8 +48,9 @@ const families = TYPE_FAMILIES.filter(
         </h1>
         <p id='graph-help' class='sr-only'>
             Each dot is a note, each line a link between two notes. Drag or use the arrow keys to
-            move, pinch, scroll or press plus and minus to zoom, and 0 to show the whole graph. The
-            search below finds a note in the graph.
+            move, pinch, scroll or press plus and minus to zoom, and 0 to show the whole graph. A
+            pointer over a note or a tap on it shows its links. The search below finds a note in the
+            graph.
         </p>
         <div class='graph-area'>
             <canvas
@@ -149,6 +153,7 @@ const families = TYPE_FAMILIES.filter(
             >
                 Reset
             </button>
+            <GraphFullScreen />
             <p
                 class='w-full text-xs text-muted sm:w-auto'
                 role='status'

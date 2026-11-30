@@ -1,5 +1,6 @@
 import { foldedWords } from '../search/folded-words.ts'
 import { showCard, startCard } from './card.ts'
+import { startFullScreen } from './full-screen.ts'
 import {
     decodeEdges,
     filterFolderOf,
@@ -14,8 +15,10 @@ import { colorsOf, GraphView, type ViewGraph } from './view.ts'
 // the data file of the build, draws it on the canvas and runs the controls:
 // the search (a title that the reader picks is selected and centered), the
 // filters (the families of note types and the folders), the reset of the
-// view and the card of a node. The controls are in the HTML: with no script
-// the page says that the graph needs JavaScript and links to the lists.
+// view, the full screen and the card of a node (issue 150, R122: a pointer
+// over an answer of the search, or its focus, lights its node). The controls
+// are in the HTML: with no script the page says that the graph needs
+// JavaScript and links to the lists.
 
 /** How many answers the search of the graph shows. */
 const ANSWERS = 8
@@ -161,6 +164,7 @@ export async function startGraphPage(document: Document): Promise<void> {
         runSearch()
     }
     filters?.addEventListener('change', applyFilters)
+    startFullScreen(root, root.querySelector('[data-graph-fullscreen]'))
     // The panel of the filters closes on Escape and on a press outside it, as a sheet.
     if (filters instanceof HTMLDetailsElement) {
         const summary = filters.querySelector('summary')
@@ -191,6 +195,7 @@ export async function startGraphPage(document: Document): Promise<void> {
             showCard(card, cardOf(node), fromSearch, fromSearch ? (field ?? canvas) : canvas)
         }
         if (list !== null) list.hidden = true
+        view.preview(undefined)
     }
     const runSearch = (): void => {
         if (field === null || list === null) return
@@ -206,11 +211,27 @@ export async function startGraphPage(document: Document): Promise<void> {
                 button.addEventListener('click', () => {
                     pick(node)
                 })
+                const preview = (on: boolean): void => {
+                    view.preview(on ? node : undefined)
+                }
+                button.addEventListener('focus', () => {
+                    preview(true)
+                })
+                button.addEventListener('blur', () => {
+                    preview(false)
+                })
+                button.addEventListener('pointerenter', (event) => {
+                    if (event.pointerType !== 'touch') preview(true)
+                })
+                button.addEventListener('pointerleave', (event) => {
+                    if (event.pointerType !== 'touch') preview(false)
+                })
                 item.append(button)
                 return item
             })
         )
         list.hidden = found.length === 0
+        view.preview(undefined)
         if (field.value.trim() !== '') {
             say(
                 found.length === 0

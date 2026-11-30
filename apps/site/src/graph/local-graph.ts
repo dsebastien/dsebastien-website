@@ -1,11 +1,16 @@
 import { showCard, startCard } from './card.ts'
+import { startFullScreen } from './full-screen.ts'
 import { colorsOf, GraphView } from './view.ts'
 
 // The picture of the local graph of a note (issue 52, PAGE-06, R115): the
 // note in the middle and its neighbors around it, from the list of the
 // neighbors that the page holds as links (so the picture needs no data file).
 // The neighbors sit on rings, in the order of the list: no physics. A tap or
-// a click on a neighbor shows its card, as on the global graph.
+// a click on a neighbor shows its card, as on the global graph. The picture
+// zooms and pans as the global graph does, has buttons for the zoom, the
+// whole graph and the full screen, and a pointer over an entry of the list
+// or its focus lights its node (issue 150, R122). The size of a node follows
+// its own number of neighbors in the global graph (`data-graph-degree`).
 
 /** The neighbors on the first ring; each next ring holds more. */
 const FIRST_RING = 12
@@ -26,6 +31,10 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
     const x = new Float32Array(count)
     const y = new Float32Array(count)
     const color = new Uint8Array(count)
+    const degree = new Uint16Array(count)
+    const degreeOf = (element: HTMLElement): number =>
+        Math.min(Number(element.dataset['graphDegree'] ?? '0') || 0, 65_535)
+    degree[0] = degreeOf(block)
     color[0] = familyIndex(block.dataset['graphFamily'] ?? 'others')
     // The rings: 12 neighbors on the first one, then 6 more on each next one.
     let ring = 1
@@ -42,6 +51,7 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
         x[index + 1] = Math.cos(angle) * ring * 100
         y[index + 1] = Math.sin(angle) * ring * 100
         color[index + 1] = familyIndex(link.dataset['graphFamily'] ?? 'others')
+        degree[index + 1] = degreeOf(link)
     })
     const edges = new Uint32Array(links.length * 2)
     links.forEach((_, index) => {
@@ -58,10 +68,11 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
             y,
             color,
             edges,
+            degree,
             label: (node) => (node === 0 ? title : (links[node - 1]?.textContent ?? ''))
         },
         {
-            movable: false,
+            movable: true,
             center: 0,
             colors: () => colorsOf(block, families),
             onSelect: (node) => {
@@ -89,6 +100,43 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
             },
             block.querySelector('summary') ?? canvas
         )
+    // A pointer over an entry of the list, or its focus, lights its node.
+    const list = block.querySelector<HTMLElement>('[data-graph-neighbors]')
+    const entryOf = (target: EventTarget | null): number | undefined => {
+        const link = target instanceof Element ? target.closest('a') : null
+        const index = link === null ? -1 : links.indexOf(link)
+        return index < 0 ? undefined : index + 1
+    }
+    list?.addEventListener('focusin', (event) => {
+        view.preview(entryOf(event.target))
+    })
+    list?.addEventListener('focusout', () => {
+        view.preview(undefined)
+    })
+    list?.addEventListener('pointerover', (event) => {
+        if (event.pointerType !== 'touch') view.preview(entryOf(event.target))
+    })
+    list?.addEventListener('pointerout', (event) => {
+        if (event.pointerType !== 'touch') view.preview(undefined)
+    })
+    block.querySelector('[data-graph-zoom="in"]')?.addEventListener('click', () => {
+        view.zoomBy(1.25)
+    })
+    block.querySelector('[data-graph-zoom="out"]')?.addEventListener('click', () => {
+        view.zoomBy(0.8)
+    })
+    block.querySelector('[data-graph-fit]')?.addEventListener('click', () => {
+        view.select(undefined)
+        view.fit()
+    })
+    const full = block.querySelector<HTMLElement>('[data-graph-full]')
+    if (full !== null) {
+        const screen = startFullScreen(full, full.querySelector('[data-graph-fullscreen]'))
+        // A block that closes (its summary, its sheet, the key) leaves the full screen.
+        block.addEventListener('toggle', () => {
+            if (block instanceof HTMLDetailsElement && !block.open) screen.leave()
+        })
+    }
     new MutationObserver(() => {
         view.recolor()
     }).observe(document.documentElement, {

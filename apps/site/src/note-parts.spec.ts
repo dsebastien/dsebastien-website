@@ -611,7 +611,20 @@ describe('local graph of a note page (PAGE-06)', () => {
         expect(textOf(select('summary > span', block))).toBe('Local graph')
         expect(select('summary', block)?.properties['ariaKeyShortcuts']).toBe('l')
         expect(block?.properties['dataGraphTitle']).toBe('Rain barrel')
-        expect(select('canvas[data-graph-canvas]', block)?.properties['role']).toBe('img')
+        // Issue 150 (R122): the picture moves, so it takes the focus as the global graph does.
+        const canvas = select('canvas[data-graph-canvas]', block)
+        expect(canvas?.properties['role']).toBe('application')
+        expect(canvas?.properties['tabIndex']).toBe(0)
+        expect(String(canvas?.properties['ariaLabel'])).toMatch(/^The local graph of this note: /u)
+        // The buttons of the picture have names, and the size of each node comes with the page.
+        const names = selectAll('[data-graph-full] > div > button', block).map((button) =>
+            String(button.properties['ariaLabel'])
+        )
+        expect(names).toEqual(['Zoom out', 'Zoom in', 'Show the whole graph', 'Full screen'])
+        expect(Number(block?.properties['dataGraphDegree'])).toBeGreaterThan(0)
+        for (const link of selectAll('[data-graph-neighbors] a', block)) {
+            expect(Number(link.properties['dataGraphDegree'])).toBeGreaterThan(0)
+        }
     })
 
     test('lists the notes that it links to and that link to it, as links, from A to Z', () => {

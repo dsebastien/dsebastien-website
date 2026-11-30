@@ -908,13 +908,15 @@
         @apply graph-colors border-t border-border;
     }
 
+    /* The picture of the local graph: the width of its block, and a height
+       that shows the rings (issue 150, R122). A finger on it moves and zooms
+       the graph; on the buttons, the list or the summary it scrolls. */
     .local-graph-stage {
-        @apply relative h-60;
+        @apply relative h-72 xl:h-80;
     }
 
-    /* A finger scrolls the page or the sheet over the small picture: it only taps. */
     .local-graph .graph-canvas {
-        touch-action: manipulation;
+        touch-action: none;
     }
 
     .local-graph-list {
@@ -1178,6 +1180,32 @@
     --reader-width: 80ch;
 }
 
+/* A graph in full screen (issue 150, R122): the picture with its controls on
+   the whole screen, in the colors of the theme (the global graph in
+   `graph-page.css`). Where the browser has no full screen for an element (an
+   iPhone), the element covers the window over the page and the header
+   (`data-graph-maximized`, also on the root), and the page does not scroll
+   under it. Out of the layers, so that it wins over the place of the block. */
+.local-graph-view:is(:fullscreen, [data-graph-maximized]) {
+    @apply flex h-dvh flex-col bg-background;
+}
+
+[data-local-graph] .local-graph-view:is(:fullscreen, [data-graph-maximized]) .local-graph-stage {
+    @apply h-auto flex-1;
+}
+
+[data-graph-maximized]:not(:root) {
+    @apply fixed inset-0 z-60;
+}
+
+:root[data-graph-maximized] {
+    overflow: hidden;
+}
+
+:root[data-graph-maximized] :is(.rail, [data-sheet]) {
+    z-index: 60;
+}
+
 /* The sheets of a phone (issue 141, R111): below the small breakpoint, and
    only with scripts, the properties panel and the outline leave the column
    above the text, and two buttons of the title band open each as a sheet
@@ -1215,5 +1243,10 @@
 
     [data-sheet][data-sheet-open] summary {
         @apply sticky top-0 z-1 bg-surface;
+    }
+
+    /* The picture of the local graph leaves room in its sheet for a finger that scrolls. */
+    [data-sheet][data-sheet-open] .local-graph-stage {
+        @apply h-[min(18rem,45dvh)];
     }
 }

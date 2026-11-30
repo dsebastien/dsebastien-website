@@ -8,6 +8,15 @@
 // pinch) or the keyboard (arrow keys, `+`, `-`, `0`); a tap or a click on a
 // node selects it, and the page shows its card. A tap moves nothing: a press
 // that moves less than a few pixels is a tap.
+//
+// A pointer over a node, the selected node (a tap on a touch screen) or a
+// node that the page previews (the focus of its entry in a list) lights its
+// neighborhood: the node, its edges and the nodes at their ends, and dims the
+// rest (issue 150, R122). The size of a node follows its number of
+// connections (`highlight.ts`). A change of the size of the canvas (a full
+// screen, a turn of a phone) keeps what the reader sees, around its middle.
+
+import { adjacencyOf, neighborsIn, nodeRadius, type Adjacency } from './highlight.ts'
 
 /** A graph as the view draws it. */
 export interface ViewGraph {
@@ -21,6 +30,8 @@ export interface ViewGraph {
     readonly edges: Uint32Array
     /** The text of a node, for its label. */
     label(node: number): string
+    /** The number of connections of each node, when the edges do not give it (a local graph). */
+    readonly degree?: Uint16Array | undefined
 }
 
 /** The colors of the view, read from the style sheet of the page. */
@@ -63,6 +74,9 @@ export class GraphView {
     #lit: Uint8Array | undefined
     #selected: number | undefined
     #hovered: number | undefined
+    #preview: number | undefined
+    #adjacency: Adjacency | undefined
+    #near: Uint8Array | undefined
     // The transform: a screen point is (x * scale + panX, y * scale + panY), in CSS pixels.
     #scale = 1
     #panX = 0
@@ -85,7 +99,7 @@ export class GraphView {
         this.#options = options
         this.#graph = graph
         this.#colors = options.colors()
-        this.#degree = degreesOf(graph)
+        this.#degree = graph.degree ?? degreesOf(graph)
         this.#visible = new Uint8Array(graph.count).fill(1)
         this.#listen()
         this.#resize = new ResizeObserver(() => {
@@ -126,6 +140,13 @@ export class GraphView {
             this.#lit = new Uint8Array(this.#graph.count)
             for (const node of nodes) this.#lit[node] = 1
         }
+        this.redraw()
+    }
+
+    /** Lights the neighborhood of a node as a pointer over it does (the focus of its entry), or none. */
+    preview(node: number | undefined): void {
+        if (node === this.#preview) return
+        this.#preview = node
         this.redraw()
     }
 
@@ -210,6 +231,15 @@ export class GraphView {
     #measure(): void {
         const box = this.#canvas.getBoundingClientRect()
         const ratio = Math.min(window.devicePixelRatio || 1, 2)
+        const before = { width: this.#width, height: this.#height }
+        if (before.width > 0 && before.height > 0 && box.width > 0 && box.height > 0) {
+            // The part of the graph in view stays in view, around the same middle.
+            const middleX = (before.width / 2 - this.#panX) / this.#scale
+            const middleY = (before.height / 2 - this.#panY) / this.#scale
+            this.#scale *= Math.min(box.width / before.width, box.height / before.height)
+            this.#panX = box.width / 2 - middleX * this.#scale
+            this.#panY = box.height / 2 - middleY * this.#scale
+        }
         this.#width = box.width
         this.#height = box.height
         this.#canvas.width = Math.max(1, Math.round(box.width * ratio))
@@ -243,10 +273,31 @@ export class GraphView {
         return Math.min((this.#width - margin * 2) / width, (this.#height - margin * 2) / height, 4)
     }
 
-    /** The radius of a node on the screen: larger for more edges, a little larger when zoomed in. */
+    /** The radius of a node on the screen: larger for more connections, a little larger when zoomed in. */
     #radius(node: number): number {
-        const zoom = Math.min(Math.max(Math.sqrt(this.#scale), 0.6), 3)
-        return Math.min(2 + Math.sqrt(this.#degree[node] ?? 0) * 0.8, 9) * zoom
+        return nodeRadius(this.#degree[node] ?? 0, this.#scale)
+    }
+
+    /** The node whose neighborhood is lit: under the pointer, previewed, else selected. */
+    #focus(): number | undefined {
+        const node = this.#hovered ?? this.#preview ?? this.#selected
+        return node !== undefined && this.#visible[node] === 1 ? node : undefined
+    }
+
+    /** Marks the neighborhood of a node in `#near` and gives its visible neighbors. */
+    #nearOf(focus: number): number[] {
+        const graph = this.#graph
+        this.#adjacency ??= adjacencyOf(graph.count, graph.edges)
+        const near = (this.#near ??= new Uint8Array(graph.count))
+        near.fill(0)
+        near[focus] = 1
+        const shown: number[] = []
+        for (const node of neighborsIn(this.#adjacency, focus)) {
+            if (this.#visible[node] !== 1 || near[node] === 1) continue
+            near[node] = 1
+            shown.push(node)
+        }
+        return shown
     }
 
     #drawNow(): void {
@@ -262,83 +313,122 @@ export class GraphView {
         context.clearRect(0, 0, width, height)
         const visible = this.#visible
         const selected = this.#selected
-        // The edges: one path, thin and light.
+        const focus = this.#focus()
+        const neighbors = focus === undefined ? [] : this.#nearOf(focus)
+        const near = focus === undefined ? undefined : this.#near
+        const sxOf = (node: number): number => (x[node] ?? 0) * scale + panX
+        const syOf = (node: number): number => (y[node] ?? 0) * scale + panY
+        // The edges: one path, thin and light, dimmer when a neighborhood is lit.
         context.beginPath()
         const edges = graph.edges
         for (let index = 0; index + 1 < edges.length; index += 2) {
             const a = edges[index] ?? 0
             const b = edges[index + 1] ?? 0
             if (visible[a] !== 1 || visible[b] !== 1) continue
-            context.moveTo((x[a] ?? 0) * scale + panX, (y[a] ?? 0) * scale + panY)
-            context.lineTo((x[b] ?? 0) * scale + panX, (y[b] ?? 0) * scale + panY)
+            context.moveTo(sxOf(a), syOf(a))
+            context.lineTo(sxOf(b), syOf(b))
         }
         context.strokeStyle = colors.edge
-        context.globalAlpha = selected === undefined ? 0.45 : 0.2
+        context.globalAlpha = focus === undefined ? 0.45 : 0.12
         context.lineWidth = 1
         context.stroke()
-        context.globalAlpha = 1
-        // The edges of the selected node, in its color.
-        if (selected !== undefined) {
+        // The nodes, one path per family; a lit neighborhood comes after, on top.
+        const lit = this.#lit
+        const fill = (family: number, node: number): void => {
+            if (graph.color[node] !== family || visible[node] !== 1) return
+            const sx = sxOf(node)
+            const sy = syOf(node)
+            const radius = this.#radius(node)
+            if (sx < -radius || sy < -radius || sx > width + radius || sy > height + radius) {
+                return
+            }
+            context.moveTo(sx + radius, sy)
+            context.arc(sx, sy, radius, 0, Math.PI * 2)
+        }
+        context.globalAlpha = focus !== undefined ? 0.2 : lit === undefined ? 1 : 0.35
+        for (let family = 0; family < colors.families.length; family += 1) {
             context.beginPath()
-            for (let index = 0; index + 1 < edges.length; index += 2) {
-                const a = edges[index] ?? 0
-                const b = edges[index + 1] ?? 0
-                if (a !== selected && b !== selected) continue
-                if (visible[a] !== 1 || visible[b] !== 1) continue
-                context.moveTo((x[a] ?? 0) * scale + panX, (y[a] ?? 0) * scale + panY)
-                context.lineTo((x[b] ?? 0) * scale + panX, (y[b] ?? 0) * scale + panY)
+            for (let node = 0; node < graph.count; node += 1) {
+                if (near?.[node] !== 1) fill(family, node)
+            }
+            context.fillStyle = colors.families[family] ?? colors.edge
+            context.fill()
+        }
+        context.globalAlpha = 1
+        if (focus !== undefined) {
+            // The edges of the lit node in the color of a selection, then its neighborhood.
+            context.beginPath()
+            for (const node of neighbors) {
+                context.moveTo(sxOf(focus), syOf(focus))
+                context.lineTo(sxOf(node), syOf(node))
             }
             context.strokeStyle = colors.selected
             context.lineWidth = 1.5
             context.stroke()
-        }
-        // The nodes, one path per family.
-        const lit = this.#lit
-        for (let family = 0; family < colors.families.length; family += 1) {
-            context.beginPath()
-            for (let node = 0; node < graph.count; node += 1) {
-                if (graph.color[node] !== family || visible[node] !== 1) continue
-                const sx = (x[node] ?? 0) * scale + panX
-                const sy = (y[node] ?? 0) * scale + panY
-                const radius = this.#radius(node)
-                if (sx < -radius || sy < -radius || sx > width + radius || sy > height + radius) {
-                    continue
-                }
-                context.moveTo(sx + radius, sy)
-                context.arc(sx, sy, radius, 0, Math.PI * 2)
+            for (let family = 0; family < colors.families.length; family += 1) {
+                context.beginPath()
+                fill(family, focus)
+                for (const node of neighbors) fill(family, node)
+                context.fillStyle = colors.families[family] ?? colors.edge
+                context.fill()
             }
-            context.fillStyle = colors.families[family] ?? colors.edge
-            context.globalAlpha = lit === undefined ? 1 : 0.35
-            context.fill()
         }
-        context.globalAlpha = 1
         // The lit nodes again, on top, at full color, with a ring.
         const marked: number[] = []
         if (lit !== undefined) {
             for (let node = 0; node < graph.count; node += 1) {
-                if (lit[node] === 1 && visible[node] === 1) marked.push(node)
+                if (
+                    lit[node] === 1 &&
+                    visible[node] === 1 &&
+                    (near === undefined || near[node] === 1)
+                ) {
+                    marked.push(node)
+                }
             }
         }
-        for (const node of [...marked, ...(selected === undefined ? [] : [selected])]) {
-            const sx = (x[node] ?? 0) * scale + panX
-            const sy = (y[node] ?? 0) * scale + panY
-            const radius = this.#radius(node) + (node === selected ? 2 : 1)
+        const ringed = new Set(marked)
+        if (selected !== undefined && visible[selected] === 1) ringed.add(selected)
+        if (focus !== undefined) ringed.add(focus)
+        for (const node of ringed) {
+            const strong = node === selected || node === focus
             context.beginPath()
-            context.arc(sx, sy, radius, 0, Math.PI * 2)
+            context.arc(
+                sxOf(node),
+                syOf(node),
+                this.#radius(node) + (strong ? 2 : 1),
+                0,
+                Math.PI * 2
+            )
             context.fillStyle = colors.families[graph.color[node] ?? 0] ?? colors.edge
             context.fill()
-            context.lineWidth = node === selected ? 3 : 2
+            context.lineWidth = strong ? 3 : 2
             context.strokeStyle = node === selected ? colors.selected : colors.text
             context.stroke()
         }
-        this.#drawLabels(marked)
+        this.#drawLabels(marked, focus, neighbors)
         this.#drawn = true
-        // The zoom of the picture, for the tests of a pinch and of the keys.
-        this.#canvas.dataset['graphZoom'] = this.#scale.toFixed(4)
+        // The zoom of the picture and the lit neighborhood, for the tests.
+        const data = this.#canvas.dataset
+        data['graphZoom'] = this.#scale.toFixed(4)
+        if (focus === undefined) {
+            delete data['graphFocus']
+            delete data['graphNear']
+        } else {
+            data['graphFocus'] = String(focus)
+            data['graphNear'] = String(neighbors.length)
+        }
     }
 
-    /** The labels: the selected, hovered, lit and center nodes, then the nodes with most edges once zoomed in. */
-    #drawLabels(marked: readonly number[]): void {
+    /**
+     * The labels: the lit, selected, hovered, marked and center nodes, then
+     * the lit neighbors or, with none, the nodes with most edges once zoomed
+     * in. No label is dimmed: a label shows at full contrast or not at all.
+     */
+    #drawLabels(
+        marked: readonly number[],
+        focus: number | undefined,
+        neighbors: readonly number[]
+    ): void {
         const context = this.#context
         const graph = this.#graph
         const colors = this.#colors
@@ -348,25 +438,28 @@ export class GraphView {
                 shown.push(node)
             }
         }
+        add(focus)
         add(this.#selected)
         add(this.#hovered)
         add(this.#options.center)
         for (const node of marked.slice(0, 20)) add(node)
-        // Zoomed in: the labels of the nodes in view, the most linked first.
+        // A lit neighborhood, or zoomed in: the labels of the nodes in view, the most linked first.
         const fitted = this.#fitScale()
-        if (this.#scale > fitted * 3 || graph.count <= 60) {
-            const inView: number[] = []
-            for (let node = 0; node < graph.count; node += 1) {
-                if (this.#visible[node] !== 1) continue
-                const sx = (graph.x[node] ?? 0) * this.#scale + this.#panX
-                const sy = (graph.y[node] ?? 0) * this.#scale + this.#panY
-                if (sx >= 0 && sy >= 0 && sx <= this.#width && sy <= this.#height) {
-                    inView.push(node)
-                }
-            }
-            inView.sort((one, two) => (this.#degree[two] ?? 0) - (this.#degree[one] ?? 0))
-            for (const node of inView.slice(0, LABELS)) add(node)
+        const candidates =
+            focus !== undefined
+                ? neighbors
+                : this.#scale > fitted * 3 || graph.count <= 60
+                  ? graph.x.keys()
+                  : []
+        const inView: number[] = []
+        for (const node of candidates) {
+            if (this.#visible[node] !== 1) continue
+            const sx = (graph.x[node] ?? 0) * this.#scale + this.#panX
+            const sy = (graph.y[node] ?? 0) * this.#scale + this.#panY
+            if (sx >= 0 && sy >= 0 && sx <= this.#width && sy <= this.#height) inView.push(node)
         }
+        inView.sort((one, two) => (this.#degree[two] ?? 0) - (this.#degree[one] ?? 0))
+        for (const node of inView.slice(0, LABELS)) add(node)
         context.font = '600 12px "Noto Sans Variable", system-ui, sans-serif'
         context.textBaseline = 'middle'
         context.lineJoin = 'round'
@@ -438,8 +531,8 @@ export class GraphView {
                 const point = this.#point(event)
                 const before = this.#pointers.get(event.pointerId)
                 if (before === undefined) {
-                    // A mouse over the canvas: the node under it shows its label.
-                    if (event.pointerType === 'mouse') {
+                    // A mouse or a pen over the canvas: the node under it lights its neighborhood.
+                    if (event.pointerType !== 'touch') {
                         const node = this.nodeAt(point.x, point.y)
                         if (node !== this.#hovered) {
                             this.#hovered = node
@@ -465,6 +558,8 @@ export class GraphView {
                     return
                 }
                 press.moved = true
+                // A drag moves the picture: the node under the pointer no longer lights.
+                this.#hovered = undefined
                 if (this.#options.movable) this.panBy(point.x - before.x, point.y - before.y)
             },
             { signal }

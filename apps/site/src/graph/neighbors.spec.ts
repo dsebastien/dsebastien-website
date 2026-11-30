@@ -21,6 +21,13 @@ describe('the neighbors of a note', () => {
         expect(links.neighborsOf('c.md')).toEqual([{ vaultPath: 'a.md', way: 'out' }])
     })
 
+    test('give the degree of a note: its neighbors, one time each, as the edges of the global graph', () => {
+        expect(links.degreeOf('a.md')).toBe(2)
+        expect(links.degreeOf('c.md')).toBe(1)
+        expect(links.degreeOf('d.md')).toBe(0)
+        expect(links.degreeOf('none.md')).toBe(0)
+    })
+
     test('leave out the note itself', () => {
         expect(links.neighborsOf('d.md')).toEqual([])
     })

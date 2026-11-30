@@ -203,14 +203,15 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             setTimeout(() => {
                 if (action === 'search') {
                     document.querySelector<HTMLElement>('[data-graph-search]')?.focus()
-                } else if (action === 'reset') {
-                    document.querySelector<HTMLElement>('[data-graph-reset]')?.click()
-                } else {
+                } else if (action === 'filters') {
                     const filters =
                         document.querySelector<HTMLDetailsElement>('[data-graph-filters]')
                     if (filters === null) return
                     filters.open = true
                     filters.querySelector<HTMLElement>('input, select')?.focus()
+                } else {
+                    // The reset and the full screen are the buttons of the page.
+                    document.querySelector<HTMLElement>(`[data-graph-${action}]`)?.click()
                 }
             })
         },

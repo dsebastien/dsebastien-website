@@ -62,8 +62,8 @@ export interface PageActions {
     toggleReader(): void
     /** Opens or closes the local graph of a note, as its key does (issue 52). */
     toggleLocalGraph(): void
-    /** On the graph page: gives the focus to its search, opens its filters or resets its view. */
-    graph(action: 'search' | 'filters' | 'reset'): void
+    /** On the graph page: gives the focus to its search, opens its filters, resets its view or shows it full screen. */
+    graph(action: 'search' | 'filters' | 'reset' | 'fullscreen'): void
     /** The canonical path of a published note, picked by chance; `undefined` when none could be. */
     randomNote(): Promise<string | undefined>
     /** Installs the site as an app; the steps of iOS come back as a message. */
@@ -201,7 +201,7 @@ export function commandsOf(facts: PageFacts): Command[] {
     }
     if (facts.graph === true) {
         const graphCommand = (
-            action: 'search' | 'filters' | 'reset',
+            action: 'search' | 'filters' | 'reset' | 'fullscreen',
             title: string,
             keywords: readonly string[]
         ): Command => ({
@@ -216,7 +216,8 @@ export function commandsOf(facts: PageFacts): Command[] {
         commands.push(
             graphCommand('search', 'Find a note in the graph', ['search', 'title', 'node']),
             graphCommand('filters', 'Filter the graph', ['types', 'folders', 'families']),
-            graphCommand('reset', 'Reset the view of the graph', ['zoom', 'whole', 'fit'])
+            graphCommand('reset', 'Reset the view of the graph', ['zoom', 'whole', 'fit']),
+            graphCommand('fullscreen', 'Show the graph full screen', ['fullscreen'])
         )
     }
     if (facts.reader !== undefined) {

@@ -294,14 +294,17 @@ A group of note types whose badges share one color: knowledge notes, my own work
 The generated page that lists the type hubs of the media types (movies, games, shows).
 
 **Global graph**:
-The generated page that draws every published note as a node and every link between two published notes as an edge, at places that the build computes. The reader zooms, pans, filters it by type family and folder, and searches a note in it.
+The generated page that draws every published note as a node and every link between two published notes as an edge, at places that the build computes. The reader zooms, pans, filters it by type family and folder, searches a note in it, lights the neighborhood of a node and shows it full screen. The size of a node follows its number of neighbors.
 _Avoid_: graph view, network
 
 **Local graph**:
-The picture of a note and its neighbors on the note page, in the right rail or in a sheet on a phone, with the list of the neighbors as links.
+The picture of a note and its neighbors on the note page, in the right rail or in a sheet on a phone, with the list of the neighbors as links. The reader zooms and pans it, lights the neighborhood of a node and shows it full screen, as the global graph.
 
 **Neighbor**:
 A published note that a note links to, or that links to it: one hop in the link index.
+
+**Neighborhood**:
+A node of a graph with its neighbors and the edges between them: what a pointer over the node, a tap on it or the focus of its entry in a list lights, while the rest of the graph dims.
 
 **Graph data file**:
 The file of the global graph that the build writes: the nodes with their places, their types and folders, their titles, and the edges.

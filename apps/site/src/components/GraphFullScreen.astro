@@ -1,0 +1,32 @@
+---
+// The full screen button of a graph (issue 150, R122): a toggle with one
+// name, on the global graph and on the local graph of a note. Its script is
+// `graph/full-screen.ts`; the icon follows `aria-pressed`.
+---
+
+<button
+    type='button'
+    class='group button-quiet h-11 w-11 shrink-0 p-0'
+    aria-label='Full screen'
+    title='Full screen'
+    aria-pressed='false'
+    data-graph-fullscreen
+>
+    <svg
+        class='h-5 w-5'
+        viewBox='0 0 24 24'
+        fill='none'
+        stroke='currentColor'
+        stroke-width='2'
+        stroke-linecap='round'
+        stroke-linejoin='round'
+        aria-hidden='true'
+        focusable='false'
+    >
+        <path class='group-aria-pressed:hidden' d='M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'></path>
+        <path
+            class='hidden group-aria-pressed:inline'
+            d='M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5'
+        ></path>
+    </svg>
+</button>

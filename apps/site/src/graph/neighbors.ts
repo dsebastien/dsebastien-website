@@ -23,6 +23,8 @@ export interface GraphLinks {
     readonly links: readonly GraphLink[]
     /** The neighbors of a published note, in the order of the notes of the build. */
     neighborsOf(vaultPath: string): readonly Neighbor[]
+    /** The number of neighbors of a note: its edges in the global graph (R122). */
+    degreeOf(vaultPath: string): number
 }
 
 /**
@@ -62,6 +64,7 @@ export function graphLinksOf(
                 .map(([other, way]) => ({ vaultPath: other, way }))
                 .sort(
                     (one, two) => (order.get(one.vaultPath) ?? 0) - (order.get(two.vaultPath) ?? 0)
-                )
+                ),
+        degreeOf: (vaultPath) => ways.get(vaultPath)?.size ?? 0
     }
 }
