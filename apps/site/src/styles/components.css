@@ -1187,7 +1187,7 @@
    (`data-graph-maximized`, also on the root), and the page does not scroll
    under it. Out of the layers, so that it wins over the place of the block. */
 .local-graph-view:is(:fullscreen, [data-graph-maximized]) {
-    @apply flex h-dvh flex-col bg-background;
+    @apply flex flex-col bg-background;
 }
 
 [data-local-graph] .local-graph-view:is(:fullscreen, [data-graph-maximized]) .local-graph-stage {
@@ -1200,6 +1200,7 @@
 
 :root[data-graph-maximized] {
     overflow: hidden;
+    scrollbar-gutter: auto;
 }
 
 :root[data-graph-maximized] :is(.rail, [data-sheet]) {

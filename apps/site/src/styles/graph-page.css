@@ -14,7 +14,7 @@
 
 /* In full screen, or over the window where the browser has none (issue 150, R122). */
 .graph-stage:is(:fullscreen, [data-graph-maximized]) {
-    @apply h-dvh;
+    @apply h-auto;
 }
 
 .graph-area {
