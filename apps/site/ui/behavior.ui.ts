@@ -618,9 +618,14 @@ test.describe('the graph', () => {
             // A wheel over the picture scrolls the page, until a click chose the picture.
             await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
             const before = await zoom()
-            const scrolled = await page.evaluate(() => scrollY)
+            // The page sees the wheel after the canvas: nothing prevented its scroll.
+            await page.evaluate(() => {
+                addEventListener('wheel', (event) => {
+                    document.documentElement.dataset['wheelKept'] = String(!event.defaultPrevented)
+                })
+            })
             await page.mouse.wheel(0, 200)
-            await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(scrolled)
+            await expect(page.locator('html')).toHaveAttribute('data-wheel-kept', 'true')
             expect(await zoom()).toBe(before)
             await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } })
             await expect(canvas).toBeFocused()
