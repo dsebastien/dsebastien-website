@@ -195,14 +195,15 @@ export async function startGraphPage(document: Document): Promise<void> {
     filters?.addEventListener('change', applyFilters)
     startFullScreen(root, root.querySelector('[data-graph-fullscreen]'))
     // The panel of the filters is the legend: open from the first view on a
-    // wide screen, beside the picture. It closes on Escape and, on a smaller
-    // screen where it covers the picture, on a press outside it, as a sheet.
+    // wide screen, beside the picture, where it stays until its button closes
+    // it (Escape leaves a full screen there). On a smaller screen, where it
+    // covers the picture, it closes on Escape and on a press outside it, as a sheet.
     if (filters instanceof HTMLDetailsElement) {
         const wide = matchMedia(WIDE)
         if (wide.matches) filters.open = true
         const summary = filters.querySelector('summary')
         document.addEventListener('keydown', (event) => {
-            if (event.key !== 'Escape' || !filters.open) return
+            if (event.key !== 'Escape' || !filters.open || wide.matches) return
             event.preventDefault()
             filters.open = false
             summary?.focus({ preventScroll: true })
