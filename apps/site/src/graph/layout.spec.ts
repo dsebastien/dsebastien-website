@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { clustersOf, type Clusters } from './clusters.ts'
 import { layoutRadius } from './highlight.ts'
-import { checkedLayout, layoutOf, type GraphLayout } from './layout.ts'
+import { checkedLayout, layoutOf, wholePlace, type GraphLayout } from './layout.ts'
 
 // The layout of the global graph at build time (issue 152, R123): each
 // cluster laid out on its own in a disc, the discs placed by their links, a
@@ -230,6 +230,10 @@ describe('the layout of the graph', () => {
     }, 60_000)
 
     test('refuses a place or a disc that is not a finite whole number', () => {
+        expect(wholePlace(-12)).toBe(-12)
+        for (const value of [NaN, Infinity, -Infinity, 0.5, 2 ** 31]) {
+            expect(() => wholePlace(value)).toThrow()
+        }
         const disc = { x: 0, y: 0, radius: 3, tallX: 0, tallY: 0 }
         expect(() =>
             checkedLayout({ places: Int32Array.from([0, 0]), discs: [disc] })

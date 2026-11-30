@@ -625,8 +625,20 @@ interface Piece {
 }
 
 /**
- * The layout itself, or an error when a place or a disc is not a finite
- * whole number: a build never writes a wrong data file.
+ * A place of a node, or an error when it is not a whole number that an
+ * `Int32Array` holds: the array would turn a NaN into 0 without a word.
+ */
+export function wholePlace(value: number): number {
+    if (!Number.isInteger(value) || Math.abs(value) > 2_147_483_647) {
+        throw new Error(`the layout of the graph gave a place that is not whole: ${String(value)}`)
+    }
+    return value
+}
+
+/**
+ * The layout itself, or an error when a disc is not a finite whole number
+ * (the places are checked by `wholePlace` as they are written): a build
+ * never writes a wrong data file.
  */
 export function checkedLayout(layout: GraphLayout): GraphLayout {
     for (const disc of layout.discs) {
@@ -746,8 +758,8 @@ export function layoutOf(
     pieces.forEach((piece, cluster) => {
         const disc = discs[cluster]
         piece.nodes.forEach((node, at) => {
-            places[node * 2] = (disc?.x ?? 0) + Math.round(piece.x[at] ?? 0)
-            places[node * 2 + 1] = (disc?.y ?? 0) + Math.round(piece.y[at] ?? 0)
+            places[node * 2] = wholePlace((disc?.x ?? 0) + Math.round(piece.x[at] ?? 0))
+            places[node * 2 + 1] = wholePlace((disc?.y ?? 0) + Math.round(piece.y[at] ?? 0))
         })
     })
     return checkedLayout({ places, discs })
