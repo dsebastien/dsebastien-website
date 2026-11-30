@@ -621,29 +621,52 @@ test.describe('the graph', () => {
         }
     })
 
-    test('the graph and the local graph go full screen with their button', async ({
-        page
-    }, info) => {
+    // The size of a real full screen depends on the engine and its screen: the
+    // test checks the state of the button; the cover of the window is checked
+    // in the next test, where the browser has no full screen.
+    test('the graph goes full screen with its button, and leaves it', async ({ page }) => {
         await openPage(page, 'graph', 'dark')
         const button = page.getByRole('button', { name: 'Full screen' })
         await button.click()
         await expect(button).toHaveAttribute('aria-pressed', 'true')
-        const covered = async (selector: string): Promise<boolean> =>
+        await page.evaluate(async () => {
+            if (document.fullscreenElement !== null) await document.exitFullscreen()
+            else document.querySelector<HTMLElement>('[data-graph-fullscreen]')?.click()
+        })
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    test('where the browser has no full screen, a graph covers the window and Escape leaves it', async ({
+        page
+    }, info) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+        })
+        const covers = async (selector: string): Promise<boolean> =>
             page.evaluate((selector) => {
                 const element = document.querySelector(selector)
                 const box = element?.getBoundingClientRect()
+                const header = document.querySelector('header')?.getBoundingClientRect()
+                // Over the header too.
+                const hit = document.elementFromPoint(innerWidth / 2, (header?.top ?? 0) + 8)
                 return (
                     box !== undefined &&
                     Math.round(box.top) === 0 &&
-                    Math.round(box.height) >= innerHeight - 1 &&
-                    Math.round(box.width) >= document.documentElement.clientWidth - 1
+                    Math.round(box.height) === innerHeight &&
+                    Math.round(box.width) === document.documentElement.clientWidth &&
+                    element?.contains(hit) === true
                 )
             }, selector)
-        await expect.poll(() => covered('[data-graph]')).toBe(true)
+        await openPage(page, 'graph', 'dark')
+        const button = page.getByRole('button', { name: 'Full screen' })
         await button.click()
+        await expect(page.locator('[data-graph]')).toHaveAttribute('data-graph-maximized', '')
+        expect(await covers('[data-graph]')).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-graph]')).not.toHaveAttribute('data-graph-maximized')
         await expect(button).toHaveAttribute('aria-pressed', 'false')
-        await expect.poll(() => covered('[data-graph]')).toBe(false)
-        // The local graph of a note, from its block or its sheet.
+        // The local graph of a note, from its block or its sheet: Escape leaves
+        // the full screen, and the sheet stays open.
         await openPage(page, 'short', 'dark')
         const block = page.locator('[data-local-graph]')
         if (isDesktop(info.project.name)) await block.locator('> summary').click()
@@ -652,33 +675,10 @@ test.describe('the graph', () => {
         const local = block.getByRole('button', { name: 'Full screen' })
         await local.click()
         await expect(local).toHaveAttribute('aria-pressed', 'true')
-        await expect.poll(() => covered('[data-graph-full]')).toBe(true)
-        await local.click()
-        await expect(local).toHaveAttribute('aria-pressed', 'false')
-    })
-
-    test('where the browser has no full screen, the graph covers the window and Escape leaves it', async ({
-        page
-    }) => {
-        await page.addInitScript(() => {
-            Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
-        })
-        await openPage(page, 'graph', 'dark')
-        const button = page.getByRole('button', { name: 'Full screen' })
-        await button.click()
-        const stage = page.locator('[data-graph]')
-        await expect(stage).toHaveAttribute('data-graph-maximized', '')
-        expect(await stage.evaluate((element) => getComputedStyle(element).position)).toBe('fixed')
-        // Over the header.
-        const top = await page.evaluate(() => {
-            const header = document.querySelector('header')?.getBoundingClientRect()
-            const hit = document.elementFromPoint(innerWidth / 2, (header?.top ?? 0) + 8)
-            return hit?.closest('[data-graph]') !== null
-        })
-        expect(top).toBe(true)
+        expect(await covers('[data-graph-full]')).toBe(true)
         await page.keyboard.press('Escape')
-        await expect(stage).not.toHaveAttribute('data-graph-maximized')
-        await expect(button).toHaveAttribute('aria-pressed', 'false')
+        await expect(local).toHaveAttribute('aria-pressed', 'false')
+        await expect(block).toHaveAttribute('open', '')
     })
 })
 
