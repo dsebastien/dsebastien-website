@@ -304,7 +304,7 @@ The picture of a note and its neighbors on the note page, in the right rail or i
 A published note that a note links to, or that links to it: one hop in the link index.
 
 **Neighborhood**:
-A node of a graph with its neighbors and the edges between them: what a pointer over the node, a tap on it or the focus of its entry in a list lights, while the rest of the graph dims.
+A node of a graph with its edges and its neighbors: what a pointer over the node, a tap on it or the focus of its entry in a list lights, while the rest of the graph dims.
 
 **Graph data file**:
 The file of the global graph that the build writes: the nodes with their places, their types and folders, their titles, and the edges.

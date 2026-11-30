@@ -19,6 +19,8 @@ import GraphFullScreen from './GraphFullScreen.astro'
 // The picture zooms and pans as the global graph does, with buttons under it
 // for the zoom, the whole graph and the full screen (issue 150, R122); the
 // size of a node follows its number of neighbors (`data-graph-degree`).
+// With a script, the picture takes the focus and the role of the global
+// graph (`drawLocalGraph()`); a page with no script has no dead focus stop.
 interface Props {
     /** The canonical path of the note. */
     path: string
@@ -58,14 +60,11 @@ const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Lin
                 <canvas
                     class='graph-canvas'
                     data-graph-canvas
-                    tabindex='0'
-                    role='application'
-                    aria-roledescription='graph'
+                    role='img'
                     aria-label={
-                        (shown.length < neighbors.length
+                        shown.length < neighbors.length
                             ? `The local graph of this note: ${String(shown.length)} of its ${String(neighbors.length)} neighbors, listed below.`
-                            : `The local graph of this note: ${String(shown.length)} ${shown.length === 1 ? 'neighbor' : 'neighbors'}, listed below.`) +
-                        ' Drag or use the arrow keys to move, pinch, scroll or press plus and minus to zoom.'
+                            : `The local graph of this note: ${String(shown.length)} ${shown.length === 1 ? 'neighbor' : 'neighbors'}, listed below.`
                     }
                 ></canvas>
                 <GraphCard />
@@ -77,6 +76,9 @@ const way = { out: 'Linked from this note', in: 'Links to this note', both: 'Lin
                 ></span>
             </div>
             <div class='flex justify-end gap-1 border-t border-border px-3 py-1'>
+                <span class='mr-auto self-center text-xs text-muted any-pointer-coarse:hidden'>
+                    Click, then scroll to zoom
+                </span>
                 <button
                     type='button'
                     class='button-quiet h-11 w-11 shrink-0 p-0'

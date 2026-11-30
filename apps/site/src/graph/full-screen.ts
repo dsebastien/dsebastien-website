@@ -4,6 +4,9 @@
 // has it for an element; where it does not (an iPhone) or refuses, the
 // element covers the window instead (`data-graph-maximized`, a rule of
 // `components.css`), and Escape leaves it, as it leaves a real full screen.
+// While it covers the window, the rest of the page is inert, so the focus
+// cannot go under it (WCAG 2.4.7); the reader mode, which hides the local
+// graph, leaves it.
 // The button is a toggle with one name (`aria-pressed`).
 
 /** The attribute of an element that covers the window in place of a full screen. */
@@ -35,13 +38,26 @@ export function startFullScreen(
         button?.setAttribute('aria-pressed', String(active))
         onChange(active)
     }
+    const inert: Element[] = []
     const maximize = (on: boolean): void => {
         if (on) {
             target.setAttribute(MAXIMIZED, '')
             root.setAttribute(MAXIMIZED, '')
+            // Every element beside the way from the body to the target, but a dialog (the palette).
+            for (let own: Element = target; own.parentElement !== null && own !== document.body;) {
+                const parent: Element = own.parentElement
+                for (const other of parent.children) {
+                    if (other === own || other.matches('dialog') || other.hasAttribute('inert'))
+                        continue
+                    other.setAttribute('inert', '')
+                    inert.push(other)
+                }
+                own = parent
+            }
         } else {
             target.removeAttribute(MAXIMIZED)
             root.removeAttribute(MAXIMIZED)
+            for (const other of inert.splice(0)) other.removeAttribute('inert')
         }
         show()
     }
@@ -88,6 +104,12 @@ export function startFullScreen(
         },
         { capture: true }
     )
+    const window = document.defaultView
+    if (window !== null) {
+        new window.MutationObserver(() => {
+            if (root.dataset['reader'] === 'on') leave()
+        }).observe(root, { attributeFilter: ['data-reader'] })
+    }
     show()
     return screen
 }

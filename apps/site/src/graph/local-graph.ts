@@ -73,6 +73,7 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
         },
         {
             movable: true,
+            wheelAlways: false,
             center: 0,
             colors: () => colorsOf(block, families),
             onSelect: (node) => {
@@ -100,6 +101,14 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
             },
             block.querySelector('summary') ?? canvas
         )
+    // The picture moves: it takes the focus and says how (no script, no focus stop).
+    canvas.tabIndex = 0
+    canvas.setAttribute('role', 'application')
+    canvas.setAttribute('aria-roledescription', 'graph')
+    canvas.setAttribute(
+        'aria-label',
+        `${canvas.getAttribute('aria-label') ?? ''} Drag or use the arrow keys to move. Pinch, press plus or minus, or click it and scroll to zoom.`
+    )
     // A pointer over an entry of the list, or its focus, lights its node.
     const list = block.querySelector<HTMLElement>('[data-graph-neighbors]')
     const entryOf = (target: EventTarget | null): number | undefined => {

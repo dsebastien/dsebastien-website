@@ -553,6 +553,21 @@ test.describe('the graph', () => {
     })
     // Issue 150 (R122): a pointer over a node, or a tap on it, lights its links
     // and its neighbors; the canvas names the lit node for the tests.
+    test('Escape and the whole graph take the selection and its card away', async ({ page }) => {
+        await openPage(page, 'graph', 'dark')
+        const canvas = page.locator('[data-graph-canvas]')
+        const card = page.locator('[data-graph-card]')
+        for (const way of ['Escape', '0']) {
+            await page.locator('[data-graph-search]').fill('Rain barrel')
+            await page.locator('.graph-answer').first().click()
+            await expect(card).toBeVisible()
+            await canvas.focus()
+            await page.keyboard.press(way)
+            await expect(card).toBeHidden()
+            await expect(canvas).not.toHaveAttribute('data-graph-focus')
+        }
+    })
+
     test('a pointer over a node or a tap on it lights its neighborhood', async ({ page }, info) => {
         await openPage(page, 'graph', 'dark')
         await page.locator('[data-graph-search]').fill('Rain barrel')
@@ -600,8 +615,15 @@ test.describe('the graph', () => {
             if (box === null) throw new Error('no canvas')
             // The block fills the width of the rail, at a height that shows the rings.
             expect(box.height).toBeGreaterThanOrEqual(280)
+            // A wheel over the picture scrolls the page, until a click chose the picture.
             await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
             const before = await zoom()
+            const scrolled = await page.evaluate(() => scrollY)
+            await page.mouse.wheel(0, 200)
+            await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(scrolled)
+            expect(await zoom()).toBe(before)
+            await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } })
+            await expect(canvas).toBeFocused()
             await page.mouse.wheel(0, -200)
             await expect.poll(zoom).toBeGreaterThan(before)
             await page.mouse.move(0, 0)

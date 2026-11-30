@@ -17,6 +17,7 @@
 // screen, a turn of a phone) keeps what the reader sees, around its middle.
 
 import { adjacencyOf, neighborsIn, nodeRadius, type Adjacency } from './highlight.ts'
+import { resized, wheelZooms } from './transform.ts'
 
 /** A graph as the view draws it. */
 export interface ViewGraph {
@@ -51,6 +52,11 @@ export interface ViewOptions {
     onSelect?(node: number | undefined, how: 'pointer' | 'program'): void
     /** True when the reader can move the picture (the global graph). */
     movable: boolean
+    /**
+     * False when a wheel zooms only once the reader chose the picture (its
+     * focus, Ctrl, a full screen): the local graph, which sits in the page.
+     */
+    wheelAlways?: boolean
     /** A node that always shows its label (the note of a local graph). */
     center?: number
 }
@@ -231,17 +237,20 @@ export class GraphView {
     #measure(): void {
         const box = this.#canvas.getBoundingClientRect()
         const ratio = Math.min(window.devicePixelRatio || 1, 2)
-        const before = { width: this.#width, height: this.#height }
-        if (before.width > 0 && before.height > 0 && box.width > 0 && box.height > 0) {
-            // The part of the graph in view stays in view, around the same middle.
-            const middleX = (before.width / 2 - this.#panX) / this.#scale
-            const middleY = (before.height / 2 - this.#panY) / this.#scale
-            this.#scale *= Math.min(box.width / before.width, box.height / before.height)
-            this.#panX = box.width / 2 - middleX * this.#scale
-            this.#panY = box.height / 2 - middleY * this.#scale
-        }
+        const before = { width: this.#width, height: this.#height, fit: this.#fitScale() }
         this.#width = box.width
         this.#height = box.height
+        if (before.width > 0 && before.height > 0 && box.width > 0 && box.height > 0) {
+            // The same zoom against the whole graph, around the same middle (`transform.ts`).
+            const after = resized(
+                { scale: this.#scale, panX: this.#panX, panY: this.#panY },
+                before,
+                { width: box.width, height: box.height, fit: this.#fitScale() }
+            )
+            this.#scale = after.scale
+            this.#panX = after.panX
+            this.#panY = after.panY
+        }
         this.#canvas.width = Math.max(1, Math.round(box.width * ratio))
         this.#canvas.height = Math.max(1, Math.round(box.height * ratio))
         this.#context.setTransform(ratio, 0, 0, ratio, 0, 0)
@@ -591,24 +600,32 @@ export class GraphView {
             },
             { signal }
         )
-        // A mouse that leaves the canvas takes the label of its node away. A
-        // screen with no hover gets no such listener (the mobile rules, R95).
-        if (matchMedia('(any-hover: hover)').matches) {
-            canvas.addEventListener(
-                'pointerleave',
-                () => {
-                    if (this.#hovered !== undefined) {
-                        this.#hovered = undefined
-                        this.redraw()
-                    }
-                },
-                { signal }
-            )
-        }
+        // A mouse or a pen that leaves the canvas takes the light of its node away.
+        canvas.addEventListener(
+            'pointerleave',
+            () => {
+                if (this.#hovered !== undefined) {
+                    this.#hovered = undefined
+                    this.redraw()
+                }
+            },
+            { signal }
+        )
         if (!this.#options.movable) return
         canvas.addEventListener(
             'wheel',
             (event) => {
+                const full = canvas.ownerDocument.fullscreenElement
+                const zooms = wheelZooms({
+                    always: this.#options.wheelAlways !== false,
+                    focused: canvas.ownerDocument.activeElement === canvas,
+                    ctrl: event.ctrlKey,
+                    full:
+                        (full !== null && full.contains(canvas)) ||
+                        canvas.closest('[data-graph-maximized]') !== null
+                })
+                // Else the wheel scrolls the page.
+                if (!zooms) return
                 event.preventDefault()
                 const point = this.#point(event)
                 this.zoomBy(
@@ -623,6 +640,14 @@ export class GraphView {
             'keydown',
             (event) => {
                 if (event.ctrlKey || event.metaKey || event.altKey) return
+                // Escape takes the selection and its card away (a full screen leaves first).
+                if (event.key === 'Escape') {
+                    if (this.#selected === undefined) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    this.select(undefined)
+                    return
+                }
                 const step = 60
                 const actions: Record<string, () => void> = {
                     'ArrowLeft': () => {

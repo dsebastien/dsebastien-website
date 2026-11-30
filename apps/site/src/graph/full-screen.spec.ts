@@ -95,6 +95,30 @@ describe('the full screen of a graph', () => {
         expect(seen).toBe(true)
     })
 
+    test('makes the rest of the page inert while it covers the window, and gives it back', () => {
+        const { target, button } = parts()
+        withoutApi(target)
+        const screen = startFullScreen(target, button)
+        const sheet = document.querySelector('[data-sheet]')
+        screen.toggle()
+        expect(sheet?.hasAttribute('inert')).toBe(true)
+        expect(target.hasAttribute('inert')).toBe(false)
+        expect(button.closest('[inert]')).toBeNull()
+        screen.toggle()
+        expect(document.querySelector('[inert]')).toBeNull()
+    })
+
+    test('leaves the cover of the window when the reader mode turns on', async () => {
+        const { target, button } = parts()
+        withoutApi(target)
+        const screen = startFullScreen(target, button)
+        screen.toggle()
+        document.documentElement.dataset['reader'] = 'on'
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(screen.active).toBe(false)
+        expect(document.documentElement.hasAttribute(MAXIMIZED)).toBe(false)
+    })
+
     test('Escape closes an open panel of the filters first', () => {
         const { target, button } = parts()
         withoutApi(target)
