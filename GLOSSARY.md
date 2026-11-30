@@ -305,7 +305,7 @@ A group of note types whose badges share one color: knowledge notes, my own work
 The generated page that lists the type hubs of the media types (movies, games, shows).
 
 **Global graph**:
-The generated page that draws every published note as a node and every link between two published notes as an edge, at places that the build computes. The reader zooms, pans, filters it by type family and folder, searches a note in it, lights the neighborhood of a node and shows it full screen. The size of a node follows its number of neighbors.
+The generated page that draws every published note as a node and every link between two published notes as an edge, at places that the build computes. The notes that belong together sit in one cluster. The reader zooms, pans, filters it by type family and folder, searches a note in it, lights the neighborhood of a node and shows it full screen. The size of a node follows its number of neighbors.
 _Avoid_: graph view, network
 
 **Local graph**:
@@ -317,8 +317,12 @@ A published note that a note links to, or that links to it: one hop in the link 
 **Neighborhood**:
 A node of a graph with its edges and its neighbors: what a pointer over the node, a tap on it or the focus of its entry in a list lights, while the rest of the graph dims.
 
+**Cluster**:
+A group of notes of the global graph that link more to each other than to the rest, which the build finds from the links. The global graph draws each cluster in a disc of its own, named after its member with the most links inside it; the notes with few links share one cluster.
+_Avoid_: community, group, island
+
 **Graph data file**:
-The file of the global graph that the build writes: the nodes with their places, their types and folders, their titles, and the edges.
+The file of the global graph that the build writes: the nodes with their places, their types and folders, their titles, the edges, and the clusters with their discs.
 
 **Title index**:
 The index of the search that holds the display titles and the aliases of the published notes. It answers before the full text loads.

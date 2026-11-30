@@ -7,6 +7,7 @@ import Page from '../../layouts/Page.astro'
 import { fullTitle } from '../../page-titles.ts'
 import { publishedSite } from '../../published-site.ts'
 import { filterFoldersOf } from '../../graph/graph-data.ts'
+import { NODE_FIELDS } from '../../graph/graph-format.ts'
 import { TYPE_FAMILIES, TYPE_FAMILY_LABELS } from '../../type-labels.ts'
 
 // The global graph (issue 52, GRAPH-01, GRAPH-02, GRAPH-03, R115): every
@@ -20,13 +21,22 @@ import { TYPE_FAMILIES, TYPE_FAMILY_LABELS } from '../../type-labels.ts'
 // links and its neighbors, and the button of the bar shows the graph on the
 // whole screen (issue 150, R122). The search is the text alternative: each
 // answer selects its note and gives the focus to its card, a link. Search
-// engines do not index the page (item 179).
+// engines do not index the page (item 179). The graph is a map of its
+// clusters, and the panel of the filters is its legend: the color, the name
+// and the number of notes of each type family, open from the first view on a
+// wide screen (issue 152, R123).
 const site = await publishedSite()
 const { data } = site.graph()
 const families = TYPE_FAMILIES.filter(
     (family) =>
         data.types.some(([, index]) => data.families[index] === family) || family === 'others'
 )
+const notesOf = new Map<string, number>()
+for (let node = 0; node < data.titles.length; node += 1) {
+    const type = data.nodes[node * NODE_FIELDS + 2] ?? -1
+    const family = (type < 0 ? undefined : data.families[data.types[type]?.[1] ?? -1]) ?? 'others'
+    notesOf.set(family, (notesOf.get(family) ?? 0) + 1)
+}
 ---
 
 <Page
@@ -47,10 +57,11 @@ const families = TYPE_FAMILIES.filter(
             Graph of the notes
         </h1>
         <p id='graph-help' class='sr-only'>
-            Each dot is a note, each line a link between two notes. Drag or use the arrow keys to
-            move, pinch, scroll or press plus and minus to zoom, and 0 to show the whole graph. A
-            pointer over a note or a tap on it shows its links. The search below finds a note in the
-            graph.
+            Each dot is a note, each line a link between two notes. The notes that link to each
+            other most are in one circle, named after its most linked note, and the lines between
+            two circles are bundled. Drag or use the arrow keys to move, pinch, scroll or press plus
+            and minus to zoom, and 0 to show the whole graph. A pointer over a note or a tap on it
+            shows its links. The search below finds a note in the graph.
         </p>
         <div class='graph-area'>
             <canvas
@@ -130,8 +141,14 @@ const families = TYPE_FAMILIES.filter(
                                     aria-hidden='true'
                                 ></span>
                                 {TYPE_FAMILY_LABELS[family]}
+                                <span class='graph-filter-count'>
+                                    {(notesOf.get(family) ?? 0).toLocaleString('en')}
+                                </span>
                             </label>
                         ))}
+                        <p class='mt-2 text-xs text-muted'>
+                            The size of a dot is its number of links.
+                        </p>
                     </fieldset>
                     <label for='graph-folder' class='section-title mt-4 block'>
                         Folder

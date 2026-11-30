@@ -26,6 +26,15 @@ export function nodeRadius(degree: number, scale = 1): number {
     return base * zoom
 }
 
+/**
+ * The space of a node in the layout of the global graph, its radius in
+ * layout units: the radius of a node at a zoom of 1 (issue 152, R123). The
+ * global graph never draws a node larger than this space times the zoom.
+ */
+export function layoutRadius(degree: number): number {
+    return nodeRadius(degree, 1)
+}
+
 /** The neighbors of each node, from the edges: the neighbors of `n` are `list[start[n]]` to `list[start[n + 1] - 1]`. */
 export interface Adjacency {
     readonly start: Uint32Array

@@ -709,6 +709,22 @@ describe('global graph', () => {
         expect(textOf(select('#graph-help', page) ?? undefined)).toContain('search')
     })
 
+    // Issue 152 (R123): the panel of the filters is the legend of the map: the
+    // color, the name and the number of notes of each type family.
+    test('has a legend: each family of the filters with its number of notes', async () => {
+        const page = await graphPage()
+        const rows = selectAll('.graph-filter-row', page)
+        expect(rows.length).toBeGreaterThan(1)
+        let total = 0
+        for (const row of rows) {
+            expect(select('[data-graph-swatch]', row)).toBeDefined()
+            const count = Number(textOf(select('.graph-filter-count', row) ?? undefined))
+            expect(count).toBeGreaterThan(0)
+            total += count
+        }
+        expect(total).toBe(pages.size)
+    })
+
     test('opens from a button of the header of every page', async () => {
         for (const page of [pageOf(BARREL), await graphPage()]) {
             expect(select('header a[data-graph-link]', page)?.properties['href']).toBe('/-/graph')

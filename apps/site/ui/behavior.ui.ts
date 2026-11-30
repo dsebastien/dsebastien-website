@@ -521,10 +521,13 @@ test.describe('the graph', () => {
         await openPage(page, 'graph', 'dark')
         const status = page.locator('[data-graph-status]')
         const all = await status.textContent()
-        await page.locator('[data-graph-filters] > summary').click()
+        // The panel is the legend: open from the first view on a wide screen (issue 152).
+        const filters = page.locator('[data-graph-filters]')
+        if ((await filters.getAttribute('open')) === null) {
+            await page.locator('[data-graph-filters] > summary').click()
+        }
         await page.locator('input[data-graph-family][value="others"]').uncheck()
         await expect(status).not.toHaveText(all ?? '')
-        await page.locator('[data-graph-filters] > summary').click()
         await page.locator('[data-graph-reset]').click()
         await expect(status).toHaveText(all ?? '')
     })

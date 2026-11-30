@@ -4,13 +4,31 @@
 // are one flat list of numbers, each edge is written as small gaps from the
 // edge before it, which Brotli packs well, and the address of a note comes
 // from its folder and its file name (`graphPathOf`), which is mostly its
-// title, so the file holds no list of addresses (R115, PROTO-09).
+// title, so the file holds no list of addresses (R115, PROTO-09). Version 2
+// (issue 152, R123) adds the clusters: the cluster of each node, and per
+// cluster its label and its disc in both arrangements.
 
 /** The version of the form of the file. A change of the form raises it. */
-export const GRAPH_FORMAT = 1
+export const GRAPH_FORMAT = 2
 
 /** The numbers of one node in `GraphData.nodes`: x, y, type, folder. */
 export const NODE_FIELDS = 4
+
+/** The numbers of one cluster in `GraphData.discs`: label, x, y, radius, tall x, tall y. */
+export const CLUSTER_FIELDS = 6
+
+/** The disc of a cluster, as the page reads it. */
+export interface ClusterDisc {
+    /** The node that names the cluster, or -1 for the cluster of the loose notes. */
+    readonly label: number
+    /** The middle of the disc in the wide arrangement, and its radius. */
+    readonly x: number
+    readonly y: number
+    readonly radius: number
+    /** The middle of the disc in the tall arrangement (a screen held upright); its nodes move with it. */
+    readonly tallX: number
+    readonly tallY: number
+}
 
 /** The graph data file, as the build writes it. */
 export interface GraphData {
@@ -36,6 +54,10 @@ export interface GraphData {
     readonly names: readonly string[]
     /** The edges, each a pair of node indexes `a < b`, in order, as gaps (`encodeEdges`). */
     readonly edges: readonly number[]
+    /** The cluster of each node, an index of a disc. */
+    readonly clusters: readonly number[]
+    /** Per cluster, the numbers of its disc (`CLUSTER_FIELDS`, `discsOf`). */
+    readonly discs: readonly number[]
 }
 
 /**
@@ -87,13 +109,30 @@ export function graphDataFrom(value: unknown): GraphData {
         !Array.isArray(data.titles) ||
         !Array.isArray(data.names) ||
         !Array.isArray(data.edges) ||
+        !Array.isArray(data.clusters) ||
+        !Array.isArray(data.discs) ||
         data.nodes.length !== data.titles.length * NODE_FIELDS ||
         data.names.length !== data.titles.length ||
+        data.clusters.length !== data.titles.length ||
+        data.discs.length % CLUSTER_FIELDS !== 0 ||
         data.edges.length % 2 !== 0
     ) {
         throw new Error('the graph data file does not have the form of the site')
     }
     return data as GraphData
+}
+
+/** The disc of each cluster of a graph data file. */
+export function discsOf(data: GraphData): ClusterDisc[] {
+    const out: ClusterDisc[] = []
+    for (let base = 0; base + CLUSTER_FIELDS <= data.discs.length; base += CLUSTER_FIELDS) {
+        const [label = -1, x = 0, y = 0, radius = 0, tallX = 0, tallY = 0] = data.discs.slice(
+            base,
+            base + CLUSTER_FIELDS
+        )
+        out.push({ label, x, y, radius, tallX, tallY })
+    }
+    return out
 }
 
 /**

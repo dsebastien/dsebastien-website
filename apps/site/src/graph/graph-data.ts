@@ -1,5 +1,6 @@
 import { compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { TYPE_FAMILIES, typeFamilyOf } from '../type-labels.ts'
+import { clusterLabelsOf, clustersOf } from './clusters.ts'
 import {
     encodeEdges,
     filterFolderOf,
@@ -13,8 +14,9 @@ import { LAYOUT_SEED, layoutOf } from './layout.ts'
 // published notes are nodes, and an edge joins two published notes that a
 // link of the link index joins (`SitePages`: the links of the text, the
 // embeds and the links of the properties), in either way, one time. The
-// places come from the layout of the build (`layout.ts`). Every list is in
-// code point order, so the same content gives the same bytes on every system.
+// clusters come from `clusters.ts` and the places from the layout of the
+// build (`layout.ts`, issue 152, R123). Every list is in code point order, so
+// the same content gives the same bytes on every system.
 
 /** A published note, as the graph needs it. */
 export interface GraphNote {
@@ -89,7 +91,16 @@ export function graphDataOf(
         pairs.push([a, b])
     }
     pairs.sort(([a1, b1], [a2, b2]) => a1 - a2 || b1 - b2)
-    const places = layoutOf(ordered.length, pairs, { seed: options.seed ?? LAYOUT_SEED })
+    const clusters = clustersOf(ordered.length, pairs)
+    // A folder note names a folder, not a topic: it names its cluster last.
+    const labels = clusterLabelsOf(
+        clusters,
+        pairs,
+        (node) => ordered[node]?.type?.name === 'folder-notes'
+    )
+    const { places, discs } = layoutOf(ordered.length, pairs, clusters, {
+        seed: options.seed ?? LAYOUT_SEED
+    })
     const nodes: number[] = []
     ordered.forEach((note, index) => {
         nodes.push(
@@ -114,7 +125,16 @@ export function graphDataOf(
         nodes,
         titles: ordered.map((note) => note.title),
         names,
-        edges: encodeEdges(pairs)
+        edges: encodeEdges(pairs),
+        clusters: [...clusters.of],
+        discs: discs.flatMap((disc, cluster) => [
+            labels[cluster] ?? -1,
+            disc.x,
+            disc.y,
+            disc.radius,
+            disc.tallX,
+            disc.tallY
+        ])
     }
 }
 

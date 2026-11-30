@@ -3,6 +3,7 @@ import { showCard, startCard } from './card.ts'
 import { startFullScreen } from './full-screen.ts'
 import {
     decodeEdges,
+    discsOf,
     filterFolderOf,
     graphDataFrom,
     graphPathsOf,
@@ -18,13 +19,21 @@ import { colorsOf, GraphView, type ViewGraph } from './view.ts'
 // view, the full screen and the card of a node (issue 150, R122: a pointer
 // over an answer of the search, or its focus, lights its node). The controls
 // are in the HTML: with no script the page says that the graph needs
-// JavaScript and links to the lists.
+// JavaScript and links to the lists. The graph draws as a map of its
+// clusters (issue 152, R123); the panel of the filters is its legend, open
+// from the first view on a wide screen.
 
 /** How many answers the search of the graph shows. */
 const ANSWERS = 8
 
 /** The mark of the time when the first picture is drawn (PROTO-09). */
 export const FIRST_PICTURE_MARK = 'graph-first-picture'
+
+/** The label of the cluster of the loose notes: the small parts with no large neighbor. */
+export const LOOSE_LABEL = 'Notes with few links'
+
+/** A screen where the legend is open from the first view, beside the picture. */
+const WIDE = '(min-width: 64rem)'
 
 /** The graph of the data file, as the view draws it. */
 function viewGraphOf(data: GraphData): ViewGraph {
@@ -40,13 +49,33 @@ function viewGraphOf(data: GraphData): ViewGraph {
         const type = data.nodes[base + 2] ?? -1
         color[node] = type < 0 ? others : (data.types[type]?.[1] ?? others)
     }
+    // The clusters, and the places of the tall arrangement: a node moves with its disc.
+    const discs = discsOf(data)
+    const of = Uint16Array.from(data.clusters)
+    const tallX = new Float32Array(count)
+    const tallY = new Float32Array(count)
+    for (let node = 0; node < count; node += 1) {
+        const disc = discs[of[node] ?? 0]
+        tallX[node] = (x[node] ?? 0) + (disc === undefined ? 0 : disc.tallX - disc.x)
+        tallY[node] = (y[node] ?? 0) + (disc === undefined ? 0 : disc.tallY - disc.y)
+    }
     return {
         count,
         x,
         y,
         color,
         edges: decodeEdges(data.edges),
-        label: (node) => data.titles[node] ?? ''
+        label: (node) => data.titles[node] ?? '',
+        clusters: {
+            of,
+            discs,
+            tallX,
+            tallY,
+            label: (cluster) => {
+                const node = discs[cluster]?.label ?? -1
+                return node < 0 ? LOOSE_LABEL : (data.titles[node] ?? '')
+            }
+        }
     }
 }
 
@@ -109,7 +138,7 @@ export async function startGraphPage(document: Document): Promise<void> {
     })
     const view = new GraphView(canvas, graph, {
         movable: true,
-        colors: () => colorsOf(root, data.families),
+        colors: () => colorsOf(root, data.families, true),
         onSelect: (node) => {
             if (card !== null) showCard(card, node === undefined ? undefined : cardOf(node))
         }
@@ -165,8 +194,12 @@ export async function startGraphPage(document: Document): Promise<void> {
     }
     filters?.addEventListener('change', applyFilters)
     startFullScreen(root, root.querySelector('[data-graph-fullscreen]'))
-    // The panel of the filters closes on Escape and on a press outside it, as a sheet.
+    // The panel of the filters is the legend: open from the first view on a
+    // wide screen, beside the picture. It closes on Escape and, on a smaller
+    // screen where it covers the picture, on a press outside it, as a sheet.
     if (filters instanceof HTMLDetailsElement) {
+        const wide = matchMedia(WIDE)
+        if (wide.matches) filters.open = true
         const summary = filters.querySelector('summary')
         document.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape' || !filters.open) return
@@ -175,7 +208,11 @@ export async function startGraphPage(document: Document): Promise<void> {
             summary?.focus({ preventScroll: true })
         })
         document.addEventListener('pointerdown', (event) => {
-            if (filters.open && !(event.target instanceof Node && filters.contains(event.target))) {
+            if (
+                filters.open &&
+                !wide.matches &&
+                !(event.target instanceof Node && filters.contains(event.target))
+            ) {
                 filters.open = false
             }
         })

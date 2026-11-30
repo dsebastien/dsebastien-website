@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { TYPE_FAMILIES } from '../type-labels.ts'
 import {
+    CLUSTER_FIELDS,
     decodeEdges,
+    discsOf,
+    GRAPH_FORMAT,
     graphDataFrom,
     graphPathOf,
     graphPathsOf,
@@ -149,8 +152,56 @@ describe('the graph data', () => {
         expect(graphFolderOf('A/B/C/Note.md')).toBe('A/B')
     })
 
-    test('is a file that the page reads', () => {
+    test('is a file that the page reads, of the form of this version only', () => {
         expect(() => graphDataFrom(JSON.parse(graphDataText(graphDataOf([], []))))).not.toThrow()
-        expect(() => graphDataFrom({ version: 2 })).toThrow()
+        expect(GRAPH_FORMAT).toBe(2)
+        const data = graphDataOf(NOTES, LINKS)
+        expect(() => graphDataFrom({ ...data, version: 1 })).toThrow()
+        expect(() => graphDataFrom({ ...data, clusters: data.clusters.slice(1) })).toThrow()
+        expect(() => graphDataFrom({ ...data, discs: data.discs.slice(1) })).toThrow()
+    })
+
+    // Issue 152 (R123): the clusters, their labels and their discs.
+    test('puts each node in a cluster, with a disc and a label per cluster', () => {
+        const data = graphDataOf(NOTES, LINKS)
+        const discs = discsOf(data)
+        expect(data.clusters).toHaveLength(NOTES.length)
+        expect(data.discs.length).toBe(discs.length * CLUSTER_FIELDS)
+        for (const cluster of data.clusters) expect(discs[cluster]).toBeDefined()
+        discs.forEach((disc, cluster) => {
+            // A label is a member of its cluster, or -1 for the cluster of the loose notes.
+            if (disc.label >= 0) expect(data.clusters[disc.label]).toBe(cluster)
+            for (const value of [disc.x, disc.y, disc.radius, disc.tallX, disc.tallY]) {
+                expect(Number.isInteger(value)).toBe(true)
+            }
+        })
+        // Loose links to nothing: it is a loose note, in the cluster with no label.
+        expect(discs[data.clusters[3] ?? 0]?.label).toBe(-1)
+    })
+
+    test('names a cluster by a note that is not a folder note when it can', () => {
+        const notes: GraphNote[] = [
+            ...['A', 'B', 'C', 'D'].map((name) => ({
+                vaultPath: `Top/${name}.md`,
+                path: canonicalPath(`Top/${name}.md`),
+                title: name,
+                type: { name: 'permanent-notes', one: 'Permanent note' }
+            })),
+            {
+                vaultPath: 'Top/Top.md',
+                path: canonicalPath('Top/Top.md'),
+                title: 'Top',
+                type: { name: 'folder-notes', one: 'Folder note' }
+            }
+        ]
+        const links = [
+            ...['A', 'B', 'C', 'D'].map((name) => ({ from: 'Top/Top.md', to: `Top/${name}.md` })),
+            { from: 'Top/A.md', to: 'Top/B.md' },
+            { from: 'Top/A.md', to: 'Top/C.md' }
+        ]
+        const data = graphDataOf(notes, links)
+        const labels = discsOf(data).map((disc) => data.titles[disc.label])
+        expect(labels).toContain('A')
+        expect(labels).not.toContain('Top')
     })
 })
