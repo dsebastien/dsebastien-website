@@ -92,12 +92,18 @@ export function startFullScreen(
     })
     document.addEventListener('fullscreenchange', show)
     // Escape leaves the cover of the window before anything else of the page
-    // sees it (a sheet would close too), but a panel or a dialog over it first.
+    // sees it (a sheet would close too), but a panel or a dialog over it first;
+    // the legend beside the picture of a wide screen (`data-graph-legend`) is no such panel.
     document.defaultView?.addEventListener(
         'keydown',
         (event) => {
             if (event.key !== 'Escape' || !maximized()) return
-            if (document.querySelector('dialog[open], details[data-graph-filters][open]')) return
+            if (
+                document.querySelector(
+                    'dialog[open], details[data-graph-filters][open]:not([data-graph-legend])'
+                )
+            )
+                return
             event.preventDefault()
             event.stopPropagation()
             maximize(false)

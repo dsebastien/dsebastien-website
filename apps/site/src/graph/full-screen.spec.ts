@@ -133,4 +133,19 @@ describe('the full screen of a graph', () => {
         press(button, 'Escape')
         expect(screen.active).toBe(false)
     })
+
+    // Issue 152: on a wide screen the panel is the legend, beside the picture.
+    test('Escape leaves the cover of the window when the open panel is the legend', () => {
+        const { target, button } = parts()
+        withoutApi(target)
+        const screen = startFullScreen(target, button)
+        screen.toggle()
+        const filters = document.querySelector<HTMLDetailsElement>('[data-graph-filters]')
+        if (filters === null) throw new Error('no filters')
+        filters.open = true
+        filters.toggleAttribute('data-graph-legend', true)
+        press(button, 'Escape')
+        expect(screen.active).toBe(false)
+        expect(filters.open).toBe(true)
+    })
 })

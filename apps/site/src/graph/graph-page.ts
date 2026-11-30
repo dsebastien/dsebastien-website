@@ -201,6 +201,12 @@ export async function startGraphPage(document: Document): Promise<void> {
     if (filters instanceof HTMLDetailsElement) {
         const wide = matchMedia(WIDE)
         if (wide.matches) filters.open = true
+        // The full screen knows the legend from a panel over the picture.
+        const mark = (): void => {
+            filters.toggleAttribute('data-graph-legend', wide.matches)
+        }
+        mark()
+        wide.addEventListener('change', mark)
         const summary = filters.querySelector('summary')
         document.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape' || !filters.open || wide.matches) return
