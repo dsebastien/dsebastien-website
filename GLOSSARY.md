@@ -87,7 +87,7 @@ The result of a publication, shown to the author: what is live, what failed, and
 The view of the plugin where the author reviews the publication queue, ticks what goes live, and starts a publication, an unpublish or a takedown.
 
 **Check**:
-The read of the vault and of the copy of the content store that fills the lists of the publication center. It tests its prerequisites first (the settings of the device, the Obsidian Starter Kit, the folder of the attachment storage), so a missing one stops it before the vault is read. While it runs, the publication center shows its step, its count when the step has one, and the time since its start, also when the view opens again. A second request of a check while one runs joins it and gets its result.
+The read of the vault and of the copy of the content store that fills the lists of the publication center. It tests its prerequisites first (the settings of the device, the Obsidian Starter Kit, the folder of the attachment storage), so a missing one stops it before the vault is read. It checks the copy one time, with its fetch, before it reads a file of the copy. While it runs, the publication center shows its step, its count when the step has one, and the time since its start, also when the view opens again. A second request of a check while one runs joins it and gets its result.
 _Avoid_: scan (the part of a check that reads the notes), refresh (the button that asks for a check)
 
 **Unpublish**:

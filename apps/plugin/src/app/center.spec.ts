@@ -409,7 +409,6 @@ describe('the publication center', () => {
         expect(steps).toEqual([
             'testing the prerequisites',
             'fetching the content store',
-            'reading the settings',
             'reading the copy',
             'listing the vault',
             'reading the notes',
@@ -423,6 +422,35 @@ describe('the publication center', () => {
         // One start for the whole check, from the clock of the host.
         expect(new Set(seen.map((one) => one.startedAt.getTime())).size).toBe(1)
         expect(center.state.progress).toBeUndefined()
+    }, 60_000)
+
+    // A check of the copy costs about 20 s in Obsidian on 20,000 notes: a
+    // check makes one, with its fetch, before it reads a file of the copy
+    // (issue 151).
+    test('a check checks the copy once, with its fetch, before it reads the copy', async () => {
+        await using stores = await makeTestStores()
+        const calls: string[] = []
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                verify: (fetch) => {
+                    calls.push(`verify ${fetch}`)
+                    return device.store.verify(fetch)
+                },
+                read: (path) => {
+                    calls.push('read')
+                    return device.store.read(path)
+                }
+            }
+        }))
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        expect(calls.filter((call) => call.startsWith('verify'))).toEqual(['verify try'])
+        expect(calls[0]).toBe('verify try')
+        expect(center.state.settings?.denyList).toEqual(['80 Templates', '90 Locked Shed'])
     }, 60_000)
 
     async function countsOf(stores: TestStores, ticks: () => number): Promise<number[]> {

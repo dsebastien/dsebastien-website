@@ -209,7 +209,8 @@ function worded(result: RefreshResult, moment: RefreshMoment): RefreshResult {
  * says why.
  *
  * A refresh that is still running after the limit is not asked again: the
- * next refresh waits for it first, within the same limit.
+ * next refresh waits for it first. The wait for it and the new call share
+ * one limit (issue 151): a refresh waits at most `limit` in all.
  *
  * @param normalize `normalizePath` of Obsidian
  * @param limit the longest wait for the answer, in milliseconds
@@ -229,6 +230,7 @@ export function serializerLists(
     async function refreshOnce(given: readonly string[]): Promise<RefreshResult> {
         const changed = given.filter((path) => changedByObsidian(path, normalize))
         const paths = given.filter((path) => !changedByObsidian(path, normalize))
+        const started = performance.now()
         if ((await settledWithin(running, limit)) === 'late') {
             return noneRefreshed(
                 given,
@@ -236,7 +238,8 @@ export function serializerLists(
                 true
             )
         }
-        const { result, call } = await refreshOf(app, paths, limit)
+        const left = Math.max(0, limit - (performance.now() - started))
+        const { result, call } = await refreshOf(app, paths, limit, left)
         running = call
         return {
             ...result,
@@ -273,11 +276,16 @@ async function settledWithin(promise: Promise<unknown>, limit: number): Promise<
     }
 }
 
-/** Asks the serializer for these paths. `call` is the call itself, which can run after the limit. */
+/**
+ * Asks the serializer for these paths, and waits for its answer at most
+ * `left` milliseconds of the `limit` of the refresh. `call` is the call
+ * itself, which can run after the limit.
+ */
 async function refreshOf(
     app: PluginHost,
     paths: readonly string[],
-    limit: number
+    limit: number,
+    left: number
 ): Promise<{ result: RefreshResult; call: Promise<unknown> }> {
     const done = (result: RefreshResult): { result: RefreshResult; call: Promise<unknown> } => ({
         result,
@@ -308,7 +316,7 @@ async function refreshOf(
     const late = new Promise<'late'>((resolve) => {
         timer = setTimeout(() => {
             resolve('late')
-        }, limit)
+        }, left)
     })
     let answer: unknown
     try {

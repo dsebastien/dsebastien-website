@@ -2,13 +2,14 @@ import type { FormerPath } from '@dsebastien-website/resolver'
 import { ATTACHMENT_HASH, isAttachmentList } from './attachments.ts'
 import type { Attachment } from './attachments.ts'
 import { isVaultPath } from './configuration.ts'
-import { sha256Hex } from './hash.ts'
+import { contentHash, sha256Hex } from './hash.ts'
 import { parseJson } from './json.ts'
 import type { NoteLink } from './links.ts'
 import { isNoteType } from './note-types.ts'
 import type { NoteType } from './note-types.ts'
 import { compareCodePoints } from './order.ts'
 import type { Original } from './originals.ts'
+import { eachInPool } from './pool.ts'
 import type { ContentStore } from './ports.ts'
 import { isCanonicalTime } from './run.ts'
 
@@ -333,20 +334,44 @@ export function manifestFile(id: string): string {
  * the name of its entry, and when two entries have the same path.
  */
 export async function readManifest(store: ContentStore): Promise<Map<string, ManifestEntry>> {
+    return (await readManifestWithHash(store)).entries
+}
+
+/**
+ * `readManifest`, with the hash of the manifest that the record of a plan
+ * holds (`state.manifest`): each file with the hash of its text, from the
+ * same read (issue 151). The files are read side by side, and taken in the
+ * order of the listing.
+ */
+export async function readManifestWithHash(
+    store: ContentStore
+): Promise<{ entries: Map<string, ManifestEntry>; hash: string }> {
     const entries = new Map<string, ManifestEntry>()
-    for (const file of await store.list(MANIFEST_FOLDER)) {
-        const text = await store.read(file)
-        if (text === undefined) {
-            continue
+    let lines = ''
+    await eachInPool(
+        await store.list(MANIFEST_FOLDER),
+        async (file) => {
+            const text = await store.read(file)
+            return {
+                file,
+                hash: contentHash(text ?? ''),
+                entry: text === undefined ? undefined : parseManifestEntry(text, file)
+            }
+        },
+        ({ file, hash, entry }) => {
+            // A file that went away since the listing counts with an empty text.
+            lines += `${file}\n${hash}\n`
+            if (entry === undefined) {
+                return
+            }
+            if (file !== manifestFile(entry.id)) {
+                throw new Error(`${file} does not have the name of its manifest entry`)
+            }
+            if (entries.has(entry.path)) {
+                throw new Error(`two manifest entries have the path "${entry.path}"`)
+            }
+            entries.set(entry.path, entry)
         }
-        const entry = parseManifestEntry(text, file)
-        if (file !== manifestFile(entry.id)) {
-            throw new Error(`${file} does not have the name of its manifest entry`)
-        }
-        if (entries.has(entry.path)) {
-            throw new Error(`two manifest entries have the path "${entry.path}"`)
-        }
-        entries.set(entry.path, entry)
-    }
-    return entries
+    )
+    return { entries, hash: contentHash(lines) }
 }

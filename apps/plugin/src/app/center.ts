@@ -267,9 +267,10 @@ export interface CenterState {
     /** The queue of the last check, or `undefined` before the first one. */
     readonly queue?: PublicationQueue
     /**
-     * The settings of the content store at the last check (R114), read as
-     * `guards` reads them: also when a deny list entry that names no folder
-     * stops the check, so the author can correct it.
+     * The settings of the content store at the last check (R114), from the
+     * configuration that the check reads (issue 151): also when a deny list
+     * entry that names no folder stops the check, so the author can correct
+     * it.
      */
     readonly settings?: StoreSettings
     /**
@@ -1258,22 +1259,12 @@ export class PublicationCenter {
         await noteTypesReady(device.noteTypes)
         await device.attachments.ready?.()
         // The copy is fetched first, when the network allows it, so that
-        // `behind` is the state of now (PUB-30, PERF-16). Not while a run
-        // holds the lock of the device: `status` then stops with its message.
-        progress({ step: 'fetching the content store' })
-        const lock = await device.local.lock({ command: 'check' })
-        let fetched = { reached: true }
-        if (lock.taken) {
-            try {
-                fetched = await device.store.verify('try')
-            } finally {
-                await device.local.release(lock.text)
-            }
-        }
-        progress({ step: 'reading the settings' })
-        await this.#readSettings(device)
+        // `behind` is the state of now (PUB-30, PERF-16), in the one check of
+        // the copy of the check (issue 151). The settings of the view come
+        // from the configuration that the check reads (R114).
         const {
             queue,
+            reached,
             edits,
             guardedEntries,
             sources,
@@ -1282,7 +1273,13 @@ export class PublicationCenter {
             openHashes,
             twins,
             changedByObsidian
-        } = await statusWithEdits(device, progress)
+        } = await statusWithEdits(device, {
+            fetch: 'try',
+            progress,
+            settings: (settings) => {
+                this.#set({ settings })
+            }
+        })
         this.#checkedSources = sources
         this.#refreshedTexts.clear()
         this.#writtenWithoutHash.clear()
@@ -1300,22 +1297,8 @@ export class PublicationCenter {
         })
         const { counts } = queue
         this.#log(
-            `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${fetched.reached ? '' : ' (no network: the last fetch)'}`
+            `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${reached ? '' : ' (no network: the last fetch)'}`
         )
-    }
-
-    /**
-     * Reads the settings of the content store for the view (R114). A copy
-     * that cannot be read keeps the last settings: the check that follows
-     * says why.
-     */
-    async #readSettings(device: Device): Promise<void> {
-        try {
-            const { denyList, noindexFolders } = await guards(device)
-            this.#set({ settings: { denyList, noindexFolders } })
-        } catch {
-            // The check reads the same files, and its error names the cause.
-        }
     }
 
     /**

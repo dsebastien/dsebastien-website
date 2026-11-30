@@ -44,7 +44,8 @@ import {
     manifestFile,
     NOTES_FOLDER,
     noteId,
-    readManifest
+    readManifest,
+    readManifestWithHash
 } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
 import { isNoteType, sameNoteType } from './note-types.ts'
@@ -62,7 +63,15 @@ import {
 } from './plan.ts'
 import type { NormalSelection, PublicationPlan, Selection } from './plan.ts'
 import { hasListToRefresh, listsNotRefreshed, liveQueries } from './frozen.ts'
-import type { Device, Fetch, LockHolder, NoteTypes, RefreshResult, Sealer } from './ports.ts'
+import type {
+    Device,
+    Fetch,
+    LockHolder,
+    NoteTypes,
+    RefreshResult,
+    Sealer,
+    Verified
+} from './ports.ts'
 import { computeQueue, movedEntry, noteTypesOf } from './queue.ts'
 import type { GuardedEntry, Move, ProgressListener, PublicationQueue, Scan } from './queue.ts'
 import { foldMoves, movedFolder, parseMarkers, readJournals, RENAMES_FILE } from './renames.ts'
@@ -218,10 +227,14 @@ function messageOf(error: unknown): string {
 /** Reads the configuration and checks it against the vault. */
 async function readConfiguration(
     device: Device,
-    journals: JournalState
+    journals: JournalState,
+    settings?: (settings: StoreSettings) => void
 ): Promise<{ configuration: Configuration; hash: string }> {
     const text = await configurationText(device)
     const configuration = parseConfiguration(text)
+    // The settings of the view come before the check of GATE-38, so a deny
+    // list that stops every run is shown, and corrected (R114).
+    settings?.({ denyList: configuration.denyList, noindexFolders: configuration.noindexFolders })
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates (GATE-38).
     for (const folder of configuration.denyList) {
@@ -240,13 +253,18 @@ async function readConfiguration(
     return { configuration, hash: contentHash(text) }
 }
 
-/** The hash of the manifest: each file with the hash of its text. */
-async function manifestHash(device: Device): Promise<string> {
-    let lines = ''
-    for (const file of await device.store.list(MANIFEST_FOLDER)) {
-        lines += `${file}\n${contentHash((await device.store.read(file)) ?? '')}\n`
-    }
-    return contentHash(lines)
+/** The settings of the content store that the view shows (R114): the deny list and the noindex folders. */
+export interface StoreSettings {
+    readonly denyList: readonly string[]
+    readonly noindexFolders: readonly string[]
+}
+
+/** What a read of the state gives along the way. */
+export interface StateOptions {
+    /** Takes the steps of the run, for the view of a check (issue 149). */
+    readonly progress?: ProgressListener
+    /** Takes the settings as soon as the configuration is read, also when a later step stops the run. */
+    readonly settings?: (settings: StoreSettings) => void
 }
 
 /** The state of the device that the queue is computed from. */
@@ -255,6 +273,8 @@ interface State {
     readonly configurationHash: string
     /** The hash of `renames.json`, or `none`. */
     readonly renamesHash: string
+    /** The hash of the manifest that the scan read (`state.manifest` of the record of a plan). */
+    readonly manifestHash: string
     /** The number of commits of the content store, at the last fetch, that the copy does not have. */
     readonly behind: number
     /** False when the run tried to fetch and the content store could not be reached. */
@@ -271,24 +291,26 @@ interface State {
  */
 async function readState(
     device: Device,
-    fetch: Fetch,
-    progress?: ProgressListener
+    /** How the copy is checked, or the check of the copy that the run made already (issue 151). */
+    fetch: Fetch | Verified,
+    options: StateOptions = {}
 ): Promise<State> {
+    const { progress } = options
     progress?.({ step: 'reading the copy' })
-    const { behind, reached } = await device.store.verify(fetch)
-    if (fetch !== 'none') {
+    const { behind, reached } = typeof fetch === 'string' ? await device.store.verify(fetch) : fetch
+    if (typeof fetch === 'string' && fetch !== 'none') {
         refuseWhenBehind(behind)
     }
     const renames = await device.store.read(RENAMES_FILE)
     const journals = await readJournals(device.renames, parseMarkers(renames))
-    const { configuration, hash } = await readConfiguration(device, journals)
+    const { configuration, hash } = await readConfiguration(device, journals, options.settings)
     // A log that is not valid stops every run (R69).
     const edits = parseEdits(await device.store.read(EDITS_FILE))
     // So does a list of withdrawn keys that is not valid (issue 120).
     parseWithdrawn(await device.store.read(WITHDRAWN_FILE))
     // The state of the copy is trusted only when a commit of the tool sealed it (R104).
     await refuseUnsealed(device)
-    const manifest = await readManifest(device.store)
+    const { entries: manifest, hash: manifestHash } = await readManifestWithHash(device.store)
     return {
         scan: await computeQueue({
             vault: device.vault,
@@ -301,6 +323,7 @@ async function readState(
         }),
         configurationHash: hash,
         renamesHash: renames === undefined ? 'none' : contentHash(renames),
+        manifestHash,
         behind,
         reached
     }
@@ -509,6 +532,17 @@ export async function status(given: Device): Promise<PublicationQueue> {
     return (await statusWithEdits(given)).queue
 }
 
+/** How the publication center asks for the queue (issue 151). */
+export interface StatusOptions extends StateOptions {
+    /**
+     * `try` fetches the content store first, as the check of the publication
+     * center does (PUB-30, PERF-16), in the one check of the copy of the run,
+     * and never refuses a copy that is behind: the queue says it. `none` (the
+     * default) reads no network, as `status`.
+     */
+    readonly fetch?: 'none' | 'try'
+}
+
 /**
  * The publication queue, and the events of the edits of the guards that the
  * next plan shows (R69), from one read of the copy: the publication center
@@ -516,10 +550,11 @@ export async function status(given: Device): Promise<PublicationQueue> {
  */
 export async function statusWithEdits(
     given: Device,
-    /** Takes the steps of the run, for the view of a check (issue 149). */
-    progress?: ProgressListener
+    options: StatusOptions = {}
 ): Promise<{
     readonly queue: PublicationQueue
+    /** False when the check fetched and the content store could not be reached: the queue uses the last fetch. */
+    readonly reached: boolean
     readonly edits: readonly EditEvent[]
     /** The published entries whose attachments list a file under a guard now (`guardedAttachments` of a plan). */
     readonly guardedEntries: readonly GuardedEntry[]
@@ -545,16 +580,42 @@ export async function statusWithEdits(
     readonly changedByObsidian: readonly string[]
 }> {
     const device = forRun(given)
-    await refuseWhenLocked(device)
-    if ((await readJournal(device))?.step === 'write') {
-        throw new Error(
-            'a publication stopped halfway on this device. status writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
-        )
+    const { progress, settings } = options
+    const stopped = async (): Promise<void> => {
+        if ((await readJournal(device))?.step === 'write') {
+            throw new Error(
+                'a publication stopped halfway on this device. status writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
+            )
+        }
     }
-    const state = await readState(device, 'none', progress)
+    let verified: Verified | undefined
+    if (options.fetch === 'try') {
+        // The one check of the copy of the run (issue 151), with its fetch:
+        // with the lock of the device, so that no run changes the copy
+        // meanwhile. The lock of a run stops the check with its message.
+        progress?.({ step: 'fetching the content store' })
+        const lock = await device.local.lock({ command: 'check' })
+        if (!lock.taken) {
+            throw new Error(lockMessage(lock.text))
+        }
+        try {
+            await stopped()
+            verified = await device.store.verify('try')
+        } finally {
+            await device.local.release(lock.text)
+        }
+    } else {
+        await refuseWhenLocked(device)
+        await stopped()
+    }
+    const state = await readState(device, verified ?? 'none', {
+        ...(progress === undefined ? {} : { progress }),
+        ...(settings === undefined ? {} : { settings })
+    })
     progress?.({ step: 'reading the history of the copy' })
     return {
         queue: { ...state.scan.queue, behind: state.behind },
+        reached: state.reached,
         edits: eventsSince(state.scan.edits),
         guardedEntries: state.scan.guardedEntries,
         sources: new Map(
@@ -712,7 +773,10 @@ async function recordFor(
     selectionFor: (scan: Scan) => NormalSelection,
     fetch: Fetch
 ): Promise<Computed> {
-    const { scan, configurationHash, renamesHash, reached } = await readState(device, fetch)
+    const { scan, configurationHash, renamesHash, manifestHash, reached } = await readState(
+        device,
+        fetch
+    )
     // An unpublish holds every changed note that it does not name: its
     // selection comes from the queue of the same scan.
     const selection = selectionFor(scan)
@@ -777,7 +841,7 @@ async function recordFor(
         state: {
             configuration: configurationHash,
             journals: scan.journals.hash,
-            manifest: await manifestHash(device),
+            manifest: manifestHash,
             notes,
             renames: renamesHash
         }
@@ -2111,7 +2175,7 @@ async function takeDownLocked(
     // A takedown never waits for a confirmation of the state (R104), and seals
     // its commit only when the state before it was sealed.
     const sealer = await takedownSealer(device)
-    const manifest = await readManifest(device.store)
+    const { entries: manifest, hash: manifestHash } = await readManifestWithHash(device.store)
     // First the files of the storage that no published note uses: a takedown
     // that stopped after its push left the files of its notes there, and its
     // notes have no entry any more, so this run stops below when it names
@@ -2128,9 +2192,7 @@ async function takeDownLocked(
     const entries = named.flatMap((path) => manifest.get(path) ?? [])
     // The id names the takedown in the journal and in the message of its
     // commit, so a recovery finds the commit. It is outside the parity rule.
-    const id = sha256Hex(
-        toCanonicalJson({ manifest: await manifestHash(device), takedown: named })
-    ).slice(0, 16)
+    const id = sha256Hex(toCanonicalJson({ manifest: manifestHash, takedown: named })).slice(0, 16)
     const paths = sortByCodePoint(entries.flatMap((entry) => filesOfNote(entry.path, entry.id)))
     const head = await device.store.head()
     await ownLock()

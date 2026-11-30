@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { fingerprintsAfter, KEPT_FINGERPRINTS, keepsFingerprint } from './manifest.ts'
+import { rejectionOf } from '@dsebastien-website/testing'
+import { contentHash } from './hash.ts'
+import {
+    fingerprintsAfter,
+    KEPT_FINGERPRINTS,
+    keepsFingerprint,
+    manifestFile,
+    noteId,
+    readManifestWithHash
+} from './manifest.ts'
+import type { ContentStore } from './ports.ts'
 
 // The fingerprints of a manifest entry after a publication (decision R108).
 // The Rust twin has the same tests (`cli/src/manifest.rs`).
@@ -63,5 +73,76 @@ describe('a fingerprint that an entry keeps (R108)', () => {
 
     test('an entry with no fingerprint yet keeps none', () => {
         expect(keepsFingerprint({}, hash('a'), DEFAULT)).toBe(false)
+    })
+})
+
+// The manifest of a check is read once (issue 151): the hash that the record
+// of a plan holds comes from the same read, with the value of the second
+// read that it replaces.
+describe('the read of the manifest and its hash', () => {
+    const TIME = '2031-04-01T08:00:00Z'
+
+    function entryText(path: string): { file: string; text: string } {
+        const id = noteId(path, TIME)
+        return {
+            file: manifestFile(id),
+            text: `${JSON.stringify({
+                aliases: [],
+                attachments: [],
+                cleanedHash: hash('c'),
+                cleaningVersion: 1,
+                firstPublished: TIME,
+                formerPaths: [],
+                id,
+                lastPublished: TIME,
+                links: [],
+                path,
+                sourceHash: hash('s'),
+                state: 'published'
+            })}\n`
+        }
+    }
+
+    /** A content store in memory: only `list` and `read` are asked. */
+    function storeOf(files: Map<string, string | undefined>): ContentStore {
+        return {
+            list: () => Promise.resolve([...files.keys()]),
+            read: (file: string) => Promise.resolve(files.get(file))
+        } as unknown as ContentStore
+    }
+
+    test('the hash is each file with the hash of its text, in the order of the listing', async () => {
+        const one = entryText('One.md')
+        const two = entryText('Two.md')
+        const files = new Map<string, string | undefined>(
+            [one, two].map(({ file, text }) => [file, text])
+        )
+        // A file that went away since the listing counts with an empty text.
+        files.set('manifest/gone.json', undefined)
+
+        const { entries, hash: manifestHash } = await readManifestWithHash(storeOf(files))
+
+        const lines = [...files].map(([file, text]) => `${file}\n${contentHash(text ?? '')}\n`)
+        expect(manifestHash).toBe(contentHash(lines.join('')))
+        expect([...entries.keys()]).toEqual(['One.md', 'Two.md'])
+    })
+
+    test('an empty manifest has the hash of no line', async () => {
+        expect((await readManifestWithHash(storeOf(new Map()))).hash).toBe(contentHash(''))
+    })
+
+    test('the first file in the order of the listing that is not an entry stops the read', async () => {
+        const files = new Map<string, string | undefined>()
+        for (let index = 0; index < 100; index += 1) {
+            const { file, text } = entryText(`Note ${String(index)}.md`)
+            files.set(file, text)
+        }
+        const keys = [...files.keys()]
+        files.set(keys[40] as string, 'not json')
+        files.set(keys[70] as string, 'not json either')
+
+        expect(await rejectionOf(readManifestWithHash(storeOf(files)))).toBe(
+            `${String(keys[40])} is not a manifest entry`
+        )
     })
 })

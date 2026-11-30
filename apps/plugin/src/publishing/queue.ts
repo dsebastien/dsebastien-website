@@ -14,6 +14,7 @@ import { removeProperty, setProperty } from './frontmatter.ts'
 import { guardOf, guardOfPath } from './guards.ts'
 import { contentHash } from './hash.ts'
 import { LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
+import type { Targets } from './links.ts'
 import { keepsFingerprint } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
 import {
@@ -31,6 +32,7 @@ import type { NoteType } from './note-types.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { postFrom, postPropertiesOf } from './originals.ts'
 import type { PostProperties } from './originals.ts'
+import { eachInPool, mapInPool } from './pool.ts'
 import type { NoteTypes, Vault } from './ports.ts'
 import { foldMoves, formerPathsAfter } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
@@ -225,12 +227,12 @@ export interface Scan {
 
 /**
  * A step of a check (issue 149), as the publication center shows it while the
- * check runs: the center has the first three, the logic the others.
+ * check runs: the center has the first one, the logic the others. The
+ * settings of the view come with the read of the copy (issue 151).
  */
 export type CheckStep =
     | 'testing the prerequisites'
     | 'fetching the content store'
-    | 'reading the settings'
     | 'reading the copy'
     | 'listing the vault'
     | 'reading the notes'
@@ -436,49 +438,70 @@ export async function computeQueue(input: {
     const scanned = await scanVault(input.vault, input.configuration)
     const total = scanned.notes.length
     let done = 0
-    for (const path of scanned.notes) {
-        progress({ step: 'reading the notes', done, total })
-        done += 1
-        let text: string | undefined
-        try {
-            text = await input.vault.read(path)
-        } catch (error) {
-            // A note that cannot be read is never taken for a note without the ignore property.
-            throw new Error(
-                `"${path}" cannot be read: it ${error instanceof Error ? error.message : 'failed'}`,
-                { cause: error }
-            )
+    progress({ step: 'reading the notes', done, total })
+    // The notes are read side by side (issue 151); each read keeps only the
+    // hashes and the facts of its note, and the results are taken in the
+    // order of the scan.
+    await eachInPool(
+        scanned.notes,
+        async (path) => {
+            let text: string | undefined
+            try {
+                text = await input.vault.read(path)
+            } catch (error) {
+                // A note that cannot be read is never taken for a note without the ignore property.
+                throw new Error(
+                    `"${path}" cannot be read: it ${error instanceof Error ? error.message : 'failed'}`,
+                    { cause: error }
+                )
+            }
+            if (text === undefined) {
+                // The file went away during the scan.
+                return undefined
+            }
+            const source = sourceOf(text)
+            const published = publishedPaths.has(path)
+            return {
+                // The scan left the folders of the deny list out, so only the ignore property is left.
+                ignored: guardOf(path, text, input.configuration) !== undefined,
+                ...(published
+                    ? { linkPaths: linkPathsOf(source), post: postPropertiesOf(source) }
+                    : {}),
+                note: {
+                    textHash: contentHash(text),
+                    sourceHash: contentHash(source),
+                    stateIsSet: setProperty(text, STATE_PROPERTY, 'true') === text,
+                    namesState: removeProperty(text, STATE_PROPERTY) !== text,
+                    ...(published
+                        ? {
+                              fingerprint: fingerprintOf(
+                                  text,
+                                  input.configuration.fingerprintIgnoredProperties
+                              )
+                          }
+                        : {})
+                } satisfies ScannedNote
+            }
+        },
+        (read, index) => {
+            done += 1
+            progress({ step: 'reading the notes', done, total })
+            const path = scanned.notes[index] as string
+            if (read === undefined) {
+                return
+            }
+            if (read.ignored) {
+                ignored.add(path)
+            }
+            if (read.linkPaths !== undefined) {
+                linkPaths.set(path, read.linkPaths)
+            }
+            if (read.post !== undefined) {
+                posts.set(path, read.post)
+            }
+            notes.set(path, read.note)
         }
-        if (text === undefined) {
-            // The file went away during the scan.
-            continue
-        }
-        // The scan left the folders of the deny list out, so only the ignore property is left.
-        if (guardOf(path, text, input.configuration) !== undefined) {
-            ignored.add(path)
-        }
-        const source = sourceOf(text)
-        if (publishedPaths.has(path)) {
-            linkPaths.set(path, linkPathsOf(source))
-            posts.set(path, postPropertiesOf(source))
-        }
-        notes.set(path, {
-            textHash: contentHash(text),
-            sourceHash: contentHash(source),
-            stateIsSet: setProperty(text, STATE_PROPERTY, 'true') === text,
-            namesState: removeProperty(text, STATE_PROPERTY) !== text,
-            ...(publishedPaths.has(path)
-                ? {
-                      fingerprint: fingerprintOf(
-                          text,
-                          input.configuration.fingerprintIgnoredProperties
-                      )
-                  }
-                : {})
-        })
-    }
-
-    progress({ step: 'reading the notes', done: total, total })
+    )
 
     // A link that Obsidian leads to a file under a guard must not lead to
     // another file of the same name. So the files of the deny list folders
@@ -531,6 +554,52 @@ export async function computeQueue(input: {
         unchanged: [] as string[]
     }
     const published = [...manifest.values()].filter((entry) => entry.state === 'published').length
+    // The links of each published note that the loop below compares, and
+    // the sizes, then the hashes, of their files, read side by side (issue
+    // 151). The loop reads them from the reader in its own order, so a file
+    // that cannot be read stops it with the error of a loop of one read at a
+    // time, and a file above the size limit is still never read.
+    const targetsOf = new Map<string, Targets>()
+    for (const [path, entry] of manifest) {
+        if (
+            entry.state === 'published' &&
+            notes.has(path) &&
+            !ignored.has(path) &&
+            !moves.underGuard.has(path)
+        ) {
+            targetsOf.set(path, linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded))
+        }
+    }
+    try {
+        await mapInPool(
+            [
+                ...new Set(
+                    [...targetsOf.values()].flatMap((targets) =>
+                        targets.files.map(({ path }) => path)
+                    )
+                )
+            ],
+            (file) => files.size(file)
+        )
+        const hashed = new Set<string>()
+        for (const [path, targets] of targetsOf) {
+            const entry = manifest.get(path)
+            if (
+                entry !== undefined &&
+                notes.get(path)?.sourceHash === entry.sourceHash &&
+                entry.cleaningVersion === CLEANING_VERSION &&
+                (await tooLargeOf(path, targets.files, files)).length === 0 &&
+                sameLinks(targets.links, entry.links)
+            ) {
+                for (const file of targets.files) {
+                    hashed.add(file.path)
+                }
+            }
+        }
+        await mapInPool([...hashed], (file) => files.facts(file))
+    } catch {
+        // The loop below meets the same error, in its order.
+    }
     let compared = 0
     for (const [path, entry] of manifest) {
         if (entry.state !== 'published') {
@@ -546,7 +615,8 @@ export async function computeQueue(input: {
             lists.toRemove.push(path)
             continue
         }
-        const targets = linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
+        const targets =
+            targetsOf.get(path) ?? linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
         // Only the sizes: a file above the limit is never read (issue 72).
         const tooLarge = await tooLargeOf(path, targets.files, files)
         lists.tooLarge.push(...tooLarge)

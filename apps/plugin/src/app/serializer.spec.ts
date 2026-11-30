@@ -299,6 +299,43 @@ describe('the Dataview Serializer in Obsidian', () => {
         expect(second.problems[0]?.message).toContain('still runs an earlier refresh')
     })
 
+    // A dry run once waited 20 minutes with no work (issue 151): the wait for
+    // an earlier call that ends just before the limit, then a new call that
+    // never answers, each had a limit of its own. One refresh waits at most
+    // the limit in all.
+    test('the wait for an earlier call and the new call share one limit', async () => {
+        let calls = 0
+        let endFirst = (): void => undefined
+        const lists = listsOf(
+            host(
+                serializer(() => {
+                    calls += 1
+                    return calls === 1
+                        ? new Promise((resolve) => {
+                              endFirst = () => {
+                                  resolve({ state: 'ready', notes: [note('A.md', 'unchanged')] })
+                              }
+                          })
+                        : new Promise(() => undefined)
+                })
+            ),
+            200
+        )
+        await lists.refresh(['A.md'])
+
+        const started = performance.now()
+        const second = lists.refresh(['A.md'])
+        setTimeout(() => {
+            endFirst()
+        }, 150)
+        const result = await second
+
+        expect(calls).toBe(2)
+        expect(performance.now() - started).toBeLessThan(330)
+        expect(result.refreshed.size).toBe(0)
+        expect(result.problems[0]?.message).toContain('did not answer within')
+    })
+
     test('a serializer that does not answer in time refreshes no note', async () => {
         const lists = listsOf(host(serializer(() => new Promise(() => undefined))), 20)
 

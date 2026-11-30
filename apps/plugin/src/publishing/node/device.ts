@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { toCanonicalJson } from '../canonical.ts'
 import { compareCodePoints, sortByCodePoint } from '../order.ts'
+import { mapInPool } from '../pool.ts'
 import type {
     AttachmentStorage,
     ContentStore,
@@ -101,13 +102,25 @@ async function writeWhole(path: string, text: string): Promise<void> {
 /** The files and the folders of one folder, by name. A symbolic link is neither. */
 type Listing = ReadonlyMap<string, 'file' | 'folder'>
 
+/** What the vault of one run keeps until its end (issues 69 and 151). */
+interface RunCache {
+    /** The listing of each folder. */
+    readonly listings: Map<string, Promise<Listing>>
+    /** The kind of each folder of a path that the run checked, from its own `lstat`. */
+    readonly folders: Map<string, Promise<'file' | 'folder' | undefined>>
+}
+
 /**
- * The vault of a folder. A vault for one run (`listings` given) lists each
- * folder one time and keeps the listing until the end of the run (issue 69):
- * a check of the exact path of a note would else list the folder of each note
- * again. A vault with no `listings` lists the folder at each call.
+ * The vault of a folder. A vault for one run (`run` given) lists each folder
+ * one time and keeps the listing until the end of the run (issue 69): a check
+ * of the exact path of a note would else list the folder of each note again.
+ * It also keeps the kind of each folder of a path that it checked (issue
+ * 151): a check of 20,000 notes would else ask the kind of the same folders
+ * about 100,000 times. A vault with no `run` lists the folder and asks each
+ * kind at each call.
  */
-function folderVault(folder: string, listings?: Map<string, Promise<Listing>>): Vault {
+function folderVault(folder: string, run?: RunCache): Vault {
+    const listings = run?.listings
     function listing(path: string): Promise<Listing> {
         const kept = listings?.get(path)
         if (kept !== undefined) {
@@ -143,13 +156,16 @@ function folderVault(folder: string, listings?: Map<string, Promise<Listing>>): 
      * system that ignores letter case would else open `90 locked shed/` for
      * the folder `90 Locked Shed/` of the deny list. A symbolic link is
      * nothing: it can lead to a file that the guards would refuse, or out of
-     * the vault. The listing is the one of the run, and the kind of each part
-     * is read again now, so a part that became a link since is nothing too.
+     * the vault. The listing is the one of the run. The kind of the last part
+     * is read again now, so an entry that became a link since is nothing too;
+     * the kind of each folder before it is the one of the run (issue 151), as
+     * its listing is.
      */
     async function exactEntry(path: string): Promise<'file' | 'folder' | undefined> {
         let parent = ''
         let kind: 'file' | 'folder' | undefined
-        for (const part of path.split('/')) {
+        const parts = path.split('/')
+        for (const [index, part] of parts.entries()) {
             if (kind === 'file') {
                 return undefined
             }
@@ -163,18 +179,34 @@ function folderVault(folder: string, listings?: Map<string, Promise<Listing>>): 
                 return undefined
             }
             parent = parent === '' ? part : `${parent}/${part}`
-            let now
-            try {
-                now = await lstat(join(folder, parent))
-            } catch {
-                return undefined
-            }
-            kind = now.isFile() ? 'file' : now.isDirectory() ? 'folder' : undefined
+            kind = await (index < parts.length - 1 ? folderKind(parent) : kindNow(parent))
             if (kind === undefined) {
                 return undefined
             }
         }
         return kind
+    }
+
+    /** The kind of the entry at this vault path now: a file, a folder, or nothing (a link, or no entry). */
+    async function kindNow(path: string): Promise<'file' | 'folder' | undefined> {
+        let now
+        try {
+            now = await lstat(join(folder, path))
+        } catch {
+            return undefined
+        }
+        return now.isFile() ? 'file' : now.isDirectory() ? 'folder' : undefined
+    }
+
+    /** The kind of a folder of a path: one time per run for the vault of a run. */
+    function folderKind(path: string): Promise<'file' | 'folder' | undefined> {
+        const kept = run?.folders.get(path)
+        if (kept !== undefined) {
+            return kept
+        }
+        const read = kindNow(path)
+        run?.folders.set(path, read)
+        return read
     }
 
     /** The bytes of the file with exactly this vault path, or `undefined` when there is none. */
@@ -253,7 +285,7 @@ function folderVault(folder: string, listings?: Map<string, Promise<Listing>>): 
             await writeWhole(join(folder, path), text)
             return true
         },
-        forRun: () => folderVault(folder, new Map())
+        forRun: () => folderVault(folder, { listings: new Map(), folders: new Map() })
     }
 }
 
@@ -422,12 +454,25 @@ function waysOut(different: readonly { code: string; path: string }[], folder: s
 /** The content store cannot be reached: no network, or no such repository. */
 class Unreachable extends Error {}
 
-function gitContentStore(folder: string, program = 'git'): ContentStore {
-    /** Runs git in the copy. The input goes to its standard input. */
+/**
+ * The longest wait for one git command that reaches the content store (the
+ * fetch and its question before it). Every wait of a run has an end (issue
+ * 151): a network that does not answer, or a question for a password that
+ * nobody sees, would else stop the run with no end.
+ */
+export const FETCH_LIMIT = 5 * 60 * 1000
+
+function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIMIT): ContentStore {
+    /**
+     * Runs git in the copy. The input goes to its standard input. With a
+     * `limit`, git is stopped after that many milliseconds, and the command
+     * throws.
+     */
     const gitWith = async (
         args: readonly string[],
         input: string | Uint8Array,
-        options: readonly string[] = GIT_OPTIONS
+        options: readonly string[] = GIT_OPTIONS,
+        limit?: number
     ): Promise<string> => {
         // Literal paths: a note name with `[`, `*` or `?` must never be read
         // as a pattern that names other files too. No conversion of line
@@ -443,7 +488,28 @@ function gitContentStore(folder: string, program = 'git'): ContentStore {
         // not the error of the command.
         stdin?.on('error', () => undefined)
         stdin?.end(input)
-        return (await running).stdout
+        if (limit === undefined) {
+            return (await running).stdout
+        }
+        // A program that git started can keep the pipes open after git
+        // stops: the run does not wait for them.
+        running.catch(() => undefined)
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                running.child.kill()
+                reject(
+                    new Error(
+                        `git ${args[0] ?? ''} did not end within ${String(Math.round(limit / 1000))} s`
+                    )
+                )
+            }, limit)
+        })
+        try {
+            return (await Promise.race([running, late])).stdout
+        } finally {
+            clearTimeout(timer)
+        }
     }
     const gitRaw = (...args: string[]): Promise<string> => gitWith(args, '')
     const git = async (...args: string[]): Promise<string> => (await gitRaw(...args)).trim()
@@ -477,13 +543,20 @@ function gitContentStore(folder: string, program = 'git'): ContentStore {
     const fetchMain = async (): Promise<void> => {
         let remote: string
         try {
-            remote = await git('ls-remote', '--quiet', 'origin', 'refs/heads/main')
+            remote = (
+                await gitWith(
+                    ['ls-remote', '--quiet', 'origin', 'refs/heads/main'],
+                    '',
+                    GIT_OPTIONS,
+                    fetchLimit
+                )
+            ).trim()
             if (remote !== '') {
-                await gitRaw(
-                    'fetch',
-                    '--quiet',
-                    'origin',
-                    '+refs/heads/main:refs/remotes/origin/main'
+                await gitWith(
+                    ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
+                    '',
+                    GIT_OPTIONS,
+                    fetchLimit
                 )
             }
         } catch (error) {
@@ -817,13 +890,14 @@ function gitContentStore(folder: string, program = 'git'): ContentStore {
                         return { mode, hash, path: entry.slice(tab + 1) }
                     })
                     .filter((entry) => entry.mode !== '120000')
-                const present: typeof committed = []
-                for (const entry of committed) {
-                    const kind = await lstat(join(folder, entry.path)).catch(() => undefined)
-                    if (kind?.isFile() === true) {
-                        present.push(entry)
-                    }
-                }
+                // Side by side (issue 151): a manifest of 20,000 entries.
+                const files = await mapInPool(committed, (entry) =>
+                    lstat(join(folder, entry.path)).then(
+                        (stats) => stats.isFile(),
+                        () => false
+                    )
+                )
+                const present = committed.filter((_, index) => files[index] === true)
                 if (present.length > 0) {
                     // The bytes that the tool reads, with no filter and no
                     // attribute of git: a filter could make other bytes look
@@ -1823,6 +1897,8 @@ export function nodeDevice(options: {
     renames?: string
     git?: string
     mainSite?: MainSite
+    /** The longest wait for the fetch, in milliseconds (`FETCH_LIMIT`). */
+    fetchLimit?: number
 }): Device {
     return {
         vault: folderVault(options.vault),
@@ -1830,7 +1906,7 @@ export function nodeDevice(options: {
             options.renames === undefined
                 ? vaultRenameJournals(options.vault)
                 : folderRenameJournals(options.renames),
-        store: gitContentStore(options.contentStore, options.git),
+        store: gitContentStore(options.contentStore, options.git, options.fetchLimit),
         attachments: folderAttachmentStorage(options.attachmentStorage),
         local: folderLocalStore(options.contentStore),
         noteTypes: options.noteTypes ?? NO_NOTE_TYPES,

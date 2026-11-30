@@ -40,13 +40,21 @@ function recognizerOf(app: PluginHost): { api: unknown; recognize: Recognize } {
 }
 
 /**
+ * The longest wait for the answer of the Starter Kit to one question. The
+ * question of a check of 20,000 notes took about 12 s in Obsidian.
+ */
+export const NOTE_TYPES_LIMIT = 5 * 60 * 1000
+
+/**
  * The Starter Kit of a running Obsidian. Each question finds the plugin
  * again: it can be turned off, updated or turned on between two runs. It
  * throws when the plugin is not enabled, when it has no `recognizeNoteTypes`
- * (a version before the batch API), and when it gives no success. `ready`
- * makes the same first two tests, with no question (issue 149).
+ * (a version before the batch API), when it gives no success, and when it
+ * does not answer within `limit` milliseconds: every wait of a run has an end
+ * (issue 151). `ready` makes the same first two tests, with no question
+ * (issue 149).
  */
-export function starterKitNoteTypes(app: PluginHost): NoteTypes {
+export function starterKitNoteTypes(app: PluginHost, limit = NOTE_TYPES_LIMIT): NoteTypes {
     return {
         // A throw in the executor rejects the promise.
         ready: () =>
@@ -56,7 +64,26 @@ export function starterKitNoteTypes(app: PluginHost): NoteTypes {
             }),
         async recognize(paths) {
             const { api, recognize } = recognizerOf(app)
-            const result: unknown = await recognize.call(api, [...paths])
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const late = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(
+                        new Error(
+                            `the Obsidian Starter Kit plugin did not answer within ${String(Math.round(limit / 1000))} s`
+                        )
+                    )
+                }, limit)
+            })
+            let result: unknown
+            try {
+                // A throw of the API becomes a rejection of the question.
+                result = await Promise.race([
+                    Promise.resolve().then<unknown>(() => recognize.call(api, [...paths])),
+                    late
+                ])
+            } finally {
+                clearTimeout(timer)
+            }
             if (!isRecord(result) || result['success'] !== true) {
                 const error = isRecord(result) ? result['error'] : undefined
                 throw new Error(

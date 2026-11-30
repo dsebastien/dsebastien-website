@@ -775,8 +775,10 @@ describe('status of the fixture vault', () => {
         await publishNotes(setup, { include: [NOTE, SECOND] })
         const seen: Progress[] = []
 
-        const { queue } = await statusWithEdits(setup.device, (progress) => {
-            seen.push(progress)
+        const { queue } = await statusWithEdits(setup.device, {
+            progress: (progress) => {
+                seen.push(progress)
+            }
         })
 
         const steps = seen.map((one) => one.step).filter((step, at, all) => all[at - 1] !== step)

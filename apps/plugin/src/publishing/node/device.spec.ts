@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { chmod, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -332,6 +332,106 @@ describe('the lock of a check or a pull whose process ended (R81)', () => {
 // Issue 79: the tool follows no link in the copy of the content store. A link
 // or a junction in a parent folder of a file that the tool writes or removes
 // stops the run, and a link in the last commit stops the check of the copy.
+// The vault of one run keeps the kind of each folder of a path that it
+// checked (issue 151): a check reads 20,000 notes, and a file operation costs
+// about 0.5 ms in Obsidian. Never across runs: a folder renamed, or replaced
+// by a link, between two runs must be seen.
+describe('the folders of a path in the vault of a run', () => {
+    async function vaultWith(stores: TestStores): Promise<string> {
+        const vault = await copyFixtureVault(stores)
+        await mkdir(join(vault, 'Shelf', 'Box'), { recursive: true })
+        for (let index = 0; index < 40; index += 1) {
+            await writeFile(
+                join(vault, 'Shelf', 'Box', `Note ${String(index)}.md`),
+                `${String(index)}\n`
+            )
+        }
+        return vault
+    }
+
+    test('the notes of one folder read side by side all have their texts', async () => {
+        await using stores = await makeTestStores()
+        const vault = await vaultWith(stores)
+        const run = nodeDevice({
+            vault,
+            contentStore: stores.contentStore,
+            attachmentStorage: stores.attachmentStorage
+        }).vault.forRun()
+
+        const texts = await Promise.all(
+            Array.from({ length: 40 }, (_, index) => run.read(`Shelf/Box/Note ${String(index)}.md`))
+        )
+
+        expect(texts).toEqual(Array.from({ length: 40 }, (_, index) => `${String(index)}\n`))
+        expect(await run.hasFolder('Shelf/Box')).toBe(true)
+        expect(await run.read('Shelf/Box/Note 0.md/x')).toBeUndefined()
+    })
+
+    test('a folder renamed between two runs is seen by the second run', async () => {
+        await using stores = await makeTestStores()
+        const vault = await vaultWith(stores)
+        const device = nodeDevice({
+            vault,
+            contentStore: stores.contentStore,
+            attachmentStorage: stores.attachmentStorage
+        })
+        expect(await device.vault.forRun().read('Shelf/Box/Note 1.md')).toBe('1\n')
+
+        await rename(join(vault, 'Shelf', 'Box'), join(vault, 'Shelf', 'Crate'))
+        const second = device.vault.forRun()
+
+        expect(await second.read('Shelf/Box/Note 1.md')).toBeUndefined()
+        expect(await second.hasFolder('Shelf/Box')).toBe(false)
+        expect(await second.read('Shelf/Crate/Note 1.md')).toBe('1\n')
+    })
+
+    test('a folder replaced by a link between two runs is no folder for the second run', async () => {
+        await using stores = await makeTestStores()
+        const vault = await vaultWith(stores)
+        const device = nodeDevice({
+            vault,
+            contentStore: stores.contentStore,
+            attachmentStorage: stores.attachmentStorage
+        })
+        expect(await device.vault.forRun().read('Shelf/Box/Note 2.md')).toBe('2\n')
+
+        const outside = join(stores.root, 'outside-box')
+        await rename(join(vault, 'Shelf', 'Box'), outside)
+        await symlink(outside, join(vault, 'Shelf', 'Box'), 'junction')
+
+        expect(await device.vault.forRun().read('Shelf/Box/Note 2.md')).toBeUndefined()
+    })
+})
+
+// Every wait of a run has an end (issue 151): a content store that never
+// answers (a network that hangs, a question for a password that nobody sees)
+// stops the fetch after its limit.
+describe('a fetch that does not end', () => {
+    test('a check uses the last fetch, and a publication stops with the cause', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        // A remote that answers nothing for 6 s, far above the limit.
+        await git('-C', copy, 'config', 'protocol.ext.allow', 'always')
+        await git('-C', copy, 'remote', 'set-url', 'origin', 'ext::bun -e setTimeout(()=>{},6000)')
+        const device = nodeDevice({
+            vault: await copyFixtureVault(stores),
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            fetchLimit: 300
+        })
+
+        const started = performance.now()
+        expect((await device.store.verify('try')).reached).toBe(false)
+        const message = await rejectionOf(device.store.verify('must'))
+
+        expect(message).toContain('the content store cannot be reached')
+        expect(message).toContain('did not end within')
+        expect(performance.now() - started).toBeLessThan(5000)
+        // The programs of the remote end before the folder of the test is removed.
+        await Bun.sleep(6500)
+    }, 60_000)
+})
+
 describe('links in the copy of the content store', () => {
     /** A copy whose `notes/Linked` is a link (a junction on Windows) to a folder outside the copy. */
     async function linkedCopy(stores: TestStores): Promise<{ copy: string; outside: string }> {

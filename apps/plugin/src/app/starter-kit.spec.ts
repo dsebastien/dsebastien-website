@@ -37,6 +37,19 @@ describe('the Starter Kit in Obsidian', () => {
         })
     })
 
+    // Every wait of a run has an end (issue 151): a Starter Kit that never
+    // answers stops the run with a message, not with a wait with no end.
+    test('stops when the plugin does not answer within the limit', async () => {
+        const api = { recognizeNoteTypes: () => new Promise(() => undefined) }
+
+        const message = await rejectionOf(
+            noteTypesOf(starterKitNoteTypes(host({ api }), 30), ['A.md'])
+        )
+
+        expect(message).toContain('did not answer within')
+        expect(message).toContain('Nothing can be planned or published without it')
+    })
+
     test('stops when the plugin is not enabled', async () => {
         expect(await rejectionOf(noteTypesOf(starterKitNoteTypes(host(undefined)), []))).toContain(
             'the Obsidian Starter Kit plugin is not enabled in this vault'
