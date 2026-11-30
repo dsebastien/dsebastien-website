@@ -299,7 +299,7 @@ impl StarterKit {
     ///
     /// # Errors
     ///
-    /// The program is not a file.
+    /// The program is a path, not a bare name, and it is not a file.
     pub fn ready(&self) -> Result<(), String> {
         if !self.asked {
             return Ok(());
@@ -308,7 +308,13 @@ impl StarterKit {
         if std::env::var_os("DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES").is_some() {
             return Ok(());
         }
-        if self.program.is_file() {
+        // A bare name is found through PATH by the system when it starts:
+        // its first question tests it.
+        let bare = self
+            .program
+            .parent()
+            .is_none_or(|parent| parent.as_os_str().is_empty());
+        if bare || self.program.is_file() {
             Ok(())
         } else {
             Err(kit_error(&format!(

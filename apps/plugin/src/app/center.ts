@@ -1132,6 +1132,10 @@ export class PublicationCenter {
                     }
                 }
             } finally {
+                // A check asked once the activity is idle is a new check.
+                if (activity === 'checking') {
+                    this.#checking = undefined
+                }
                 this.#set({ activity: 'idle' })
             }
             // The refresh after the run is its own activity: the deploy and
@@ -1184,8 +1188,10 @@ export class PublicationCenter {
             }
             throw error
         } finally {
+            // The listeners are told, so no view keeps the line of the check.
             const { progress: _ended, ...rest } = this.#state
             this.#state = rest
+            this.#set({})
         }
         if (!keepTicked) {
             return
@@ -1250,6 +1256,7 @@ export class PublicationCenter {
         progress({ step: 'testing the prerequisites' })
         const device = given ?? this.#device()
         await noteTypesReady(device.noteTypes)
+        await device.attachments.ready?.()
         // The copy is fetched first, when the network allows it, so that
         // `behind` is the state of now (PUB-30, PERF-16). Not while a run
         // holds the lock of the device: `status` then stops with its message.
@@ -1314,20 +1321,24 @@ export class PublicationCenter {
     /**
      * Checks the vault (PUB-30, PUB-31). The result says when another
      * activity refused it, or why it failed. A request while a check that
-     * was asked runs joins that check and gets its result (issue 149).
+     * was asked runs joins that check and gets its result (issue 149). With
+     * `fresh`, it waits for that check and then checks again: the settings
+     * tab asks for a check with the settings of now.
      */
-    check(): Promise<RunResult> {
-        if (this.#checking !== undefined) {
-            return this.#checking
+    check(fresh = false): Promise<RunResult> {
+        const running = this.#checking
+        if (running !== undefined) {
+            return fresh ? running.then(() => this.check()) : running
         }
-        const running = this.#run('checking', 'Check', () => this.#check())
-        this.#checking = running
-        void running.finally(() => {
-            if (this.#checking === running) {
+        const started = this.#run('checking', 'Check', () => this.#check())
+        this.#checking = started
+        // A refused check never reaches the end of `#run`.
+        void started.finally(() => {
+            if (this.#checking === started) {
                 this.#checking = undefined
             }
         })
-        return running
+        return started
     }
 
     /**

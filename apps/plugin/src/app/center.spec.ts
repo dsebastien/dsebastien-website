@@ -517,6 +517,99 @@ describe('the publication center', () => {
         ])
     }, 60_000)
 
+    test('a check whose attachment storage is missing stops before it reads the vault, and names the setting', async () => {
+        await using stores = await makeTestStores()
+        const missing = join(stores.root, 'no-storage')
+        const touched: string[] = []
+        const counting = (vault: Vault): Vault => ({
+            ...vault,
+            async list(folder) {
+                touched.push(folder)
+                return await vault.list(folder)
+            },
+            async read(path) {
+                touched.push(path)
+                return await vault.read(path)
+            },
+            forRun: () => counting(vault.forRun())
+        })
+        const { center } = await setUp(stores, true, undefined, undefined, (device, vault) => ({
+            ...device,
+            vault: counting(device.vault),
+            attachments: nodeDevice({
+                vault,
+                contentStore: stores.contentStore,
+                attachmentStorage: missing
+            }).attachments
+        }))
+
+        const result = await center.check()
+
+        const message = `the folder of the attachment storage does not exist: "${missing}". Set the folder of the attachment storage in the settings of Vault Publish`
+        expect(result).toEqual({ failure: message })
+        expect(touched).toEqual([])
+        expect(center.state.log.map((line) => line.text)).toEqual([
+            'Check started',
+            `Check failed: ${message}`
+        ])
+    }, 60_000)
+
+    // The settings tab asks for a check with the settings of now: a check
+    // that runs took the device before the change (review of issue 149).
+    test('a fresh check asked while a check runs waits for it, then checks again', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        const first = center.check()
+        const fresh = center.check(true)
+        const results = await Promise.all([first, fresh])
+
+        expect(results).toEqual([{}, {}])
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text === 'Check started')).toHaveLength(2)
+        expect(texts.some((text) => text.includes('refused'))).toBe(false)
+    }, 60_000)
+
+    test('the end of a check tells the listeners that its progress is gone', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        // The outcome of the check comes after the end of its progress.
+        const told: { activity: string; progress: boolean; outcome: boolean }[] = []
+        center.subscribe(() => {
+            told.push({
+                activity: center.state.activity,
+                progress: center.state.progress !== undefined,
+                outcome: center.state.outcome !== undefined
+            })
+        })
+
+        await center.check()
+
+        const lastWithProgress = told.findLastIndex((one) => one.progress)
+        expect(told[lastWithProgress + 1]).toEqual({
+            activity: 'checking',
+            progress: false,
+            outcome: false
+        })
+    }, 60_000)
+
+    test('a check asked when the last one is idle again is a new check', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        let next: Promise<unknown> | undefined
+        center.subscribe(() => {
+            if (center.state.activity === 'idle' && next === undefined) {
+                next = center.check()
+            }
+        })
+
+        await center.check()
+        await next
+
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text === 'Check started')).toHaveLength(2)
+    }, 60_000)
+
     test('pulls a copy that is behind, then checks again', async () => {
         await using stores = await makeTestStores()
         const { copy, center } = await setUp(stores)

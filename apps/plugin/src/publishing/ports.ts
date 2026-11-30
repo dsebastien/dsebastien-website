@@ -180,6 +180,12 @@ export interface AttachmentStorage {
     put(key: string, bytes: Uint8Array): Promise<void>
     /** Removes the file of this name. True when the file existed. */
     remove(name: string): Promise<boolean>
+    /**
+     * Tests that the storage can be reached, with no change: a check calls it
+     * before it reads the vault (issue 149). It throws with a message that
+     * names the setting. A storage without it is tested at its first use.
+     */
+    ready?(): Promise<void>
 }
 
 /**

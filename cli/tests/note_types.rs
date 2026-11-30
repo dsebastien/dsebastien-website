@@ -126,6 +126,23 @@ fn tests_the_program_of_the_starter_kit_before_it_reads_the_vault() {
     assert!(!errors.contains("Broken.md"), "{errors}");
 }
 
+// A bare name is found through PATH by the system: only its first question
+// tells whether it is there (review of issue 149).
+#[test]
+fn leaves_a_bare_program_name_to_its_first_question() {
+    let published = Published::new();
+
+    let output = published.status_with(Some(Path::new("no-osk-cli-on-the-path")));
+
+    assert_eq!(output.status.code(), Some(1));
+    let errors = errors_of(&output);
+    assert!(
+        errors.contains("its program no-osk-cli-on-the-path cannot be started ("),
+        "{errors}"
+    );
+    assert!(!errors.contains("(it is missing)"), "{errors}");
+}
+
 #[test]
 fn stops_when_the_starter_kit_is_not_in_the_vault() {
     let published = Published::new();

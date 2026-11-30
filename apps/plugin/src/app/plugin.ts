@@ -779,7 +779,7 @@ class DeviceSettingTab extends PluginSettingTab {
                 button.setButtonText('Check').onClick(() => {
                     // The result of this check, never an older error: a
                     // check that another activity refuses says so.
-                    void this.plugin.center.check().then((result) => {
+                    void this.plugin.center.check(true).then((result) => {
                         notify(
                             `Vault Publish: ${result.refused ?? result.failure ?? this.plugin.center.state.log.at(-1)?.text ?? 'done'}`
                         )

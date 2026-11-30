@@ -10,6 +10,7 @@ import {
     realpath,
     rename,
     rm,
+    stat,
     unlink,
     writeFile
 } from 'node:fs/promises'
@@ -1293,6 +1294,14 @@ function folderAttachmentStorage(folder: string): AttachmentStorage {
         return join(folder, name)
     }
     return {
+        async ready() {
+            const found = await stat(folder).catch(() => undefined)
+            if (found?.isDirectory() !== true) {
+                throw new Error(
+                    `the folder of the attachment storage does not exist: "${folder}". Set the folder of the attachment storage in the settings of Vault Publish`
+                )
+            }
+        },
         async list() {
             const entries = await readdir(folder, { withFileTypes: true })
             // `isFile` is false for a symbolic link and for a folder.
