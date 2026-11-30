@@ -72,11 +72,15 @@ async function readPluginId(): Promise<string> {
  */
 async function buildId(): Promise<string> {
     const hash = new Bun.CryptoHasher('sha256')
-    const files = [...new Bun.Glob('**/*.ts').scanSync({ cwd: SRC })]
-        .filter((file) => !file.endsWith('.spec.ts'))
-        .map((file) => file.replaceAll('\\', '/'))
-        .sort()
-    for (const file of [...files.map((one) => `${SRC}/${one}`), 'manifest.json']) {
+    // The sources of the plugin and of the packages that its bundle holds:
+    // the resolver gives rules that the facts of a note come from.
+    const sourcesOf = (folder: string): string[] =>
+        [...new Bun.Glob('**/*.ts').scanSync({ cwd: folder })]
+            .filter((file) => !file.endsWith('.spec.ts'))
+            .map((file) => `${folder}/${file.replaceAll('\\', '/')}`)
+            .sort()
+    const files = [...sourcesOf(SRC), ...sourcesOf('../../packages/resolver/src')]
+    for (const file of [...files, 'manifest.json']) {
         hash.update(`${file}\n`)
         hash.update(await Bun.file(file).bytes())
     }

@@ -161,6 +161,12 @@ export class CheckRecords {
 
     /** The stored facts when the file system says the same of the file, and its times are settled. */
     #usable<Facts>(record: FileRecord<Facts> | undefined, stat: FileStat): Facts | undefined {
+        // A file system that gives no file number or no change time cannot
+        // show a file that was replaced with its size and its time kept: such
+        // a file is always read.
+        if (stat.file === '' || stat.ctime <= 0) {
+            return undefined
+        }
         if (record === undefined || !sameStat(record.stat, stat) || !this.#settledStat(stat)) {
             return undefined
         }
