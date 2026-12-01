@@ -42,8 +42,13 @@ function isSurrogate(unit: number): boolean {
     return unit >= 0xd800 && unit <= 0xdfff
 }
 
-/** `compareCodePoints` one code point at a time. */
-function compareEachCodePoint(one: string, two: string): number {
+/**
+ * `compareCodePoints` one code point at a time: the same order and the same
+ * numbers, in less code. The site imports this one, so that the short way of
+ * `compareCodePoints` adds no bytes to a page (the first opening of the
+ * command palette has a budget of bytes).
+ */
+export function compareEachCodePoint(one: string, two: string): number {
     const first = one[Symbol.iterator]()
     const second = two[Symbol.iterator]()
     for (;;) {

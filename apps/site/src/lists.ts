@@ -1,5 +1,5 @@
 import { tagPath } from '@dsebastien-website/resolver'
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { tagLevels, tagOfText } from './tags.ts'
 
 // The lists of notes of the generated pages (NAV-03, NAV-04, decision R61):

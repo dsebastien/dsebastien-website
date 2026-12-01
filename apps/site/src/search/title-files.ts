@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { compareCodePoints } from '../../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { partFileName, type TitleIndex } from './titles.ts'
 
 // The files of the title index of the search (R63, issue 100, point 8), as

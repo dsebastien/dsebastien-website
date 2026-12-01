@@ -1,4 +1,4 @@
-import { compareCodePoints } from '../../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { isShownProperty, type PropertyFilter } from '../property-filter.ts'
 import { foldedWords } from './folded-words.ts'
 

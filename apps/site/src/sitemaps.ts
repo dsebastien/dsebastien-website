@@ -1,4 +1,4 @@
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 
 // The sitemaps (IDX-30 to IDX-34, AGENT-01, issue 54): one sitemap index at
 // `/sitemap.xml`, and one file per group of note types at the root of the

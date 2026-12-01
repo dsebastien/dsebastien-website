@@ -10,7 +10,7 @@ import {
     SERVICE_WORKER_PATH,
     type ResolverMap
 } from '@dsebastien-website/resolver'
-import { compareCodePoints } from '../../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { OFFLINE_FILE } from '../site-files.ts'
 import { serviceWorker, serviceWorkerScript, workerSettings } from './service-worker.ts'
 

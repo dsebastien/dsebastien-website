@@ -1,5 +1,5 @@
 import { recentPath, recentTypePath, type RecentKind } from '@dsebastien-website/resolver'
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import {
     count,
     listPages,

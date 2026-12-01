@@ -1,4 +1,4 @@
-import { compareCodePoints } from '../../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { TYPE_FAMILIES, typeFamilyOf } from '../type-labels.ts'
 import { clusterLabelsOf, clustersOf } from './clusters.ts'
 import {

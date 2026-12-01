@@ -1,5 +1,5 @@
 import { markdownPath, otherNotesPath, typeHubPath } from '@dsebastien-website/resolver'
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { count } from './generated-pages.ts'
 import { SITE_NAME } from './site.ts'
 

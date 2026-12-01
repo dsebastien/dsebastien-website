@@ -35,7 +35,7 @@ import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.t
 import { NoteProperties } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
 import { propertyLinksOf } from './properties.ts'
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { isInNoindexFolder, signalsOf, unusedNoindexFolders, type NoteSignals } from './noindex.ts'
 import {
     postFrom,

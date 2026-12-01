@@ -1,5 +1,5 @@
 import { smallLetters } from '@dsebastien-website/resolver'
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { PAGE_BUDGET } from './budgets.ts'
 import type { LinkContext } from './rendering/backlinks.ts'
 import type { Backlink } from './rendering/page.ts'

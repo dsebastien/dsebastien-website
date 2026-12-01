@@ -1,4 +1,4 @@
-import { compareCodePoints } from '../../plugin/src/publishing/order.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 
 // The related notes of a note page (PAGE-10, D26, issue 13, R116): the
 // published notes that a reader of a note may want to read next, each with
