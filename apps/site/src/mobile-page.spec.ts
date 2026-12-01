@@ -494,6 +494,8 @@ describe('the mobile rules (issue 91)', () => {
                     const field = page.getByRole('dialog').getByRole('combobox')
                     await field.waitFor()
                     await field.fill('gar')
+                    // The full text answers after the titles and draws every row again.
+                    await page.locator('.palette-list[aria-busy="false"]').waitFor()
                     await page.getByRole('dialog').getByRole('option').first().waitFor()
                 }
             }
@@ -518,45 +520,58 @@ describe('the mobile rules (issue 91)', () => {
                         )
                         await still(page)
                         expect(count, label).toBeGreaterThan(0)
-                        const cut = await page.evaluate((selector) => {
-                            const first = document.querySelector<HTMLElement>(selector)
-                            const box = first?.closest('ul, ol, [role="listbox"]')
-                            if (first == null || box == null) return ['no title in a list']
-                            const problems: string[] = []
-                            // The text itself stays inside the list.
-                            const range = document.createRange()
-                            range.selectNodeContents(first)
-                            const words = range.getBoundingClientRect()
-                            const edges = box.getBoundingClientRect()
-                            if (words.left < edges.left - 1 || words.right > edges.right + 1) {
-                                problems.push(
-                                    `its text spans ${String(Math.round(words.width))} px in a list of ${String(Math.round(edges.width))} px`
-                                )
-                            }
-                            // Nothing from the title up to its list cuts or hides it.
-                            for (
-                                let node: HTMLElement | null = first;
-                                node !== null;
-                                node = node === box ? null : node.parentElement
-                            ) {
-                                const style = getComputedStyle(node)
-                                const checked =
-                                    node === first
-                                        ? style.display !== 'inline'
-                                        : style.overflowX !== 'visible'
-                                if (checked && node.scrollWidth > node.clientWidth + 1) {
+                        const cut = await page.evaluate(
+                            ([selector, text]) => {
+                                const first = document.querySelector<HTMLElement>(selector)
+                                const box = first?.closest('ul, ol, [role="listbox"]')
+                                if (first == null || box == null) return ['no title in a list']
+                                const problems: string[] = []
+                                // The page did not draw the list again with its real titles.
+                                if (first.textContent !== text)
+                                    problems.push('it lost the long word')
+                                // The text itself stays inside the list.
+                                const range = document.createRange()
+                                range.selectNodeContents(first)
+                                const words = range.getBoundingClientRect()
+                                const edges = box.getBoundingClientRect()
+                                if (words.left < edges.left - 1 || words.right > edges.right + 1) {
                                     problems.push(
-                                        `<${node.tagName.toLowerCase()}> holds ${String(node.scrollWidth)} px in ${String(node.clientWidth)} px`
+                                        `its text spans ${String(Math.round(words.width))} px in a list of ${String(Math.round(edges.width))} px`
                                     )
                                 }
-                            }
-                            return problems
-                        }, list.titles)
+                                // Nothing from the title up to its list cuts or hides it.
+                                for (
+                                    let node: HTMLElement | null = first;
+                                    node !== null;
+                                    node = node === box ? null : node.parentElement
+                                ) {
+                                    const style = getComputedStyle(node)
+                                    const checked =
+                                        node === first
+                                            ? style.display !== 'inline'
+                                            : style.overflowX !== 'visible'
+                                    if (checked && node.scrollWidth > node.clientWidth + 1) {
+                                        problems.push(
+                                            `<${node.tagName.toLowerCase()}> holds ${String(node.scrollWidth)} px in ${String(node.clientWidth)} px`
+                                        )
+                                    }
+                                }
+                                return problems
+                            },
+                            [list.titles, word] as const
+                        )
                         wide.push(...cut.map((text) => `${label}: the first title: ${text}`))
                         const findings = (await page.evaluate(MOBILE_RULES, width)).filter(
                             (finding) => finding.rule === 'width'
                         )
                         wide.push(...describeFindings(findings).map((text) => `${label}: ${text}`))
+                        expect(
+                            await page.evaluate(
+                                (selector) => document.querySelector(selector)?.textContent,
+                                list.titles
+                            ),
+                            `${label}: the first title still holds the long word`
+                        ).toBe(word)
                     }
                 } finally {
                     await context.close()
