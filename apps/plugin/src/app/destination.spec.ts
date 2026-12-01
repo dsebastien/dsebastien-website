@@ -7,6 +7,7 @@ import {
     destinationOf,
     destinationText,
     hostOfTarget,
+    ORIGIN_NOT_SHOWN,
     withoutSecrets
 } from './destination.ts'
 import type { DeviceSettings } from './settings.ts'
@@ -62,6 +63,45 @@ describe('the origin of the copy, with no secret', () => {
         )
         expect(withoutSecrets('C:\\stores\\content.git')).toBe('C:\\stores\\content.git')
         expect(withoutSecrets('/home/me@work/store.git')).toBe('/home/me@work/store.git')
+        expect(withoutSecrets('C:/stores/a@b/content.git')).toBe('C:/stores/a@b/content.git')
+        expect(withoutSecrets('\\\\server\\share\\content.git')).toBe(
+            '\\\\server\\share\\content.git'
+        )
+        expect(withoutSecrets('../content.git')).toBe('../content.git')
+    })
+
+    test('takes everything up to the last @ away, in every form, and stops at a control character (review)', () => {
+        const cases: [string, string][] = [
+            [
+                `https://user:pa/${SECRET}@git.example.org/o/r.git`,
+                'https://git.example.org/o/r.git'
+            ],
+            [`https://user:p%40${SECRET}@git.example.org/r`, 'https://git.example.org/r'],
+            [`https://u@h:${SECRET}@git.example.org/r`, 'https://git.example.org/r'],
+            [`user:${SECRET}@git.example.org/o/r.git`, 'git.example.org/o/r.git'],
+            [`${SECRET}@git.example.org:o/r.git`, 'git.example.org:o/r.git'],
+            [`git.example.org:o/r.git?${SECRET}`, 'git.example.org:o/r.git'],
+            [`git@git.example.org:o/r.git#${SECRET}`, 'git.example.org:o/r.git'],
+            [`ssh://git@git.example.org/o/r.git?${SECRET}`, 'ssh://git.example.org/o/r.git'],
+            [`https://git.example.org?x=a@b/${SECRET}`, 'https://git.example.org'],
+            [`https://git.example.org/r.git\n${SECRET}`, 'https://git.example.org/r.git'],
+            [`https://u:${SECRET}@git.example.org\r`, 'https://git.example.org'],
+            [`git+https://u:${SECRET}@git.example.org/r`, 'git+https://git.example.org/r'],
+            [`https:\\\\u:${SECRET}@git.example.org/r`, 'https://git.example.org/r'],
+            [`https:/u:${SECRET}@git.example.org/r`, 'https://git.example.org/r'],
+            [`file://user:${SECRET}@host/p`, 'file://host/p'],
+            [`https://u:${SECRET}@[::1]:8080/r.git`, 'https://[::1]:8080/r.git'],
+            ['git@[::1]:o/r.git', '[::1]:o/r.git'],
+            [`<img src=x onerror=1>@h:p`, 'h:p'],
+            [`https://u:${SECRET}@<b>/r`, ORIGIN_NOT_SHOWN],
+            [`\u0000${SECRET}`, ORIGIN_NOT_SHOWN],
+            [`\\server-share@${SECRET}\r`, ORIGIN_NOT_SHOWN],
+            [SECRET, ORIGIN_NOT_SHOWN]
+        ]
+        for (const [remote, shown] of cases) {
+            expect({ remote, shown: withoutSecrets(remote) }).toEqual({ remote, shown })
+            expect(withoutSecrets(remote)).not.toContain(SECRET)
+        }
     })
 })
 
@@ -108,8 +148,20 @@ describe('the deployment that follows a push', () => {
         expect(hostOfTarget('{')).toEqual({
             reason: 'the target file of the deployment is not JSON'
         })
-        expect(hostOfTarget('{"host":""}')).toEqual({
-            reason: 'the target file of the deployment names no host'
+        const unread = { reason: 'the host of the target file of the deployment cannot be read' }
+        for (const host of [
+            '',
+            SECRET.toUpperCase(),
+            `u:${SECRET}@notes.example.org`,
+            '<b>x</b>\nfoo',
+            'notes.example.org\n',
+            `${'a'.repeat(250)}.example.org`,
+            'localhost'
+        ]) {
+            expect(hostOfTarget(JSON.stringify({ host }))).toEqual(unread)
+        }
+        expect(hostOfTarget(JSON.stringify({ host: 'notes.example.org' }))).toEqual({
+            host: 'notes.example.org'
         })
     })
 })
@@ -146,6 +198,14 @@ describe('the line of the destination', () => {
             'origin',
             `https://someone:${SECRET}@git.example.org/store.git?token=${SECRET}`
         )
+        // The push goes to the push URL when the copy has one.
+        await git(
+            '-C',
+            copy,
+            'config',
+            'remote.origin.pushurl',
+            `https://someone:${SECRET}@push.example.org/store.git`
+        )
         const target = join(stores.root, 'target.json')
         await writeFile(target, JSON.stringify({ host: 'notes.example.org', accountId: SECRET }))
         const settings: DeviceSettings = {
@@ -160,7 +220,7 @@ describe('the line of the destination', () => {
 
         expect(destination).toEqual({
             copy,
-            origin: 'https://git.example.org/store.git',
+            origin: 'https://push.example.org/store.git',
             deploy: { kind: 'host', host: 'notes.example.org' }
         })
         expect(destinationText(destination)).not.toContain(SECRET)

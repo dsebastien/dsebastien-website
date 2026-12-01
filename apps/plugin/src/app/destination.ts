@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { HOST_NAME } from '../../../site/src/host-name.ts'
 import { deployCommandOf } from '../publishing/deploy.ts'
 import { childEnvironment, deploySettingsOf } from './deploy.ts'
 import type { DeviceSettings } from './settings.ts'
@@ -30,33 +31,51 @@ export interface Destination {
     readonly deploy: DeployDestination
 }
 
+/** What the line shows of an origin that cannot be read with confidence. */
+export const ORIGIN_NOT_SHOWN = 'an origin that cannot be shown'
+
+/** A plain path of a folder: absolute on Unix, a drive or a network path on Windows, or relative. */
+const LOCAL_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\|\.{1,2}[\\/])/u
+
+/** A host (a name or an address between brackets), a port or the path of scp, then a path. */
+const ORIGIN_REST =
+    /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::[^\s/@]*)?(?:\/[^\s@]*)?$/u
+
 /**
- * The origin of a copy with no secret: a URL loses its user name, its
- * password, its query and its fragment; the form `user@host:path` of ssh
- * loses its user name. A path of a folder stays as it is.
+ * The origin of a copy with no secret (issue 154), by one strict rule. A
+ * plain path of a folder stays as it is. Anything else (a URL, the form of
+ * scp, a form with no scheme) loses its query and its fragment, then
+ * everything up to the last `@`, so a user name, a password or a token goes,
+ * also with a `/` in it. The text stops at its first control character. A
+ * rest that is not a host and a path shows as `ORIGIN_NOT_SHOWN`.
  */
 export function withoutSecrets(remote: string): string {
-    const text = remote.trim()
-    const scheme = /^([a-z][a-z0-9+.-]*):\/\//iu.exec(text)
-    if (scheme !== null) {
-        const rest = text.slice(scheme[0].length)
-        // The authority ends at the first slash; its user part at its last @.
-        const slash = rest.search(/[/?#]/u)
-        const authority = slash === -1 ? rest : rest.slice(0, slash)
-        const path = slash === -1 ? '' : rest.slice(slash)
-        const host = authority.slice(authority.lastIndexOf('@') + 1)
-        const cut = path.search(/[?#]/u)
-        return `${scheme[0]}${host}${cut === -1 ? path : path.slice(0, cut)}`
+    const text =
+        remote
+            .trim()
+            .split(/\p{Cc}/u)[0]
+            ?.trim() ?? ''
+    if (text === '') {
+        return ORIGIN_NOT_SHOWN
     }
-    // The form of scp: [user@]host:path, with no slash before the colon.
-    const scp = /^[^/\\:]*@([^/\\:]+:.*)$/u.exec(text)
-    if (scp?.[1] !== undefined && !/^[a-z]:[\\/]/iu.test(text)) {
-        return scp[1]
+    if (LOCAL_PATH.test(text) && !text.includes('://')) {
+        return text
     }
-    return text
+    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:[\\/]+/u.exec(text)
+    const prefix = scheme === null ? '' : `${scheme[0].replace(/[\\/]+$/u, '')}//`
+    const rest = text.slice(scheme === null ? 0 : scheme[0].length).split(/[?#]/u)[0] ?? ''
+    const host = rest.slice(rest.lastIndexOf('@') + 1)
+    // With no scheme, a host alone is no origin: a bare word can be a token.
+    const shown = ORIGIN_REST.test(host) && (scheme !== null || /[:/]/u.test(host))
+    return shown ? `${prefix}${host}` : ORIGIN_NOT_SHOWN
 }
 
-/** The host of a target file of the deployment (its field `host`), or why it cannot be read. */
+/**
+ * The host of a target file of the deployment (its field `host`), only in
+ * the form that the deploy accepts (`HOST_NAME` of the site, which also caps
+ * its length and has no control character), or why it cannot be read: any
+ * other text of that field is never shown.
+ */
 export function hostOfTarget(text: string): { host: string } | { reason: string } {
     let value: unknown
     try {
@@ -68,9 +87,9 @@ export function hostOfTarget(text: string): { host: string } | { reason: string 
         typeof value === 'object' && value !== null
             ? (value as Record<string, unknown>)['host']
             : undefined
-    return typeof host === 'string' && host.trim() !== ''
-        ? { host: host.trim() }
-        : { reason: 'the target file of the deployment names no host' }
+    return typeof host === 'string' && HOST_NAME.test(host)
+        ? { host }
+        : { reason: 'the host of the target file of the deployment cannot be read' }
 }
 
 /**
@@ -100,12 +119,12 @@ export async function deployDestinationOf(
     return 'host' in found ? { kind: 'host', host: found.host } : { kind: 'unknown', ...found }
 }
 
-/** The origin of the copy, as git gives it, with no secret; `undefined` when git cannot give it. */
+/** The origin of the copy where a push goes (its push URL), with no secret; `undefined` when git cannot give it. */
 export function originOf(copy: string, git: string): Promise<string | undefined> {
     return new Promise((resolve) => {
         execFile(
             git,
-            ['-C', copy, 'remote', 'get-url', 'origin'],
+            ['-C', copy, 'remote', 'get-url', '--push', 'origin'],
             { env: childEnvironment(process.env, []), windowsHide: true, timeout: 10_000 },
             (error, stdout) => {
                 resolve(error === null && stdout.trim() !== '' ? withoutSecrets(stdout) : undefined)
