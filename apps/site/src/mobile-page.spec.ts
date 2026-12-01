@@ -419,6 +419,69 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 60_000)
 
+    // Issue 185: the title of a note in a card or a row of a list page is one
+    // long word with no break point. The page takes such a word in every title
+    // of its list, with and without motion, and must not scroll sideways.
+    test('a list title of one long word does not make a phone page scroll sideways', async () => {
+        const word = 'Greenhousewateringcanrotationscheduleforthewholesummerandcompostbins'
+        const titles = [
+            '[data-listed-note] > span:first-child',
+            '[data-backlink] > a',
+            '.search-result-link',
+            'main section ul > li > a'
+        ].join(', ')
+        const lists = [
+            { name: 'folder', path: folderPath('50 Field guide') },
+            { name: 'folder list', path: folderPath(LIST_FOLDER) },
+            { name: 'type hub', path: '' },
+            { name: 'tag page', path: tagPagePath('garden', 1) },
+            { name: 'other', path: otherNotesPath(1) },
+            { name: 'recent', path: recentPath('updated', 1) },
+            { name: 'backlinks', path: '' },
+            { name: 'search', path: `${SEARCH_PATH}?q=garden` }
+        ]
+        const wide: string[] = []
+        for (const width of [320, 360, 390]) {
+            for (const reduced of [false, true]) {
+                const context = await phone(width, 'dark', reduced)
+                try {
+                    const page = await context.newPage()
+                    for (const list of lists) {
+                        let path = list.path
+                        if (list.name === 'type hub' || list.name === 'backlinks') {
+                            const [from, selector] =
+                                list.name === 'type hub'
+                                    ? [canonicalPath(WIDE), '[data-type-badge]']
+                                    : [canonicalPath(BUDGET_SAMPLE.hub), 'a[href^="/-/backlinks/"]']
+                            await page.goto(from)
+                            path = (await page.locator(selector).first().getAttribute('href')) ?? ''
+                        }
+                        await visit(page, path)
+                        if (list.name === 'search') await page.waitForSelector('.search-result')
+                        const count = await page.evaluate(
+                            ([selector, text]) => {
+                                const found = document.querySelectorAll(selector)
+                                for (const title of found) title.textContent = text
+                                return found.length
+                            },
+                            [titles, word] as const
+                        )
+                        await still(page)
+                        const findings = (await page.evaluate(MOBILE_RULES, width)).filter(
+                            (finding) => finding.rule === 'width'
+                        )
+                        const label = `${list.name} at ${String(width)} px${reduced ? ', less motion' : ''}`
+                        expect(count, label).toBeGreaterThan(0)
+                        wide.push(...describeFindings(findings).map((text) => `${label}: ${text}`))
+                    }
+                } finally {
+                    await context.close()
+                }
+            }
+        }
+        expect(wide).toEqual([])
+    }, 300_000)
+
     // Every note page of the fixture site, at the smallest width: a form of
     // Markdown that is wider than a phone shows here.
     test('no note page scrolls sideways at 320 px', async () => {

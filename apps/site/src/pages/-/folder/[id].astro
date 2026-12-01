@@ -50,8 +50,8 @@ const { name, notes, folders } = Astro.props
             </h2>
             <ul class='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
                 {folders.map((folder) => (
-                    <li>
-                        <a class='card-link font-semibold' href={folder.href}>
+                    <li class='min-w-0'>
+                        <a class='card-link font-semibold break-words' href={folder.href}>
                             {folder.title}
                         </a>
                     </li>
@@ -67,7 +67,10 @@ const { name, notes, folders } = Astro.props
             <ul class='card divide-y divide-border'>
                 {notes.map((note) => (
                     <li>
-                        <a class='block px-4 py-3 hover:bg-surface-elevated' href={note.href}>
+                        <a
+                            class='block px-4 py-3 break-words hover:bg-surface-elevated'
+                            href={note.href}
+                        >
                             {note.title}
                         </a>
                     </li>

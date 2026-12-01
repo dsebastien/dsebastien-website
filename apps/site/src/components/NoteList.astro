@@ -90,6 +90,7 @@ const when = list.key.startsWith('added') ? 'Added' : 'Changed'
 >
     {page.notes.map((note, index) => (
         <li
+            class='min-w-0'
             aria-posinset={List === 'ol' ? page.start + index : undefined}
             aria-setsize={List === 'ol' ? list.count : undefined}
         >

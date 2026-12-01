@@ -35,11 +35,11 @@ function resultRow(
     under: HTMLElement | undefined
 ): HTMLLIElement {
     const item = document.createElement('li')
-    item.className = 'search-result'
+    item.className = 'search-result min-w-0'
     const head = document.createElement('span')
     head.className = 'flex flex-wrap items-baseline gap-x-3 gap-y-1'
     const link = document.createElement('a')
-    link.className = 'search-result-link font-semibold break-words'
+    link.className = 'search-result-link min-w-0 font-semibold break-words'
     link.href = path
     link.textContent = title
     head.append(link)
