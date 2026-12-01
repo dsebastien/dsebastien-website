@@ -111,27 +111,17 @@ export async function startGraphPage(document: Document): Promise<void> {
     const say = (text: string): void => {
         if (status !== null) status.textContent = text
     }
-    const failed = (): void => {
-        say('The graph could not load. Reload the page to try again.')
-    }
     let data: GraphData
     try {
         const response = await fetch(root.dataset['graphData'] ?? '')
         if (!response.ok) throw new Error(String(response.status))
         data = graphDataFrom(await response.json())
     } catch {
-        failed()
+        say('The graph could not load. Reload the page to try again.')
         return
     }
-    let graph: ViewGraph
-    let paths: string[]
-    try {
-        graph = viewGraphOf(data)
-        paths = graphPathsOf(data)
-    } catch {
-        failed()
-        return
-    }
+    const graph = viewGraphOf(data)
+    const paths = graphPathsOf(data)
     // The folder of the filter of each folder of the notes (its first two levels).
     const filterFolders = data.folders.map(filterFolderOf)
     const card = root.querySelector<HTMLElement>('[data-graph-card]')
@@ -146,21 +136,13 @@ export async function startGraphPage(document: Document): Promise<void> {
         type: typeOf(node),
         family: familyOf(node)
     })
-    // A picture that cannot start (a canvas that cannot draw, a state that
-    // the view cannot read) says so, never an empty canvas (issue 152).
-    let view: GraphView
-    try {
-        view = new GraphView(canvas, graph, {
-            movable: true,
-            colors: () => colorsOf(root, data.families, true),
-            onSelect: (node) => {
-                if (card !== null) showCard(card, node === undefined ? undefined : cardOf(node))
-            }
-        })
-    } catch {
-        failed()
-        return
-    }
+    const view = new GraphView(canvas, graph, {
+        movable: true,
+        colors: () => colorsOf(root, data.families, true),
+        onSelect: (node) => {
+            if (card !== null) showCard(card, node === undefined ? undefined : cardOf(node))
+        }
+    })
     if (card !== null)
         startCard(
             card,
