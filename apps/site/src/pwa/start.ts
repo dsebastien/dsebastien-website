@@ -41,8 +41,14 @@ export function lateImport(load: () => Promise<unknown>): () => void {
     }
 }
 
-/** The import of the motion of the site. */
-const importMotion = lateImport(() => import('../motion/motion-bundle.ts'))
+/**
+ * The import of the motion of the site. A function, not a value made at the
+ * load of this module: the palette imports the constants of this module, and
+ * a call at its top would go into the palette too.
+ */
+function importMotion(): void {
+    lateImport(() => import('../motion/motion-bundle.ts'))()
+}
 
 /**
  * Starts the PWA on a page.

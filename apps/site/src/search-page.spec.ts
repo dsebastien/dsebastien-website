@@ -509,6 +509,7 @@ describe('the command palette', () => {
         }
         expect(replaced).toBeGreaterThan(0)
         expect(bytes).toBeGreaterThan(2_000)
+        process.stdout.write(`palette: ${String(bytes)} bytes at its first opening with Brotli\n`)
         expect(bytes).toBeLessThanOrEqual(FIRST_PALETTE_BROTLI)
     })
 
