@@ -595,7 +595,13 @@ export function renderCanvas(canvas: Canvas, context: CanvasContext): string {
                           'a',
                           { href: context.href },
                           `Open the canvas “${escaped(context.title)}”`
-                      )
+                      ) +
+                          // The script of the page shows it, on a screen with a fine pointer.
+                          tag(
+                              'span',
+                              { 'class': 'canvas-hint', 'data-canvas-hint': true, 'hidden': true },
+                              'Drag to move. Click, then scroll to zoom.'
+                          )
                   ))
     )
 }

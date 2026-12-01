@@ -72,6 +72,8 @@ export interface PrototypePage {
     /** The HTML of the body of the page. */
     readonly html: string
     readonly kind: 'note' | 'canvas'
+    /** The embed of a canvas, as a note shows it. */
+    readonly embed?: string
 }
 
 /** The site of a vault. */
@@ -287,7 +289,8 @@ export async function buildSite(vault: Vault = INVENTED): Promise<PrototypeSite>
             href: canvasPath(path),
             title: titleOf(path),
             html: fragmentOf(path, 'page'),
-            kind: 'canvas'
+            kind: 'canvas',
+            embed: fragmentOf(path, 'embed')
         })
     }
     for (const note of vault.notes) {

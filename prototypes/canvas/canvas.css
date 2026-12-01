@@ -285,20 +285,38 @@
         @apply outline-2 outline-offset-1 outline-focus;
     }
 
-    /* The board once a reader uses a button: the script moves the picture, and the page scrolls no more inside it. */
+    /*
+     * A board with the script of the page (D28): a drag moves it, so its text
+     * is not selected, and two fingers are for the board while one finger
+     * scrolls the page.
+     */
+    .canvas-ready .canvas-view {
+        @apply cursor-grab select-none;
+        touch-action: pan-x pan-y;
+    }
+
+    .canvas-ready .canvas-view a {
+        @apply cursor-pointer;
+    }
+
+    .canvas-dragging .canvas-view,
+    .canvas-dragging .canvas-view a {
+        @apply cursor-grabbing;
+    }
+
+    /* The board once it is used: the script moves the picture inside a box that keeps its size. */
     .canvas-live .canvas-view {
-        @apply cursor-grab overflow-hidden;
-        min-height: 20rem;
-        max-height: none;
-        touch-action: none;
+        @apply overflow-hidden;
+        min-height: 12rem;
     }
 
     .canvas-live .canvas-picture {
         @apply h-full w-full max-w-none;
     }
 
-    .canvas-live .canvas-card {
-        @apply cursor-auto;
+    /* In the full screen no page is left to scroll: one finger moves the board. */
+    .canvas:fullscreen .canvas-view {
+        touch-action: none;
     }
 
     /* The full screen holds the bar and the board. */
@@ -369,6 +387,6 @@
 
     /* An embed of a canvas in a note: the board, and a link to its page. */
     .canvas-caption {
-        @apply mt-2 text-sm text-muted;
+        @apply mt-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm text-muted;
     }
 }

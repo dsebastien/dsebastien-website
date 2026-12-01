@@ -15,9 +15,14 @@ bun test --isolate prototypes/canvas
 
 # Optional: the screenshots (Chrome through the DevTools protocol, the server must run).
 bun prototypes/canvas/shoot.ts
+
+# Optional: the wheel, the drag, the keys and the touches, sent as real events to Chrome.
+bun prototypes/canvas/check-gestures.ts
 ```
 
-Open `http://localhost:4182`. The header has the pages and the four looks (two themes, two modes). Query parameters: `design` (`aurora`, `signal`), `mode` (`dark`, `light`), `script=off` (the page with no script) and `view` (`board`, `list`).
+Open `http://localhost:4182`. The header has the pages and the four looks (two themes, two modes). Query parameters: `design` (`aurora`, `signal`), `mode` (`dark`, `light`), `script=off` (the page with no script), `view` (`board`, `list`) and `embed=1` (a canvas as an embed in the text of an invented note).
+
+On the page of a canvas the wheel zooms and a drag moves the board; in a note the wheel zooms after a click on the board, or with the control key. Two fingers move and zoom, one finger scrolls the page.
 
 ## A second vault, outside git
 
@@ -38,5 +43,5 @@ The script only reads the vault and the content store. A card of a note that the
 - `site.ts`: the path from a vault to the pages, with the real Markdown processor and the real page step of the site. `excerpt.ts`: the start of a note for its card.
 - `extra.ts`, `import.ts`: the second vault, outside git.
 - `canvas.css`: the component classes, on the tokens of the site.
-- `client/`: the script that shows the buttons, and the zoom and the pan that load at the first press.
-- `serve.ts`, `shoot.ts`: the server and the screenshots.
+- `client/`: the script of the page (`loader.ts`), the zoom and the pan that load at the first use of a board (`pan-zoom.ts`), and their rules as plain functions (`view.ts`).
+- `serve.ts`, `shoot.ts`, `check-gestures.ts`: the server, the screenshots, and the check of the gestures with real events.

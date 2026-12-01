@@ -133,6 +133,8 @@ describe('renderCanvas', () => {
     test('an embed is the board with a link to the page: no switch, no list, no button', () => {
         const embed = renderCanvas(canvas, context({ form: 'embed', prefix: 'canvas-1' }))
         expect(embed).toContain('<a href="/Garden+plan.canvas">Open the canvas “Garden plan”</a>')
+        // The hint of the wheel waits for the script: without one, nothing zooms.
+        expect(embed).toContain('<span class="canvas-hint" data-canvas-hint hidden>')
         expect(embed).not.toContain('canvas-switch')
         expect(embed).not.toContain('canvas-reading')
         expect(embed).not.toContain('data-canvas-controls')

@@ -4,7 +4,7 @@ Run on 2026-12-01 for the first part of issue 82 (decision R50: Canvas files are
 
 **Answer: write our own, and take two small parts of the Quartz plugin.** The plugin reads a vault folder, writes the path of every note of a canvas into the page, and its output cannot pass the Content Security Policy of the site. A prototype on invented data (`prototypes/canvas/`) shows that a canvas can be a static fragment with no script and no `style` attribute, in both themes and both modes, with a list form for a phone. The publishing side is not built: it changes what leaves the vault, and its points are decisions of the author (section 3).
 
-Nothing here is decided. Each open point is a numbered question (D1 to D27), with the recommendation first. D22 to D27 come from a second run on 15 canvases of the author (section 3.8).
+Nothing here is decided. Each open point is a numbered question (D1 to D28), with the recommendation first. D22 to D27 come from a second run on 15 canvases of the author (section 3.8), and D28 from his first try of the prototype.
 
 ## 1. JSON Canvas 1.0: what the site must support
 
@@ -109,7 +109,18 @@ The risk of the recommendation: WebKit has old errors for HTML inside a `foreign
 
 **D14. A card whose text is longer than its box.** Recommended: the board cuts it, the list shows all of it. The sizes of the cards were made for the fonts of Obsidian, so the site cuts a little more than Obsidian. Other options: (2) a scroll inside the card; (3) a smaller text in the cards of the board.
 
-**D15. Zoom and pan.** Recommended: buttons (zoom in, zoom out, whole canvas, full screen) that a small script of the page shows; the first press loads the module, which only changes the `viewBox` of the picture (cards stay sharp, no `style` attribute). After that press: the wheel moves, the control key and the wheel zoom, a drag and a pinch work, and so do the arrow keys, `+`, `-` and `0`. Before it, the wheel scrolls the page as on every page. Other options: (2) zoom on the wheel from the start (the page stops scrolling over the board); (3) no zoom.
+**D15. Zoom and pan.** Changed by D28 after the first try of the author. The first version of this note asked for a press of a button before the wheel and a drag did anything, so that a board never took the scroll of its page: on his own canvases the author could not move the board and the wheel did not zoom. The buttons stay (zoom in, zoom out, whole canvas, full screen), and the module still only changes the `viewBox` of the picture (cards stay sharp, no `style` attribute).
+
+**D28. The gestures of a board.** Recommended: the rules of the graphs of the site (R115, R122), with no press of a button first.
+
+1. On the page of a canvas, where the board is the content: the wheel over the board zooms at the place of the pointer, and a drag moves the board. The smallest view is the whole canvas and the largest four times its size. At an end of that range the wheel scrolls the page, so it is never stuck over a board that cannot move: a page that opens on the whole canvas scrolls down as any page.
+2. In a note, an embed is no scroll trap: the wheel scrolls the page, unless the board has the focus (a click or a drag gives it), the control key is held (the pinch of a trackpad) or the board fills the screen. A drag moves it. A line under the embed says it on a screen with a fine pointer.
+3. A drag moves the board also when it starts on a card or on a link. A press that moves less than 5 px stays a click, so a link of a card still opens; the click that ends a drag opens nothing. The text of a card on the board cannot be selected: the drag has the mouse. The list form keeps text that can be selected.
+4. On a touch screen: two fingers move and zoom the board, one finger scrolls the page; in the full screen, where no page is left, one finger moves the board.
+5. With the focus on the board: the arrow keys move it, `+` and `-` zoom, `0` shows the whole canvas.
+6. The module loads when the board is first used: when a pointer comes over it (no hover listener on a screen with no hover, R95), when it comes into view on a screen with no hover, or at the first wheel, press, touch or key; the events that come while it loads are kept and given to it, so the first wheel and the first drag are not lost.
+
+Other options: (2) a press of a button first (the first version: no trap at all, but the board looks dead); (3) the wheel moves the board and the control key zooms, as Obsidian; (4) one finger moves the board on a phone too, as the global graph, which then needs a board that does not fill the screen; (5) text of a card that can be selected, and a drag only from the ground between the cards.
 
 ### 3.4 The embed in a note (e)
 
@@ -140,10 +151,10 @@ Measured on the prototype, with Brotli, for the sample canvas (12 nodes, 8 edges
 | The fragment of the page (board and list)        | 16,382 B    | 2,540 B      | in the 30 KB of the HTML               |
 | The board alone                                  | 9,650 B     | 1,951 B      | the list costs 0.6 KB more with Brotli |
 | The component classes of a canvas (not minified) | about 17 KB | about 2.4 KB | in the one CSS file of 12 KB           |
-| The script with the page (shows the buttons)     | 550 B       | 304 B        | in the 10 KB of script                 |
-| The zoom and the pan, at the first press         | 3,362 B     | 1,294 B      | no budget yet                          |
+| The script with the page (buttons, first events) | 1,745 B     | 729 B        | in the 10 KB of script                 |
+| The zoom and the pan, at the first use           | 5,263 B     | 1,994 B      | no budget yet                          |
 
-Recommended: a canvas page keeps the budgets of the default note page (PERF-20). A canvas above the HTML budget gives a warning of the build, as a large note does; the limit of D7 keeps most below it. Proposed budget of the extra: at most 1 KB of script with the page and at most 5 KB at the first press. Open: whether the component classes fit in the one CSS file (its size today was not measured here: no build was run), or come as a file that only a page with a canvas links.
+Recommended: a canvas page keeps the budgets of the default note page (PERF-20). A canvas above the HTML budget gives a warning of the build, as a large note does; the limit of D7 keeps most below it. Proposed budget of the extra: at most 1 KB of script with the page and at most 5 KB at the first use of a board. Open: whether the component classes fit in the one CSS file (its size today was not measured here: no build was run), or come as a file that only a page with a canvas links.
 
 The mobile rules (section 15.1.1 of the spec): the buttons and the switch are 44 px on a touch screen, a hover changes only colors, the page never scrolls sideways (checked in each screenshot), the list is the default below the medium breakpoint, and the images of the cards load lazily.
 
@@ -215,6 +226,7 @@ What it shows, on an invented vault (`vault.ts`, `data/`):
 - A canvas page with cards of each kind (text with a list, a highlight, a task list and a callout; a note; one heading of a note; an image; a PDF; a link), two groups, eight edges with labels, sides, both ends and colors (presets and hexadecimal), and one card that points to a note that is not published.
 - The same canvas as an embed in a note, and a link to a second canvas.
 - The board and the list with no script (`?script=off`), in both themes and both modes; the list on a phone; the zoom and the pan after a press of a button.
+- The gestures of D28, checked with real events: `bun prototypes/canvas/check-gestures.ts` drives Chrome through the DevTools protocol with the wheel, the buttons of the mouse, the keys and the touches, on the page and on the embed, on a desktop and at the size of a phone, and reads the `viewBox` and the scroll of the page before and after (`--extra`: also the largest and the smallest canvas of the second vault).
 - The proof for the card that is not published: `site.spec.ts` checks that the text that would reach the content store and every page hold no path, no name, no heading and no text of that note.
 
 A second vault, outside git: `bun prototypes/canvas/import.ts <vault> <folder of the canvases> <copy of the content store> <site of the notes>` copies the canvases of one folder of a vault, and what their cards may show, into `.content/real/`. When that folder exists, the server lists these canvases in its header ("Canvases of the vault"), and `bun prototypes/canvas/shoot.ts --extra` takes a picture of each one. A link of a card to a published note leads to the site of the notes that the command names.
@@ -227,6 +239,7 @@ Limits of the prototype: the renderer writes HTML as text (the build would work 
 
 - The board in WebKit and in Firefox: only Chrome was run (desktop of 1,600 by 1,000 px, and the phone emulation of 390 by 844 px). No real phone.
 - A screen reader on the board and on the list.
+- The touches on a real phone, and a trackpad: the pinch, the two fingers and the wheel were sent by the DevTools protocol. In headless Chrome, a second page takes no touch after a pinch on the first one, so each check of a phone runs in its own browser; whether a real phone does the same is not known.
 - The budgets of R57 as times (Lighthouse), and the size of the one CSS file with the classes of a canvas.
 - Whether Obsidian keeps a top-level key that it does not know in a canvas file (D2).
 - What the live site shows today for a link to a canvas (its shell needs a browser).

@@ -9,7 +9,8 @@
 // with `canvas.css`, compiled by Tailwind at each request, so a change of a
 // source file shows after a reload. Query parameters, for the screenshots:
 // `design` (`aurora` or `signal`), `mode` (`dark` or `light`), `script=off`
-// (no script on the page) and `view` (`board` or `list`: that choice made).
+// (no script on the page), `view` (`board` or `list`: that choice made) and
+// `embed=1` (a canvas as an embed in the text of a note).
 
 import { stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -30,6 +31,8 @@ interface Look {
     readonly mode: (typeof MODES)[number]
     readonly script: boolean
     readonly view: 'board' | 'list' | undefined
+    /** A canvas as an embed in a note, not as its page. */
+    readonly embed: boolean
 }
 
 function oneOf<T extends string>(
@@ -50,7 +53,8 @@ function lookOf(request: Request): Look {
             'aurora',
         mode: oneOf(url.searchParams.get('mode'), MODES) ?? oneOf(cookie?.[2], MODES) ?? 'dark',
         script: url.searchParams.get('script') !== 'off',
-        view: oneOf(url.searchParams.get('view'), ['board', 'list'] as const)
+        view: oneOf(url.searchParams.get('view'), ['board', 'list'] as const),
+        embed: url.searchParams.get('embed') === '1'
     }
 }
 
@@ -142,7 +146,13 @@ async function styleSheet(site: Sites): Promise<string> {
         `@import '${forward(join(SITE, 'src/styles/global.css'))}';\n@import '${forward(join(HERE, 'canvas.css'))}';\n`,
         { base: HERE, loadStylesheet }
     )
-    const look: Look = { design: 'aurora', mode: 'dark', script: true, view: undefined }
+    const look: Look = {
+        design: 'aurora',
+        mode: 'dark',
+        script: true,
+        view: undefined,
+        embed: false
+    }
     const html = [indexPage(site, look), ...site.pages.map((page) => pageOf(site, page, look))]
     const classes = new Set<string>()
     for (const text of html) {
@@ -210,7 +220,27 @@ ${look.script ? '<script type="module" src="/-/canvas/loader.js"></script>' : ''
 `
 }
 
+/** Some invented lines around an embed, so that its page scrolls as a note does. */
+const FILLER = Array.from(
+    { length: 6 },
+    (_, index) =>
+        `<p>Line ${String(index + 1)} of an invented note: the beds, the compost and the water of a garden, to give this page a text that scrolls above and below the canvas.</p>`
+).join('')
+
 function pageOf(site: Sites, page: PrototypePage, look: Look): string {
+    if (page.kind === 'canvas' && look.embed && page.embed !== undefined) {
+        // Any canvas as an embed, in the text of an invented note.
+        return frame(
+            site,
+            look,
+            page.title,
+            page.href,
+            `<article class="mx-auto max-w-[72ch]">
+<h1 class="display mb-6 text-3xl sm:text-4xl">A note that embeds “${escaped(page.title)}”</h1>
+<div class="note-text">${FILLER}${page.embed}${FILLER}${FILLER}</div>
+</article>`
+        )
+    }
     if (page.kind === 'canvas') {
         // A query of the screenshots makes the choice that a reader makes with the switch.
         const html =
@@ -332,11 +362,13 @@ const server = Bun.serve({
         if (url.pathname === '/-/pages.json') {
             // The pages, for the script of the screenshots.
             return Response.json(
-                site.pages.map(({ href, title, kind }) => ({
+                site.pages.map(({ href, title, kind, html }) => ({
                     href,
                     title,
                     kind,
-                    extra: site.extra.has(href)
+                    extra: site.extra.has(href),
+                    // The width of the frame of a canvas, in its own pixels.
+                    width: Number(/canvas-picture" viewBox="\S+ \S+ (\S+) /u.exec(html)?.[1] ?? 0)
                 }))
             )
         }
