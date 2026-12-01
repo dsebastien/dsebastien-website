@@ -470,8 +470,9 @@ describe('the command palette', () => {
         }
         expect(loader).not.toContain('combobox')
         // The loader, and the start of the PWA that goes with it (issue 109):
-        // the registration of the worker and the catcher of the offer only.
-        expect(brotliSize(new TextEncoder().encode(loader))).toBeLessThan(1_600)
+        // the registration of the worker, the catcher of the offer and the
+        // import of the motion of the site at `load` (issue 153, R127) only.
+        expect(brotliSize(new TextEncoder().encode(loader))).toBeLessThan(1_650)
     })
 
     test('loads at its first opening, within its budget, and the indexes only after', async () => {

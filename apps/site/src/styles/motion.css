@@ -1,0 +1,233 @@
+/*
+ * The motion of the site (issue 153, R127): the late style sheet. The script
+ * of the motion (`src/motion/`) links it after the page shows, so the style
+ * sheet of a page keeps its budget (R57); a page with no script, or a reader
+ * who asks for less motion, never loads it. `MOTION_BUDGET` of `budgets.ts`
+ * is its budget. Every rule is in a block for a reader who accepts motion, so
+ * a change of that setting stops all of it. Nothing here moves the layout:
+ * the rules animate the opacity, a translation, a scale, a shadow or a view
+ * transition of the page. The moves between two pages are in the style sheet
+ * of every page (`global.css`), as they must be in a page before its first
+ * picture. The durations are the motion tokens of the theme, so Signal
+ * moves faster than Aurora. The names of the keyframes start with `m-`: the
+ * script ends at once the animations that the arrival of this file starts on
+ * parts that are already open.
+ */
+
+@keyframes m-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes m-rise {
+    from {
+        opacity: 0;
+        translate: 0 4px;
+    }
+}
+
+@keyframes m-pop {
+    from {
+        opacity: 0;
+        scale: 0.96;
+    }
+}
+
+@keyframes m-sheet {
+    from {
+        opacity: 0;
+        translate: 0 -8px;
+        scale: 0.98;
+    }
+}
+
+@keyframes m-palette {
+    from {
+        opacity: 0;
+        translate: 0 -6px;
+        scale: 0.985;
+    }
+}
+
+@keyframes m-palette-phone {
+    from {
+        opacity: 0;
+        translate: 0 12px;
+    }
+}
+
+@keyframes m-bar-down {
+    from {
+        opacity: 0;
+        translate: 0 -100%;
+    }
+}
+
+@keyframes m-bar-up {
+    from {
+        translate: 0 100%;
+    }
+}
+
+@keyframes m-header {
+    from {
+        box-shadow: none;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    /* theme-reveal: the script grows a circle from the control on the new picture. */
+    [data-motion-reveal]::view-transition-old(root),
+    [data-motion-reveal]::view-transition-new(root) {
+        animation: none;
+        mix-blend-mode: normal;
+    }
+
+    /* The title of a note page is a part of its own for the moves between pages: in a reveal it is in the circle. */
+    [data-motion-reveal] h1[data-note-title] {
+        view-transition-name: none;
+    }
+
+    /* fold-fade: the content of a folding block that opens rises in; the close is instant. */
+    details[open]:not([data-graph-filters]) > :not(summary) {
+        animation: m-rise var(--duration-sweep) var(--ease-standard) both;
+    }
+
+    /* sheets: a sheet of a phone drops in from under the header; its close stays instant,
+       as a fade out would first put the sheet back into the column of the page. */
+    [data-sheet][data-sheet-open] {
+        animation: m-sheet var(--duration-sweep) var(--ease-standard) both;
+        transform-origin: top center;
+    }
+
+    /* popovers: Appearance, the reader settings, the filters and the answers of the graph. */
+    :is([data-appearance-panel], [data-reader-panel]):not([hidden]) {
+        animation: m-pop var(--duration-quick) var(--ease-standard) both;
+        transform-origin: top right;
+    }
+
+    [data-graph-filters][open] .graph-filter-panel,
+    .graph-results:not([hidden]) {
+        animation: m-pop var(--duration-quick) var(--ease-standard) both;
+        transform-origin: bottom center;
+    }
+
+    /* graph-card: the card of a node pops. */
+    .graph-card:not([hidden]) {
+        animation: m-pop var(--duration-quick) var(--ease-standard) both;
+        transform-origin: bottom left;
+    }
+
+    /* palette-open: the palette opens and closes (the close: Chromium 117 and later). */
+    .palette[open] .palette-panel {
+        animation: m-palette-phone var(--duration-quick) var(--ease-standard) both;
+    }
+
+    @media (width >= 40rem) {
+        .palette[open] .palette-panel {
+            animation-name: m-palette;
+        }
+    }
+
+    .palette[open]::backdrop {
+        animation: m-fade var(--duration-quick) var(--ease-standard) both;
+    }
+
+    .palette {
+        transition:
+            opacity calc(var(--duration-quick) * 0.6) var(--ease-standard),
+            display calc(var(--duration-quick) * 0.6) allow-discrete,
+            overlay calc(var(--duration-quick) * 0.6) allow-discrete;
+    }
+
+    .palette:not([open]) {
+        opacity: 0;
+    }
+
+    /* palette-results, search-results: the rows that a new answer adds rise in (the script marks them). */
+    .motion-in {
+        animation: m-rise calc(var(--duration-quick) * 0.8) var(--ease-standard) both;
+        animation-delay: calc(var(--motion-index, 0) * var(--duration-quick) * 0.09);
+    }
+
+    /* cards-hover: a card lifts under a mouse, never under a finger (R95). */
+    @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+        :is(.card-link, .note-text a.link-card-link) {
+            transition-property: color, background-color, border-color, box-shadow, translate;
+        }
+
+        :is(.card-link, .note-text a.link-card-link):hover {
+            translate: 0 -2px;
+        }
+    }
+
+    /* press: a control, a chip or a card yields under a finger or a mouse. */
+    :is(
+        .button,
+        .button-quiet,
+        .chip,
+        .chip-current,
+        .badge-link,
+        .appearance-choice,
+        .graph-answer,
+        .palette-option
+    ) {
+        transition-property: color, background-color, border-color, box-shadow, scale;
+        transition-duration: calc(var(--duration-quick) * 0.45);
+        transition-timing-function: var(--ease-standard);
+    }
+
+    :is(
+        .button,
+        .button-quiet,
+        .chip,
+        .chip-current,
+        .badge-link,
+        .appearance-choice,
+        .graph-answer,
+        .palette-option
+    ):active {
+        scale: 0.96;
+    }
+
+    :is(.card-link, .search-result, .note-text a.link-card-link) {
+        transition-property: color, background-color, border-color, box-shadow, translate, scale;
+        transition-duration: calc(var(--duration-quick) * 0.45);
+    }
+
+    :is(.card-link, .search-result, .note-text a.link-card-link):active {
+        scale: 0.985;
+        translate: 0 0;
+    }
+
+    /* header-scroll: the shadow of the header grows as the page scrolls (Chrome 115, Safari 26). */
+    @supports (animation-timeline: scroll()) {
+        /* Longhands: the minifier would put the timeline into the shorthand, which drops it. */
+        .site-header {
+            animation-name: m-header;
+            animation-timing-function: linear;
+            animation-fill-mode: both;
+            animation-timeline: scroll(root block);
+            animation-range: 0 64px;
+        }
+    }
+
+    /* bars: the bar of the current section and the newsletter bar slide in. */
+    .section-bar:not([hidden]) {
+        animation: m-bar-down var(--duration-quick) var(--ease-standard) both;
+    }
+
+    [data-newsletter]:not([hidden]) {
+        animation: m-bar-up var(--duration-sweep) var(--ease-standard) both;
+    }
+
+    /* image-fade: an image that loads late, out of view, fades in (never the first image). */
+    img.motion-image {
+        transition: opacity calc(var(--duration-quick) * 1.2) var(--ease-standard);
+    }
+
+    img.motion-image:not(.motion-shown) {
+        opacity: 0;
+    }
+}

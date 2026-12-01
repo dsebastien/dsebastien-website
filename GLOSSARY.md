@@ -377,6 +377,14 @@ _Avoid_: mode (light and dark are modes of a theme)
 The small panel that the Appearance button of the header opens on a phone, with the theme and the mode. On a wider screen the header has the theme select and the mode button instead.
 _Avoid_: settings, theme menu
 
+**Motion**:
+The animations of the site and of its graphs, for a reader who accepts motion: the moves between two pages, the parts that open, the change of the theme or the mode, and the camera of a graph. A reader who asks for less motion gets none.
+_Avoid_: effects, transitions (a view transition is one way of the motion)
+
+**Late style sheet**:
+The style sheet of the motion, which a page loads after its first picture, apart from the style sheet of the page, so that it costs nothing before the page shows.
+_Avoid_: second CSS file, animation CSS
+
 **Reader mode**:
 A state of a note page that keeps only the site header, the title, the dates, the text with its images and the outline, in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
 _Avoid_: focus mode, reading view

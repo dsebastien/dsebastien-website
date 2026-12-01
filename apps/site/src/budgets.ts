@@ -88,6 +88,20 @@ export const GRAPH_BUDGET = {
     dataBrotli: 600_000
 } as const
 
+/**
+ * The budgets of the motion of the site (issue 153, R127): the late style
+ * sheet (`styles/motion.css`) and the script of the motion
+ * (`motion/motion-bundle.ts`), both with Brotli. The loader of every page
+ * imports the script at `load`, and the script links the style sheet, so
+ * neither counts in the budgets of the page (R57): no request before the page
+ * shows, no byte of the style sheet of the page. `page-budgets.spec.ts`
+ * checks them on the built fixture site.
+ */
+export const MOTION_BUDGET = {
+    cssBrotli: 2_000,
+    scriptBrotli: 2_500
+} as const
+
 /** A budget of the times of Lighthouse, for one preset. */
 export interface TimeBudget {
     /** Largest Contentful Paint, in milliseconds. */

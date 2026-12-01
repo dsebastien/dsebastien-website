@@ -4,3 +4,26 @@
 @import './themes/aurora.css';
 @import './themes/signal.css';
 @import './components.css';
+
+/* The script of the motion names no class of Tailwind: its words (`transition`) would add rules
+   to the style sheet of every page (issue 153, R57). */
+@source not '../motion';
+
+/* The moves between two pages (issue 153, R127): both pages opt in to a view
+   transition, a cross-fade of the page, and the title of a note page is a part
+   of its own, as wide as its text, into which the title of the card that
+   leads to it moves (the script of the motion names the card on the old
+   page); at its full width, the picture of the card would grow to it. The
+   rest of the motion is the late style sheet (`motion.css`), which comes after
+   the page shows: these rules must be in the new page before its first
+   picture. */
+@media (prefers-reduced-motion: no-preference) {
+    @view-transition {
+        navigation: auto;
+    }
+
+    [data-note-title] {
+        view-transition-name: title;
+        width: fit-content;
+    }
+}

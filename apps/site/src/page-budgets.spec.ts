@@ -17,7 +17,14 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
-import { checkNotePage, GRAPH_BUDGET, PAGE_BUDGET, type PageCheck } from './budgets.ts'
+import {
+    brotliSize,
+    checkNotePage,
+    GRAPH_BUDGET,
+    MOTION_BUDGET,
+    PAGE_BUDGET,
+    type PageCheck
+} from './budgets.ts'
 import { writePreviewSample } from './link-previews/preview-sample.ts'
 import { FRAME_IDS } from './rendering/anchors.ts'
 import { listPageFile } from './site-files.ts'
@@ -366,6 +373,56 @@ describe('budgets of the graph', () => {
                 name
             ).toEqual([])
         }
+    })
+})
+
+// Issue 153 (R127): the motion of the site loads after the page shows. The
+// loader of every page imports its script at `load`, and the script links the
+// late style sheet: no page names either file, so the style sheet and the
+// requests of a page keep their budgets (R57), and both have their own.
+describe('budgets of the motion', () => {
+    const dist = (): string => outDir ?? ''
+
+    /** The file of the output whose name matches, in `_astro/`. */
+    async function built(pattern: RegExp): Promise<string> {
+        const name = (await readdir(join(dist(), '_astro'))).find((file) => pattern.test(file))
+        expect(name, String(pattern)).toBeDefined()
+        return name ?? ''
+    }
+
+    test('the late style sheet and the script of the motion keep their budgets', async () => {
+        const sheet = await built(/^motion\.[\w-]+\.css$/u)
+        const script = await built(/^motion-bundle\.[\w-]+\.js$/u)
+        const css = brotliSize(await readFile(join(dist(), '_astro', sheet)))
+        const code = brotliSize(await readFile(join(dist(), '_astro', script)))
+        process.stdout.write(
+            `motion: ${String(css)} bytes of CSS and ${String(code)} bytes of script with Brotli
+`
+        )
+        expect(css).toBeLessThanOrEqual(MOTION_BUDGET.cssBrotli)
+        expect(code).toBeLessThanOrEqual(MOTION_BUDGET.scriptBrotli)
+        // The script links the style sheet: it names it, with its hash.
+        expect(await readFile(join(dist(), '_astro', script), 'utf8')).toContain(`/_astro/${sheet}`)
+    })
+
+    test('no page names them: the loader imports the script after the page shows', async () => {
+        const sheet = await built(/^motion\.[\w-]+\.css$/u)
+        const script = await built(/^motion-bundle\.[\w-]+\.js$/u)
+        for (const [name, page] of pages) {
+            const html = JSON.stringify(page)
+            expect(html.includes(sheet) || html.includes(script), name).toBe(false)
+        }
+        for (const [name, check] of checks) {
+            expect(
+                check.measure.scriptFiles.filter((file) => file.includes(script)),
+                name
+            ).toEqual([])
+        }
+        // A dynamic import of the loader of every page, the one way to it.
+        const loader = await built(/^PaletteLoader\.astro.*\.js$/u)
+        expect(await readFile(join(dist(), '_astro', loader), 'utf8')).toContain(
+            `import(\`./${script}\`)`
+        )
     })
 })
 

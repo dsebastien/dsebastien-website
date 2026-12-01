@@ -91,9 +91,9 @@ function next({ waiting }: Browser): number | undefined {
 const win = (page: Browser): globalThis.Window => page.window as unknown as globalThis.Window
 
 /** Starts a page: the script of the panel at the end of the body, then the loader. */
-function start(page: Browser): void {
+function start(page: Browser, late: () => void = () => undefined): void {
     ;(page.window as unknown as { eval(code: string): void }).eval(installItemScript)
-    startPwa(win(page))
+    startPwa(win(page), late)
 }
 
 /** The page as `load` finds it: shown, with every file. */
@@ -151,6 +151,22 @@ describe('the service worker', () => {
         expect(page.registered).toEqual([])
         expect(next(page)).toBe(REGISTER_DELAY)
         expect(page.registered).toEqual([{ url: SERVICE_WORKER_PATH, scope: '/' }])
+    })
+
+    // Issue 153 (R127): the motion of the site comes in the same step, with
+    // no wait: no byte of it loads with the page.
+    test('the motion of the site is imported when the page shows, not before', () => {
+        for (const shown of [false, true]) {
+            const page = browser()
+            if (shown) Object.defineProperty(page.document, 'readyState', { value: 'complete' })
+            let imports = 0
+            start(page, () => {
+                imports += 1
+            })
+            expect(imports).toBe(shown ? 1 : 0)
+            if (!shown) loaded(page)
+            expect(imports).toBe(1)
+        }
     })
 
     test('waits a few seconds at most, so a short visit still gets it', () => {

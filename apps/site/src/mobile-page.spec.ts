@@ -116,8 +116,16 @@ afterAll(async () => {
     await stores?.remove()
 })
 
-/** A phone of this width in this mode: a touch screen, a coarse pointer, no hover. */
-async function phone(width: number, mode: (typeof MODES)[number]): Promise<BrowserContext> {
+/**
+ * A phone of this width in this mode: a touch screen, a coarse pointer, no
+ * hover. Its reader asks for less motion, so a measure never meets a part
+ * that moves (issue 153); `motion` gives a reader who accepts it.
+ */
+async function phone(
+    width: number,
+    mode: (typeof MODES)[number],
+    motion = false
+): Promise<BrowserContext> {
     if (browser === undefined || server === undefined) {
         throw new Error('the site was not built or Chrome did not start')
     }
@@ -127,6 +135,7 @@ async function phone(width: number, mode: (typeof MODES)[number]): Promise<Brows
         isMobile: true,
         hasTouch: true,
         colorScheme: mode,
+        reducedMotion: motion ? 'no-preference' : 'reduce',
         baseURL: server.url
     })
     // A listener of a hover event is an action that a finger cannot start.
@@ -265,6 +274,42 @@ describe('the mobile rules (issue 91)', () => {
             }, 300_000)
         }
     }
+
+    // Issue 153 (R127): the motion of the site keeps the rules. The late style
+    // sheet comes after the page shows; its rules are checked once it is
+    // there, with every fold and sheet open and every animation ended (the
+    // hover of the cards is for a mouse only).
+    test('the motion of the site passes, once its late style sheet is there', async () => {
+        const context = await phone(390, 'dark', true)
+        try {
+            const page = await context.newPage()
+            const failures: string[] = []
+            for (const { name, path } of await pagesToCheck(page)) {
+                await page.goto(path)
+                await page.waitForFunction(
+                    () =>
+                        document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
+                )
+                await openFolds(page)
+                await page.waitForFunction(() =>
+                    document
+                        .getAnimations()
+                        .every(
+                            (animation) =>
+                                animation.playState !== 'running' ||
+                                animation.timeline !== document.timeline ||
+                                animation.effect?.getComputedTiming().iterations === Infinity
+                        )
+                )
+                for (const finding of await check(page)) {
+                    failures.push(`${name} (${path}): ${finding}`)
+                }
+            }
+            expect(failures).toEqual([])
+        } finally {
+            await context.close()
+        }
+    }, 300_000)
 
     // Every note page of the fixture site, at the smallest width: a form of
     // Markdown that is wider than a phone shows here.

@@ -6,6 +6,9 @@
 //   neither with the first paint nor with the late work of the page, such as
 //   the music and its diagrams (R57); an idle callback would come too soon,
 //   while the page waits for the network, and costs bytes of the loader;
+// - at `load`, the import of the motion of the site (issue 153, R127:
+//   `motion/motion-bundle.ts`, its late style sheet and its script), so that
+//   no byte of it loads with the page;
 // - the catcher of `beforeinstallprompt`: it stops the banner of the browser
 //   (no banner, R118), keeps the event under `INSTALL_PROMPT` and says so
 //   with the event `INSTALL_CHANGE`.
@@ -27,8 +30,17 @@ export const INSTALL_PROMPT = 'notes.install'
 /** The event on the window when the offer changes. */
 export const INSTALL_CHANGE = 'notes-install'
 
-/** Starts the PWA on a page. */
-export function startPwa(window: Window): void {
+/** The import of the motion of the site, after the page shows. */
+function importMotion(): void {
+    void import('../motion/motion-bundle.ts')
+}
+
+/**
+ * Starts the PWA on a page.
+ *
+ * @param late runs at `load`: the import of the motion; the tests give a fake
+ */
+export function startPwa(window: Window, late: () => void = importMotion): void {
     const key = Symbol.for(INSTALL_PROMPT)
     const keep = (event?: Event): void => {
         event?.preventDefault()
@@ -44,6 +56,7 @@ export function startPwa(window: Window): void {
         workers?.register(SERVICE_WORKER, { scope: '/' }).catch(() => 0)
     }
     const later = (): void => {
+        late()
         window.setTimeout(register, REGISTER_DELAY)
     }
     if (window.document.readyState === 'complete') later()
