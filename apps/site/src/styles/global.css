@@ -25,5 +25,8 @@
     [data-note-title] {
         view-transition-name: title;
         width: fit-content;
+        /* A title of one long word breaks inside the column, as the title of a phone does with no
+           motion: as wide as its text, `break-words` would keep the word whole and scroll the page. */
+        overflow-wrap: anywhere;
     }
 }
