@@ -93,15 +93,16 @@ The table is the one of Bun, a JavaScript engine (JavaScriptCore). Obsidian runs
 
 ## The content store
 
-| Path                 | What it holds                                                                                                                                                          |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `configuration.json` | The configuration of the tool: `denyList`, the list of the denied folders, the optional `noindexFolders` (R103) and the optional `fingerprintIgnoredProperties` (R108) |
-| `notes/<vault path>` | The cleaned note of a published note, at its vault path                                                                                                                |
-| `manifest/<id>.json` | The manifest entry of a published note, as data in the canonical form                                                                                                  |
-| `renames.json`       | How many lines of each rename journal the publications read (see below)                                                                                                |
-| `edits.json`         | The log of the edits of the guards, and their proposals (see below)                                                                                                    |
-| `withdrawn.json`     | The keys of the attachments that the guards withdrew (see below)                                                                                                       |
-| `redirects.json`     | The redirect list: written by the author, read only by the build (issue 44). The tools never read, write or check it                                                   |
+| Path                    | What it holds                                                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `configuration.json`    | The configuration of the tool: `denyList`, the list of the denied folders, the optional `noindexFolders` (R103), the optional `fingerprintIgnoredProperties` (R108) and the list of ignored vault paths (R129, rule 6 below) |
+| `notes/<vault path>`    | The cleaned note of a published note, at its vault path                                                                                                                                                                      |
+| `canvases/<vault path>` | The cleaned canvas of a published canvas, at its vault path (R129, see "Canvases")                                                                                                                                           |
+| `manifest/<id>.json`    | The manifest entry of a published note, as data in the canonical form                                                                                                                                                        |
+| `renames.json`          | How many lines of each rename journal the publications read (see below)                                                                                                                                                      |
+| `edits.json`            | The log of the edits of the guards, and their proposals (see below)                                                                                                                                                          |
+| `withdrawn.json`        | The keys of the attachments that the guards withdrew (see below)                                                                                                                                                             |
+| `redirects.json`        | The redirect list: written by the author, read only by the build (issue 44). The tools never read, write or check it                                                                                                         |
 
 The configuration is read strictly. The tool stops, and publishes nothing, in each of these cases:
 
@@ -110,6 +111,7 @@ The configuration is read strictly. The tool stops, and publishes nothing, in ea
 3. An entry of the deny list names no folder of the vault, with exactly that name (GATE-38 of the spec). A folder that was renamed, or an entry with another letter case, would else make its notes candidates. When the rename journals moved that folder, the message names its new path (see "The rename journal").
 4. The key `noindexFolders` is there and is not a list of texts, or an entry of it is not a vault path in that form (R103). The list is for the site build: the tool checks it and keeps it, and its folders are not checked against the vault.
 5. The key `fingerprintIgnoredProperties` is there and is not a list of texts that are not empty (R108). It names the properties that the fingerprint of a note leaves out (see "The fingerprint of a note"). A file without the key has the list `created`, `updated`. The tool takes each name in the small ASCII letters, one time, in the order of the code points. It lives in the content store, not in the settings of a device, so every device computes the same fingerprints.
+6. The list of ignored vault paths is there and is not a list of vault paths in the form of rule 2 (decision of the author R129). It is the guard of a file that has no properties, such as a canvas (see "Canvases"): it fails closed, so a list that the tool cannot read stops every run, as a deny list that it cannot read does. It sits beside `denyList`. Open, for issue 162, which writes it here before the code: the name of its key, whether a file without the key has an empty list, whether an entry must name a file of the vault (as rule 3 asks of a folder), and whether a path of a note can be on it.
 
 The messages are the shared cases of `fixtures/canonical/configuration.json`.
 
@@ -717,7 +719,7 @@ In steps 3 to 6, "starts with" and "ends with" compare texts, not path parts, as
 
 ## The attachments of a note
 
-An attachment is a file of the vault that is not a note and that a link of a note leads to, with the rules of "The target of a link path" (PUB-37, STORE-06). Every kind of file can be one: an image, a video, a PDF, a canvas, a base. The author selects the note, and the note uses the file (decision R45).
+An attachment is a file of the vault that is not a note and that a link of a note leads to, with the rules of "The target of a link path" (PUB-37, STORE-06). Every kind of file can be one: an image, a video, a PDF, a canvas, a base. The author selects the note, and the note uses the file (decision R45). Changed by R129: a canvas is no attachment any more (see "Canvases"); the rules of this section still list it until issue 160 changes them in both implementations.
 
 1. Each link path of the note whose target is not a note gives one item of the list `attachments` of the manifest entry, with these keys:
 
@@ -869,6 +871,63 @@ The manifest is read strictly. The tool stops in each of these cases:
 11. `fingerprints` is there and is not an object with exactly `hashes`, a list of 1 to 10 texts in the form `sha256:` and 64 small hexadecimal digits, each one time, and `ignoredProperties`, a list of texts that are not empty, each one time, in the order of the code points (decision R108). An entry written before R108 has no such key, and is read as an entry with no fingerprint yet. The shared cases are the list `fingerprints` of `fixtures/canonical/cases.json`.
 
 Both implementations read a JSON file of the store and a stored plan in the same way (`json.ts`, `json.rs`, with the shared cases of the list `json` of `fixtures/canonical/cases.json`). A number is read as the nearest floating point number, as JavaScript reads it, so a whole number can be written in another form (`1.0`, `1e0`, `-0`, `9007199254740991.4`): it is that number. These texts are not JSON for the tool: a text with half of a surrogate pair, a number that is too large to hold, a key that is two times in one object (also when an escape writes it in another way), and data with more than 64 levels (rule 10 of the data). A second key with the same name would else hide a value that only one implementation refuses. A symbolic link in the copy of the content store is not a file of the store, and the tool follows none: a read or a write whose path has a link in one of its parts fails, and a removal whose path has a link in a parent folder fails too (a link as the file itself is removed) (issue 79). The check of the copy stops when its last commit holds a link (mode `120000`) at `configuration.json`, `edits.json`, `renames.json`, `withdrawn.json`, or under `manifest/` or `notes/`: git writes such a link as a link where it can. The other failures of a read or a write: it stops the run, but for the files of one note of `publish`, `update` or `remove`, where that note is left out (rule 4 of "A publication"), so `configuration.json` as a link, also a link that leads nowhere, is never read as no configuration. The manifest has one level: its files are the files directly in `manifest/`. A folder below it and a link in it are not read.
+
+## Canvases
+
+Decision of the author R129 (issue 82; the design note `documentation/research/2026-12-01-canvas-files.md`, sections 3.1, 3.9 and 4). A canvas is a file of the vault in the form of JSON Canvas 1.0: a JSON object with the optional lists `nodes` and `edges`. The author selects it in the publishing tool as a note is selected, and the guards apply to it. These rules bind both implementations: the code comes with issues 160 to 164. Where a rule below says that a form is open, the issue that it names writes the exact form here first, then the code, in both implementations (rule 5 of "Lists").
+
+### The selection and the guards of a canvas
+
+1. A canvas is a file of the scan whose name ends in `.canvas`. A plan selects it by its vault path in `include`, `hold` and `remove`, as a note (rule 1 of "The selection" changes with issue 161). Open, for issue 161: the letter case of the ending (rule 7 of the scan takes `.md` in small letters only).
+2. A `.canvas` file is no attachment (changes R45): a link or an embed of a note that leads to a canvas gives no item of `attachments`. An entry that still lists one is a technical update, and the key of its file goes into `withdrawn.json` (issue 160). Open, for issue 160: whether such a link gives an item of `links`, so that the build can make a link to the page of a published canvas.
+3. The deny list applies to a canvas as to a note: a canvas in a folder of the deny list is never read and never published.
+4. A canvas has no properties, so the ignore property cannot guard it. The list of ignored vault paths of the configuration (rule 6 of the configuration) is its guard. A canvas on the list is never published, whatever is selected, and a published or unpublished canvas that comes on it is a forced removal at the next publication (business rule 4). The list is edited through the flow of the edits of the guards: an event in `edits.json`, and the confirmation of the guards in the publication center. A line of a rename journal that moves a path of the list moves its entry. Open, for issue 162: the names of the two actions of the edits, and their kinds (an addition is stricter and a removal looser, as `ignore` and `unignore`, is the reading that the rules of "The edits of the guards" give).
+5. A canvas has no state property: the tool never writes into a canvas, and the manifest alone holds its state.
+6. A canvas whose canonical URL is the canonical URL of a note (the canvas `X.canvas` and the note `X.canvas.md`) is held with a message: the note keeps the URL.
+
+### The cleaned canvas
+
+The cleaned canvas is the form of a canvas that can be published. The tool writes it at `canvases/<vault path>` of the content store, as data in the canonical form (section "Data"). It is the only form of a canvas that leaves the vault.
+
+1. The tool reads the canvas as JSON. A canvas that is not JSON, or is not an object whose `nodes` and `edges`, when there, are lists, is held with a message. It never stops the run for the other notes and canvases.
+2. The cleaned canvas is written from an allow list: the keys below, and nothing else. A node of another kind, a key that the table does not name, and a key at the top of the file other than `nodes` and `edges` are left out (a plugin of Obsidian can add nodes and keys that hold vault paths).
+
+    | Part        | Keys that stay                                                                            |
+    | ----------- | ----------------------------------------------------------------------------------------- |
+    | Every node  | `id`, `type`, `x`, `y`, `width`, `height`, `color`                                        |
+    | A text card | `type` is `text`, and `text`                                                              |
+    | A file card | `type` is `file`, and `file` and `subpath`, when the card is not withheld (rule 3)        |
+    | A link card | `type` is `link`, and `url`                                                               |
+    | A group     | `type` is `group`, and `label`, `background` and `backgroundStyle` (`background`: rule 6) |
+    | An edge     | `id`, `fromNode`, `toNode`, `fromSide`, `toSide`, `fromEnd`, `toEnd`, `label`, `color`    |
+
+3. A withheld card. A file card becomes a withheld card when its file is under a guard, is missing, is a note that is not published after the plan, or is a file that cannot be an attachment (rules 2 and 3 of "The attachments of a note"). A withheld card keeps its `id`, its box (`x`, `y`, `width`, `height`) and its `color`, and nothing else: no `file` and no `subpath`. So no path, no name and no heading of a note that is not published reaches the content store. Open, for issue 161: the exact form of a withheld card (the note keeps no `type`; whether it keeps one, and which, so that a reader knows it), and whether a file card of another canvas is withheld when that canvas is not published.
+4. A text card keeps its text, character for character, as a cleaned note keeps its text. Open, for issue 161: whether a carriage return and a line feed in it become a line feed (rule 2 of "Encoding").
+5. The edges stay, also the edges of a withheld card: an edge and its label are text of the canvas itself. Open, for issue 161: what the tool does with an edge whose `fromNode` or `toNode` names no node.
+6. The image behind a group (`background`) is a vault path: it follows the rule of a file card (rule 3). Open, for issues 161 and 179: whether the cleaned canvas keeps it before issue 179 draws it as an attachment of the canvas.
+7. The lists keep the order of the file: the order of `nodes` is the order of the layers (the first node is the lowest), which the board needs (rule 4 of "Lists").
+8. Open, for issue 161: what the tool does with a value of a kept key that is not the form of JSON Canvas 1.0 or of the canonical data, such as a place or a size that is not a whole number (rule 6 of "Data" refuses a fraction).
+
+The shared cases are a new file, `fixtures/canonical/canvas.json` (issue 161).
+
+### The entry of a canvas in the manifest
+
+1. A published canvas has a manifest entry in the form of the entry of a note (see "The manifest entry"): its `path` ends in `.canvas`, its `links` and its `attachments` are the ones of its file cards and of the links of its text cards, by the rules of a note, and it has no `aliases` and no `noteType`. Its `fingerprints` are taken on the source of the canvas (R108): Obsidian writes the file again at each move of a card (issue 163).
+2. An unpublish, a takedown and a forced removal act on a canvas as on a note: they change its state, or remove `canvases/<vault path>` and its entry. The rename journal follows a `.canvas` file and gives its former paths (issue 163).
+3. The strict read of the manifest refuses a `path` that does not end in `.md` today. The change is forward only, as R82 was: the site and the worker of the deployments read an entry of a canvas before a tool writes one (issue 161).
+4. Open, for issue 161: whether an entry of a canvas has the key `aliases` with an empty list or no such key (the strict read asks for it today), the `link` of an item of `links` or `attachments` that comes from a file card (a card names a vault path, not a link path), and the version of the cleaning step of a canvas.
+
+### Technical updates of a canvas
+
+The cleaned canvas depends on the state of other notes. So a published canvas is a technical update when a note of one of its cards is published, unpublished or comes under a guard, and when a file of one of its cards changes. The tool computes it at each scan, as it computes `links` (issue 163).
+
+### The withheld cards in the plan
+
+The plan tells, for each canvas that it publishes or updates, how many cards will be withheld and for which notes (decision of the author R129, D27). It says so in the tool only: in the view, the command line program and the MCP server, never in the content store and never on the site. Both implementations give the same lines. Open, for issue 161: the key of the plan that holds them, its order, and whether it is a part of the record.
+
+### The build
+
+The build reads the cleaned canvas and filters it again on the manifest of the build, because an unpublish and a takedown do not write the canvas again: it shows a file card only when the manifest of this build has its note as published, or the file as an attachment of the canvas, else a withheld card. A withheld card shows as a small quiet chip with the words "Not published" at its place, with its edges (business rule 5); so does a text card whose one line is an embed that cannot show (issue 175). The build is TypeScript only and outside the parity rule.
 
 ## The state property after a publication
 

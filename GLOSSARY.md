@@ -31,6 +31,22 @@ A note with fewer than 5 words of text of the author, not counting its headings,
 The form of a note that can be published: the note without its private parts. Every output of the site derives from it.
 _Avoid_: artifact, export
 
+**Canvas**:
+A `.canvas` file of the vault (JSON Canvas): cards, groups and the edges between them, at places on a plane. The author selects a canvas as a note, and the guards apply to it. It is no attachment. Its page shows its board and the list of its cards.
+_Avoid_: whiteboard, map
+
+**Card**:
+One node of a canvas that holds a text (a text card), a note or a file of the vault (a file card), or an address (a link card). A group is no card: it is a frame with a label around cards.
+_Avoid_: node (the word of the file format), tile
+
+**Cleaned canvas**:
+The form of a canvas that can be published: only the parts and the keys of the file format that the tool knows, and a withheld card for each card whose note or file cannot be shown. It is the only form of a canvas that leaves the vault.
+_Avoid_: export, filtered canvas
+
+**Withheld card**:
+A card of a canvas whose note is not published, or whose file is under a guard, missing, or a file that cannot be an attachment. It keeps its place, its size and its color, and nothing of the note or the file. The site shows it as a small quiet chip, "Not published", with its edges. The plan of the tool tells which cards of each canvas will be withheld; the site never does.
+_Avoid_: hidden card, private card, placeholder
+
 **Withdrawn key**:
 The key of an attachment whose file came under a guard while a published entry still lists it. It is in `withdrawn.json` of the content store, and every deployment deletes it from the object storage (R78).
 
@@ -163,7 +179,7 @@ A vault folder of the list `noindexFolders` of the configuration of the content 
 _Avoid_: hidden folder, excluded folder
 
 **Guard**:
-A rule that says that a note can never be published, whatever the author selects. The first version has two: the deny list and the ignore property.
+A rule that says that a note or a canvas can never be published, whatever the author selects. There are three: the deny list, the ignore property, and the list of ignored vault paths in the configuration of the content store, for a file that has no properties, such as a canvas.
 
 **Ignore property**:
 A property on a note that says that the publishing tool must never publish that note.
@@ -340,6 +356,10 @@ An action of the command palette, such as going to the home page, switching the 
 **Link card**:
 A link that shows as a card with the title, the source and a small image of its target.
 _Avoid_: bookmark, embed
+
+**Board**:
+The drawing of a canvas on its page and in an embed: its groups, edges and cards at their places, which the reader can zoom and move. With no script it shows the whole canvas from far, with the title of each card; the list of the cards, the other form of the page, holds every text.
+_Avoid_: canvas (that is the file), viewer
 
 **Store catalog**:
 The list of products that the store publishes for other sites. Ads and the buy box read it.
