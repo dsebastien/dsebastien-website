@@ -277,3 +277,11 @@
         opacity: 0.5;
     }
 }
+
+/* Where a publication goes (issue 154): beside the publish button and in a dry run. */
+.vault-publish-destination {
+    flex-basis: 100%;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    overflow-wrap: anywhere;
+}

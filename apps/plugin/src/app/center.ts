@@ -78,6 +78,7 @@ import type {
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
+import type { Destination } from './destination.ts'
 
 // The controller of the publication center (issue 39, decision R67): what the
 // view starts, one activity at a time, in the background. It holds the last
@@ -130,6 +131,12 @@ export interface CenterHost {
      * read. Without it, the refresh does not wait.
      */
     indexed?(written: readonly PropertyWrite[], limit: number): Promise<readonly string[]>
+    /**
+     * Where a publication of this device goes (issue 154): the copy of the
+     * content store, its origin with no secret, and the deployment that
+     * follows. Read at each check. Without it, the view does not say it.
+     */
+    destination?(): Promise<Destination>
 }
 
 /** A note whose state property a run wrote: set when `published`, else removed. */
@@ -301,6 +308,8 @@ export interface CenterState {
     readonly listsAsOf?: Date
     /** The step of the check that runs now, also a check at the end of a run; `undefined` when none runs (issue 149). */
     readonly progress?: CheckProgress
+    /** Where a publication goes, as the last check read it (issue 154). */
+    readonly destination?: Destination
     readonly activity: Activity
     /** The message of the last failure, until the next activity. */
     readonly error?: string
@@ -1198,6 +1207,8 @@ export class PublicationCenter {
         const sources = this.#checkedSources
         const texts = new Map(this.#refreshedTexts)
         const unhashed = new Set(this.#writtenWithoutHash)
+        // Where a publication goes, read again at each check (issue 154).
+        const destination = this.host.destination?.().catch(() => undefined)
         try {
             await this.#checkWith(
                 undefined,
@@ -1215,7 +1226,8 @@ export class PublicationCenter {
             // The listeners are told, so no view keeps the line of the check.
             const { progress: _ended, ...rest } = this.#state
             this.#state = rest
-            this.#set({})
+            const where = await destination
+            this.#set(where === undefined ? {} : { destination: where })
         }
         if (!keepTicked) {
             return

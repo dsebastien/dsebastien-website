@@ -24,6 +24,7 @@ import type { PublicationPlan } from '../publishing/plan.ts'
 import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
+import { destinationText } from './destination.ts'
 import { addressOf, configurationChangeText, onlyProgressChanged } from './center.ts'
 import type { CenterState, CheckProgress, PublicationCenter, Report } from './center.ts'
 import type { Measures } from './measures.ts'
@@ -1150,6 +1151,14 @@ export class PublicationCenterView extends ItemView {
         publish.addEventListener('click', () => {
             void center.publish(performance.now())
         })
+        // Where the click publishes, before the click (issue 154).
+        const { destination } = state
+        if (destination !== undefined) {
+            this.#footer.createDiv({
+                cls: 'vault-publish-destination',
+                text: isolateNames(destinationText(destination))
+            })
+        }
         if (busy) {
             this.#footer.createSpan({
                 cls: 'vault-publish-busy',
@@ -1216,6 +1225,13 @@ export class PublicationCenterView extends ItemView {
                 cls: 'vault-publish-section-title',
                 text: `${stopped ? 'The plan of the vault now' : 'Dry run'}: ${describePlan(dryRun.plan)}. Nothing was published.${dryRun.offline ? ' No network: the plan uses the last fetch.' : ''}`
             })
+            // A dry run says where the publication would go (issue 154).
+            if (center.state.destination !== undefined) {
+                panel.createDiv({
+                    cls: 'vault-publish-destination',
+                    text: isolateNames(destinationText(center.state.destination))
+                })
+            }
             this.#renderPlan(panel, dryRun.plan)
             // The frozen lists of the plan (R71, REN-14).
             const reasons = new Map(dryRun.refreshProblems.map((one) => [one.path, one.message]))

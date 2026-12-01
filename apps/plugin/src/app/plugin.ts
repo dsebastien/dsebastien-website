@@ -31,6 +31,7 @@ import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
 import { isolateNames, lockState } from './messages.ts'
 import { vaultPathOf, writePathOf } from './note-paths.ts'
 import { childProcess, deploySettingsOf, deployFiles } from './deploy.ts'
+import { destinationOf } from './destination.ts'
 import { Measures } from './measures.ts'
 import { LocalMcpServer, MCP_HOST } from './mcp-server.ts'
 import { journalName, RenameRecorder } from './rename-journal.ts'
@@ -158,6 +159,8 @@ export class VaultPublishPlugin extends Plugin {
             stat: (path) => this.#statOf(path),
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
+            // Where a publication goes, for the view (issue 154).
+            destination: () => destinationOf(loadSettings(this.app)),
             pull: () => pullContentStore(pullOptionsOf(loadSettings(this.app))),
             // The deploy of the site after a push (issue 32), as a child
             // process in the clean clone of the site code of this device.

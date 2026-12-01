@@ -57,6 +57,7 @@ import {
     STALE_LISTS
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
+import type { Destination } from './destination.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
@@ -104,7 +105,9 @@ async function setUp(
     deploy?: CenterHost['deploy'],
     takedowns?: CenterHost['takedowns'],
     /** Changes the device, for example to report an event of Obsidian during a write. */
-    wrap: (device: Device, vault: string) => Device = (device) => device
+    wrap: (device: Device, vault: string) => Device = (device) => device,
+    /** More of the host, for example where a publication goes. */
+    more: Partial<CenterHost> = {}
 ): Promise<Setup> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
@@ -134,7 +137,8 @@ async function setUp(
             started.push(label)
         },
         ...(deploy === undefined ? {} : { deploy }),
-        ...(takedowns === undefined ? {} : { takedowns })
+        ...(takedowns === undefined ? {} : { takedowns }),
+        ...more
     })
     return { vault, copy, center, started }
 }
@@ -2873,4 +2877,39 @@ describe('the findings of the first real pass in the publication center (issue 1
             `These buttons change 2 of the shown notes. ${String(technical)} technical ${technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below. 1 needs a tick of its own.`
         )
     }, 120_000)
+
+    test('each check reads where a publication goes, and keeps the last one when it cannot', async () => {
+        await using stores = await makeTestStores()
+        const where: Destination[] = [
+            {
+                copy: '/stores/copy',
+                origin: 'https://git.example.org/store.git',
+                deploy: { kind: 'none' }
+            },
+            {
+                copy: '/stores/copy',
+                origin: 'https://git.example.org/store.git',
+                deploy: { kind: 'host', host: 'notes.example.org' }
+            }
+        ]
+        let asked = 0
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            destination: () => {
+                const found = where[asked]
+                asked += 1
+                return found === undefined
+                    ? Promise.reject(new Error('the settings cannot be read'))
+                    : Promise.resolve(found)
+            }
+        })
+        expect(center.state.destination).toBeUndefined()
+
+        await center.check()
+        expect(center.state.destination).toEqual(where[0])
+        await center.check()
+        expect(center.state.destination).toEqual(where[1])
+        await center.check()
+        expect(center.state.destination).toEqual(where[1])
+        expect(asked).toBe(3)
+    }, 60_000)
 })
