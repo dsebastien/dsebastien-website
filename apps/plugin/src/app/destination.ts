@@ -44,10 +44,11 @@ const ORIGIN_REST =
 /**
  * The origin of a copy with no secret (issue 154), by one strict rule. A
  * plain path of a folder stays as it is. Anything else (a URL, the form of
- * scp, a form with no scheme) loses its query and its fragment, then
- * everything up to the last `@`, so a user name, a password or a token goes,
- * also with a `/` in it. The text stops at its first control character. A
- * rest that is not a host and a path shows as `ORIGIN_NOT_SHOWN`.
+ * scp, a form with no scheme) loses its query and its fragment; a URL loses
+ * everything up to the last `@` of its authority (`urlWithoutSecrets`), the
+ * other forms everything up to their last `@`. The text stops at its first
+ * control character. A rest that is not a host and a path shows as
+ * `ORIGIN_NOT_SHOWN`.
  */
 export function withoutSecrets(remote: string): string {
     const text =
@@ -61,13 +62,39 @@ export function withoutSecrets(remote: string): string {
     if (LOCAL_PATH.test(text) && !text.includes('://')) {
         return text
     }
-    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:[\\/]+/u.exec(text)
-    const prefix = scheme === null ? '' : `${scheme[0].replace(/[\\/]+$/u, '')}//`
+    const scheme = /^([A-Za-z][A-Za-z0-9+.-]*:)([\\/]+)/u.exec(text)
     const rest = text.slice(scheme === null ? 0 : scheme[0].length).split(/[?#]/u)[0] ?? ''
+    if (scheme !== null) {
+        return urlWithoutSecrets(scheme[1] ?? '', (scheme[2] ?? '').length, rest)
+    }
     const host = rest.slice(rest.lastIndexOf('@') + 1)
     // With no scheme, a host alone is no origin: a bare word can be a token.
-    const shown = ORIGIN_REST.test(host) && (scheme !== null || /[:/]/u.test(host))
-    return shown ? `${prefix}${host}` : ORIGIN_NOT_SHOWN
+    return ORIGIN_REST.test(host) && /[:/]/u.test(host) ? host : ORIGIN_NOT_SHOWN
+}
+
+/** A host: a name, or an address between brackets, with a port of digits. */
+const URL_HOST = /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::[0-9]*)?$/u
+
+/**
+ * A URL with no secret: the `@` is looked for in its authority only (from
+ * the scheme to the first slash), so an `@` of a path stays. Three slashes
+ * (`file:///`) have no authority: the path stays as it is written. An
+ * authority with a `:` and no `@` while an `@` comes later can be a password
+ * with an unencoded slash: it cannot be cut safely, so it is not shown.
+ */
+function urlWithoutSecrets(scheme: string, slashes: number, rest: string): string {
+    if (slashes >= 3) {
+        return /\s/u.test(rest) ? ORIGIN_NOT_SHOWN : `${scheme}///${rest}`
+    }
+    const end = rest.search(/[/\\]/u)
+    const authority = end === -1 ? rest : rest.slice(0, end)
+    const path = (end === -1 ? '' : rest.slice(end)).replaceAll('\\', '/')
+    const at = authority.lastIndexOf('@')
+    const host = authority.slice(at + 1)
+    if (at === -1 && path.includes('@') && !URL_HOST.test(authority)) {
+        return ORIGIN_NOT_SHOWN
+    }
+    return URL_HOST.test(host) && !/\s/u.test(path) ? `${scheme}//${host}${path}` : ORIGIN_NOT_SHOWN
 }
 
 /**

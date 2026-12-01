@@ -72,10 +72,8 @@ describe('the origin of the copy, with no secret', () => {
 
     test('takes everything up to the last @ away, in every form, and stops at a control character (review)', () => {
         const cases: [string, string][] = [
-            [
-                `https://user:pa/${SECRET}@git.example.org/o/r.git`,
-                'https://git.example.org/o/r.git'
-            ],
+            // A password with an unencoded slash cannot be cut safely.
+            [`https://user:pa/${SECRET}@git.example.org/o/r.git`, ORIGIN_NOT_SHOWN],
             [`https://user:p%40${SECRET}@git.example.org/r`, 'https://git.example.org/r'],
             [`https://u@h:${SECRET}@git.example.org/r`, 'https://git.example.org/r'],
             [`user:${SECRET}@git.example.org/o/r.git`, 'git.example.org/o/r.git'],
@@ -95,6 +93,13 @@ describe('the origin of the copy, with no secret', () => {
             [`<img src=x onerror=1>@h:p`, 'h:p'],
             [`https://u:${SECRET}@<b>/r`, ORIGIN_NOT_SHOWN],
             [`\u0000${SECRET}`, ORIGIN_NOT_SHOWN],
+            // The @ of a URL is looked for in its authority only (second look).
+            ['https://git.example.org/r@main', 'https://git.example.org/r@main'],
+            ['https://git.example.org/org/r@v2', 'https://git.example.org/org/r@v2'],
+            ['https://git.example.org:8443/org/r@v2', 'https://git.example.org:8443/org/r@v2'],
+            [`https://user:${SECRET}@git.example.org/org/r@v2`, 'https://git.example.org/org/r@v2'],
+            ['file:///C:/repo', 'file:///C:/repo'],
+            ['file:///srv/store.git', 'file:///srv/store.git'],
             [`\\server-share@${SECRET}\r`, ORIGIN_NOT_SHOWN],
             [SECRET, ORIGIN_NOT_SHOWN]
         ]
