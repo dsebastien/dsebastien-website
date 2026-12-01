@@ -208,11 +208,14 @@ export async function notesToRefreshAfter(
  * `notesToRefreshAfter`, after the correction of the state property. It
  * never throws. Without a serializer, it asks nothing and reports nothing:
  * a refresh after a run is not owed. A note that the refresh writes and that
- * is published is a changed note for the next plan.
+ * is published is a changed note for the next plan. `asking` gets the
+ * count of the notes that it asks the serializer to refresh, just before the
+ * call (issue 154): the view shows it while the serializer works.
  */
 export async function refreshAfterRun(
     device: Device,
-    check?: CheckAfterRun
+    check?: CheckAfterRun,
+    asking: (notes: number) => void = () => {}
 ): Promise<ListsAfterRun> {
     const { lists } = device
     if (lists === undefined) {
@@ -236,6 +239,7 @@ export async function refreshAfterRun(
     if (paths.length === 0) {
         return { listsRefreshed: [], refreshProblems: problems }
     }
+    asking(paths.length)
     try {
         const result = await lists.refresh(paths, 'after-run')
         return {

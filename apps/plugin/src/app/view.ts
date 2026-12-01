@@ -29,7 +29,9 @@ import {
     addressOf,
     configurationChangeText,
     deployNotSetText,
-    onlyProgressChanged
+    listsAfterRunText,
+    onlyProgressChanged,
+    refreshingText
 } from './center.ts'
 import type { CenterState, CheckProgress, PublicationCenter, Report } from './center.ts'
 import type { Measures } from './measures.ts'
@@ -184,6 +186,8 @@ export class PublicationCenterView extends ItemView {
     // The parts of the view, made one time in `onOpen`.
     #header!: HTMLElement
     #bar!: HTMLProgressElement
+    /** The line of the refresh of the lists after a run, while it runs (issue 154). */
+    #refreshLine: HTMLElement | undefined
     #message!: HTMLElement
     #tabs!: HTMLElement
     #filters!: HTMLElement
@@ -256,11 +260,16 @@ export class PublicationCenterView extends ItemView {
                 }
             })
         })
-        // The time since the start of a check that runs, once per second.
+        // The time since the start of a check that runs, and of a refresh of
+        // the lists after a run (issue 154), once per second.
         this.registerInterval(
             window.setInterval(() => {
-                if (this.host.center.state.progress !== undefined) {
+                const { progress, refreshing } = this.host.center.state
+                if (progress !== undefined) {
                     this.#renderHeader()
+                }
+                if (refreshing !== undefined && this.#refreshLine?.isConnected === true) {
+                    this.#refreshLine.setText(refreshingText(refreshing, new Date()))
                 }
             }, 1000)
         )
@@ -1338,10 +1347,17 @@ export class PublicationCenterView extends ItemView {
         // note that it wrote is a changed note for the next plan. Nothing
         // was published from these lists.
         const after = report.lists
-        if (after === undefined && center.state.activity === 'refreshing the lists') {
-            panel.createDiv({ text: 'Refreshing the lists…' })
+        // While it runs: what it does, since when, and its time limit; at
+        // its end, its result (issue 154).
+        const { refreshing } = center.state
+        if (after === undefined && refreshing !== undefined) {
+            this.#refreshLine = panel.createDiv({
+                cls: 'vault-publish-refreshing',
+                text: refreshingText(refreshing, new Date())
+            })
         }
         if (after !== undefined) {
+            panel.createDiv({ cls: 'vault-publish-refreshing', text: listsAfterRunText(after) })
             lines.push(
                 [
                     'Lists refreshed by the Dataview Serializer after the run (a published note among them waits for the next plan)',

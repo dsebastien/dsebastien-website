@@ -152,9 +152,14 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         await publish(device, planned.id, RUN)
         calls.length = 0
 
-        const after = await refreshAfterRun(device)
+        const asked: { notes: number; calls: number }[] = []
+        const after = await refreshAfterRun(device, undefined, (notes) => {
+            asked.push({ notes, calls: calls.length })
+        })
 
         expect(calls).toEqual([[PUBLIC_LIST]])
+        // The count comes just before the call (issue 154).
+        expect(asked).toEqual([{ notes: 1, calls: 0 }])
         expect(after.listsRefreshed).toEqual([PUBLIC_LIST])
         expect(after.refreshProblems).toEqual([])
     }, 60_000)

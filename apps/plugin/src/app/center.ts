@@ -79,6 +79,7 @@ import type {
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
+import { REFRESH_LIMIT } from './serializer.ts'
 import type { Destination } from './destination.ts'
 
 // The controller of the publication center (issue 39, decision R67): what the
@@ -275,6 +276,64 @@ export type Report =
           readonly lists?: ListsAfterRun
       }
 
+/** The refresh of the frozen lists after a run, while it runs (R84, issue 154). */
+export interface ListsRefreshing {
+    readonly startedAt: Date
+    /** The longest time that it can take, in milliseconds: the wait for Obsidian and for the serializer. */
+    readonly limit: number
+    /** The count of the notes that it asked the serializer to refresh, once it asked. */
+    readonly notes?: number
+}
+
+/**
+ * The line of the refresh after a run while it runs (issue 154): what it
+ * does, since when, and the time after which it ends at the latest.
+ */
+export function refreshingText(refreshing: ListsRefreshing, now: Date): string {
+    const what =
+        refreshing.notes === undefined
+            ? 'Refreshing the lists that read public_note: finding the notes'
+            : `Refreshing the lists of ${refreshing.notes.toLocaleString('en-US')} ${refreshing.notes === 1 ? 'note' : 'notes'} that read public_note, with the Dataview Serializer`
+    const elapsed = Math.max(0, now.getTime() - refreshing.startedAt.getTime())
+    return `${what} · ${minutesText(elapsed)} (it waits ${minutesText(refreshing.limit)} at most)…`
+}
+
+function minutesText(milliseconds: number): string {
+    const seconds = Math.floor(milliseconds / 1000)
+    const minutes = Math.floor(seconds / 60)
+    return minutes === 0
+        ? `${String(seconds)} s`
+        : `${String(minutes)} min${seconds % 60 === 0 ? '' : ` ${String(seconds % 60)} s`}`
+}
+
+/**
+ * The result of the refresh after a run, in one line (issue 154): the notes
+ * that it wrote, and the notes that it did not refresh, by reason.
+ */
+export function listsAfterRunText(lists: ListsAfterRun): string {
+    const count = (value: number): string =>
+        `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
+    const reasons = new Map<string, number>()
+    for (const problem of lists.refreshProblems) {
+        reasons.set(problem.message, (reasons.get(problem.message) ?? 0) + 1)
+    }
+    if (reasons.size === 0) {
+        return lists.listsRefreshed.length === 0
+            ? 'Lists refreshed: no list that reads public_note needed a change.'
+            : `Lists refreshed: ${count(lists.listsRefreshed.length)} written by the Dataview Serializer.`
+    }
+    const why = [...reasons]
+        .map(([message, notes]) =>
+            lists.refreshProblems.some((one) => one.path === '' && one.message === message)
+                ? message
+                : `${message} (${count(notes)})`
+        )
+        .join('; ')
+    return lists.listsRefreshed.length === 0
+        ? `Lists not refreshed: ${why}.`
+        : `Lists refreshed: ${count(lists.listsRefreshed.length)} written by the Dataview Serializer. Lists not refreshed: ${why}.`
+}
+
 /** The settings of the content store that the view shows (R114). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
@@ -318,6 +377,8 @@ export interface CenterState {
     readonly listsAsOf?: Date
     /** The step of the check that runs now, also a check at the end of a run; `undefined` when none runs (issue 149). */
     readonly progress?: CheckProgress
+    /** The refresh of the lists after a run, while it runs (issue 154). */
+    readonly refreshing?: ListsRefreshing
     /** Where a publication goes, as the last check read it (issue 154). */
     readonly destination?: Destination
     readonly activity: Activity
@@ -817,37 +878,42 @@ export class PublicationCenter {
         written: readonly PropertyWrite[],
         seen: SeenNotes | undefined
     ): Promise<void> {
+        // The view shows the refresh while it runs, with its time limit (issue 154).
+        this.#set({
+            refreshing: { startedAt: this.host.now(), limit: INDEX_LIMIT + REFRESH_LIMIT }
+        })
+        let lists: ListsAfterRun
         try {
-            await this.#refreshOnce(written, seen)
+            lists = await this.#refreshOnce(written, seen)
         } catch (error) {
             // Nothing of the refresh fails the run, which is done.
             const message = `the refresh after the run failed: ${messageOf(error)}`
             this.#log(`Lists not refreshed after the run: ${message}`)
-            const { report } = this.#state
-            if (report !== undefined) {
-                this.#set({
-                    report: {
-                        ...report,
-                        lists: { listsRefreshed: [], refreshProblems: [{ path: '', message }] }
-                    }
-                })
-            }
+            lists = { listsRefreshed: [], refreshProblems: [{ path: '', message }] }
         }
+        // The refresh always ends with its result in the report (issue 154).
+        const { refreshing: _ended, ...rest } = this.#state
+        this.#state = rest
+        const { report } = this.#state
+        this.#set(report === undefined ? {} : { report: { ...report, lists } })
     }
 
     async #refreshOnce(
         written: readonly PropertyWrite[],
         seen: SeenNotes | undefined
-    ): Promise<void> {
+    ): Promise<ListsAfterRun> {
         let device: Device
         try {
             device = this.#device()
         } catch (error) {
             this.#log(`Lists not refreshed after the run: ${messageOf(error)}`)
-            return
+            return {
+                listsRefreshed: [],
+                refreshProblems: [{ path: '', message: messageOf(error) }]
+            }
         }
         if (device.lists === undefined) {
-            return
+            return { listsRefreshed: [], refreshProblems: [] }
         }
         const indexed = this.host.indexed?.bind(this.host)
         const late =
@@ -857,7 +923,13 @@ export class PublicationCenter {
         const older = this.#state.queue?.olderThanPublished
         const found = await refreshAfterRun(
             device,
-            seen === undefined || older === undefined ? undefined : { seen, older }
+            seen === undefined || older === undefined ? undefined : { seen, older },
+            (notes) => {
+                const { refreshing } = this.#state
+                if (refreshing !== undefined) {
+                    this.#set({ refreshing: { ...refreshing, notes } })
+                }
+            }
         )
         const lists: ListsAfterRun = {
             listsRefreshed: found.listsRefreshed,
@@ -874,10 +946,7 @@ export class PublicationCenter {
                 `Lists not refreshed after the run, they stay as they are in the note: ${lists.refreshProblems.map((one) => (one.path === '' ? one.message : `"${one.path}": ${one.message}`)).join('; ')}`
             )
         }
-        const { report } = this.#state
-        if (report !== undefined) {
-            this.#set({ report: { ...report, lists } })
-        }
+        return lists
     }
 
     /** The state of a note at the last check (TOOL-23). */

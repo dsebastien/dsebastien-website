@@ -55,13 +55,17 @@ import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
     deployNotSetText,
+    INDEX_LIMIT,
+    listsAfterRunText,
     onlyProgressChanged,
+    refreshingText,
     PublicationCenter,
     STALE_LISTS
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { Destination } from './destination.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
+import { REFRESH_LIMIT } from './serializer.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
 // The controller of the publication center (issue 39, R67): what the view
@@ -2384,6 +2388,74 @@ describe('the refresh of the frozen lists after a run in the publication center 
             log.findIndex((text) => text.startsWith('Lists refreshed'))
         )
     }, 60_000)
+
+    test('the refresh shows its notes and its time limit while it runs, and always ends with its result (issue 154)', async () => {
+        await using stores = await makeTestStores()
+        let release = (): void => {}
+        const hold = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const { center, asked } = await setUpAfter(stores, [], { hold })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        while (asked.length === 0) {
+            await Bun.sleep(10)
+        }
+
+        const { refreshing } = center.state
+        expect(center.state.activity).toBe('refreshing the lists')
+        expect(refreshing?.notes).toBe(1)
+        expect(refreshing?.limit).toBe(INDEX_LIMIT + REFRESH_LIMIT)
+        expect(center.state.report?.lists).toBeUndefined()
+        if (refreshing !== undefined) {
+            expect(
+                refreshingText(refreshing, new Date(refreshing.startedAt.getTime() + 65_000))
+            ).toBe(
+                'Refreshing the lists of 1 note that read public_note, with the Dataview Serializer · 1 min 5 s (it waits 10 min 30 s at most)…'
+            )
+        }
+        release()
+        await idle(center)
+        expect(center.state.refreshing).toBeUndefined()
+        const lists = center.state.report?.lists
+        expect(lists === undefined ? undefined : listsAfterRunText(lists)).toBe(
+            'Lists refreshed: 1 note written by the Dataview Serializer.'
+        )
+    }, 60_000)
+
+    test('the result of the refresh after a run is one line: the notes written, the others by reason', () => {
+        const START = new Date(Date.UTC(2031, 3, 1, 8, 0, 0))
+        expect(refreshingText({ startedAt: START, limit: 630_000 }, START)).toBe(
+            'Refreshing the lists that read public_note: finding the notes · 0 s (it waits 10 min 30 s at most)…'
+        )
+        expect(listsAfterRunText({ listsRefreshed: [], refreshProblems: [] })).toBe(
+            'Lists refreshed: no list that reads public_note needed a change.'
+        )
+        const late =
+            'the Dataview Serializer did not answer within 600 s: the lists stay as they are'
+        expect(
+            listsAfterRunText({
+                listsRefreshed: [NOTE],
+                refreshProblems: [
+                    { path: SECOND, message: late },
+                    { path: PLAN, message: late },
+                    { path: NEW_BED, message: 'a query failed' }
+                ]
+            })
+        ).toBe(
+            `Lists refreshed: 1 note written by the Dataview Serializer. Lists not refreshed: ${late} (2 notes); a query failed (1 note).`
+        )
+        expect(
+            listsAfterRunText({
+                listsRefreshed: [],
+                refreshProblems: [
+                    { path: '', message: 'the refresh after the run failed: it broke' }
+                ]
+            })
+        ).toBe('Lists not refreshed: the refresh after the run failed: it broke.')
+    })
 
     test('a note that Obsidian has not read in time is reported, and the refresh still runs', async () => {
         await using stores = await makeTestStores()
