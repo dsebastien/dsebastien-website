@@ -774,10 +774,11 @@ test.describe('the motion of the site', () => {
                     .join(' ')
             })
         }
-        await openMoving(page, 'person')
-        const moving = await open()
+        // The page with no motion first: a second load of one address can answer 304.
         await openPage(page, 'person', 'dark')
-        expect(moving).toBe(await open())
+        const atRest = await open()
+        await openMoving(page, 'person')
+        expect(await open()).toBe(atRest)
     })
 
     test('the palette opens and closes', async ({ page }, info) => {
