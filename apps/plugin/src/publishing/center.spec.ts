@@ -17,6 +17,8 @@ import {
     toggleTechnical,
     togglePairing,
     markUnpublish,
+    progressMeter,
+    progressStepText,
     progressText,
     lastKnownText
 } from './center.ts'
@@ -574,6 +576,30 @@ describe('the progress of a check', () => {
                 after(3)
             )
         ).toBe('Reading the notes: 20,735 of 20,735 (12 read, 20,723 from the stored state) · 3 s')
+    })
+
+    test('gives the bar a value for a step with a total, and none for a step with no total (issue 154)', () => {
+        expect(progressMeter(undefined)).toBeUndefined()
+        expect(progressMeter({ step: 'fetching the content store' })).toBe('running')
+        expect(progressMeter({ step: 'reading the notes', done: 12 })).toBe('running')
+        expect(progressMeter({ step: 'reading the notes', done: 0, total: 0 })).toBe('running')
+        expect(progressMeter({ step: 'reading the notes', done: 12345, total: 20735 })).toEqual({
+            value: 12345,
+            max: 20735
+        })
+        expect(progressMeter({ step: 'reading the notes', done: 20736, total: 20735 })).toEqual({
+            value: 20735,
+            max: 20735
+        })
+        expect(
+            progressStepText({
+                step: 'reading the notes',
+                done: 12,
+                total: 20,
+                read: 2,
+                stored: 10
+            })
+        ).toBe('Reading the notes: 12 of 20 (2 read, 10 from the stored state)')
     })
 
     test('marks the last known lists with their time, while a check runs and after it failed', () => {

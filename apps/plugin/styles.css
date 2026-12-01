@@ -214,3 +214,66 @@
     font-size: var(--font-ui-smaller);
     white-space: pre;
 }
+
+/*
+ * The bar of a check (issue 154): the colors of the theme, light and dark. It
+ * keeps its place when no check runs, so nothing moves when one starts or ends.
+ */
+.vault-publish-bar {
+    appearance: none;
+    flex: 0 0 auto;
+    width: 100%;
+    height: 6px;
+    border: none;
+    border-radius: var(--radius-s);
+    background-color: var(--background-modifier-border);
+    color: var(--interactive-accent);
+    accent-color: var(--interactive-accent);
+    overflow: hidden;
+}
+
+.vault-publish-bar.is-idle {
+    visibility: hidden;
+}
+
+.vault-publish-bar::-webkit-progress-bar {
+    background-color: var(--background-modifier-border);
+    border-radius: var(--radius-s);
+}
+
+.vault-publish-bar::-webkit-progress-value {
+    background-color: var(--interactive-accent);
+    border-radius: var(--radius-s);
+    transition: width 0.2s ease-out;
+}
+
+/* A step with no total: a part of the bar that moves, unless the system asks for less motion. */
+.vault-publish-bar:indeterminate::-webkit-progress-bar {
+    background-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        var(--interactive-accent) 40%,
+        var(--interactive-accent) 60%,
+        transparent 100%
+    );
+    background-size: 40% 100%;
+    background-repeat: no-repeat;
+    animation: vault-publish-running 1.4s linear infinite;
+}
+
+@keyframes vault-publish-running {
+    from {
+        background-position: -40% 0;
+    }
+    to {
+        background-position: 140% 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vault-publish-bar:indeterminate::-webkit-progress-bar {
+        animation: none;
+        background-size: 100% 100%;
+        opacity: 0.5;
+    }
+}

@@ -13,6 +13,8 @@ import {
     togglePairing,
     toggleRow,
     toggleTechnical,
+    progressMeter,
+    progressStepText,
     progressText,
     lastKnownText
 } from '../publishing/center.ts'
@@ -23,7 +25,7 @@ import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
 import { addressOf, configurationChangeText, onlyProgressChanged } from './center.ts'
-import type { CenterState, PublicationCenter, Report } from './center.ts'
+import type { CenterState, CheckProgress, PublicationCenter, Report } from './center.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
@@ -175,6 +177,7 @@ export class PublicationCenterView extends ItemView {
     readonly #seen = new Set<string>()
     // The parts of the view, made one time in `onOpen`.
     #header!: HTMLElement
+    #bar!: HTMLProgressElement
     #message!: HTMLElement
     #tabs!: HTMLElement
     #filters!: HTMLElement
@@ -211,6 +214,13 @@ export class PublicationCenterView extends ItemView {
         root.empty()
         root.addClass('vault-publish-center')
         this.#header = root.createDiv({ cls: 'vault-publish-header' })
+        // The bar of a check (issue 154): one element for the life of the
+        // view, so a step with no total keeps its animation, and its place
+        // stays when no check runs, so nothing moves when one starts or ends.
+        this.#bar = root.createEl('progress', {
+            cls: 'vault-publish-bar',
+            attr: { 'aria-label': 'Progress of the check' }
+        })
         this.#message = root.createDiv({ cls: 'vault-publish-message' })
         this.#tabs = root.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
         this.#filters = root.createDiv({ cls: 'vault-publish-filters' })
@@ -538,6 +548,7 @@ export class PublicationCenterView extends ItemView {
                 text: ` · ${progressText(progress, progress.startedAt, new Date())}`
             })
         }
+        this.#renderBar(progress)
         // The deploy runs apart from the activities (issue 32): the view stays usable.
         if (state.deployment?.running === true) {
             line.createSpan({ cls: 'vault-publish-deploying', text: ' · Deploying the site…' })
@@ -578,6 +589,31 @@ export class PublicationCenterView extends ItemView {
             pull.addEventListener('click', () => {
                 void center.pull()
             })
+        }
+    }
+
+    /**
+     * The bar of a check (issue 154): a value for a step with a total, none
+     * for a step with no total. With no check, it keeps its place, hidden
+     * from the eye and from a screen reader.
+     */
+    #renderBar(progress: CheckProgress | undefined): void {
+        const bar = this.#bar
+        const meter = progressMeter(progress)
+        bar.toggleClass('is-idle', meter === undefined)
+        bar.setAttribute('aria-hidden', String(meter === undefined))
+        if (meter === undefined || meter === 'running') {
+            bar.removeAttribute('value')
+            bar.removeAttribute('max')
+        } else {
+            bar.max = meter.max
+            bar.value = meter.value
+        }
+        // A screen reader reads the step and its count, not a bare percent.
+        if (progress === undefined) {
+            bar.removeAttribute('aria-valuetext')
+        } else {
+            bar.setAttribute('aria-valuetext', progressStepText(progress))
         }
     }
 

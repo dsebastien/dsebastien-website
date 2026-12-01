@@ -643,6 +643,11 @@ function durationText(milliseconds: number): string {
  * step has one, and the time since its start.
  */
 export function progressText(progress: Progress, startedAt: Date, now: Date): string {
+    return `${progressStepText(progress)} · ${durationText(now.getTime() - startedAt.getTime())}`
+}
+
+/** The step of a check with its count, with no time: what a screen reader reads of its bar (issue 154). */
+export function progressStepText(progress: Progress): string {
     const step = `${progress.step[0]?.toUpperCase() ?? ''}${progress.step.slice(1)}`
     const count =
         progress.done === undefined
@@ -654,7 +659,25 @@ export function progressText(progress: Progress, startedAt: Date, now: Date): st
         progress.read === undefined || progress.stored === undefined
             ? ''
             : ` (${progress.read.toLocaleString('en-US')} read, ${progress.stored.toLocaleString('en-US')} from the stored state)`
-    return `${step}${count}${sources} · ${durationText(now.getTime() - startedAt.getTime())}`
+    return `${step}${count}${sources}`
+}
+
+/**
+ * The bar of a check that runs (issue 154): the count of a step with a known
+ * total (`value` of `max`), and no value for a step with no total, which the
+ * bar shows as a step that runs. No check runs: no bar.
+ */
+export function progressMeter(
+    progress: Progress | undefined
+): { readonly value: number; readonly max: number } | 'running' | undefined {
+    if (progress === undefined) {
+        return undefined
+    }
+    const { done, total } = progress
+    if (done === undefined || total === undefined || total <= 0) {
+        return 'running'
+    }
+    return { value: Math.min(Math.max(done, 0), total), max: total }
 }
 
 /**
