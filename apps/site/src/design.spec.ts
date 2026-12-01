@@ -243,7 +243,8 @@ function mixed(one: string, two: string, part: number): string {
  * (issue 152, R123), as `view.ts` draws them: a disc is its color at 5
  * percent over the background, a pill the surface at 88 percent over the
  * background or a disc, a label of a hub the text on its halo (the
- * background) or on a disc, and a node, in the dark mode, the fill of its
+ * background) or on a disc, the muted text of a quiet pill (issue 157) on a
+ * pill, and a node, in the dark mode, the fill of its
  * family 45 percent of the way to its edge. Text 4.5:1, a node 3:1.
  */
 function failingMapPairs(values: ReadonlyMap<string, string>): string[] {
@@ -254,6 +255,14 @@ function failingMapPairs(values: ReadonlyMap<string, string>): string[] {
     const pairs: [string, string, string, number][] = [
         ['pill text on a pill', get('primary'), mixed(background, get('surface'), 0.88), 4.5],
         ['pill text on a pill on a disc', get('primary'), mixed(disc, get('surface'), 0.88), 4.5],
+        // The quiet pill of a cluster that a lit note does not reach (issue 157).
+        ['quiet pill text on a pill', get('muted'), mixed(background, get('surface'), 0.88), 4.5],
+        [
+            'quiet pill text on a pill on a disc',
+            get('muted'),
+            mixed(disc, get('surface'), 0.88),
+            4.5
+        ],
         ['hub label on its halo', get('primary'), background, 4.5],
         ['hub label on a disc', get('primary'), disc, 4.5],
         ...TYPE_FAMILIES.flatMap((family): [string, string, string, number][] => {

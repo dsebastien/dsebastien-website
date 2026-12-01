@@ -9,9 +9,12 @@ import {
     isFar,
     labelLeft,
     overlapsAny,
+    pillFormsOf,
+    pillPlaceOf,
     shownRadius,
     showsClusterLabels,
-    showsHubLabels
+    showsHubLabels,
+    type Box
 } from './drawing.ts'
 import { layoutRadius, nodeRadius } from './highlight.ts'
 
@@ -92,5 +95,56 @@ describe('the drawing of the global graph', () => {
         // A label goes to the right of its node, else to the left, inside the screen.
         expect(labelLeft(100, 5, 50, 400)).toBe(105)
         expect(labelLeft(380, 5, 50, 400)).toBe(325)
+    })
+
+    test('names the clusters of a lit note at full contrast, the others quieter (issue 157)', () => {
+        // Clusters: nodes 0-1 in 0, nodes 2-3 in 1, node 4 in 2, node 5 in 3.
+        const of = [0, 0, 1, 1, 2, 3]
+        const sizes = [2, 2, 1, 1]
+        // Nothing lit: every cluster with a shown node has its pill up to the near zoom.
+        expect(pillFormsOf(sizes, 1, of)).toEqual(['strong', 'strong', 'strong', 'strong'])
+        expect(pillFormsOf(sizes, 10, of)).toEqual([undefined, undefined, undefined, undefined])
+        // Node 0 lit, with the neighbors 1 and 4: its cluster and the cluster 2 are strong.
+        const lit = { focus: 0, neighbors: [1, 4] }
+        expect(pillFormsOf(sizes, 1, of, lit)).toEqual(['strong', 'quiet', 'strong', 'quiet'])
+        // Near, only the clusters of the lit nodes keep a pill.
+        expect(pillFormsOf(sizes, 10, of, lit)).toEqual(['strong', undefined, 'strong', undefined])
+        // A filter hides the clusters 2 and 3: no pill for a cluster with no
+        // shown node, lit or not (the view gives only the shown neighbors).
+        const filtered = [2, 2, 0, 0]
+        const shown = { focus: 0, neighbors: [1] }
+        expect(pillFormsOf(filtered, 1, of, shown)).toEqual([
+            'strong',
+            'quiet',
+            undefined,
+            undefined
+        ])
+        expect(pillFormsOf(filtered, 1, of, lit)).toEqual(['strong', 'quiet', undefined, undefined])
+        // A lit node in a cluster of its own, with no neighbor.
+        expect(pillFormsOf(sizes, 1, of, { focus: 5, neighbors: [] })).toEqual([
+            'quiet',
+            'quiet',
+            'quiet',
+            'strong'
+        ])
+    })
+
+    test('places a pill where it covers no label and no lit node, else where it covers fewest', () => {
+        const at = (top: number): Box => ({ left: 0, right: 40, top, bottom: top + 20 })
+        const dot = (y: number): Box => ({ left: 10, right: 14, top: y, bottom: y + 4 })
+        const candidates = [at(100), at(70), at(130)]
+        // Free: the first place.
+        expect(pillPlaceOf(candidates, [], [], false)).toEqual(at(100))
+        // A label in the middle: the next free place.
+        expect(pillPlaceOf(candidates, [at(100)], [], false)).toEqual(at(70))
+        // Lit nodes under the first two places: the third.
+        expect(pillPlaceOf(candidates, [], [dot(80), dot(105)], false)).toEqual(at(130))
+        // Every place covers a lit node: a quiet pill goes away, a strong one
+        // takes the place that covers fewest, but never one over a label.
+        const dots = [dot(75), dot(105), dot(110), dot(135), dot(140)]
+        expect(pillPlaceOf(candidates, [], dots, false)).toBeUndefined()
+        expect(pillPlaceOf(candidates, [], dots, true)).toEqual(at(70))
+        expect(pillPlaceOf(candidates, [at(70)], dots, true)).toEqual(at(100))
+        expect(pillPlaceOf([at(100)], [at(100)], [], true)).toBeUndefined()
     })
 })

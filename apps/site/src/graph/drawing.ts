@@ -114,13 +114,77 @@ export interface Box {
 
 /** True when a box covers a part of one of the boxes. */
 export function overlapsAny(box: Box, boxes: readonly Box[]): boolean {
-    return boxes.some(
-        (other) =>
-            box.left < other.right &&
-            box.right > other.left &&
-            box.top < other.bottom &&
-            box.bottom > other.top
+    return boxes.some((other) => covers(box, other))
+}
+
+/**
+ * The two forms of the pill of a cluster (issue 157): `strong` (the text of
+ * the page) and `quiet` (the muted text, AA on the pill too).
+ */
+export type PillForm = 'strong' | 'quiet'
+
+/**
+ * The pill of each cluster, or `undefined` for none. Nothing lit: every
+ * cluster with a shown node, strong, up to the near zoom. A lit node and its
+ * (shown) neighbors: the clusters that hold one of them stay strong at every
+ * zoom, so the reader sees at once which clusters the note links to; the
+ * others stay quiet up to the near zoom, and go away from it, where the
+ * labels of the hubs name the part in view.
+ */
+export function pillFormsOf(
+    sizes: readonly number[],
+    zoom: number,
+    of: ArrayLike<number>,
+    lit?: { readonly focus: number; readonly neighbors: readonly number[] }
+): (PillForm | undefined)[] {
+    const linked = new Set<number>()
+    if (lit !== undefined) {
+        for (const node of [lit.focus, ...lit.neighbors]) linked.add(of[node] ?? -1)
+    }
+    const far = showsClusterLabels(zoom)
+    return sizes.map((size, cluster) => {
+        if (size === 0) return undefined
+        if (lit === undefined) return far ? 'strong' : undefined
+        if (linked.has(cluster)) return 'strong'
+        return far ? 'quiet' : undefined
+    })
+}
+
+/** True when a box covers a part of another one. */
+function covers(box: Box, other: Box): boolean {
+    return (
+        box.left < other.right &&
+        box.right > other.left &&
+        box.top < other.bottom &&
+        box.bottom > other.top
     )
+}
+
+/**
+ * The place of a pill among its `candidates`, in their order: the first that
+ * covers no label (`taken`) and no lit node (`dots`); else, for a pill that
+ * must show (`strong`), the one that covers no label and the fewest lit
+ * nodes; else `undefined`.
+ */
+export function pillPlaceOf(
+    candidates: readonly Box[],
+    taken: readonly Box[],
+    dots: readonly Box[],
+    strong: boolean
+): Box | undefined {
+    let best: Box | undefined
+    let fewest = Number.POSITIVE_INFINITY
+    for (const box of candidates) {
+        if (overlapsAny(box, taken)) continue
+        let count = 0
+        for (const dot of dots) if (covers(box, dot)) count += 1
+        if (count === 0) return box
+        if (count < fewest) {
+            fewest = count
+            best = box
+        }
+    }
+    return strong ? best : undefined
 }
 
 /** A text of `size` characters at most, cut with an ellipsis. */

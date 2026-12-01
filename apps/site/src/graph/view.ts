@@ -36,6 +36,8 @@ import {
     isFar,
     labelLeft,
     overlapsAny,
+    pillFormsOf,
+    pillPlaceOf,
     shownRadius,
     showsClusterLabels,
     showsHubLabels,
@@ -740,12 +742,13 @@ export class GraphView {
     }
 
     /**
-     * The labels of a map: with a lit neighborhood, only its labels; else the
-     * selected node and the answers of a search, the label of each cluster in
-     * a pill from the first view, then the labels of the hubs as the reader
-     * zooms in, the most linked first. Never one label over another, each
-     * with a halo of the background or in a pill of the surface: AA on any
-     * part of the picture.
+     * The labels of a map: with a lit neighborhood, its labels and the pills
+     * of the clusters (`pillFormsOf`: its clusters strong, the others quiet;
+     * issue 157); else the selected node and the answers of a search, the
+     * label of each cluster in a pill from the first view, then the labels of
+     * the hubs as the reader zooms in, the most linked first. Never one label
+     * over another, each with a halo of the background or in a pill of the
+     * surface: AA on any part of the picture.
      */
     #drawMapLabels(
         map: MapState,
@@ -789,29 +792,55 @@ export class GraphView {
             context.fillStyle = colors.text
             context.fillText(text, left, sy)
         }
-        if (focus !== undefined) {
-            nodeLabel(focus, true)
-            const sorted = this.#litByLinks(focus, neighbors)
-            for (const node of sorted.slice(0, 60)) nodeLabel(node, false)
-            return
+        // A lit neighborhood (issue 157): the label of the lit node, then the
+        // pills of the clusters, then the labels of its neighbors around them.
+        if (focus !== undefined) nodeLabel(focus, true)
+        else {
+            if (this.#selected !== undefined) nodeLabel(this.#selected, true)
+            for (const node of marked.slice(0, 20)) nodeLabel(node, false)
         }
-        if (this.#selected !== undefined) nodeLabel(this.#selected, true)
-        for (const node of marked.slice(0, 20)) nodeLabel(node, false)
         const narrow = width < 500
         // The node that names a cluster in a pill does not show its label again.
         const named = new Set<number>()
-        if (showsClusterLabels(zoom)) {
+        const forms = pillFormsOf(
+            sizes,
+            zoom,
+            map.clusters.of,
+            focus === undefined ? undefined : { focus, neighbors }
+        )
+        // A pill covers no lit node where it can: their dots, in view.
+        const dots: Box[] = []
+        if (focus !== undefined) {
+            for (const node of [focus, ...neighbors.slice(0, 400)]) {
+                const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
+                const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
+                const r = Math.max(this.#radius(node), 2) + 2
+                if (sx < -r || sy < -r || sx > width + r || sy > height + r) continue
+                dots.push({ left: sx - r, right: sx + r, top: sy - r, bottom: sy + r })
+            }
+        }
+        if (forms.some((form) => form !== undefined)) {
             const order = map.clusters.discs
                 .map((disc, cluster) => ({ disc, cluster, size: sizes[cluster] ?? 0 }))
-                .filter((each) => each.size > 0)
-                .sort((one, two) => two.size - one.size || one.cluster - two.cluster)
-            for (const { disc, cluster, size } of order) {
+                .flatMap(({ disc, cluster, size }) => {
+                    const form = forms[cluster]
+                    return form === undefined ? [] : [{ disc, cluster, size, form }]
+                })
+                .sort(
+                    (one, two) =>
+                        Number(one.form === 'quiet') - Number(two.form === 'quiet') ||
+                        two.size - one.size ||
+                        one.cluster - two.cluster
+                )
+            for (const { disc, cluster, size, form } of order) {
                 const radius = disc.radius * this.#scale
-                if (radius < 18) continue
+                const strong = form === 'strong'
+                // The cluster of a lit node keeps its name, also on a small disc.
+                if (radius < 18 && !(strong && focus !== undefined)) continue
                 const font = Math.round(
                     Math.min(narrow ? 14 : 16, (narrow ? 11 : 12) + Math.log10(size))
                 )
-                context.font = `700 ${String(font)}px ${FONT}`
+                context.font = `${strong ? '700' : '600'} ${String(font)}px ${FONT}`
                 const text = fitText(map.clusters.label(cluster), width - 24, measure)
                 if (text === undefined) continue
                 const textWidth = measure(text)
@@ -825,15 +854,41 @@ export class GraphView {
                     Math.max(middle.x - textWidth / 2 - 8, 4),
                     width - textWidth - 20
                 )
-                const box = {
-                    left,
-                    right: left + textWidth + 16,
-                    top: cy - font / 2 - 5,
-                    bottom: cy + font / 2 + 5
-                }
-                if (box.right < 0 || box.left > width || box.bottom < 0 || box.top > height)
+                // A disc out of the screen keeps no pill in view (near, issue 157).
+                if (
+                    !showsClusterLabels(zoom) &&
+                    (middle.x + radius < 0 ||
+                        middle.x - radius > width ||
+                        middle.y + radius < 0 ||
+                        middle.y - radius > height)
+                )
                     continue
-                if (overlapsAny(box, boxes)) continue
+                // A strong pill of a lit neighborhood may move up or down, off its
+                // lit nodes; a quiet one stays on its disc, or goes away.
+                const step = font + 16
+                const places = (
+                    focus !== undefined && strong ? [0, -step, step, -2 * step, 2 * step] : [0]
+                ).filter((shift) => Math.abs(shift) <= radius) // on its disc
+                const box = pillPlaceOf(
+                    places
+                        .map((shift) => ({
+                            left,
+                            right: left + textWidth + 16,
+                            top: cy + shift - font / 2 - 5,
+                            bottom: cy + shift + font / 2 + 5
+                        }))
+                        .filter(
+                            (each) =>
+                                each.right >= 0 &&
+                                each.left <= width &&
+                                each.bottom >= 0 &&
+                                each.top <= height
+                        ),
+                    boxes,
+                    dots,
+                    strong
+                )
+                if (box === undefined) continue
                 boxes.push(box)
                 named.add(disc.label)
                 context.beginPath()
@@ -841,14 +896,20 @@ export class GraphView {
                 context.globalAlpha = 0.88
                 context.fillStyle = colors.surface
                 context.fill()
-                context.globalAlpha = 0.3
+                context.globalAlpha = strong ? 0.3 : 0.15
                 context.lineWidth = 1
                 context.strokeStyle = colors.disc
                 context.stroke()
                 context.globalAlpha = 1
-                context.fillStyle = colors.text
-                context.fillText(text, box.left + 8, cy + 0.5)
+                // The quiet form: the muted text of the page (`--graph-edge`), AA on the pill.
+                context.fillStyle = strong ? colors.text : colors.edge
+                context.fillText(text, box.left + 8, (box.top + box.bottom) / 2 + 0.5)
             }
+        }
+        if (focus !== undefined) {
+            const sorted = this.#litByLinks(focus, neighbors)
+            for (const node of sorted.slice(0, 60)) nodeLabel(node, false)
+            return
         }
         if (!showsHubLabels(zoom)) return
         let shown = 0
