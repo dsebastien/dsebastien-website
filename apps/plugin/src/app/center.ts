@@ -411,6 +411,25 @@ function addressesOf(report: PublicationReport): Address[] {
         .map((path) => ({ path, url: addressOf(path) }))
 }
 
+/**
+ * The state of a deploy report that deployed nothing because a setting that
+ * a deploy needs is not set on this device (issue 154): a state of the
+ * device, not a failure, with what to set and where. `undefined` for any
+ * other report, a real failure included (a setting that is set but wrong
+ * too: the author asked for a deploy).
+ */
+export function deployNotSetText(report: DeployReport): string | undefined {
+    if (report.build !== 'skipped' || report.deploy !== 'skipped') {
+        return undefined
+    }
+    const found = /^nothing was deployed: (.+) (?:is|are) not set \(/u.exec(report.error ?? '')
+    const names = found?.[1]
+    if (names === undefined) {
+        return undefined
+    }
+    return `No deployment is set on this device, so nothing was deployed: the notes are in the content store, and the site shows them after the next deploy. To deploy after each publication, set ${names} in the settings of Vault Publish, section "Deploy after a push".`
+}
+
 /** The line of the run log at the end of a deploy. */
 function deployLine(report: DeployReport): string {
     if (succeeded(report)) {

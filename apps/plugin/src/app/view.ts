@@ -25,7 +25,12 @@ import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
 import { destinationText } from './destination.ts'
-import { addressOf, configurationChangeText, onlyProgressChanged } from './center.ts'
+import {
+    addressOf,
+    configurationChangeText,
+    deployNotSetText,
+    onlyProgressChanged
+} from './center.ts'
 import type { CenterState, CheckProgress, PublicationCenter, Report } from './center.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
@@ -1386,6 +1391,25 @@ export class PublicationCenterView extends ItemView {
         }
         const { report, output } = deployment
         head.createSpan({ text: 'Deploy report' })
+        // A deploy that is not set on this device is a state, not a failure
+        // (issue 154): what to set and where, in the style of information.
+        const notSet = deployNotSetText(report)
+        if (notSet !== undefined) {
+            const close = head.createEl('button', { text: 'Close' })
+            close.addEventListener('click', () => {
+                center.closeDeployment()
+            })
+            panel.createDiv({
+                text: `Push: ${report.push === 'ok' ? 'done' : 'none (a deploy again)'}`
+            })
+            const info = panel.createDiv({ cls: 'vault-publish-info', text: notSet })
+            const open = info.createEl('button', { text: 'Open the settings' })
+            open.addEventListener('click', () => {
+                this.host.openSettings()
+            })
+            this.#renderWarnings(panel, report.warnings)
+            return
+        }
         const again = head.createEl('button', { text: 'Deploy again' })
         again.addEventListener('click', () => {
             void center.deploy()
@@ -1416,20 +1440,23 @@ export class PublicationCenterView extends ItemView {
         if (report.error !== undefined) {
             panel.createDiv({ cls: 'vault-publish-error', text: isolateNames(report.error) })
         }
-        if (report.warnings.length > 0) {
-            const part = panel.createEl('details', { attr: { open: '' } })
-            part.createEl('summary', {
-                text: `Warnings: ${report.warnings.length.toLocaleString()}`
-            })
-            for (const warning of report.warnings) {
-                part.createDiv({ text: warning })
-            }
-        }
+        this.#renderWarnings(panel, report.warnings)
         if (output !== '') {
             // On demand only: it can name the address of a removed note.
             const part = panel.createEl('details')
             part.createEl('summary', { text: 'Output of the deploy' })
             part.createEl('pre', { cls: 'vault-publish-output', text: output })
+        }
+    }
+
+    #renderWarnings(panel: HTMLElement, warnings: readonly string[]): void {
+        if (warnings.length === 0) {
+            return
+        }
+        const part = panel.createEl('details', { attr: { open: '' } })
+        part.createEl('summary', { text: `Warnings: ${warnings.length.toLocaleString()}` })
+        for (const warning of warnings) {
+            part.createDiv({ text: warning })
         }
     }
 

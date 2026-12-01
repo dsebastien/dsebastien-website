@@ -34,9 +34,11 @@ import {
 import type { Row } from '../publishing/center.ts'
 import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
 import {
+    deployCommandOf,
     deploymentText,
     lastText,
     reportOfNothing,
+    reportOfStartError,
     reportOfRun,
     reportOfStop,
     startedText
@@ -52,6 +54,7 @@ import { contentHash, sha256Hex } from '../publishing/hash.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
+    deployNotSetText,
     onlyProgressChanged,
     PublicationCenter,
     STALE_LISTS
@@ -2877,6 +2880,33 @@ describe('the findings of the first real pass in the publication center (issue 1
             `These buttons change 2 of the shown notes. ${String(technical)} technical ${technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below. 1 needs a tick of its own.`
         )
     }, 120_000)
+
+    test('a deploy that is not set on this device is a state with what to set, and a failure stays a failure', () => {
+        const kind = { push: 'ok', takedown: false } as const
+        const settings = {
+            siteCode: '',
+            target: '',
+            envFile: '',
+            bun: '',
+            contentStore: '/stores/copy',
+            attachments: '/stores/attachments'
+        }
+        const notSet = deployCommandOf(settings, false, false)
+        const relative = deployCommandOf(
+            { ...settings, siteCode: 'site', target: '/private/target.json' },
+            false,
+            false
+        )
+        if (!('error' in notSet) || !('error' in relative)) {
+            throw new Error('both settings deploy nothing')
+        }
+        expect(deployNotSetText(reportOfNothing(notSet.error, kind))).toBe(
+            'No deployment is set on this device, so nothing was deployed: the notes are in the content store, and the site shows them after the next deploy. To deploy after each publication, set the folder of the site code and the target file of the deployment in the settings of Vault Publish, section "Deploy after a push".'
+        )
+        expect(deployNotSetText(reportOfNothing(relative.error, kind))).toBeUndefined()
+        expect(deployNotSetText(reportOfStartError('bun was not found', kind))).toBeUndefined()
+        expect(deployNotSetText(reportOfRun(1, 'it broke', kind))).toBeUndefined()
+    })
 
     test('each check reads where a publication goes, and keeps the last one when it cannot', async () => {
         await using stores = await makeTestStores()
