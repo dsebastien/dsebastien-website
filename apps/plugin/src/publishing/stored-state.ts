@@ -11,8 +11,8 @@ import { postPropertiesOf } from './originals.ts'
 import type { PostProperties } from './originals.ts'
 import type { FileStat, LocalStore } from './ports.ts'
 import type { Status } from './tool.ts'
-import { nextTurn, Parts } from './turns.ts'
-import type { Turn } from './turns.ts'
+import { Parts, WINDOW_TURNS } from './turns.ts'
+import type { Turns } from './turns.ts'
 
 // The stored state of a check (issue 151, decision R121): on this device,
 // for each file of the vault that a check read, its size, its times, its
@@ -581,7 +581,7 @@ export class StoredState {
         origin: string,
         commit: string,
         blobs: ReadonlyMap<string, string> | undefined,
-        turn: Turn = nextTurn
+        turns: Turns = WINDOW_TURNS
     ): Promise<ManifestTexts | undefined> {
         const text = this.texts.manifest
         if (text === undefined || blobs === undefined || !this.#ofOrigin(origin)) {
@@ -596,7 +596,7 @@ export class StoredState {
             return undefined
         }
         const texts: (readonly [string, string | undefined])[] = []
-        const parts = new Parts(turn)
+        const parts = new Parts(turns)
         for (const line of lines.slice(1)) {
             const item = parsed(line)
             if (!Array.isArray(item) || item.length !== 2) {
@@ -778,6 +778,8 @@ const QUEUE_KEYS = [
     'renamed',
     'tooLarge'
 ]
+const COUNT_KEYS = ['changed', 'new', 'toRemove', 'unchanged']
+const FOLDER_KEYS = ['denyListAdded', 'denyListRemoved', 'noindexAdded', 'noindexRemoved']
 const STATUS_KEYS = [
     'changedByObsidian',
     'configurationChanged',
@@ -811,7 +813,8 @@ function isQueue(value: unknown): boolean {
     return (
         LIST_KEYS.every((key) => isTexts(value[key])) &&
         isRecord(counts) &&
-        ['changed', 'new', 'toRemove', 'unchanged'].every((key) => isSize(counts[key])) &&
+        hasKeys(counts, COUNT_KEYS) &&
+        COUNT_KEYS.every((key) => isSize(counts[key])) &&
         isMoves(value['pairings']) &&
         isMoves(value['renamed']) &&
         isEvents(value['proposals']) &&
@@ -819,6 +822,7 @@ function isQueue(value: unknown): boolean {
         value['tooLarge'].every(
             (item: unknown) =>
                 isRecord(item) &&
+                hasKeys(item, ['file', 'path', 'size']) &&
                 typeof item['file'] === 'string' &&
                 typeof item['path'] === 'string' &&
                 isSize(item['size'])
@@ -832,11 +836,13 @@ function isGuardedEntries(value: unknown): boolean {
         value.every(
             (entry: unknown) =>
                 isRecord(entry) &&
+                hasKeys(entry, ['hashes', 'path']) &&
                 typeof entry['path'] === 'string' &&
                 Array.isArray(entry['hashes']) &&
                 entry['hashes'].every(
                     (item: unknown) =>
                         isRecord(item) &&
+                        hasKeys(item, ['hash', 'openlyUsedBy']) &&
                         typeof item['hash'] === 'string' &&
                         isTexts(item['openlyUsedBy'])
                 )
@@ -848,9 +854,8 @@ function isFolders(value: unknown): boolean {
     return (
         value === undefined ||
         (isRecord(value) &&
-            ['denyListAdded', 'denyListRemoved', 'noindexAdded', 'noindexRemoved'].every((key) =>
-                isTexts(value[key])
-            ))
+            hasKeys(value, FOLDER_KEYS) &&
+            FOLDER_KEYS.every((key) => isTexts(value[key])))
     )
 }
 

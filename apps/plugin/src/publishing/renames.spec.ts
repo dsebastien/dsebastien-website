@@ -4,7 +4,7 @@ import type { ManifestEntry } from './manifest.ts'
 import { applyMoves } from './queue.ts'
 import { foldMoves, parseMarkers, readJournals } from './renames.ts'
 import type { RenameJournals } from './ports.ts'
-import { PART_SIZE } from './turns.ts'
+import type { Turns } from './turns.ts'
 
 // The read marker and the lines of a rename journal (issue 37, R66). The
 // cases are the lists `markers` and `journalLines` of
@@ -73,6 +73,20 @@ describe('line of a rename journal', () => {
     })
 })
 
+/** Turns whose clock moves one millisecond at each read, with a count of the turns given (R124). */
+function tickingTurns(): Turns & { given: number } {
+    let now = 0
+    const turns = {
+        given: 0,
+        clock: () => (now += 1),
+        turn: () => {
+            turns.given += 1
+            return Promise.resolve()
+        }
+    }
+    return turns
+}
+
 describe('the moves of a large manifest (R124)', () => {
     const TIME = '2031-04-01T08:00:00Z'
     const LATER = '2031-04-02T08:00:00Z'
@@ -87,9 +101,9 @@ describe('the moves of a large manifest (R124)', () => {
         } as unknown as ManifestEntry
     }
 
-    test('are the moves of the journal, and the window gets its turn after each part', async () => {
+    test('are the moves of the journal, the same with and without turns, and the window gets its turns', async () => {
         const entries = new Map<string, ManifestEntry>()
-        for (let index = 0; index < 2 * PART_SIZE; index += 1) {
+        for (let index = 0; index < 400; index += 1) {
             const path = `Notes/${String(index)}.md`
             entries.set(path, entryAt(path, 'published'))
         }
@@ -102,32 +116,29 @@ describe('the moves of a large manifest (R124)', () => {
             [{ from: 'Moved.md', kind: 'note', time: LATER, to: 'Old.md' }],
             new Set(['Old.md'])
         )
-        let turns = 0
+        const vault = {
+            underGuard: () => false,
+            inVault: (path: string) => path !== 'Moved.md',
+            sourceHashAt: (path: string) =>
+                path === 'Old.md' ? moved?.sourceHash : entries.get(path)?.sourceHash,
+            isVaultName: () => true,
+            twinOf: () => undefined
+        }
+        const turns = tickingTurns()
+        // A clock that never moves: no turn at all.
+        const none = { clock: () => 0, turn: () => Promise.reject(new Error('no turn')) }
 
-        const result = await applyMoves(
-            entries,
-            folded,
-            {
-                underGuard: () => false,
-                inVault: (path) => path !== 'Moved.md',
-                sourceHashAt: (path) =>
-                    path === 'Old.md' ? moved?.sourceHash : entries.get(path)?.sourceHash,
-                isVaultName: () => true,
-                twinOf: () => undefined
-            },
-            () => {
-                turns += 1
-                return Promise.resolve()
-            }
-        )
+        const result = await applyMoves(entries, folded, vault, turns)
+        const withoutTurns = await applyMoves(entries, folded, vault, none)
 
+        expect(result).toEqual(withoutTurns)
         expect(result.moves).toEqual([{ from: 'Moved.md', to: 'Old.md' }])
         expect(result.displaced.map((entry) => entry.path)).toEqual(['Old.md'])
         expect(result.manifest.get('Old.md')?.formerPaths).toEqual([
             { path: 'Moved.md', time: LATER }
         ])
-        expect(result.manifest.size).toBe(2 * PART_SIZE + 1)
+        expect(result.manifest.size).toBe(401)
         expect(result.warnings.map((warning) => warning.path)).toEqual(['Old.md'])
-        expect(turns).toBeGreaterThanOrEqual(2)
+        expect(turns.given).toBeGreaterThanOrEqual(2)
     })
 })

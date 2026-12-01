@@ -1,4 +1,6 @@
 import { sortByCodePoint } from './order.ts'
+import { Parts, WINDOW_TURNS } from './turns.ts'
+import type { Turns } from './turns.ts'
 import { smallLetters } from '@dsebastien-website/resolver'
 
 // The links of a note: which note each link leads to (PUB-87, TOOL-07 of the
@@ -303,14 +305,33 @@ export class LinkIndex {
 
     constructor(files: Iterable<string>) {
         for (const path of sortByCodePoint([...files])) {
-            const lower = smallLetters(path)
-            const name = nameOf(lower)
-            const candidates = this.#byName.get(name)
-            if (candidates === undefined) {
-                this.#byName.set(name, [{ path, lower }])
-            } else {
-                candidates.push({ path, lower })
-            }
+            this.#add(path)
+        }
+    }
+
+    /**
+     * The index of these files, as the constructor gives it, built in parts:
+     * the window gets its turn when a part lasted about 50 ms (R124).
+     */
+    static async inParts(files: Iterable<string>, turns: Turns = WINDOW_TURNS): Promise<LinkIndex> {
+        const index = new LinkIndex([])
+        const parts = new Parts(turns)
+        for (const path of sortByCodePoint([...files])) {
+            index.#add(path)
+            await parts.item()
+        }
+        return index
+    }
+
+    /** Adds a file after the files of its name that come before it in the order of the code points. */
+    #add(path: string): void {
+        const lower = smallLetters(path)
+        const name = nameOf(lower)
+        const candidates = this.#byName.get(name)
+        if (candidates === undefined) {
+            this.#byName.set(name, [{ path, lower }])
+        } else {
+            candidates.push({ path, lower })
         }
     }
 

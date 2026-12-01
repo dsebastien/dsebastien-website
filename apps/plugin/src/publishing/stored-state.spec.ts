@@ -15,7 +15,7 @@ import {
     StoredState,
     STORED_STATE_VERSION
 } from './stored-state.ts'
-import { PART_SIZE } from './turns.ts'
+import type { Turns } from './turns.ts'
 
 // The stored state of a check (issue 151, R121): the file records that a
 // check takes again when the file system says the same of a file. The output
@@ -105,6 +105,20 @@ function memoryStore(clock: { now: number }): LocalStore & { files: Map<CheckSta
         },
         fileClock: () => Promise.resolve(clock.now)
     }
+}
+
+/** Turns whose clock moves one millisecond at each read, with a count of the turns given (R124). */
+function tickingTurns(): Turns & { given: number } {
+    let now = 0
+    const turns = {
+        given: 0,
+        clock: () => (now += 1),
+        turn: () => {
+            turns.given += 1
+            return Promise.resolve()
+        }
+    }
+    return turns
 }
 
 const PLACE = { vault: 'C:/vaults/garden', origin: 'https://example.invalid/store.git' }
@@ -345,7 +359,7 @@ describe('the stored manifest', () => {
 
     test('the object ids of a large manifest are checked in parts: the window gets its turn after each part (R124)', async () => {
         const many: [string, string][] = []
-        for (let index = 0; index < 2 * PART_SIZE + 1; index += 1) {
+        for (let index = 0; index < 401; index += 1) {
             many.push([
                 `manifest/${String(index)}.json`,
                 `{"n":${String(index)}}
@@ -356,17 +370,13 @@ describe('the stored manifest', () => {
         const state = await opened(local)
         state.keepManifest(COMMIT, many)
         await state.save(state.records(PLACE.origin, LIST), [], {}, true)
-        let turns = 0
-        const counted = (): Promise<void> => {
-            turns += 1
-            return Promise.resolve()
-        }
+        const turns = tickingTurns()
         const blobs = new Map(many.map(([file, text]) => [file, blobOf(text)]))
 
-        expect(
-            await (await opened(local)).manifestOf(PLACE.origin, COMMIT, blobs, counted)
-        ).toEqual(many)
-        expect(turns).toBe(2)
+        expect(await (await opened(local)).manifestOf(PLACE.origin, COMMIT, blobs, turns)).toEqual(
+            many
+        )
+        expect(turns.given).toBeGreaterThanOrEqual(2)
         // One line per file after the line of the commit: no parse of the whole manifest.
         expect(local.files.get('manifest')?.split('\n').length).toBe(many.length + 1)
     })

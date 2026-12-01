@@ -2735,6 +2735,33 @@ describe('the stored state of a check in the publication center (issue 151, R121
                     queue: { ...(lists['queue'] as object), later: [] }
                 })
             },
+            // A field more in the counts, in an item of a list, in a guarded entry.
+            {
+                lists: (lists: Record<string, unknown>) => {
+                    const queue = lists['queue'] as Record<string, unknown>
+                    return {
+                        ...lists,
+                        queue: { ...queue, counts: { ...(queue['counts'] as object), later: 1 } }
+                    }
+                }
+            },
+            {
+                lists: (lists: Record<string, unknown>) => ({
+                    ...lists,
+                    queue: {
+                        ...(lists['queue'] as object),
+                        tooLarge: [{ file: 'a.png', path: 'a.md', size: 1, later: 1 }]
+                    }
+                })
+            },
+            {
+                lists: (lists: Record<string, unknown>) => ({
+                    ...lists,
+                    guardedEntries: [
+                        { path: 'a.md', hashes: [{ hash: 'h', openlyUsedBy: [], later: 1 }] }
+                    ]
+                })
+            },
             // A field less.
             {
                 lists: (lists: Record<string, unknown>) => {

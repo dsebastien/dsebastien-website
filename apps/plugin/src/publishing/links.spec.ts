@@ -108,6 +108,33 @@ describe('target of a link path', () => {
         }
     })
 
+    test('the index built in parts gives every target of the index built at once, and gives turns (R124)', async () => {
+        let now = 0
+        let given = 0
+        const ticking = {
+            // One millisecond at each read: a turn every 50 files or so.
+            clock: () => (now += 1),
+            turn: () => {
+                given += 1
+                return Promise.resolve()
+            }
+        }
+        const files = [...cases.targets.files]
+        for (let index = 0; index < 200; index += 1) {
+            files.push(`Many/Note ${String(index)}.md`)
+        }
+        const inParts = await LinkIndex.inParts(files, ticking)
+        const atOnce = new LinkIndex(files)
+        for (const entry of cases.targets.cases) {
+            expect(inParts.targetOf(entry.link, entry.from) ?? null, entry.name).toBe(entry.target)
+        }
+        for (const link of ['Note 7', 'Many/Note 12', 'note 199.md']) {
+            expect(inParts.targetOf(link, 'x.md')).toBe(atOnce.targetOf(link, 'x.md'))
+        }
+        expect(inParts).toEqual(atOnce)
+        expect(given).toBeGreaterThanOrEqual(2)
+    })
+
     test('every file of the list exists for a case to find', () => {
         for (const entry of cases.targets.cases) {
             expect(cases.targets.files, entry.name).toContain(entry.from)

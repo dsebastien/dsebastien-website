@@ -36,8 +36,8 @@ import { foldMoves, formerPathsAfter } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
 import { noteFactsOf } from './stored-state.ts'
 import type { CheckRecords, NoteFacts } from './stored-state.ts'
-import { nextTurn, Parts } from './turns.ts'
-import type { Turn } from './turns.ts'
+import { Parts, WINDOW_TURNS } from './turns.ts'
+import type { Turns } from './turns.ts'
 import { guardName } from '@dsebastien-website/resolver'
 
 // The publication queue: what waits for a publication (PUB-18 of the spec).
@@ -580,7 +580,8 @@ export async function computeQueue(input: {
             !path.split('/').some((part) => part.startsWith('.') || part.includes(REPLACEMENT))
     })
     const manifest = moves.manifest
-    const index = new LinkIndex([...notes.keys(), ...scanned.others, ...denied])
+    // In parts: about 0.5 s in one block in Obsidian on 33,000 files (R124).
+    const index = await LinkIndex.inParts([...notes.keys(), ...scanned.others, ...denied])
     // A file that is not a note and that has a twin gives no item either:
     // Obsidian can show the other file (issue 115).
     const guarded = new Set([
@@ -1007,7 +1008,7 @@ export async function applyMoves(
         /** The other file with the Obsidian path of this path, when there is one. */
         twinOf: (path: string) => string | undefined
     },
-    turn: Turn = nextTurn
+    turns: Turns = WINDOW_TURNS
 ): Promise<{
     readonly manifest: Map<string, ManifestEntry>
     readonly moves: Move[]
@@ -1020,7 +1021,7 @@ export async function applyMoves(
     readonly displaced: ManifestEntry[]
     readonly warnings: RenameWarning[]
 }> {
-    const parts = new Parts(turn)
+    const parts = new Parts(turns)
     const warnings: RenameWarning[] = [...folded.warnings]
     const underGuard = new Set<string>()
     const final = new Map<string, string>()

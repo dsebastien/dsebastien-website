@@ -11,7 +11,7 @@ import {
     readManifestWithHash
 } from './manifest.ts'
 import type { ContentStore } from './ports.ts'
-import { PART_SIZE } from './turns.ts'
+import type { Turns } from './turns.ts'
 
 // The fingerprints of a manifest entry after a publication (decision R108).
 // The Rust twin has the same tests (`cli/src/manifest.rs`).
@@ -19,6 +19,20 @@ import { PART_SIZE } from './turns.ts'
 /** A hash in the form of the manifest, from one digit. */
 const hash = (digit: string): string => `sha256:${digit.repeat(64)}`
 const DEFAULT = ['created', 'updated']
+
+/** Turns whose clock moves one millisecond at each read, with a count of the turns given (R124). */
+function tickingTurns(): Turns & { given: number } {
+    let now = 0
+    const turns = {
+        given: 0,
+        clock: () => (now += 1),
+        turn: () => {
+            turns.given += 1
+            return Promise.resolve()
+        }
+    }
+    return turns
+}
 
 describe('the fingerprints of an entry after a publication (R108)', () => {
     test('an entry with no fingerprint yet keeps the one of the published text', () => {
@@ -150,22 +164,18 @@ describe('the read of the manifest and its hash', () => {
 
     test('the manifest of stored texts is the one of the read, and the window gets its turn after each part (R124)', async () => {
         const files = new Map<string, string | undefined>()
-        for (let index = 0; index < 2 * PART_SIZE + 1; index += 1) {
+        for (let index = 0; index < 401; index += 1) {
             const { file, text } = entryText(`Note ${String(index)}.md`)
             files.set(file, text)
         }
         files.set('manifest/gone.json', undefined)
-        let turns = 0
-        const counted = (): Promise<void> => {
-            turns += 1
-            return Promise.resolve()
-        }
+        const turns = tickingTurns()
 
         const read = await readManifestWithHash(storeOf(files))
-        const stored = await manifestOfTexts(read.texts, counted)
+        const stored = await manifestOfTexts(read.texts, turns)
 
         expect(stored.hash).toBe(read.hash)
         expect([...stored.entries]).toEqual([...read.entries])
-        expect(turns).toBe(2)
+        expect(turns.given).toBeGreaterThanOrEqual(2)
     })
 })
