@@ -1,0 +1,203 @@
+# Canvas files on the site (issue 82)
+
+Run on 2026-12-01 for the first part of issue 82 (decision R50: Canvas files are required, after the switch). Three questions: can the site adopt `@quartz-community/canvas-page`, what is the path of a canvas from the vault to a page, and does a static canvas work on the rules of this site?
+
+**Answer: write our own, and take two small parts of the Quartz plugin.** The plugin reads a vault folder, writes the path of every note of a canvas into the page, and its output cannot pass the Content Security Policy of the site. A prototype on invented data (`prototypes/canvas/`) shows that a canvas can be a static fragment with no script and no `style` attribute, in both themes and both modes, with a list form for a phone. The publishing side is not built: it changes what leaves the vault, and its points are decisions of the author (section 3).
+
+Nothing here is decided. Each open point is a numbered question (D1 to D21), with the recommendation first.
+
+## 1. JSON Canvas 1.0: what the site must support
+
+The specification (version 1.0, 2024-03-11) is one page. A canvas is a JSON object with two optional lists, `nodes` and `edges`.
+
+| Part                                                              | In the file                                                                                      | The site                                                                                                                                              |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every node                                                        | `id`, `type`, `x`, `y`, `width`, `height` (whole numbers, in pixels), `color`                    | Must. The places make the layout. The order of the list is the order of the layers (the first node is the lowest)                                     |
+| Text node                                                         | `text`: Markdown                                                                                 | Must: the conversion of a note (D12)                                                                                                                  |
+| File node                                                         | `file`: a vault path; `subpath`: a heading or a block, starts with `#`                           | Must: a note, an image, another file (D7, D8). This is the part that holds vault paths, also of private notes                                         |
+| Link node                                                         | `url`                                                                                            | Must, as a link (D9)                                                                                                                                  |
+| Group node                                                        | `label`, `background` (a vault path of an image), `backgroundStyle` (`cover`, `ratio`, `repeat`) | Must: the frame and the label. The image behind a group: later (D10); it is a vault path too                                                          |
+| Edge                                                              | `id`, `fromNode`, `toNode`, `fromSide`, `toSide` (`top`, `right`, `bottom`, `left`)              | Must. An end with no side takes the side that faces the other node                                                                                    |
+| Ends of an edge                                                   | `fromEnd` (default `none`), `toEnd` (default `arrow`)                                            | Must                                                                                                                                                  |
+| Label and color of an edge                                        | `label`, `color`                                                                                 | Must                                                                                                                                                  |
+| Colors                                                            | A preset `"1"` to `"6"` (red, orange, yellow, green, cyan, purple), or `#RRGGBB`                 | Must. The specification leaves the values of the presets to the application: six tokens of the site. A hexadecimal color is an attribute of SVG (D11) |
+| Anything else (a key or a node kind of a plugin, a later version) | Not in 1.0                                                                                       | Dropped by the reader: an allow list of kinds and keys, so nothing unknown leaves the vault (D4)                                                      |
+
+## 2. Adopt check of `@quartz-community/canvas-page`
+
+On the terms of issue 26: the build reads the content store only, links go through the one resolver (ADR 0005), and the page works with no JavaScript first. Read: the npm package 1.1.7 (published on 2026-11-27) and its repository at commit `c2af1f1`.
+
+| Point                  | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What it does           | A page type of Quartz v5: every `.canvas` file becomes a page. Text nodes go through the Markdown plugins of the Quartz site, file nodes show the page that they name (also one heading or block), link nodes are frames, groups are boxes with a label, edges are SVG paths with labels, arrows and colors. Zoom, pan, pinch and full screen. The image behind a group is not drawn, though the README says "the full JSON Canvas 1.0 spec" |
+| License                | MIT, Copyright (c) 2026 Quartz Community                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Size                   | 432 KB packed, 2.07 MB unpacked: `dist/index.js` is 426 KB (it bundles micromark, the hast tools and the Quartz utilities). The source is 2,700 lines: the body component 646, the embeds 470, the page script 408, the style sheet 558, the page type 231, the edge geometry 98                                                                                                                                                             |
+| Dependencies           | `@quartz-community/types`, `@quartz-community/utils` (632 KB unpacked); peers: `preact` (required) and `@jackyzha0/quartz` 5; Node 22                                                                                                                                                                                                                                                                                                        |
+| How it reads           | `readFileSync` of every file that ends in `.canvas` in the content folder of Quartz (`ctx.allFiles`), then the HTML tree of every page of the site (`props.allFiles`) for the file nodes. There is no selection, no guard and no content store                                                                                                                                                                                               |
+| How it links           | The slugs of Quartz (`slugifyFilePath`, `transformLink` with the shortest path, `resolveRelative`). A file node always writes a link with the slug and the file name of its note, also when no page exists for it: the path of a private note reaches the page (against business rule 5 and R45)                                                                                                                                             |
+| With no JavaScript     | The nodes and the edges are in the HTML, but the box of the canvas has `overflow: hidden` and `touch-action: none`, and the script computes the view that fits (`centerViewport`). Without it, the page shows the top left part of the canvas at full size and cannot scroll                                                                                                                                                                 |
+| The policy of the site | Every node has a `style` attribute for its place and its color: the build of this site stops on one (`inlineCodeOf()` of `page-policy.ts`). A link node is an `iframe` of any address with `allow-scripts allow-same-origin`: `frame-src` of the site allows the video player only                                                                                                                                                           |
+| Budgets of R57         | Small: the style sheet is 11.5 KB (1.9 KB with Brotli) and the script 5.7 KB (1.8 KB with Brotli). The script comes with the page, not at the first use. The cost against the budgets is not the problem                                                                                                                                                                                                                                     |
+
+**Verdict: write our own, and adapt two parts.**
+
+1. It reads the vault folder and the pages of Quartz, and it always writes the path and the name of the note of a file node. The rule of this project (a card of a note that is not published shows nothing of it) would replace its core, not configure it.
+2. Its output cannot pass the Content Security Policy of the site (a `style` attribute on every node, a frame for every link node), and it needs its script to show a canvas whole.
+3. It is a Preact component for the build context of Quartz v5. Astro cannot call it. What can be reused is about 100 lines.
+
+The two parts worth taking: the rule of the line of an edge as Obsidian draws it (`src/components/edgePath.ts`: a stub of 7 px out of each side, control points at half the distance kept from 70 to 150 px, the side that faces the other node for an end with no side), with the numbers that its tests recorded on Obsidian 1.15.1; and its list of what a file node with a `subpath` must find. The prototype wrote the rule again and names the source in `edges.ts`. A copy of the file would need the MIT notice.
+
+## 3. The design, and the open decisions
+
+The path: the author selects a canvas in the tool; the tool reads it, takes out what must not leave the vault and writes a cleaned canvas and a manifest entry into the content store; the build reads the cleaned canvas, filters it again on the state of the build, and makes one shown canvas; the page, the embed, the Markdown form and the search text all come from that shown canvas.
+
+Two facts of today frame the decisions:
+
+- By R45 a `.canvas` file that a published note links to is an attachment: the tool uploads its bytes as they are, and the site gives them at `/-/attachments/<key>/<name>.canvas`. Those bytes hold the vault path of every note on the canvas and the text of every text card. The assistant named this risk in R45. The fixture vault has the case (`50 Field guide/Bed layout.canvas`, the form `embed-canvas`).
+- The site refuses every `style` attribute and allows at most 32 distinct inline styles for all pages. So a card cannot be placed with CSS written in the page.
+
+### 3.1 Selection and publication (a)
+
+**D1. How does a canvas get published?** Recommended: as a note is. The author selects the canvas in the tool (business rule 2), and a `.canvas` file is no longer an attachment: a link or an embed of a canvas that is not published shows as plain text (business rule 5). This changes R45 for one kind of file and closes the leak above. Other options: (2) keep R45, a canvas follows the notes that link to it and is cleaned on the way (no new selection, but the author never sees a canvas in a plan, and a canvas has text of its own); (3) both ways.
+
+**D2. What stands for `publish_ignore` on a file with no properties?** Recommended: a list of ignored vault paths in `configuration.json` of the content store, beside `denyList`, edited through the same flow as the guards (`edits.json`), read to fail closed, and moved by the rename journal. The deny list of folders applies to a canvas as it is. Other options: (2) the deny list alone, no guard per file; (3) a key at the top of the canvas file: not recommended, because it is not verified that Obsidian keeps a key that it does not know when it saves the canvas; (4) a guard on the name of the file.
+
+**D3. What is written into the content store?** Recommended: the cleaned canvas at `canvases/<vault path>`, and a manifest entry of the same form as the entry of a note (`path` ends in `.canvas`; `links` and `attachments` of its cards and of its text cards; no `aliases`, no `noteType`). One manifest keeps the renames, the unpublish, the takedown, the forced removal and the seal as they are. The strict reader of the manifest refuses a `path` that does not end in `.md` today: the change is forward only, as R82 was, so the site and the worker must be live before a tool writes such an entry. Other option: a second manifest for canvases.
+
+**D4. What does the cleaning remove?** Recommended: the cleaned canvas is data in the canonical form, written from an allow list: the four kinds of node, their keys of section 1, and the edges. A node kind or a key that the tool does not know is left out (a plugin of Obsidian can add nodes that hold paths). Then:
+
+1. A file card whose file is under a guard, is not a published note after this plan, is missing, or is a file that cannot be an attachment (rules 2 and 3 of "The attachments of a note") becomes a withheld card: its `id`, its box and its color, and nothing else. No `file`, no `subpath`.
+2. The image behind a group follows the same rule.
+3. A text card keeps its text, character for character, as a cleaned note does. Its links are resolved into `links` and `attachments` of the entry by the rules of a note.
+4. Edges stay, also the ones of a withheld card: an edge and its label are text of the canvas itself.
+
+A canvas that is not JSON, or not an object with lists, is held with a message; it never stops a run for other notes. The prototype has this reader and this filter (`canvas.ts`: `readCanvas()`, `shownCanvas()`).
+
+**D5. Where does the filter run: in the tool, in the build, or both?** Recommended: both, with one rule.
+
+- In the tool, because the content store is the first place outside the vault: a card is not a link that the author wrote in a text that he chose to publish, and a canvas made for thinking often holds private notes. The path of a note that is not published then never reaches the store. This differs from `links` of a note, which keeps the path of a target that is not published (rule 4 of "The list `links`"). The price: the cleaned canvas depends on the state of other notes, so a canvas is a technical update when a note on one of its cards is published, unpublished or comes under a guard. The tool computes it at each scan, as it does for `links`.
+- In the build, because an unpublish and a takedown do not write the canvas again: the build shows a file card only when the manifest of this build has its note as published (or its attachment), else a withheld card.
+
+Other options: (2) the build only, as for `links` today: simpler, no technical update, but the store holds the paths of notes that the author did not select, and one mistake of the build shows them; (3) the tool only: not enough after a takedown.
+
+**D6. What does a withheld card show?** Recommended: a box at its place with a dashed line and the text "A note that is not published", and nothing of the note. Its edges stay. Other options: (2) leave the card and its edges out (the board has a hole, and the reader does not know that something is missing); (3) show the file name as plain text, as a wikilink does (the issue says no path). One point to confirm with this: a text card that holds `[[A note that is not published]]` shows the link text as plain text, as a note does today.
+
+### 3.2 Cards (b)
+
+**D7. What does a file card of a published note show?** Recommended: the name of the note as a link to its page, then the start of the note, cut by the build to what a card can hold (a limit of words), or the heading or the block of its `subpath`. Other options: (2) the whole note with a scroll inside the card, as Obsidian (the HTML of a canvas with many cards grows past the budget, and a scroll inside the board is a risk in Safari); (3) the title and the description only, as a note card (CARD-03). The prototype embeds the whole note and cuts it with CSS.
+
+**D8. Images and other files.** Recommended: the rules of an embed in a note. An image is an image with its variants (issue 87), a video or a sound gets the player of the browser, every other file is a link with its kind ("PDF file"). A file card of another canvas is a link to its page: a board never holds a board. A base is a link until issue 83.
+
+**D9. Link cards: a frame or a plain link?** Recommended: a plain link, as the link card of issue 86 (the host, the address, and the stored preview image when the build has one). A frame of any site breaks `frame-src`, loads the scripts of another party in the page and costs requests. Other option: a frame after a click for the hosts of the video card only (CARD-09).
+
+**D10. The image behind a group.** Recommended: later, in its own ticket: an attachment of the canvas, drawn as an SVG image (`cover` and `ratio`; `repeat` as a pattern). The first version draws the frame and the label and drops the image.
+
+### 3.3 The static layout, the reading order, the zoom (c)
+
+**D11. Which static form?** Recommended: both, from one render.
+
+1. The board: one SVG whose `viewBox` is the frame of the canvas. A group is a rectangle, an edge is a path with a triangle for its arrow (no marker, no id), and a card is HTML in a `foreignObject` at the place of its node. Every place is an attribute of SVG, so no `style` attribute is needed, and the text of a card is real text: links work, it can be selected and read aloud.
+2. The list: the same cards in the reading order, each as high as its text, with one sentence per edge ("Leads to Compost basics (feeds)") and a link to the other card. It is the form of a phone and of a card whose text is longer than its box.
+
+CSS shows one of them: the list below the medium breakpoint, the board from it, and a switch of radio buttons lets the reader choose (no script). The form that is not shown is `display: none`, so a screen reader meets one. Other options: (2) the board alone, which scrolls both ways on a phone; (3) an SVG picture with no HTML (boxes and titles) and the list; (4) HTML cards with absolute places: needs a `style` attribute, or one CSS file per canvas, which is a fourth request before the page shows.
+
+The risk of the recommendation: WebKit has old errors for HTML inside a `foreignObject` (content with `position`, `transform` or `opacity` is drawn at a wrong place). Not verified here: the slice must run the board in WebKit in the UI tests, and keep the content of a card free of those properties, or give WebKit the list.
+
+**D12. The reading order.** Recommended: by the places. From the top to the bottom, and in a row from the left to the right; a group comes with the nodes inside it; a node is in the smallest group that holds its middle (JSON Canvas does not say which nodes a group holds). The cards have this order in the board too, so the keyboard and a screen reader follow it. Other options: (2) the order of the file (the order of the layers); (3) along the edges, from the cards that no edge leads to. Text cards are Markdown through the same conversion as a note (point 3 of the issue): each text card and each file card is, for the page step, a small note of its own, so links and embeds go through the one resolver. The prototype does it with `markdownProcessor()` and `SitePages`, unchanged.
+
+**D13. The size of the static board.** Recommended: as wide as its box and never larger than its own size; a canvas wider than 2,000 px keeps 60 percent of its size and its box scrolls (at most 80 percent of the height of the screen). An embed always fits its column. Other option: always full size in a box that scrolls.
+
+**D14. A card whose text is longer than its box.** Recommended: the board cuts it, the list shows all of it. The sizes of the cards were made for the fonts of Obsidian, so the site cuts a little more than Obsidian. Other options: (2) a scroll inside the card; (3) a smaller text in the cards of the board.
+
+**D15. Zoom and pan.** Recommended: buttons (zoom in, zoom out, whole canvas, full screen) that a small script of the page shows; the first press loads the module, which only changes the `viewBox` of the picture (cards stay sharp, no `style` attribute). After that press: the wheel moves, the control key and the wheel zoom, a drag and a pinch work, and so do the arrow keys, `+`, `-` and `0`. Before it, the wheel scrolls the page as on every page. Other options: (2) zoom on the wheel from the start (the page stops scrolling over the board); (3) no zoom.
+
+### 3.4 The embed in a note (e)
+
+**D16. The embed of a canvas.** Recommended: `![[Plan.canvas]]` in a note is the board of the canvas, as wide as the column, with no button, and a link "Open the canvas" to its page. A link `[[Plan.canvas]]` leads to the page. A canvas that is not published is plain text. Inside a card, an embed of a canvas is a link. In the build it is one more case of the link mark in `page.ts`. Other option: an embed with its own buttons. An embed adds its HTML to the page of the note: the warning of a page above the HTML budget covers it.
+
+### 3.5 The raw form, the search, the graph and the lists (f)
+
+**D17. The raw Markdown form of a canvas (business rule 18).** Recommended: a Markdown text that the build makes from the shown canvas: the cards in the reading order (a text card as it is written, a file card as a link to its page, a link card as its address, a withheld card as its one sentence), a group as a heading, and each edge as a line (`North bed -> Compost basics: feeds`). It answers at `/-/md/<path>.canvas.md` and for a request that prefers Markdown. It is made after the filter of the build, in the same step as the page, so it shows what the page shows. Other options: (2) the JSON of the shown canvas, which Obsidian can open, as the raw form or as a second download; (3) no raw form.
+
+**D18. The search.** Recommended: the canvas is in the title index with its file name, and Pagefind reads the list form only (the board has `data-pagefind-ignore`, so no text counts two times). An embed is not read on the page of the note.
+
+**D19. Backlinks and the graph.** Recommended: a note on a card of a published canvas gets the canvas as a backlink, and the canvas is a node of the graph with an edge to each note on its cards and in its text cards. Other option: neither in the first version.
+
+**D20. `llms.txt`, the sitemaps and the lists.** Recommended: in the sitemaps and in `llms.txt` (with its Markdown form), in the list of its folder and in the recent pages, with a "Canvas" badge; not in the feeds; no note type and no hub. The `noindexFolders` apply. A tag in a text card is a link to its tag page when that page exists, and does not put the canvas on it in the first version.
+
+### 3.6 The URL (g)
+
+**D21. The URL of a canvas page.** Recommended: the vault path with its ending, in the encoding of a note (ADR 0005): `/10+Garden/Garden+plan.canvas`. A note `Garden plan.md` beside it keeps its own URL. The other forms redirect as for a note (another letter case, the file name alone), and the rename journal gives the former paths. One collision: a note named `Garden plan.canvas.md` has the same canonical URL: the note wins, and the tool holds the canvas with a message.
+
+What an existing URL of the live site does today, measured on 2026-12-01 on the public file list of the site: no `.canvas` file is published (34,763 files: 20,780 notes, the rest images and media), and 25 links in 20 published notes name a `.canvas` file. A URL that ends in `.canvas` answers 200 with the shell of Obsidian Publish, as every path does, and shows no canvas. So business rule 1 has nothing to keep for canvases: no redirect is needed. The attachment URL of R45 (`/-/attachments/<key>/<name>.canvas`) exists only on the new site and ends with D1.
+
+### 3.7 Budgets and mobile rules (h)
+
+Measured on the prototype, with Brotli, for the sample canvas (12 nodes, 8 edges, 2 note cards):
+
+| Part                                             | Raw         | Brotli       | Budget of R57                          |
+| ------------------------------------------------ | ----------- | ------------ | -------------------------------------- |
+| The fragment of the page (board and list)        | 16,382 B    | 2,540 B      | in the 30 KB of the HTML               |
+| The board alone                                  | 9,650 B     | 1,951 B      | the list costs 0.6 KB more with Brotli |
+| The component classes of a canvas (not minified) | about 17 KB | about 2.4 KB | in the one CSS file of 12 KB           |
+| The script with the page (shows the buttons)     | 550 B       | 304 B        | in the 10 KB of script                 |
+| The zoom and the pan, at the first press         | 3,362 B     | 1,294 B      | no budget yet                          |
+
+Recommended: a canvas page keeps the budgets of the default note page (PERF-20). A canvas above the HTML budget gives a warning of the build, as a large note does; the limit of D7 keeps most below it. Proposed budget of the extra: at most 1 KB of script with the page and at most 5 KB at the first press. Open: whether the component classes fit in the one CSS file (its size today was not measured here: no build was run), or come as a file that only a page with a canvas links.
+
+The mobile rules (section 15.1.1 of the spec): the buttons and the switch are 44 px on a touch screen, a hover changes only colors, the page never scrolls sideways (checked in each screenshot), the list is the default below the medium breakpoint, and the images of the cards load lazily.
+
+## 4. What must be built two times (business rule 17)
+
+In both implementations of the publishing logic, with shared cases (a new `fixtures/canonical/canvas.json`) and the parity test: the selection of a `.canvas` path; the guards (the deny list, and the ignore list of D2); the reader of a canvas and its allow list; the withheld cards and the exact bytes of the cleaned canvas (a new section of `Canonical Form.md`, written first); the `links` and the `attachments` of the entry; the entry of a canvas in the manifest and its strict read; the technical update of D5; the unpublish, the takedown and the forced removal; the renames of a canvas in the rename journal; the fingerprints of R108 on the source of a canvas (Obsidian writes the file again at each move of a card, so a canvas is often "changed"); the MCP tools. The state property `public_note` has no place in a canvas: the manifest alone holds the state.
+
+In the build only (TypeScript): the reader of the cleaned canvas, the second filter, the layout, the edges, the renderer, the page, the embed, the Markdown form, the search, the graph, the sitemaps, the resolver map, and the tests of the budgets and of the UI.
+
+## 5. A cut into tickets
+
+Thin vertical slices. Each is blocked by the ones named.
+
+1. **Decisions and rules.** The answers to D1 to D21 as a row of `decisions.md`, the section "Canvases" of `Canonical Form.md`, one business rule for the cards, and the terms of the glossary (canvas, card, board, cleaned canvas, withheld card). Blocks every other ticket.
+2. **A canvas is no attachment.** A link to a `.canvas` file gives no item of `attachments`, in both implementations; the form `embed-canvas` shows plain text. Closes the leak of R45. Blocked by 1.
+3. **Publish a canvas (tool).** Select a `.canvas` path from the command line and the MCP tools, the deny list, the cleaned canvas with its withheld cards, the manifest entry, the unpublish, the takedown and the forced removal; both implementations, shared cases, parity. Blocked by 1 and 2.
+4. **The page of a canvas (build).** The cleaned canvas of the content store, the second filter, the board and the list with no script, the cards of each kind, the URL and its variants in the resolver map, invented canvases in the fixture vault, the test that a card of a note that is not published shows no path and no text, and the budgets. The three acceptance criteria of issue 82, but for the embed. Blocked by 3.
+5. **The embed and the link in a note.** Blocked by 4.
+6. **Zoom, pan and full screen**, with the UI tests in WebKit and the mobile rules. Blocked by 4.
+7. **The Markdown form**, Markdown on request and `llms.txt`. Blocked by 4.
+8. **Search, sitemaps, lists, backlinks and graph.** Blocked by 4.
+9. **The ignore list of files with no properties** (D2), with the flow of the guard edits. Blocked by 3.
+10. **Technical updates and renames of a canvas** (D5, the rename journal, the fingerprints). Blocked by 3.
+11. **The publication center of the plugin** lists canvases. Blocked by 3.
+12. **The image behind a group, the six color tokens with their contrast tests, and the image variants in cards.** Blocked by 4.
+
+## 6. The prototype
+
+`prototypes/canvas/` on the branch `prototype/82-canvas`. It is a page of its own on a small server (port 4182), not a page of the real site build: a canvas can reach the build only through the publishing tool, which this work does not change, so a page of the real build would read the same invented data from outside the content store; and the work was limited to two builds. It uses the real parts where they exist: the Markdown processor of the site (`markdownProcessor()`), its page step (`SitePages`, so a link to a note that is not published is plain text by the same code as on a note page), the link rules of the tool (`linksOf()`), the URL functions of the resolver, the style sheet of the site compiled by Tailwind with the component classes of the canvas (`canvas.css`), and the rule of the page policy (`inlineCodeOf()` runs on every page that the server gives).
+
+What it shows, on an invented vault (`vault.ts`, `data/`):
+
+- A canvas page with cards of each kind (text with a list, a highlight, a task list and a callout; a note; one heading of a note; an image; a PDF; a link), two groups, eight edges with labels, sides, both ends and colors (presets and hexadecimal), and one card that points to a note that is not published.
+- The same canvas as an embed in a note, and a link to a second canvas.
+- The board and the list with no script (`?script=off`), in both themes and both modes; the list on a phone; the zoom and the pan after a press of a button.
+- The proof for the card that is not published: `site.spec.ts` checks that the text that would reach the content store and every page hold no path, no name, no heading and no text of that note.
+
+Run it: `bun prototypes/canvas/serve.ts`, then `http://localhost:4182`. The tests: `bun test --isolate prototypes/canvas`. The screenshots: `bun prototypes/canvas/shoot.ts` (into `.content/shots-82/`).
+
+Limits of the prototype: the renderer writes HTML as text (the build would work on the HTML tree, as `page.ts`); the ids of the content of a card are removed from the board and are not made unique in the list; a note card holds the whole note; a group has no image; the six preset colors take tokens that exist; a card with a hexadecimal color has no color in the list; the full screen is the plain API of the browser, with no fallback for an iPhone.
+
+## 7. Not verified
+
+- The board in WebKit and in Firefox: only Chrome was run (desktop of 1,600 by 1,000 px, and the phone emulation of 390 by 844 px). No real phone.
+- A screen reader on the board and on the list.
+- The budgets of R57 as times (Lighthouse), and the size of the one CSS file with the classes of a canvas.
+- Whether Obsidian keeps a top-level key that it does not know in a canvas file (D2).
+- What the live site shows today for a link to a canvas (its shell needs a browser).
+- A large canvas (hundreds of cards): the sample has 12 nodes.
+
+## Sources
+
+- https://jsoncanvas.org/spec/1.0/ and https://github.com/obsidianmd/jsoncanvas (`spec/1.0.md`)
+- https://www.npmjs.com/package/@quartz-community/canvas-page (1.1.7) and https://github.com/quartz-community/canvas-page (commit `c2af1f1`)
+- https://obsidian.md/help/publish/limitations
+- The public file list of the live site (Obsidian Publish), read on 2026-12-01: counts only
+- `documentation/plans/decisions.md` (R45, R50, R57, R95), `documentation/plans/spec-v2.md` (REN-11), `documentation/Canonical Form.md`, `documentation/adr/0005-vault-path-is-the-canonical-url.md`, `apps/site/src/page-policy.ts`

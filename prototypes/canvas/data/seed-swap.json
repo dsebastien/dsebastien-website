@@ -1,0 +1,37 @@
+{
+    "nodes": [
+        {
+            "id": "s-offer",
+            "type": "text",
+            "text": "**Offer**\n\nBean seeds of last year, in paper bags.",
+            "x": 0,
+            "y": 0,
+            "width": 300,
+            "height": 130,
+            "color": "4"
+        },
+        {
+            "id": "s-ask",
+            "type": "text",
+            "text": "**Ask**\n\nSquash seeds. See [[Mulch]] for the bed.",
+            "x": 0,
+            "y": 230,
+            "width": 300,
+            "height": 130,
+            "color": "5"
+        },
+        {
+            "id": "s-date",
+            "type": "text",
+            "text": "The swap is on the first Saturday of March.",
+            "x": 400,
+            "y": 115,
+            "width": 280,
+            "height": 130
+        }
+    ],
+    "edges": [
+        { "id": "s-1", "fromNode": "s-offer", "toNode": "s-date" },
+        { "id": "s-2", "fromNode": "s-ask", "toNode": "s-date", "label": "bring" }
+    ]
+}

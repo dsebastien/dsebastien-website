@@ -1,0 +1,374 @@
+/*
+ * The component classes of a canvas (prototype of issue 82), written as the
+ * component classes of the site (`apps/site/src/styles/components.css`):
+ * tokens only, no raw color, so both themes and both modes give their look
+ * with no change here. A color that the author gave a node or an edge as a
+ * hexadecimal value is an attribute of its SVG element (`canvas-custom`),
+ * never a style.
+ */
+
+@layer components {
+    .canvas {
+        @apply my-6;
+    }
+
+    /*
+     * The six preset colors of JSON Canvas (red, orange, yellow, green, cyan,
+     * purple). The specification leaves their values to the application: the
+     * prototype takes tokens that exist; the slice would add six tokens of
+     * their own to the token contract.
+     */
+    .canvas-color-1 {
+        --canvas-color: var(--color-danger);
+    }
+
+    .canvas-color-2 {
+        --canvas-color: var(--color-badge-reading-edge);
+    }
+
+    .canvas-color-3 {
+        --canvas-color: var(--color-warning);
+    }
+
+    .canvas-color-4 {
+        --canvas-color: var(--color-success);
+    }
+
+    .canvas-color-5 {
+        --canvas-color: var(--color-badge-screen-edge);
+    }
+
+    .canvas-color-6 {
+        --canvas-color: var(--color-badge-knowledge-edge);
+    }
+
+    /* The switch between the board and the list: radio buttons, no script. */
+    .canvas-switch {
+        @apply inline-flex gap-1 rounded-pill border border-border bg-surface p-1;
+    }
+
+    .canvas-choice {
+        @apply sr-only;
+    }
+
+    .canvas-choice-label {
+        @apply inline-flex cursor-pointer items-center rounded-pill px-4 py-1 text-sm text-muted transition-colors any-pointer-coarse:min-h-11 any-pointer-coarse:px-5;
+    }
+
+    .canvas-choice-label:hover {
+        @apply text-primary;
+    }
+
+    .canvas-choice:checked + .canvas-choice-label {
+        @apply bg-surface-elevated text-primary;
+    }
+
+    .canvas-choice:focus-visible + .canvas-choice-label {
+        @apply outline-2 outline-offset-2 outline-focus;
+    }
+
+    /* Before a choice, the screen decides: the list on a small one, the board from the medium one. */
+    .canvas:has(.canvas-auto:checked) .canvas-label-list {
+        @apply bg-surface-elevated text-primary md:bg-transparent md:text-muted;
+    }
+
+    .canvas:has(.canvas-auto:checked) .canvas-label-board {
+        @apply md:bg-surface-elevated md:text-primary;
+    }
+
+    .canvas-page .canvas-board {
+        @apply hidden md:block;
+    }
+
+    .canvas-page .canvas-reading {
+        @apply md:hidden;
+    }
+
+    .canvas-page:has(.canvas-as-board:checked) .canvas-board {
+        @apply block;
+    }
+
+    .canvas-page:has(.canvas-as-board:checked) .canvas-reading {
+        @apply hidden;
+    }
+
+    .canvas-page:has(.canvas-as-list:checked) .canvas-board {
+        @apply hidden;
+    }
+
+    .canvas-page:has(.canvas-as-list:checked) .canvas-reading {
+        @apply block;
+    }
+
+    /* The board: the picture of the canvas on a dotted ground. */
+    .canvas-board {
+        @apply relative overflow-hidden rounded-card border border-border bg-well;
+    }
+
+    .canvas-view {
+        background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1.5px);
+        background-size: 24px 24px;
+    }
+
+    .canvas-view:focus-visible {
+        @apply outline-2 -outline-offset-2 outline-focus;
+    }
+
+    .canvas-picture {
+        @apply mx-auto block;
+    }
+
+    /* A canvas that fits: as wide as its box at most, never larger than its own size. */
+    .canvas-board-fit .canvas-picture {
+        @apply h-auto max-w-full;
+    }
+
+    /* A very wide canvas keeps a size that can be read, and its box scrolls both ways. */
+    .canvas-board-scroll .canvas-view {
+        @apply overflow-auto;
+        max-height: 80vh;
+    }
+
+    .canvas-group-frame {
+        stroke-width: 2;
+    }
+
+    .canvas-group:not(.canvas-custom) > .canvas-group-frame {
+        fill: color-mix(in srgb, var(--canvas-color, var(--color-muted)) 7%, transparent);
+        stroke: color-mix(in srgb, var(--canvas-color, var(--color-muted)) 60%, transparent);
+    }
+
+    .canvas-group.canvas-custom > .canvas-group-frame {
+        fill-opacity: 0.07;
+        stroke-opacity: 0.6;
+    }
+
+    .canvas-group-label {
+        @apply font-sans;
+        fill: var(--canvas-color, var(--color-muted));
+        font-size: 22px;
+        font-weight: 600;
+    }
+
+    .canvas-edge-line {
+        fill: none;
+        stroke-width: 2.5;
+        stroke-linecap: round;
+    }
+
+    .canvas-edge:not(.canvas-custom) .canvas-edge-line {
+        stroke: var(--canvas-color, var(--color-muted));
+    }
+
+    .canvas-edge:not(.canvas-custom) .canvas-edge-head {
+        fill: var(--canvas-color, var(--color-muted));
+    }
+
+    /* The label of an edge: a halo in the color of the ground, so the line does not cross its letters. */
+    .canvas-edge-label {
+        @apply font-sans;
+        fill: var(--color-primary);
+        font-size: 15px;
+        font-weight: 600;
+        paint-order: stroke;
+        stroke: var(--color-well);
+        stroke-width: 8px;
+        stroke-linejoin: round;
+    }
+
+    .canvas-node-base {
+        fill: var(--color-surface);
+    }
+
+    .canvas-node-frame {
+        stroke-width: 2;
+    }
+
+    .canvas-node:not(.canvas-custom) > .canvas-node-frame {
+        fill: color-mix(in srgb, var(--canvas-color, transparent) 9%, transparent);
+        stroke: var(--canvas-color, var(--color-border-strong));
+    }
+
+    .canvas-node.canvas-custom > .canvas-node-frame {
+        fill-opacity: 0.09;
+    }
+
+    .canvas-node-withheld > .canvas-node-frame {
+        stroke-dasharray: 10 7;
+    }
+
+    /* A card: the HTML of a node. On the board it has the box of its node, and what is too long is cut. */
+    .canvas-card {
+        @apply h-full overflow-hidden px-5 py-4 text-base leading-6 text-primary;
+        --flow-space: 0.6rem;
+    }
+
+    .canvas-card .note-text {
+        @apply text-base leading-6;
+        contain: none;
+    }
+
+    .canvas-card .note-text h1,
+    .canvas-card .note-text h2,
+    .canvas-card .note-text h3 {
+        @apply text-xl leading-7;
+    }
+
+    .canvas-card .note-text .note-embed {
+        @apply border-l-0 pl-0;
+    }
+
+    .canvas-card-title {
+        @apply mb-2 text-sm font-semibold break-words text-muted;
+    }
+
+    .canvas-card-title a,
+    .canvas-leads a {
+        @apply link;
+    }
+
+    .canvas-card-source {
+        @apply text-sm break-all text-muted;
+    }
+
+    .canvas-card-image {
+        @apply p-0;
+    }
+
+    .canvas-card-media,
+    .canvas-card-media p {
+        @apply m-0 h-full;
+    }
+
+    .canvas-card-media img {
+        @apply block h-full w-full object-contain;
+    }
+
+    .canvas-card-withheld {
+        @apply flex items-center justify-center text-center;
+    }
+
+    .canvas-withheld-text {
+        @apply text-sm text-muted italic;
+    }
+
+    /* The bar above the board: the switch, and the buttons that the script of the page shows. */
+    .canvas-bar {
+        @apply mb-3 flex min-h-12 flex-wrap items-center justify-between gap-2 any-pointer-coarse:min-h-14;
+    }
+
+    .canvas-controls {
+        @apply flex gap-1 rounded-control border border-border bg-surface p-1;
+    }
+
+    /* The buttons move the board: without the board, they are not shown. */
+    .canvas-page .canvas-controls {
+        @apply hidden md:flex;
+    }
+
+    .canvas-page:has(.canvas-as-board:checked) .canvas-controls {
+        @apply flex;
+    }
+
+    .canvas-page:has(.canvas-as-list:checked) .canvas-controls,
+    .canvas-controls[hidden] {
+        @apply hidden;
+    }
+
+    .canvas-control {
+        @apply inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-control text-primary transition-colors any-pointer-coarse:h-11 any-pointer-coarse:w-11;
+    }
+
+    .canvas-control:hover {
+        @apply bg-surface text-link-hover;
+    }
+
+    .canvas-control:focus-visible {
+        @apply outline-2 outline-offset-1 outline-focus;
+    }
+
+    /* The board once a reader uses a button: the script moves the picture, and the page scrolls no more inside it. */
+    .canvas-live .canvas-view {
+        @apply cursor-grab overflow-hidden;
+        min-height: 20rem;
+        max-height: none;
+        touch-action: none;
+    }
+
+    .canvas-live .canvas-picture {
+        @apply h-full w-full max-w-none;
+    }
+
+    .canvas-live .canvas-card {
+        @apply cursor-auto;
+    }
+
+    /* The full screen holds the bar and the board. */
+    .canvas:fullscreen {
+        @apply m-0 flex flex-col bg-background p-3;
+    }
+
+    .canvas:fullscreen .canvas-board {
+        @apply min-h-0 flex-1;
+    }
+
+    /* The list: the cards in the reading order, each as high as its text, in a column that can be read. */
+    .canvas-reading {
+        @apply max-w-3xl;
+    }
+
+    .canvas-list {
+        @apply m-0 grid list-none gap-4 p-0;
+    }
+
+    .canvas-list-group {
+        @apply rounded-card border-2 p-3 sm:p-4;
+        border-color: color-mix(in srgb, var(--canvas-color, var(--color-muted)) 60%, transparent);
+        background-color: color-mix(
+            in srgb,
+            var(--canvas-color, var(--color-muted)) 7%,
+            transparent
+        );
+    }
+
+    .canvas-list-group-title {
+        @apply mb-3 font-sans text-lg font-semibold;
+        color: var(--canvas-color, var(--color-muted));
+    }
+
+    .canvas-list-item,
+    .canvas-list-group {
+        scroll-margin-top: 5rem;
+    }
+
+    /* A card with no color of its own does not take the color of its group. */
+    .canvas-list-item:not([class*='canvas-color-']) {
+        --canvas-color: initial;
+    }
+
+    .canvas-reading .canvas-card {
+        @apply h-auto rounded-card border-2 bg-surface;
+        border-color: var(--canvas-color, var(--color-border-strong));
+    }
+
+    .canvas-reading .canvas-card-withheld {
+        @apply border-dashed py-6;
+    }
+
+    .canvas-reading .canvas-card-media img {
+        @apply h-auto rounded-card;
+    }
+
+    .canvas-list-item:target > .canvas-card {
+        @apply outline-2 outline-offset-2 outline-focus;
+    }
+
+    .canvas-leads {
+        @apply mt-2 px-1 text-sm text-muted;
+    }
+
+    /* An embed of a canvas in a note: the board, and a link to its page. */
+    .canvas-caption {
+        @apply mt-2 text-sm text-muted;
+    }
+}

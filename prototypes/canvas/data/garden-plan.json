@@ -1,0 +1,188 @@
+{
+    "nodes": [
+        {
+            "id": "g-beds",
+            "type": "group",
+            "label": "Beds",
+            "x": 0,
+            "y": 0,
+            "width": 760,
+            "height": 580,
+            "color": "4"
+        },
+        {
+            "id": "g-care",
+            "type": "group",
+            "label": "Care",
+            "x": 900,
+            "y": 0,
+            "width": 880,
+            "height": 580,
+            "color": "5"
+        },
+        {
+            "id": "t-north",
+            "type": "text",
+            "text": "## North bed\n\nFull sun from **April**.\n\n- Tomatoes\n- Basil\n- ==Marigolds== at the edge\n\nCover it with [[Mulch]] in June.",
+            "x": 40,
+            "y": 60,
+            "width": 320,
+            "height": 270
+        },
+        {
+            "id": "t-south",
+            "type": "text",
+            "text": "## South bed\n\nHalf shade. Wait for the [[Soil test results]] before the first sowing.\n\n- [x] Radish\n- [ ] Salad",
+            "x": 400,
+            "y": 60,
+            "width": 320,
+            "height": 270,
+            "color": "2"
+        },
+        {
+            "id": "f-sketch",
+            "type": "file",
+            "file": "10 Garden/Attachments/Bed sketch.svg",
+            "x": 40,
+            "y": 380,
+            "width": 680,
+            "height": 160
+        },
+        {
+            "id": "f-compost",
+            "type": "file",
+            "file": "10 Garden/Compost basics.md",
+            "x": 940,
+            "y": 60,
+            "width": 380,
+            "height": 330
+        },
+        {
+            "id": "f-water",
+            "type": "file",
+            "file": "10 Garden/Watering plan.md",
+            "subpath": "#Summer",
+            "x": 1360,
+            "y": 60,
+            "width": 380,
+            "height": 330,
+            "color": "6"
+        },
+        {
+            "id": "t-tip",
+            "type": "text",
+            "text": "> [!tip] Rain barrel\n> One barrel of 200 l waters both beds for a week.",
+            "x": 940,
+            "y": 440,
+            "width": 800,
+            "height": 110
+        },
+        {
+            "id": "l-spec",
+            "type": "link",
+            "url": "https://jsoncanvas.org/spec/1.0/",
+            "x": 0,
+            "y": 700,
+            "width": 360,
+            "height": 120
+        },
+        {
+            "id": "f-seeds",
+            "type": "file",
+            "file": "10 Garden/Attachments/Seed list.pdf",
+            "x": 440,
+            "y": 700,
+            "width": 300,
+            "height": 120,
+            "color": "3"
+        },
+        {
+            "id": "f-private",
+            "type": "file",
+            "file": "30 Private/Neighbour dispute.md",
+            "subpath": "#Fence costs",
+            "x": 900,
+            "y": 700,
+            "width": 380,
+            "height": 160,
+            "color": "1"
+        },
+        {
+            "id": "t-next",
+            "type": "text",
+            "text": "### Next steps\n\n1. Order the seeds\n2. Turn the compost\n3. Book the *chipper*\n\n`water --beds 2`",
+            "x": 1400,
+            "y": 700,
+            "width": 380,
+            "height": 260,
+            "color": "#e5007d"
+        }
+    ],
+    "edges": [
+        {
+            "id": "e-feeds",
+            "fromNode": "f-compost",
+            "fromSide": "left",
+            "toNode": "t-south",
+            "toSide": "right",
+            "color": "4",
+            "label": "feeds"
+        },
+        {
+            "id": "e-sketch",
+            "fromNode": "t-north",
+            "fromSide": "bottom",
+            "fromEnd": "arrow",
+            "toNode": "f-sketch",
+            "toSide": "top"
+        },
+        {
+            "id": "e-water",
+            "fromNode": "f-compost",
+            "fromSide": "right",
+            "toNode": "f-water",
+            "toSide": "left"
+        },
+        {
+            "id": "e-tip",
+            "fromNode": "f-water",
+            "fromSide": "bottom",
+            "toNode": "t-tip",
+            "toSide": "top",
+            "toEnd": "none",
+            "label": "needs"
+        },
+        {
+            "id": "e-spec",
+            "fromNode": "l-spec",
+            "fromSide": "right",
+            "toNode": "f-seeds",
+            "toSide": "left",
+            "color": "2",
+            "label": "format"
+        },
+        {
+            "id": "e-private",
+            "fromNode": "f-private",
+            "fromSide": "top",
+            "toNode": "t-tip",
+            "toSide": "bottom",
+            "color": "1",
+            "label": "see also"
+        },
+        {
+            "id": "e-after",
+            "fromNode": "t-next",
+            "toNode": "f-private",
+            "color": "#e5007d",
+            "label": "after"
+        },
+        {
+            "id": "e-seeds",
+            "fromNode": "f-seeds",
+            "fromSide": "top",
+            "toNode": "f-sketch",
+            "toSide": "bottom"
+        }
+    ]
+}
