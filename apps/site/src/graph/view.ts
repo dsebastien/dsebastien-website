@@ -259,6 +259,8 @@ export class GraphView {
             duration: how === 'fly' ? GRAPH_MOTION.fly : GRAPH_MOTION.ease,
             fly: how === 'fly'
         }
+        // A mark for the tests: the camera moves until the frame that ends it.
+        this.#canvas.dataset['graphMoving'] = ''
         this.redraw()
     }
 
@@ -655,7 +657,13 @@ export class GraphView {
         this.#drawFade(now)
         const more = this.#more
         this.#more = false
-        if (more) this.redraw()
+        // A mark for the tests: the picture moves (a tween, a fade, a glide), until its last frame.
+        if (more) {
+            this.#canvas.dataset['graphMoving'] = ''
+            this.redraw()
+        } else {
+            delete this.#canvas.dataset['graphMoving']
+        }
     }
 
     /** The old picture of a filter change, fading out over the new one. */

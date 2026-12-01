@@ -27,7 +27,6 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
-import { GRAPH_MOTION } from './graph/motion.ts'
 import { MOBILE_RULES, type MobileFinding } from './mobile-rules.ts'
 
 // The mobile rules of the site (issue 91, PAGE-07, DES-11, R95): every page
@@ -763,9 +762,20 @@ describe('the mobile rules (issue 91)', () => {
                 expect(await page.evaluate(() => scrollY), where).toBe(0)
                 // A tap on a node shows its card: the search puts the note in the middle.
                 await page.locator('[data-graph-search]').fill('Rain barrel')
+                // The list of the answers pops (issue 153): a tap waits until it is still, or
+                // Playwright, which finds the answer moving, scrolls the page to tap it.
+                await page.locator('.graph-answer').first().waitFor()
+                await still(page)
                 await page.locator('.graph-answer').first().tap()
-                // The camera flies to the note (issue 153): the tap waits for its end.
-                await page.waitForTimeout(GRAPH_MOTION.fly + 100)
+                expect(await page.evaluate(() => scrollY), where).toBe(0)
+                // The camera flies to the note: the canvas is marked until the frame that ends it.
+                await page.waitForFunction(
+                    () =>
+                        !document
+                            .querySelector('[data-graph-canvas]')
+                            ?.hasAttribute('data-graph-moving')
+                )
+                await still(page)
                 await page.locator('[data-graph-card-close]').tap()
                 // The focus goes back to the element that had it: the search field.
                 expect(
@@ -775,6 +785,13 @@ describe('the mobile rules (issue 91)', () => {
                     where
                 ).toBe(true)
                 await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+                await page.waitForFunction(
+                    () =>
+                        !document
+                            .querySelector('[data-graph-canvas]')
+                            ?.hasAttribute('data-graph-moving')
+                )
+                expect(await page.evaluate(() => scrollY), where).toBe(0)
                 await page.touchscreen.tap(middle.x, middle.y)
                 await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
                 expect(await page.locator('[data-graph-card-link]').textContent(), where).toBe(
