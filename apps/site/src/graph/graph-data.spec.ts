@@ -167,11 +167,22 @@ describe('the graph data', () => {
         // under it its folders of the second level, indented by its name.
         expect(filterFoldersOf(data)).toEqual([
             { folder: 'Notes', label: 'Notes' },
-            { folder: 'Notes/A', label: '    A' },
-            { folder: 'Notes/B', label: '    B' },
+            { folder: 'Notes/A', label: '    A', name: 'A in Notes' },
+            { folder: 'Notes/B', label: '    B', name: 'B in Notes' },
             { folder: 'Notes 2', label: 'Notes 2' },
             { folder: 'Zoo', label: 'Zoo' },
-            { folder: 'Zoo/C', label: '    C' }
+            { folder: 'Zoo/C', label: '    C', name: 'C in Zoo' }
+        ])
+    })
+
+    test('names a folder of the second level with its parent, for a screen reader', () => {
+        const data = { ...graphDataOf([], []), folders: ['Notes/Drafts', 'Zoo/Drafts'] }
+        // Two folders of the same name under two parents do not read the same.
+        expect(filterFoldersOf(data).map(({ name }) => name)).toEqual([
+            undefined,
+            'Drafts in Notes',
+            undefined,
+            'Drafts in Zoo'
         ])
     })
 

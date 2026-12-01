@@ -34,10 +34,15 @@ function folderOf(vaultPath: string): string {
     return vaultPath.split('/').slice(0, -1).join('/')
 }
 
-/** A folder of the filter of the graph: its path, and its text in the list. */
+/**
+ * A folder of the filter of the graph: its path, its text in the list and,
+ * for a folder of the second level, its accessible name with its parent
+ * ("A in Notes"), since its text holds only its own name.
+ */
 export interface FilterFolder {
     readonly folder: string
     readonly label: string
+    readonly name?: string
 }
 
 /** The indent of a folder of the second level in the list of the filter. */
@@ -47,8 +52,9 @@ const FILTER_INDENT = ' '.repeat(4)
  * The folders of the filter of a graph data file (issue 155, R125): the first
  * two levels of the folders of the notes, as a tree. Each folder of the first
  * level comes first, also with no note of its own, then its folders of the
- * second level, indented, by their names. A deeper folder is in the folder of
- * the second level above it (`isInFolder`), so that the list stays short. The
+ * second level, indented, by their names, each with its parent in its
+ * accessible name. A deeper folder is in the folder of the second level above
+ * it (`isInFolder`), so that the list stays short. The
  * root is not in the list: "Every folder" is the root with every folder under
  * it. The order is that of the code points, level by level, so that the
  * folders of `Notes` come before `Notes 2`.
@@ -66,7 +72,11 @@ export function filterFoldersOf(data: GraphData): FilterFolder[] {
     for (const top of [...tops.keys()].sort(compareCodePoints)) {
         out.push({ folder: top, label: top })
         for (const second of [...(tops.get(top) ?? [])].sort(compareCodePoints)) {
-            out.push({ folder: `${top}/${second}`, label: `${FILTER_INDENT}${second}` })
+            out.push({
+                folder: `${top}/${second}`,
+                label: `${FILTER_INDENT}${second}`,
+                name: `${second} in ${top}`
+            })
         }
     }
     return out
