@@ -12,7 +12,9 @@
 //   fill and the stroke of a drawing too), lines and shadows: it shows, hides
 //   and moves nothing that a finger needs. The color variables of a badge
 //   (`--badge-fill`, `--badge-edge`) count as colors. A rule in a media block
-//   that the screen does not match (a mouse only) does not count.
+//   about the pointer that the screen does not match (a mouse only) does not
+//   count: a laptop with a touch screen matches `(hover: hover)`, so a rule
+//   for a mouse excludes it with `not (any-pointer: coarse)`.
 // - viewport: the width of the device, a zoom that the reader may change, the
 //   page above the keyboard (`interactive-widget=resizes-content`), and no
 //   `viewport-fit=cover`, so the browser keeps the page inside the safe areas.
@@ -127,11 +129,14 @@ export function MOBILE_RULES(screen: number): MobileFinding[] {
     // hover
     const allowed =
         /^(color|background-color|background|fill|stroke|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?-color|border-color|text-decoration(-.+)?|box-shadow|outline(-.+)?|--tw-.+|--badge-(fill|edge)|transition(-.+)?)$/u
-    // A rule in a media block that the screen does not match never applies
-    // there: a hover of a mouse (`(hover: hover)`) is not one of a finger.
+    // A media block about the pointer (`hover`, `pointer`) that the screen
+    // does not match never applies there: a hover of a mouse only is not one
+    // of a finger. Every other block counts, matched or not.
+    const pointerOnly = (rule: CSSMediaRule): boolean =>
+        /hover|pointer/u.test(rule.conditionText) && !matchMedia(rule.conditionText).matches
     const rules = (list: CSSRuleList): CSSStyleRule[] =>
         [...list].flatMap((rule) => {
-            if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) return []
+            if (rule instanceof CSSMediaRule && pointerOnly(rule)) return []
             const inner = 'cssRules' in rule ? rules((rule as CSSGroupingRule).cssRules) : []
             return rule instanceof CSSStyleRule ? [rule, ...inner] : inner
         })

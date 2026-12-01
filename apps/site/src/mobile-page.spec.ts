@@ -27,6 +27,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
+import { GRAPH_MOTION } from './graph/motion.ts'
 import { MOBILE_RULES, type MobileFinding } from './mobile-rules.ts'
 
 // The mobile rules of the site (issue 91, PAGE-07, DES-11, R95): every page
@@ -118,13 +119,13 @@ afterAll(async () => {
 
 /**
  * A phone of this width in this mode: a touch screen, a coarse pointer, no
- * hover. Its reader asks for less motion, so a measure never meets a part
- * that moves (issue 153); `motion` gives a reader who accepts it.
+ * hover. Its reader accepts motion, as a visitor does by default (issue
+ * 153); `reduced` gives a reader who asks for less.
  */
 async function phone(
     width: number,
     mode: (typeof MODES)[number],
-    motion = false
+    reduced = false
 ): Promise<BrowserContext> {
     if (browser === undefined || server === undefined) {
         throw new Error('the site was not built or Chrome did not start')
@@ -135,7 +136,7 @@ async function phone(
         isMobile: true,
         hasTouch: true,
         colorScheme: mode,
-        reducedMotion: motion ? 'no-preference' : 'reduce',
+        reducedMotion: reduced ? 'reduce' : 'no-preference',
         baseURL: server.url
     })
     // A listener of a hover event is an action that a finger cannot start.
@@ -221,7 +222,37 @@ async function openFolds(page: Page): Promise<void> {
     })
 }
 
+/** Waits until no animation of the page runs, but the ones with no end (issue 153). */
+async function still(page: Page): Promise<void> {
+    await page.waitForFunction(() =>
+        document
+            .getAnimations()
+            .every(
+                (animation) =>
+                    animation.playState !== 'running' ||
+                    animation.timeline !== document.timeline ||
+                    animation.effect?.getComputedTiming().iterations === Infinity
+            )
+    )
+}
+
+/**
+ * Opens a page as a visitor gets it: for a reader who accepts motion, once
+ * the late style sheet of the motion is there (issue 153), so the rules see
+ * it too; then once nothing moves.
+ */
+async function visit(page: Page, path: string): Promise<void> {
+    await page.goto(path)
+    await page.waitForFunction(
+        () =>
+            matchMedia('(prefers-reduced-motion: reduce)').matches ||
+            document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
+    )
+    await still(page)
+}
+
 async function check(page: Page): Promise<string[]> {
+    await still(page)
     const findings = await page.evaluate(MOBILE_RULES, page.viewportSize()?.width ?? 0)
     const listeners = await page.evaluate(() =>
         Reflect.get(window, 'hoverWatch') === true
@@ -257,7 +288,7 @@ describe('the mobile rules (issue 91)', () => {
                     const page = await context.newPage()
                     const failures: string[] = []
                     for (const { name, path } of await pagesToCheck(page)) {
-                        await page.goto(path)
+                        await visit(page, path)
                         expect(
                             await page.evaluate(() => document.documentElement.dataset['theme'])
                         ).toBe(mode)
@@ -275,32 +306,18 @@ describe('the mobile rules (issue 91)', () => {
         }
     }
 
-    // Issue 153 (R127): the motion of the site keeps the rules. The late style
-    // sheet comes after the page shows; its rules are checked once it is
-    // there, with every fold and sheet open and every animation ended (the
-    // hover of the cards is for a mouse only).
-    test('the motion of the site passes, once its late style sheet is there', async () => {
+    // Issue 153 (R127): the tests above run as a visitor gets the site, with
+    // the motion and its late style sheet. A reader who asks for less motion
+    // gets no late style sheet: one pass for that reader.
+    test('every page type passes at 390 px for a reader who asks for less motion', async () => {
         const context = await phone(390, 'dark', true)
         try {
             const page = await context.newPage()
             const failures: string[] = []
             for (const { name, path } of await pagesToCheck(page)) {
-                await page.goto(path)
-                await page.waitForFunction(
-                    () =>
-                        document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
-                )
+                await visit(page, path)
+                expect(await page.locator('link[data-motion]').count(), name).toBe(0)
                 await openFolds(page)
-                await page.waitForFunction(() =>
-                    document
-                        .getAnimations()
-                        .every(
-                            (animation) =>
-                                animation.playState !== 'running' ||
-                                animation.timeline !== document.timeline ||
-                                animation.effect?.getComputedTiming().iterations === Infinity
-                        )
-                )
                 for (const finding of await check(page)) {
                     failures.push(`${name} (${path}): ${finding}`)
                 }
@@ -311,6 +328,98 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 300_000)
 
+    // The guard of the hover (R95, issue 153): a media block about the pointer
+    // that the screen does not match does not count, any other block does. A
+    // laptop with a touch screen matches `(hover: hover)` and has a coarse
+    // pointer too: Chrome cannot show one, so its media queries are given.
+    test('a hover rule for a mouse fails on a laptop with a touch screen, unless it leaves out a coarse pointer', async () => {
+        if (browser === undefined) throw new Error('Chrome did not start')
+        const screens: Record<string, Record<string, boolean>> = {
+            'touch phone': { hover: false, pointer: false, coarse: true },
+            'touch laptop': { hover: true, pointer: true, coarse: true },
+            'mouse desktop': { hover: true, pointer: true, coarse: false }
+        }
+        const cases = {
+            'hover alone': '(hover: hover)',
+            'with no coarse pointer': '(hover: hover) and (not (any-pointer: coarse))'
+        }
+        const found: Record<string, string> = {}
+        const context = await browser.newContext({ viewport: { width: 1024, height: 700 } })
+        try {
+            const page = await context.newPage()
+            for (const [screen, media] of Object.entries(screens)) {
+                for (const [name, query] of Object.entries(cases)) {
+                    await page.setContent(
+                        `<style>@media ${query} { .card:hover { translate: 0 -2px; } }</style><a class="card" href="#x">Card</a>`
+                    )
+                    // The media queries of the screen, in place of the ones of Chrome.
+                    await page.evaluate((features) => {
+                        const term = (text: string): boolean => {
+                            const not = /^\(not (.+)\)$/u.exec(text)
+                            if (not !== null) return !term(not[1] ?? '')
+                            if (text === '(hover: hover)') return features['hover'] === true
+                            if (text === '(pointer: fine)') return features['pointer'] === true
+                            if (text === '(any-pointer: coarse)') return features['coarse'] === true
+                            return false
+                        }
+                        Object.assign(window, {
+                            matchMedia: (query: string) => ({
+                                matches: query.split(' and ').every((part) => term(part.trim()))
+                            })
+                        })
+                    }, media)
+                    const hovers = (await page.evaluate(MOBILE_RULES, 1024)).filter(
+                        (finding) => finding.rule === 'hover'
+                    )
+                    found[`${screen}, ${name}`] = hovers.length === 0 ? 'passes' : 'fails'
+                }
+            }
+        } finally {
+            await context.close()
+        }
+        expect(found).toEqual({
+            'touch phone, hover alone': 'passes',
+            'touch phone, with no coarse pointer': 'passes',
+            'touch laptop, hover alone': 'fails',
+            'touch laptop, with no coarse pointer': 'passes',
+            // A mouse sees the lift: the guard counts what applies on the screen.
+            'mouse desktop, hover alone': 'fails',
+            'mouse desktop, with no coarse pointer': 'fails'
+        })
+    })
+
+    // Issue 153 (R127): with the motion, the title of a note page is as wide
+    // as its text; a title of one long word must still break in the column.
+    // The title of a built note page takes such a word in the page.
+    test('a title of one long word stays in the column at 320 px', async () => {
+        for (const reduced of [false, true]) {
+            const context = await phone(320, 'dark', reduced)
+            try {
+                const page = await context.newPage()
+                await visit(page, canonicalPath(WIDE))
+                await page.evaluate(() => {
+                    const title = document.querySelector('h1[data-note-title]')
+                    if (title === null) throw new Error('no title')
+                    title.textContent =
+                        'Greenhousewateringcanrotationscheduleforthewholesummer_andthecompostbins'
+                })
+                const findings = (await page.evaluate(MOBILE_RULES, 320)).filter(
+                    (finding) => finding.rule === 'width'
+                )
+                expect(describeFindings(findings), reduced ? 'less motion' : 'motion').toEqual([])
+                expect(
+                    await page.evaluate(
+                        () =>
+                            document.querySelector('h1[data-note-title]')?.getBoundingClientRect()
+                                .width ?? 0
+                    )
+                ).toBeLessThanOrEqual(320)
+            } finally {
+                await context.close()
+            }
+        }
+    }, 60_000)
+
     // Every note page of the fixture site, at the smallest width: a form of
     // Markdown that is wider than a phone shows here.
     test('no note page scrolls sideways at 320 px', async () => {
@@ -320,7 +429,7 @@ describe('the mobile rules (issue 91)', () => {
             const wide: string[] = []
             expect(notePaths.length).toBeGreaterThan(50)
             for (const path of notePaths) {
-                await page.goto(path)
+                await visit(page, path)
                 await openFolds(page)
                 const findings = (await page.evaluate(MOBILE_RULES, 320)).filter(
                     (finding) => finding.rule === 'width'
@@ -338,7 +447,7 @@ describe('the mobile rules (issue 91)', () => {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
-                await page.goto(canonicalPath(WIDE))
+                await visit(page, canonicalPath(WIDE))
                 await page.locator('[data-palette]').first().tap()
                 const field = page.getByRole('dialog').getByRole('combobox')
                 await field.waitFor()
@@ -367,7 +476,7 @@ describe('the mobile rules (issue 91)', () => {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
-                await page.goto(canonicalPath(BUDGET_SAMPLE.long))
+                await visit(page, canonicalPath(BUDGET_SAMPLE.long))
                 const bar = page.locator('[data-section-bar]')
                 expect(await bar.isVisible()).toBe(false)
                 // The bar comes before the parts of the note in the order of the keyboard.
@@ -443,7 +552,7 @@ describe('the mobile rules (issue 91)', () => {
                 const context = await phone(width, mode)
                 try {
                     const page = await context.newPage()
-                    await page.goto(canonicalPath(BUDGET_SAMPLE.long))
+                    await visit(page, canonicalPath(BUDGET_SAMPLE.long))
                     await page.evaluate(() => {
                         const note = document.querySelector('[data-note-body]')
                         if (note === null) throw new Error('no note body')
@@ -464,7 +573,7 @@ describe('the mobile rules (issue 91)', () => {
         const context = await phone(390, 'dark')
         try {
             const page = await context.newPage()
-            await page.goto(canonicalPath(BUDGET_SAMPLE.long))
+            await visit(page, canonicalPath(BUDGET_SAMPLE.long))
             const bar = page.locator('[data-section-bar]')
             await page.evaluate(() => {
                 scrollTo({ top: 3000, behavior: 'instant' })
@@ -490,7 +599,7 @@ describe('the mobile rules (issue 91)', () => {
             try {
                 const page = await context.newPage()
                 for (const path of ['/', canonicalPath(WIDE), `${SEARCH_PATH}?q=garden`]) {
-                    await page.goto(path)
+                    await visit(page, path)
                     await page.locator('[data-appearance-button]').waitFor()
                     const header = await page.evaluate(HEADER_BOXES)
                     const where = `${path} at ${String(width)} px`
@@ -539,7 +648,7 @@ describe('the mobile rules (issue 91)', () => {
         const context = await phone(390, 'dark')
         try {
             const page = await context.newPage()
-            await page.goto('/')
+            await visit(page, '/')
             await page.locator('[data-appearance-button]').waitFor()
             expect(await page.locator('[data-mode-switch]').isVisible()).toBe(false)
             await page.locator('[data-search-link]').click()
@@ -549,6 +658,7 @@ describe('the mobile rules (issue 91)', () => {
             await page.getByRole('option', { name: /Switch to the light mode/u }).waitFor()
             await field.press('Enter')
             await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+            await page.waitForFunction(() => document.documentElement.dataset['theme'] === 'light')
             expect(
                 await page.evaluate(() => [
                     document.documentElement.dataset['theme'],
@@ -573,7 +683,7 @@ describe('the mobile rules (issue 91)', () => {
         })
         try {
             const page = await context.newPage()
-            await page.goto('/')
+            await visit(page, '/')
             await page.locator('[data-design-switch]:not([hidden])').waitFor()
             await page.locator('[data-mode-switch]:not([hidden])').waitFor()
             const header = await page.evaluate(HEADER_BOXES)
@@ -601,7 +711,7 @@ describe('the mobile rules (issue 91)', () => {
             try {
                 const page = await context.newPage()
                 await page.setViewportSize({ width, height })
-                await page.goto(GRAPH_PATH)
+                await visit(page, GRAPH_PATH)
                 await page.locator('[data-graph-ready]').waitFor({ state: 'attached' })
                 expect(await check(page), where).toEqual([])
                 const canvas = page.locator('[data-graph-canvas]')
@@ -654,6 +764,8 @@ describe('the mobile rules (issue 91)', () => {
                 // A tap on a node shows its card: the search puts the note in the middle.
                 await page.locator('[data-graph-search]').fill('Rain barrel')
                 await page.locator('.graph-answer').first().tap()
+                // The camera flies to the note (issue 153): the tap waits for its end.
+                await page.waitForTimeout(GRAPH_MOTION.fly + 100)
                 await page.locator('[data-graph-card-close]').tap()
                 // The focus goes back to the element that had it: the search field.
                 expect(
@@ -696,7 +808,8 @@ describe('the mobile rules (issue 91)', () => {
         const context = await phone(390, 'dark')
         try {
             const page = await context.newPage()
-            await page.goto(
+            await visit(
+                page,
                 `${GRAPH_PATH}?note=${encodeURIComponent(canonicalPath('10 Garden/Rain barrel.md'))}`
             )
             await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
@@ -716,7 +829,7 @@ describe('the mobile rules (issue 91)', () => {
         try {
             const page = await context.newPage()
             const viewportOf = async (path: string): Promise<string | null> => {
-                await page.goto(path)
+                await visit(page, path)
                 return page.locator('meta[name="viewport"]').getAttribute('content')
             }
             expect(await viewportOf(GRAPH_PATH)).toContain('viewport-fit=cover')
@@ -735,7 +848,7 @@ describe('the mobile rules (issue 91)', () => {
             const context = await phone(390, mode)
             try {
                 const page = await context.newPage()
-                await page.goto(canonicalPath('10 Garden/Rain barrel.md'))
+                await visit(page, canonicalPath('10 Garden/Rain barrel.md'))
                 const button = page.locator('[data-sheet-button="graph"]')
                 await button.tap()
                 const sheet = page.locator('[data-local-graph]')
@@ -764,7 +877,7 @@ describe('the mobile rules (issue 91)', () => {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
-                await page.goto(canonicalPath(WIDE))
+                await visit(page, canonicalPath(WIDE))
                 const button = page.getByRole('button', { name: 'Appearance' })
                 await button.waitFor()
                 const where = `${String(width)} px`
@@ -778,6 +891,8 @@ describe('the mobile rules (issue 91)', () => {
                 await button.click()
                 const panel = page.locator('[data-appearance-panel]')
                 await panel.waitFor({ state: 'visible' })
+                // The panel pops (issue 153): it is measured once it is still.
+                await still(page)
                 expect(await button.getAttribute('aria-expanded'), where).toBe('true')
                 expect(await focused(), where).toBe('aurora')
                 const box = await panel.boundingBox()
@@ -790,7 +905,14 @@ describe('the mobile rules (issue 91)', () => {
                     expect(height, `${where}: ${name}`).toBeGreaterThanOrEqual(44)
                 }
                 await page.getByRole('radio', { name: 'Signal' }).click()
+                await page.waitForFunction(
+                    () => document.documentElement.dataset['design'] === 'signal'
+                )
                 await page.getByRole('radio', { name: 'Light' }).click()
+                // With the motion, a change shows at the end of its reveal (issue 153).
+                await page.waitForFunction(
+                    () => document.documentElement.dataset['theme'] === 'light'
+                )
                 expect(
                     await page.evaluate(() => [
                         document.documentElement.dataset['design'],
