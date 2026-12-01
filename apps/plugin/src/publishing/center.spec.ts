@@ -410,10 +410,10 @@ describe('the note beside the ticks of the shown rows (issue 154)', () => {
         })
         expect(bulkText(bulkScope(rows.new))).toBeUndefined()
         expect(bulkText(bulkScope(rows.toRemove))).toBe(
-            'These buttons change 0 of the shown notes. 1 needs a tick of its own. 2 are locked (a forced removal or a pairing).'
+            'These buttons act on 0 of the shown notes. 1 needs a tick of its own. 2 are locked (a forced removal or a pairing).'
         )
         expect(bulkText({ changes: 1200, technical: 3, own: 2, locked: 0 })).toBe(
-            'These buttons change 1,200 of the shown notes. 3 technical updates follow the line "Technical updates" below. 2 need a tick of their own.'
+            'These buttons act on 1,200 of the shown notes. 3 technical updates follow the line "Technical updates" below. 2 need a tick of their own.'
         )
     })
 })

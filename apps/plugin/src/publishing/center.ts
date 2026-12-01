@@ -373,7 +373,7 @@ export function setTicks(
 
 /**
  * What "select shown" and "unselect shown" do with these rows (issue 154):
- * the rows that they change, and apart the rows that they never change: the
+ * the rows that they act on (ticked or not), and apart the rows that they never change: the
  * technical updates, which follow their one line (PUB-24); the rows that need
  * a tick of their own (a moved note whose text changed, R67, a note missing
  * from this vault, PUB-95, a note older than the published version, R108);
@@ -414,7 +414,7 @@ export function bulkText(scope: ReturnType<typeof bulkScope>): string | undefine
     }
     const count = (value: number): string => value.toLocaleString('en-US')
     const parts = [
-        `These buttons change ${count(scope.changes)} of the shown notes.`,
+        `These buttons act on ${count(scope.changes)} of the shown notes.`,
         ...(scope.technical > 0
             ? [
                   `${count(scope.technical)} technical ${scope.technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below.`

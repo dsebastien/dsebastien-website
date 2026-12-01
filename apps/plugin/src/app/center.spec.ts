@@ -2949,7 +2949,7 @@ describe('the findings of the first real pass in the publication center (issue 1
         const scope = bulkScope(changed())
         expect(scope).toEqual({ changes: 2, technical, own: 1, locked: 0 })
         expect(bulkText(scope)).toBe(
-            `These buttons change 2 of the shown notes. ${String(technical)} technical ${technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below. 1 needs a tick of its own.`
+            `These buttons act on 2 of the shown notes. ${String(technical)} technical ${technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below. 1 needs a tick of its own.`
         )
     }, 120_000)
 
