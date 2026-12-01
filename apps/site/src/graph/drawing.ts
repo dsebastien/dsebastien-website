@@ -174,21 +174,39 @@ function countCovered(box: Box, boxes: readonly Box[]): number {
     return count
 }
 
+/** A disc on the screen: its middle and its radius. */
+export interface ScreenDisc {
+    readonly x: number
+    readonly y: number
+    readonly radius: number
+}
+
+/** True when a box covers a part of a disc. */
+function coversDisc(box: Box, disc: ScreenDisc): boolean {
+    const x = Math.max(box.left, Math.min(disc.x, box.right))
+    const y = Math.max(box.top, Math.min(disc.y, box.bottom))
+    return Math.hypot(x - disc.x, y - disc.y) < disc.radius
+}
+
 /**
- * The places of a pill of `size` for a disc of `radius` whose label sits at
- * `at` on a screen of `screen`: its middle (inside the screen from left to
- * right, as R123), then, for a pill that may move (a strong pill of a lit
- * neighborhood), one and two steps above and below it while they stay on the
- * disc or just outside it, and, for a disc narrower than the pill, the places
- * just outside the disc on its two sides; a place that leaves the screen is
- * not one.
+ * The places of a pill of `size` for the disc `disc`, whose label sits at `at`
+ * (its middle, or the top of its rim for a disc larger than the screen), on a
+ * screen of `screen`: the place at `at` (inside the screen from left to right,
+ * as R123), then, for a pill that may move (a strong pill of a lit
+ * neighborhood), one and two steps above and below it while they stay inside
+ * the rim of the disc (for a disc narrower than the pill, up to one step
+ * outside it), and, for a disc narrower than the pill, the places just outside
+ * it on its two sides. A place that leaves the screen, or that covers another
+ * of the shown discs (`others`, where the pill would read as its name), is not
+ * one.
  */
 export function pillPlacesOf(
     at: { readonly x: number; readonly y: number },
-    radius: number,
+    disc: ScreenDisc,
     size: { readonly width: number; readonly height: number },
     screen: { readonly width: number; readonly height: number },
-    moves: boolean
+    moves: boolean,
+    others: readonly ScreenDisc[] = []
 ): Box[] {
     const { width, height } = size
     const box = (left: number, middle: number): Box => ({
@@ -200,44 +218,57 @@ export function pillPlacesOf(
     const middle = box(Math.min(Math.max(at.x - width / 2, 4), screen.width - width - 4), at.y)
     if (!moves) return [middle]
     const step = height + 6
-    // The sides only for a disc narrower than its pill: beside a larger disc,
-    // a pill would sit on the next disc and name the wrong cluster.
-    const sides = radius * 2 < width
+    // A disc narrower than its pill: the pill may sit just outside it.
+    const small = disc.radius * 2 < width
+    const vertical = (place: Box): boolean =>
+        (place.top >= disc.y - disc.radius && place.bottom <= disc.y + disc.radius) ||
+        (small && Math.abs((place.top + place.bottom) / 2 - disc.y) <= disc.radius + step)
     const around = [
-        box(middle.left, at.y - step),
-        box(middle.left, at.y + step),
-        ...(sides ? [box(at.x - radius - 4 - width, at.y), box(at.x + radius + 4, at.y)] : []),
-        box(middle.left, at.y - 2 * step),
-        box(middle.left, at.y + 2 * step)
+        ...[at.y - step, at.y + step].map((y) => box(middle.left, y)).filter(vertical),
+        ...(small
+            ? [box(disc.x - disc.radius - 4 - width, disc.y), box(disc.x + disc.radius + 4, disc.y)]
+            : []),
+        ...[at.y - 2 * step, at.y + 2 * step].map((y) => box(middle.left, y)).filter(vertical)
     ].filter(
         (place) =>
-            Math.abs((place.top + place.bottom) / 2 - at.y) <= radius + step &&
             place.left >= 0 &&
             place.right <= screen.width &&
             place.top >= 0 &&
-            place.bottom <= screen.height
+            place.bottom <= screen.height &&
+            !others.some(
+                (other) =>
+                    !(other.x === disc.x && other.y === disc.y && other.radius === disc.radius) &&
+                    coversDisc(place, other)
+            )
     )
     return [middle, ...around]
 }
 
 /**
- * The place of a pill among its `candidates`, in their order: the first that
- * covers no label (`taken`) and no lit node (`dots`); else, for a pill that
- * must show (`strong`), the one that covers no label and the fewest lit
- * nodes, and with no such place the one that covers the fewest labels, then
- * the fewest lit nodes (a strong pill always shows); else `undefined`.
+ * The place of a pill among its `candidates`, in their order, never one over
+ * the label of the lit note (`lit`): the first that covers no label (`taken`)
+ * and no lit node (`dots`); else, for a pill that must show (`strong`), the
+ * one that covers no label and the fewest lit nodes, then the `spare` place
+ * (one over another disc) that covers no label and the fewest lit nodes, and
+ * with no such place the one of its own that covers the fewest labels, then
+ * the fewest lit nodes; else `undefined`. A strong
+ * pill whose every place covers the label of the lit note gets `undefined`:
+ * the view draws it at its middle and that label again on top.
  */
 export function pillPlaceOf(
     candidates: readonly Box[],
     taken: readonly Box[],
     dots: readonly Box[],
-    strong: boolean
+    strong: boolean,
+    lit?: Box,
+    spare: readonly Box[] = []
 ): Box | undefined {
     let best: Box | undefined
     let fewest = Number.POSITIVE_INFINITY
     let leastBad: Box | undefined
     let leastBadScore = Number.POSITIVE_INFINITY
     for (const box of candidates) {
+        if (lit !== undefined && covers(box, lit)) continue
         const labels = countCovered(box, taken)
         const count = countCovered(box, dots)
         if (labels === 0 && count === 0) return box
@@ -251,7 +282,19 @@ export function pillPlaceOf(
             leastBad = box
         }
     }
-    return strong ? (best ?? leastBad) : undefined
+    if (!strong) return undefined
+    if (best !== undefined) return best
+    let spareBest: Box | undefined
+    let spareFewest = Number.POSITIVE_INFINITY
+    for (const box of spare) {
+        if ((lit !== undefined && covers(box, lit)) || overlapsAny(box, taken)) continue
+        const count = countCovered(box, dots)
+        if (count < spareFewest) {
+            spareFewest = count
+            spareBest = box
+        }
+    }
+    return spareBest ?? leastBad
 }
 
 /** A text of `size` characters at most, cut with an ellipsis. */

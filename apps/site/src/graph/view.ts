@@ -44,7 +44,8 @@ import {
     showsClusterLabels,
     showsHubLabels,
     type Box,
-    type Bundle
+    type Bundle,
+    type ScreenDisc
 } from './drawing.ts'
 import { adjacencyOf, neighborsIn, nodeRadius, type Adjacency } from './highlight.ts'
 import { resized, wheelZooms } from './transform.ts'
@@ -556,6 +557,15 @@ export class GraphView {
         return this.#litClusters?.linked ?? new Set()
     }
 
+    /** The discs on the screen of the clusters that show a node, for the places of the pills. */
+    #shownDiscs(map: MapState, sizes: readonly number[]): ScreenDisc[] {
+        return map.clusters.discs.flatMap((disc, cluster) =>
+            (sizes[cluster] ?? 0) > 0
+                ? [{ ...this.#discAt(disc), radius: disc.radius * this.#scale + 6 }]
+                : []
+        )
+    }
+
     /** Marks the picture as drawn, with its zoom and its lit neighborhood, for the tests. */
     #mark(focus: number | undefined, neighbors: readonly number[]): void {
         this.#drawn = true
@@ -820,11 +830,16 @@ export class GraphView {
         }
         // A lit neighborhood (issue 157): the label of the lit node, then the
         // pills of the clusters, then the labels of its neighbors around them.
+        // No pill ever covers the label of the lit note (`litBox`).
         if (focus !== undefined) nodeLabel(focus, true)
         else {
             if (this.#selected !== undefined) nodeLabel(this.#selected, true)
             for (const node of marked.slice(0, 20)) nodeLabel(node, false)
         }
+        const litBox = focus === undefined ? undefined : boxes[0]
+        let relabel = false
+        // The discs of the shown clusters: a moved pill never sits on another one.
+        const discs = focus === undefined ? [] : this.#shownDiscs(map, sizes)
         const narrow = width < 500
         // The node that names a cluster in a pill does not show its label again.
         const named = new Set<number>()
@@ -888,27 +903,42 @@ export class GraphView {
                 )
                     continue
                 // A strong pill of a lit neighborhood may move around its disc, off
-                // the lit nodes and the labels, and always shows; a quiet one stays
-                // at its middle, or goes away.
-                const box = pillPlaceOf(
+                // the lit nodes, the labels and the other discs, and always shows; a
+                // quiet one stays at its middle, or goes away.
+                const own = { ...middle, radius: radius + 6 }
+                const moves = focus !== undefined && strong
+                const placesOver = (others: readonly ScreenDisc[]): Box[] =>
                     pillPlacesOf(
                         { x: middle.x, y: cy },
-                        radius,
+                        own,
                         { width: textWidth + 16, height: font + 10 },
                         { width, height },
-                        focus !== undefined && strong
+                        moves,
+                        others
                     ).filter(
                         (each) =>
                             each.right >= 0 &&
                             each.left <= width &&
                             each.bottom >= 0 &&
                             each.top <= height
-                    ),
+                    )
+                const places = placesOver(discs)
+                let box = pillPlaceOf(
+                    places,
                     boxes,
                     dots,
                     // Nothing lit, a pill over another label goes away, as in R123.
-                    focus !== undefined && strong
+                    moves,
+                    litBox,
+                    // Over another disc only before it covers a label.
+                    moves ? placesOver([]) : []
                 )
+                // Every place covers the label of the lit note: the pill at its
+                // middle, and that label again on top of the pills.
+                if (box === undefined && focus !== undefined && strong && places[0] !== undefined) {
+                    box = places[0]
+                    relabel = true
+                }
                 if (box === undefined) continue
                 boxes.push(box)
                 named.add(disc.label)
@@ -928,6 +958,7 @@ export class GraphView {
             }
         }
         if (focus !== undefined) {
+            if (relabel) nodeLabel(focus, true)
             const sorted = this.#litByLinks(focus, neighbors)
             for (const node of sorted.slice(0, 60)) nodeLabel(node, false)
             return

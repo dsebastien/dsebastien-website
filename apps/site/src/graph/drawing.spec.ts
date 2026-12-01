@@ -155,11 +155,16 @@ describe('the drawing of the global graph', () => {
     test('gives a strong pill places around its disc, inside the screen (issue 157)', () => {
         const screen = { width: 800, height: 600 }
         const size = { width: 80, height: 24 }
+        const disc = (
+            x: number,
+            y: number,
+            radius: number
+        ): { x: number; y: number; radius: number } => ({ x, y, radius })
         // A pill that does not move (nothing lit, or quiet): its middle only.
-        const still = pillPlacesOf({ x: 400, y: 300 }, 10, size, screen, false)
+        const still = pillPlacesOf(disc(400, 300, 10), disc(400, 300, 10), size, screen, false)
         expect(still).toEqual([{ left: 360, right: 440, top: 288, bottom: 312 }])
         // A small disc: above and below just outside it, and to its sides.
-        const small = pillPlacesOf({ x: 400, y: 300 }, 10, size, screen, true)
+        const small = pillPlacesOf(disc(400, 300, 10), disc(400, 300, 10), size, screen, true)
         expect(small[0]).toEqual(still[0])
         expect(small.length).toBeGreaterThanOrEqual(5)
         const centers = small.map((box) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2])
@@ -175,7 +180,7 @@ describe('the drawing of the global graph', () => {
         expect(overlapsAny(place ?? label, [label])).toBe(false)
         // A place out of the screen is not one: a disc at the left edge has no
         // place to its left.
-        const edge = pillPlacesOf({ x: 20, y: 300 }, 10, size, screen, true)
+        const edge = pillPlacesOf(disc(20, 300, 10), disc(20, 300, 10), size, screen, true)
         for (const box of edge.slice(1)) {
             expect(box.left).toBeGreaterThanOrEqual(0)
             expect(box.right).toBeLessThanOrEqual(800)
@@ -183,11 +188,76 @@ describe('the drawing of the global graph', () => {
             expect(box.bottom).toBeLessThanOrEqual(600)
         }
         // A large disc: its pill moves up and down inside it, two steps at most.
-        const large = pillPlacesOf({ x: 400, y: 300 }, 200, size, screen, true)
+        const large = pillPlacesOf(disc(400, 300, 200), disc(400, 300, 200), size, screen, true)
         const middles = large.map((box) => (box.top + box.bottom) / 2)
         expect(middles).toContain(240)
         expect(middles).toContain(360)
         // No place beside a large disc: it would sit on the next disc.
         expect(middles.filter((middle) => middle === 300)).toHaveLength(1)
+        // A disc larger than the screen, its label at the top of its rim: no
+        // place above the rim, where it would name the space outside it.
+        const huge = disc(400, 400, 300)
+        const top = pillPlacesOf(disc(400, 128, 0), huge, size, screen, true)
+        for (const box of top) expect(box.top).toBeGreaterThanOrEqual(400 - 300)
+        expect(top.map((box) => (box.top + box.bottom) / 2)).toContain(158)
+    })
+
+    test('never puts a strong pill outside its disc over another disc (issue 157)', () => {
+        const screen = { width: 800, height: 600 }
+        const size = { width: 80, height: 24 }
+        const covers = (box: Box, other: { x: number; y: number; radius: number }): boolean => {
+            const x = Math.max(box.left, Math.min(other.x, box.right))
+            const y = Math.max(box.top, Math.min(other.y, box.bottom))
+            return Math.hypot(x - other.x, y - other.y) < other.radius
+        }
+        // Two small linked discs side by side, a few pixels apart.
+        const one = { x: 400, y: 300, radius: 10 }
+        const two = { x: 425, y: 300, radius: 10 }
+        const places = pillPlacesOf(one, one, size, screen, true, [one, two])
+        expect(places.length).toBeGreaterThan(1)
+        for (const box of places.slice(1)) expect(covers(box, two)).toBe(false)
+        // A small disc beside a large one: no place on the large disc.
+        const large = { x: 520, y: 300, radius: 90 }
+        const beside = pillPlacesOf(one, one, size, screen, true, [large, one])
+        expect(beside.length).toBeGreaterThan(1)
+        for (const box of beside.slice(1)) expect(covers(box, large)).toBe(false)
+    })
+
+    test('never puts a pill over the label of the lit note (issue 157)', () => {
+        const at = (top: number): Box => ({ left: 0, right: 40, top, bottom: top + 20 })
+        const label = { left: 0, right: 60, top: 95, bottom: 125 }
+        // The least bad place covers fewer labels, but it covers the lit one: the
+        // pill takes another place, over the label of a neighbor.
+        const neighbor = at(70)
+        expect(pillPlaceOf([at(100), at(70)], [label, neighbor], [], true, label)).toEqual(at(70))
+        expect(
+            pillPlaceOf([at(100), at(70), at(65)], [neighbor, at(62), label], [], true, label)
+        ).toEqual(at(70))
+        // A small disc at the edge whose every place covers the lit label: no
+        // place is given, and the view draws the pill at its middle and the
+        // lit label again on top.
+        expect(pillPlaceOf([at(100), at(110)], [label], [], true, label)).toBeUndefined()
+        // A quiet pill over it goes away, as before.
+        expect(pillPlaceOf([at(100)], [label], [], false, label)).toBeUndefined()
+    })
+
+    test('lets a strong pill sit over another disc before it covers a label (issue 157)', () => {
+        const at = (top: number): Box => ({ left: 0, right: 40, top, bottom: top + 20 })
+        const pill = at(100)
+        // Its own places all cover an earlier pill; a spare place (over another
+        // disc) covers none: the spare place.
+        expect(pillPlaceOf([at(100), at(110)], [pill], [], true, undefined, [at(200)])).toEqual(
+            at(200)
+        )
+        // A free place of its own wins over a spare one.
+        expect(pillPlaceOf([at(100), at(150)], [pill], [], true, undefined, [at(200)])).toEqual(
+            at(150)
+        )
+        // No spare place free of labels: the least bad place of its own.
+        expect(pillPlaceOf([at(100)], [pill], [], true, undefined, [at(105)])).toEqual(at(100))
+        // A quiet pill never takes a spare place.
+        expect(pillPlaceOf([at(100)], [pill], [], false, undefined, [at(200)])).toBeUndefined()
+        // A spare place over the label of the lit note is never one.
+        expect(pillPlaceOf([at(100)], [], [], true, at(200), [at(200)])).toEqual(at(100))
     })
 })
