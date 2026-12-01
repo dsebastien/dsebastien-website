@@ -491,6 +491,43 @@
                     "path": "Notes/plan.png.md"
                 }
             ]
+        },
+        {
+            "name": "review of issue 160: a canvas name in other letters, with a subpath, an alias, a size, percent-encoding, in a callout, decomposed, or with I WITH DOT ABOVE gives nothing; a long s, full-width letters, a folder named like a canvas and a name after .canvas are no canvas",
+            "files": [
+                "From.md",
+                "K/a.CANVAS",
+                "K/b.canva\u017f",
+                "K/\uff46.\uff43\uff41\uff4e\uff56\uff41\uff53",
+                "K/g.canvas",
+                "K/h.canvas",
+                "K/\u0130.canvas",
+                "K/Cafe\u0301.canvas",
+                "x.canvas/inner.png",
+                "K/j.canvas.pdf"
+            ],
+            "guarded": [],
+            "attachments": [
+                {
+                    "link": "b.canva\u017f",
+                    "path": "K/b.canva\u017f"
+                },
+                {
+                    "link": "j.canvas.pdf",
+                    "path": "K/j.canvas.pdf"
+                },
+                {
+                    "link": "x.canvas/inner.png",
+                    "path": "x.canvas/inner.png"
+                },
+                {
+                    "link": "\uff46.\uff43\uff41\uff4e\uff56\uff41\uff53",
+                    "path": "K/\uff46.\uff43\uff41\uff4e\uff56\uff41\uff53"
+                }
+            ],
+            "from": "From.md",
+            "text": "[[a.CANVAS]] ![[b.canva\u017f]] ![[\uff46.\uff43\uff41\uff4e\uff56\uff41\uff53]] [[g.canvas#x|y]] ![[g.canvas|300]] [b](K/g%2Ecanvas) [c](K/h.canva%73) [[\u0130.canvas]] [[Cafe\u0301.canvas]] ![[x.canvas/inner.png]] [[j.canvas.pdf]]\n\n> [!note]\n> ![[h.CaNvAs]]\n",
+            "links": []
         }
     ]
 }

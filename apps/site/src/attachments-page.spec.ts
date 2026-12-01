@@ -224,6 +224,42 @@ describe('build of notes with attachments', () => {
         expect(addresses.filter((address) => address.toLowerCase().endsWith('.canvas'))).toEqual([])
     })
 
+    // Review of issue 160: every file of the output, also the binary ones.
+    // The search index of Pagefind is compressed: each file is searched as it
+    // is and, when it is gzip, decoded too.
+    test('names the canvas in no byte of any output file, the compressed search index included', async () => {
+        const files = (await readdir(outputPath(), { recursive: true, withFileTypes: true }))
+            .filter((entry) => entry.isFile())
+            .map((entry) => join(entry.parentPath, entry.name))
+        expect(files.length).toBeGreaterThan(0)
+        const naming: string[] = []
+        let decoded = 0
+        for (const file of files) {
+            const bytes = await Bun.file(file).bytes()
+            const forms = [bytes]
+            if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+                forms.push(Bun.gunzipSync(bytes))
+                decoded += 1
+            }
+            for (const form of forms) {
+                const text = new TextDecoder('utf-8', { fatal: false }).decode(form)
+                for (const mark of [CANVAS_KEY, 'North bed', '10 Garden/Compost basics']) {
+                    if (text.includes(mark)) {
+                        naming.push(`${file}: ${mark}`)
+                    }
+                }
+                // The bundled scripts of the libraries name `this.canvas`: not a file.
+                const content = !file.replaceAll('\\', '/').includes('/_astro/')
+                const rest = text.replace(/Bed layout\.canvas/gu, '')
+                if (content && /\.canva(?:s|%73)(?=["'<)\s?#]|$)/iu.test(rest)) {
+                    naming.push(`${file}: a name that ends in .canvas`)
+                }
+            }
+        }
+        expect(decoded).toBeGreaterThan(0)
+        expect(naming).toEqual([])
+    })
+
     test('writes the hashed path of each attachment into the resolver map, and no file into the output', async () => {
         const map = JSON.parse(await readOutput('-/resolver-map.json')) as {
             attachments: Record<string, string>
