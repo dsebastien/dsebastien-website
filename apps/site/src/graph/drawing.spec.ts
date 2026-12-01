@@ -8,9 +8,11 @@ import {
     fitText,
     isFar,
     labelLeft,
+    linkedClustersOf,
     overlapsAny,
     pillFormsOf,
     pillPlaceOf,
+    pillPlacesOf,
     shownRadius,
     showsClusterLabels,
     showsHubLabels,
@@ -102,26 +104,22 @@ describe('the drawing of the global graph', () => {
         const of = [0, 0, 1, 1, 2, 3]
         const sizes = [2, 2, 1, 1]
         // Nothing lit: every cluster with a shown node has its pill up to the near zoom.
-        expect(pillFormsOf(sizes, 1, of)).toEqual(['strong', 'strong', 'strong', 'strong'])
-        expect(pillFormsOf(sizes, 10, of)).toEqual([undefined, undefined, undefined, undefined])
+        expect(pillFormsOf(sizes, 1)).toEqual(['strong', 'strong', 'strong', 'strong'])
+        expect(pillFormsOf(sizes, 10)).toEqual([undefined, undefined, undefined, undefined])
         // Node 0 lit, with the neighbors 1 and 4: its cluster and the cluster 2 are strong.
-        const lit = { focus: 0, neighbors: [1, 4] }
-        expect(pillFormsOf(sizes, 1, of, lit)).toEqual(['strong', 'quiet', 'strong', 'quiet'])
+        const linked = linkedClustersOf(of, 0, [1, 4])
+        expect([...linked].sort()).toEqual([0, 2])
+        expect(pillFormsOf(sizes, 1, linked)).toEqual(['strong', 'quiet', 'strong', 'quiet'])
         // Near, only the clusters of the lit nodes keep a pill.
-        expect(pillFormsOf(sizes, 10, of, lit)).toEqual(['strong', undefined, 'strong', undefined])
+        expect(pillFormsOf(sizes, 10, linked)).toEqual(['strong', undefined, 'strong', undefined])
         // A filter hides the clusters 2 and 3: no pill for a cluster with no
         // shown node, lit or not (the view gives only the shown neighbors).
         const filtered = [2, 2, 0, 0]
-        const shown = { focus: 0, neighbors: [1] }
-        expect(pillFormsOf(filtered, 1, of, shown)).toEqual([
-            'strong',
-            'quiet',
-            undefined,
-            undefined
-        ])
-        expect(pillFormsOf(filtered, 1, of, lit)).toEqual(['strong', 'quiet', undefined, undefined])
+        const shown = linkedClustersOf(of, 0, [1])
+        expect(pillFormsOf(filtered, 1, shown)).toEqual(['strong', 'quiet', undefined, undefined])
+        expect(pillFormsOf(filtered, 1, linked)).toEqual(['strong', 'quiet', undefined, undefined])
         // A lit node in a cluster of its own, with no neighbor.
-        expect(pillFormsOf(sizes, 1, of, { focus: 5, neighbors: [] })).toEqual([
+        expect(pillFormsOf(sizes, 1, linkedClustersOf(of, 5, []))).toEqual([
             'quiet',
             'quiet',
             'quiet',
@@ -140,11 +138,56 @@ describe('the drawing of the global graph', () => {
         // Lit nodes under the first two places: the third.
         expect(pillPlaceOf(candidates, [], [dot(80), dot(105)], false)).toEqual(at(130))
         // Every place covers a lit node: a quiet pill goes away, a strong one
-        // takes the place that covers fewest, but never one over a label.
+        // takes the free place that covers fewest.
         const dots = [dot(75), dot(105), dot(110), dot(135), dot(140)]
         expect(pillPlaceOf(candidates, [], dots, false)).toBeUndefined()
         expect(pillPlaceOf(candidates, [], dots, true)).toEqual(at(70))
         expect(pillPlaceOf(candidates, [at(70)], dots, true)).toEqual(at(100))
-        expect(pillPlaceOf([at(100)], [at(100)], [], true)).toBeUndefined()
+        // A quiet pill with its only place taken goes away; a strong one always
+        // shows: with no free place, at the place that covers the fewest labels.
+        expect(pillPlaceOf([at(100)], [at(100)], [], false)).toBeUndefined()
+        expect(pillPlaceOf([at(100)], [at(100)], [], true)).toEqual(at(100))
+        expect(pillPlaceOf(candidates, [at(100), at(70), at(75), at(130)], [], true)).toEqual(
+            at(100)
+        )
+    })
+
+    test('gives a strong pill places around its disc, inside the screen (issue 157)', () => {
+        const screen = { width: 800, height: 600 }
+        const size = { width: 80, height: 24 }
+        // A pill that does not move (nothing lit, or quiet): its middle only.
+        const still = pillPlacesOf({ x: 400, y: 300 }, 10, size, screen, false)
+        expect(still).toEqual([{ left: 360, right: 440, top: 288, bottom: 312 }])
+        // A small disc: above and below just outside it, and to its sides.
+        const small = pillPlacesOf({ x: 400, y: 300 }, 10, size, screen, true)
+        expect(small[0]).toEqual(still[0])
+        expect(small.length).toBeGreaterThanOrEqual(5)
+        const centers = small.map((box) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2])
+        expect(centers).toContainEqual([400, 270])
+        expect(centers).toContainEqual([400, 330])
+        expect(centers).toContainEqual([400 - 10 - 4 - 40, 300])
+        expect(centers).toContainEqual([400 + 10 + 4 + 40, 300])
+        // The middle of a small linked disc taken by the label of the lit note:
+        // its pill takes the next place, over no label.
+        const label = { left: 330, right: 470, top: 290, bottom: 310 }
+        const place = pillPlaceOf(small, [label], [], true)
+        expect(place).toBeDefined()
+        expect(overlapsAny(place ?? label, [label])).toBe(false)
+        // A place out of the screen is not one: a disc at the left edge has no
+        // place to its left.
+        const edge = pillPlacesOf({ x: 20, y: 300 }, 10, size, screen, true)
+        for (const box of edge.slice(1)) {
+            expect(box.left).toBeGreaterThanOrEqual(0)
+            expect(box.right).toBeLessThanOrEqual(800)
+            expect(box.top).toBeGreaterThanOrEqual(0)
+            expect(box.bottom).toBeLessThanOrEqual(600)
+        }
+        // A large disc: its pill moves up and down inside it, two steps at most.
+        const large = pillPlacesOf({ x: 400, y: 300 }, 200, size, screen, true)
+        const middles = large.map((box) => (box.top + box.bottom) / 2)
+        expect(middles).toContain(240)
+        expect(middles).toContain(360)
+        // No place beside a large disc: it would sit on the next disc.
+        expect(middles.filter((middle) => middle === 300)).toHaveLength(1)
     })
 })

@@ -35,9 +35,11 @@ import {
     fitText,
     isFar,
     labelLeft,
+    linkedClustersOf,
     overlapsAny,
     pillFormsOf,
     pillPlaceOf,
+    pillPlacesOf,
     shownRadius,
     showsClusterLabels,
     showsHubLabels,
@@ -151,6 +153,9 @@ export class GraphView {
     #order: number[] | undefined
     // The neighbors of the lit node, from the most links, made once per node.
     #litOrder: { node: number; order: number[] } | undefined
+    // The clusters of the lit neighborhood, made once per node and filter (issue 157).
+    #litClusters:
+        { node: number; visible: Uint8Array; count: number; linked: Set<number> } | undefined
     // The transform: a screen point is (x * scale + panX, y * scale + panY), in CSS pixels.
     #scale = 1
     #panX = 0
@@ -530,6 +535,27 @@ export class GraphView {
         return this.#litOrder.order
     }
 
+    /**
+     * The clusters that hold the lit node or one of its shown neighbors, made
+     * once per node and filter (the arrangement moves no node to another cluster).
+     */
+    #linkedClusters(map: MapState, focus: number, neighbors: readonly number[]): Set<number> {
+        const cached = this.#litClusters
+        if (
+            cached?.node !== focus ||
+            cached.visible !== this.#visible ||
+            cached.count !== neighbors.length
+        ) {
+            this.#litClusters = {
+                node: focus,
+                visible: this.#visible,
+                count: neighbors.length,
+                linked: linkedClustersOf(map.clusters.of, focus, neighbors)
+            }
+        }
+        return this.#litClusters?.linked ?? new Set()
+    }
+
     /** Marks the picture as drawn, with its zoom and its lit neighborhood, for the tests. */
     #mark(focus: number | undefined, neighbors: readonly number[]): void {
         this.#drawn = true
@@ -805,13 +831,15 @@ export class GraphView {
         const forms = pillFormsOf(
             sizes,
             zoom,
-            map.clusters.of,
-            focus === undefined ? undefined : { focus, neighbors }
+            focus === undefined ? undefined : this.#linkedClusters(map, focus, neighbors)
         )
-        // A pill covers no lit node where it can: their dots, in view.
+        // A pill covers no lit node where it can: the lit node and its 400
+        // neighbors with the most links, in view.
         const dots: Box[] = []
         if (focus !== undefined) {
-            for (const node of [focus, ...neighbors.slice(0, 400)]) {
+            const sorted = this.#litByLinks(focus, neighbors)
+            for (let at = -1; at < Math.min(sorted.length, 400); at += 1) {
+                const node = at < 0 ? focus : (sorted[at] ?? focus)
                 const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
                 const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
                 const r = Math.max(this.#radius(node), 2) + 2
@@ -850,10 +878,6 @@ export class GraphView {
                     radius > Math.min(width, height) * 0.6
                         ? Math.max(middle.y - radius + font + 12, font + 8)
                         : middle.y
-                const left = Math.min(
-                    Math.max(middle.x - textWidth / 2 - 8, 4),
-                    width - textWidth - 20
-                )
                 // A disc out of the screen keeps no pill in view (near, issue 157).
                 if (
                     !showsClusterLabels(zoom) &&
@@ -863,30 +887,27 @@ export class GraphView {
                         middle.y - radius > height)
                 )
                     continue
-                // A strong pill of a lit neighborhood may move up or down, off its
-                // lit nodes; a quiet one stays on its disc, or goes away.
-                const step = font + 16
-                const places = (
-                    focus !== undefined && strong ? [0, -step, step, -2 * step, 2 * step] : [0]
-                ).filter((shift) => Math.abs(shift) <= radius) // on its disc
+                // A strong pill of a lit neighborhood may move around its disc, off
+                // the lit nodes and the labels, and always shows; a quiet one stays
+                // at its middle, or goes away.
                 const box = pillPlaceOf(
-                    places
-                        .map((shift) => ({
-                            left,
-                            right: left + textWidth + 16,
-                            top: cy + shift - font / 2 - 5,
-                            bottom: cy + shift + font / 2 + 5
-                        }))
-                        .filter(
-                            (each) =>
-                                each.right >= 0 &&
-                                each.left <= width &&
-                                each.bottom >= 0 &&
-                                each.top <= height
-                        ),
+                    pillPlacesOf(
+                        { x: middle.x, y: cy },
+                        radius,
+                        { width: textWidth + 16, height: font + 10 },
+                        { width, height },
+                        focus !== undefined && strong
+                    ).filter(
+                        (each) =>
+                            each.right >= 0 &&
+                            each.left <= width &&
+                            each.bottom >= 0 &&
+                            each.top <= height
+                    ),
                     boxes,
                     dots,
-                    strong
+                    // Nothing lit, a pill over another label goes away, as in R123.
+                    focus !== undefined && strong
                 )
                 if (box === undefined) continue
                 boxes.push(box)

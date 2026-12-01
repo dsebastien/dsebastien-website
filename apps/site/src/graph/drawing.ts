@@ -123,28 +123,35 @@ export function overlapsAny(box: Box, boxes: readonly Box[]): boolean {
  */
 export type PillForm = 'strong' | 'quiet'
 
+/** The clusters that hold a lit node or one of its (shown) neighbors (issue 157). */
+export function linkedClustersOf(
+    of: ArrayLike<number>,
+    focus: number,
+    neighbors: readonly number[]
+): Set<number> {
+    const linked = new Set<number>([of[focus] ?? -1])
+    for (const node of neighbors) linked.add(of[node] ?? -1)
+    return linked
+}
+
 /**
- * The pill of each cluster, or `undefined` for none. Nothing lit: every
- * cluster with a shown node, strong, up to the near zoom. A lit node and its
- * (shown) neighbors: the clusters that hold one of them stay strong at every
- * zoom, so the reader sees at once which clusters the note links to; the
- * others stay quiet up to the near zoom, and go away from it, where the
- * labels of the hubs name the part in view.
+ * The pill of each cluster, or `undefined` for none. Nothing lit (`linked`
+ * undefined): every cluster with a shown node, strong, up to the near zoom.
+ * A lit node: the clusters that hold it or one of its neighbors
+ * (`linkedClustersOf`) stay strong at every zoom, so the reader sees at once
+ * which clusters the note links to; the others stay quiet up to the near
+ * zoom, and go away from it, where the labels of the hubs name the part in
+ * view.
  */
 export function pillFormsOf(
     sizes: readonly number[],
     zoom: number,
-    of: ArrayLike<number>,
-    lit?: { readonly focus: number; readonly neighbors: readonly number[] }
+    linked?: ReadonlySet<number>
 ): (PillForm | undefined)[] {
-    const linked = new Set<number>()
-    if (lit !== undefined) {
-        for (const node of [lit.focus, ...lit.neighbors]) linked.add(of[node] ?? -1)
-    }
     const far = showsClusterLabels(zoom)
     return sizes.map((size, cluster) => {
         if (size === 0) return undefined
-        if (lit === undefined) return far ? 'strong' : undefined
+        if (linked === undefined) return far ? 'strong' : undefined
         if (linked.has(cluster)) return 'strong'
         return far ? 'quiet' : undefined
     })
@@ -160,11 +167,65 @@ function covers(box: Box, other: Box): boolean {
     )
 }
 
+/** The number of the boxes that a box covers a part of. */
+function countCovered(box: Box, boxes: readonly Box[]): number {
+    let count = 0
+    for (const other of boxes) if (covers(box, other)) count += 1
+    return count
+}
+
+/**
+ * The places of a pill of `size` for a disc of `radius` whose label sits at
+ * `at` on a screen of `screen`: its middle (inside the screen from left to
+ * right, as R123), then, for a pill that may move (a strong pill of a lit
+ * neighborhood), one and two steps above and below it while they stay on the
+ * disc or just outside it, and, for a disc narrower than the pill, the places
+ * just outside the disc on its two sides; a place that leaves the screen is
+ * not one.
+ */
+export function pillPlacesOf(
+    at: { readonly x: number; readonly y: number },
+    radius: number,
+    size: { readonly width: number; readonly height: number },
+    screen: { readonly width: number; readonly height: number },
+    moves: boolean
+): Box[] {
+    const { width, height } = size
+    const box = (left: number, middle: number): Box => ({
+        left,
+        right: left + width,
+        top: middle - height / 2,
+        bottom: middle + height / 2
+    })
+    const middle = box(Math.min(Math.max(at.x - width / 2, 4), screen.width - width - 4), at.y)
+    if (!moves) return [middle]
+    const step = height + 6
+    // The sides only for a disc narrower than its pill: beside a larger disc,
+    // a pill would sit on the next disc and name the wrong cluster.
+    const sides = radius * 2 < width
+    const around = [
+        box(middle.left, at.y - step),
+        box(middle.left, at.y + step),
+        ...(sides ? [box(at.x - radius - 4 - width, at.y), box(at.x + radius + 4, at.y)] : []),
+        box(middle.left, at.y - 2 * step),
+        box(middle.left, at.y + 2 * step)
+    ].filter(
+        (place) =>
+            Math.abs((place.top + place.bottom) / 2 - at.y) <= radius + step &&
+            place.left >= 0 &&
+            place.right <= screen.width &&
+            place.top >= 0 &&
+            place.bottom <= screen.height
+    )
+    return [middle, ...around]
+}
+
 /**
  * The place of a pill among its `candidates`, in their order: the first that
  * covers no label (`taken`) and no lit node (`dots`); else, for a pill that
  * must show (`strong`), the one that covers no label and the fewest lit
- * nodes; else `undefined`.
+ * nodes, and with no such place the one that covers the fewest labels, then
+ * the fewest lit nodes (a strong pill always shows); else `undefined`.
  */
 export function pillPlaceOf(
     candidates: readonly Box[],
@@ -174,17 +235,23 @@ export function pillPlaceOf(
 ): Box | undefined {
     let best: Box | undefined
     let fewest = Number.POSITIVE_INFINITY
+    let leastBad: Box | undefined
+    let leastBadScore = Number.POSITIVE_INFINITY
     for (const box of candidates) {
-        if (overlapsAny(box, taken)) continue
-        let count = 0
-        for (const dot of dots) if (covers(box, dot)) count += 1
-        if (count === 0) return box
-        if (count < fewest) {
+        const labels = countCovered(box, taken)
+        const count = countCovered(box, dots)
+        if (labels === 0 && count === 0) return box
+        if (labels === 0 && count < fewest) {
             fewest = count
             best = box
         }
+        const score = labels * (dots.length + 1) + count
+        if (score < leastBadScore) {
+            leastBadScore = score
+            leastBad = box
+        }
     }
-    return strong ? best : undefined
+    return strong ? (best ?? leastBad) : undefined
 }
 
 /** A text of `size` characters at most, cut with an ellipsis. */

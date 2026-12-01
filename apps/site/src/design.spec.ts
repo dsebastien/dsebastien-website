@@ -318,6 +318,15 @@ describe('contrast of the themes', () => {
         }
     )
 
+    // The quiet pill of the map draws its text with `--graph-edge` (issue
+    // 157): the gate above checks `muted`, so the two must stay one color.
+    test('draws the quiet text of the map in the muted color that the gate checks', async () => {
+        const components = await readFile(join(SOURCE, 'styles', 'components.css'), 'utf8')
+        expect(components).toMatch(/^\s*--graph-edge: var\(--color-muted\);$/mu)
+        const page = await readFile(join(SOURCE, 'styles', 'graph-page.css'), 'utf8')
+        expect(page).not.toContain('--graph-edge')
+    })
+
     // A second theme gives every value of the contract, in each mode (DES-02):
     // its dark block the dark and the shared values of the default theme, its
     // light block the light values.
