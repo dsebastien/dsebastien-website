@@ -161,8 +161,17 @@ interface Layout {
     screen: number
     layout: Box
     text: Box
-    rail: Box
+    /** The right rail (`.note-properties`), or null when the page has none. */
+    rail: Box | null
+    /** The computed `display` of the right rail, or null when the page has none. */
+    railDisplay: string | null
     outline: Box | null
+}
+
+/** The right rail of a measured page: it must be there. */
+function railIn(layout: Layout): Box {
+    expect(layout.rail).not.toBeNull()
+    return layout.rail ?? { left: 0, right: 0, width: 0 }
 }
 
 async function layoutOf(page: Page): Promise<Layout> {
@@ -179,13 +188,15 @@ async function layoutOf(page: Page): Promise<Layout> {
             return found
         }
         const outline = document.querySelector('.note-outline')
+        const rail = document.querySelector('.note-properties')
         return {
             page: document.documentElement.getBoundingClientRect().width,
             scroll: document.documentElement.scrollWidth,
             screen: window.innerWidth,
             layout: must('.note-layout'),
             text: must('.note-main'),
-            rail: box('.note-properties') ?? { left: 0, right: 0, width: 0 },
+            rail: box('.note-properties'),
+            railDisplay: rail === null ? null : getComputedStyle(rail).display,
             outline:
                 outline === null || getComputedStyle(outline).display === 'none'
                     ? null
@@ -244,8 +255,9 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
                 // The page of main: the width of the page, a padding of 24 px on each
                 // side, then 208 + 40 + the text + 40 + 288.
                 expect(layout.layout).toEqual({ left: 0, right: layout.page, width: layout.page })
-                expect(layout.rail.width).toBe(288)
-                expect(layout.rail.right).toBe(layout.page - 24)
+                const rail = railIn(layout)
+                expect(rail.width).toBe(288)
+                expect(rail.right).toBe(layout.page - 24)
                 expect(layout.text.left).toBe(24 + OUTLINE + GAP)
                 expect(layout.text.width).toBe(layout.page - 48 - OUTLINE - 288 - 2 * GAP)
                 if (note.outline) {
@@ -273,11 +285,12 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
                     await visit(page, canonicalPath(note.file))
                     const layout = await layoutOf(page)
                     expect(layout.scroll).toBeLessThanOrEqual(layout.page)
-                    expect(layout.rail.width).toBeCloseTo(railOf(layout.screen), 1)
+                    const rail = railIn(layout)
+                    expect(rail.width).toBeCloseTo(railOf(layout.screen), 1)
                     expect(layout.text.width).toBe(TEXT)
                     const center = (layout.text.left + layout.text.right) / 2
                     expect(Math.abs(center - layout.page / 2)).toBeLessThanOrEqual(1)
-                    expect(layout.rail.left - layout.text.right).toBeCloseTo(GAP, 1)
+                    expect(rail.left - layout.text.right).toBeCloseTo(GAP, 1)
                     if (note.outline) {
                         expect(layout.outline?.width).toBe(OUTLINE)
                         expect(layout.text.left - (layout.outline?.right ?? 0)).toBeCloseTo(GAP, 1)
@@ -312,7 +325,9 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
             })
             expect(layout.text.left).toBe(left + 24 + OUTLINE + GAP)
             expect(layout.text.right).toBe(left + 1280 - 24)
-            expect(layout.rail.width).toBe(0)
+            // The right rail is in the page, and the reader mode hides it.
+            expect(layout.rail).not.toBeNull()
+            expect(layout.railDisplay).toBe('none')
         } finally {
             await context.close()
         }
@@ -337,10 +352,14 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
             })
             await visit(page, canonicalPath(WITH_OUTLINE))
             await page.waitForLoadState('networkidle')
-            const shifts = await page.evaluate(
-                () => (Reflect.get(window, 'layoutShifts') as number[] | undefined) ?? []
+            const shifts: unknown = await page.evaluate(
+                (): unknown => Reflect.get(window, 'layoutShifts') as unknown
             )
-            const total = shifts.reduce((sum, value) => sum + value, 0)
+            // The watch of the init script ran: no list would read as no shift.
+            expect(Array.isArray(shifts)).toBe(true)
+            const values = Array.isArray(shifts) ? (shifts as unknown[]) : []
+            expect(values.every((value) => typeof value === 'number')).toBe(true)
+            const total = (values as number[]).reduce((sum, value) => sum + value, 0)
             expect(total).toBeLessThanOrEqual(0.02)
         } finally {
             await context.close()
