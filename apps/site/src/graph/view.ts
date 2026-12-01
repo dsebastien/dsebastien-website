@@ -63,6 +63,7 @@ import {
     GRAPH_MOTION,
     grownParts,
     mix,
+    reaimed,
     type Camera,
     type Tween
 } from './motion.ts'
@@ -537,11 +538,11 @@ export class GraphView {
         const turned = this.#arrange()
         if (!turned && before.width > 0 && before.height > 0 && box.width > 0 && box.height > 0) {
             // The same zoom against the whole graph, around the same middle (`transform.ts`).
-            const after = resized(
-                { scale: this.#scale, panX: this.#panX, panY: this.#panY },
-                before,
-                { width: box.width, height: box.height, fit: this.#fitScale() }
-            )
+            const frame = { width: box.width, height: box.height, fit: this.#fitScale() }
+            const move = (camera: Camera): Camera => resized(camera, before, frame)
+            const after = move({ scale: this.#scale, panX: this.#panX, panY: this.#panY })
+            // A tween goes on from the camera that shows, to the place that the new size gives.
+            if (this.#tween !== undefined) this.#tween = reaimed(this.#tween, move)
             this.#scale = after.scale
             this.#panX = after.panX
             this.#panY = after.panY

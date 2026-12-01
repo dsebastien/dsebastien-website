@@ -134,3 +134,13 @@ export function grownParts(
     const part = clamp01(elapsed / (GRAPH_MOTION.introSpread + GRAPH_MOTION.introEach))
     return part >= 1 ? undefined : { part, of }
 }
+
+/**
+ * A tween after a change of the size of the canvas that is no turn of the
+ * screen (the bar of the browser of a phone): both of its ends move as the
+ * camera does (`resized()` of `transform.ts`), so the camera goes on from
+ * where it shows and does not jump.
+ */
+export function reaimed(tween: Tween, move: (camera: Camera) => Camera): Tween {
+    return { ...tween, from: move(tween.from), to: move(tween.to) }
+}

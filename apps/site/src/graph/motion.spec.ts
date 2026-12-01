@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { cameraAt, easeInOut, easeOut, GRAPH_MOTION, grownParts, type Tween } from './motion.ts'
+import {
+    cameraAt,
+    easeInOut,
+    easeOut,
+    GRAPH_MOTION,
+    grownParts,
+    reaimed,
+    type Tween
+} from './motion.ts'
+import { resized } from './transform.ts'
 
 // The motion of the graphs (issue 153, R127): the easings, the move of the
 // camera (eased, or a flight that zooms out on the way) and the first picture
@@ -53,6 +62,36 @@ describe('the move of the camera', () => {
         expect(middle.camera.scale).toBeLessThan(1)
         const eased = cameraAt(tween(false), 100 + GRAPH_MOTION.ease / 2, 800, 600)
         close(eased.camera.scale, 2)
+    })
+})
+
+describe('a tween when the canvas changes its size', () => {
+    // The bar of the browser of a phone shows: the canvas is 100 px shorter.
+    const before = { width: 400, height: 800, fit: 0.5 }
+    const after = { width: 400, height: 700, fit: 0.45 }
+    const tween: Tween = {
+        from: { scale: 1, panX: 0, panY: 0 },
+        to: { scale: 3, panX: -900, panY: -1_200 },
+        start: 0,
+        duration: GRAPH_MOTION.ease,
+        fly: false
+    }
+    const move = (camera: Tween['from']): Tween['from'] => resized(camera, before, after)
+
+    test('goes on from the camera that shows, with no jump, to the place that the new size gives', () => {
+        const half = GRAPH_MOTION.ease / 2
+        const shown = cameraAt(tween, half, before.width, before.height).camera
+        const next = reaimed(tween, move)
+        const going = cameraAt(next, half, after.width, after.height).camera
+        const expected = move(shown)
+        close(going.scale, expected.scale)
+        close(going.panX, expected.panX)
+        close(going.panY, expected.panY)
+        expect(cameraAt(next, GRAPH_MOTION.ease, after.width, after.height).camera).toEqual(
+            move(tween.to)
+        )
+        expect(next.start).toBe(tween.start)
+        expect(next.duration).toBe(tween.duration)
     })
 })
 
