@@ -12,6 +12,8 @@ import type { Original } from './originals.ts'
 import { eachInPool } from './pool.ts'
 import type { ContentStore } from './ports.ts'
 import { isCanonicalTime } from './run.ts'
+import { nextTurn, Parts } from './turns.ts'
+import type { Turn } from './turns.ts'
 
 // The manifest: the record of each published note, one file per note
 // (STORE-03 to STORE-05 of the spec). The Rust twin is `cli/src/manifest.rs`.
@@ -371,15 +373,18 @@ export type ManifestTexts = readonly (readonly [string, string | undefined])[]
 
 /**
  * The manifest of these texts, as `readManifestWithHash` gives it from the
- * files: the stored manifest of a commit of the copy (issue 151, R121).
+ * files: the stored manifest of a commit of the copy (issue 151, R121). It
+ * gives the window its turn after each part of the texts (R124).
  */
-export function manifestOfTexts(texts: ManifestTexts): {
-    entries: Map<string, ManifestEntry>
-    hash: string
-} {
+export async function manifestOfTexts(
+    texts: ManifestTexts,
+    turn: Turn = nextTurn
+): Promise<{ entries: Map<string, ManifestEntry>; hash: string }> {
     const taken = new ManifestReading()
+    const parts = new Parts(turn)
     for (const [file, text] of texts) {
         taken.take(file, text, text === undefined ? undefined : parseManifestEntry(text, file))
+        await parts.item()
     }
     return taken.result()
 }

@@ -11,6 +11,8 @@ import { postPropertiesOf } from './originals.ts'
 import type { PostProperties } from './originals.ts'
 import type { FileStat, LocalStore } from './ports.ts'
 import type { Status } from './tool.ts'
+import { nextTurn, Parts } from './turns.ts'
+import type { Turn } from './turns.ts'
 
 // The stored state of a check (issue 151, decision R121): on this device,
 // for each file of the vault that a check read, its size, its times, its
@@ -45,6 +47,16 @@ const BUILD = typeof __VAULT_PUBLISH_BUILD__ === 'string' ? __VAULT_PUBLISH_BUIL
  * plugin. Another one is dropped.
  */
 export const STORED_STATE_VERSION = `${String(STATE_FORM)}.${String(SCAN_RULES_VERSION)}.${String(CLEANING_VERSION)}.${BUILD}`
+
+/**
+ * The version of the stored state but the build: the last known lists of
+ * another build with it are shown, marked (R124). Nothing else of a state of
+ * another build is taken.
+ */
+const VERSION_OF_ANY_BUILD = STORED_STATE_VERSION.slice(
+    0,
+    STORED_STATE_VERSION.length - BUILD.length
+)
 
 /**
  * The rule of git for a racy time: a file whose time of change (of its
@@ -402,14 +414,20 @@ interface Header {
     readonly parts: Readonly<Record<Part, string | null>>
 }
 
-function headerOf(text: string | undefined): Header | undefined {
+/**
+ * The header of a text, or `undefined` when it is not one of this version.
+ * With `anyBuild`, a header of another build of the plugin is one too (R124).
+ */
+function headerOf(text: string | undefined, anyBuild = false): Header | undefined {
     const value = text === undefined ? undefined : parsed(text)
     if (!isRecord(value) || !isRecord(value['parts'])) {
         return undefined
     }
     const { version, vault, origin, start, parts } = value
     if (
-        version !== STORED_STATE_VERSION ||
+        typeof version !== 'string' ||
+        (version !== STORED_STATE_VERSION &&
+            !(anyBuild && version.startsWith(VERSION_OF_ANY_BUILD) && !version.endsWith('.'))) ||
         typeof vault !== 'string' ||
         typeof origin !== 'string' ||
         !isTime(start) ||
@@ -554,12 +572,14 @@ export class StoredState {
      * manifest is read. It is used only when each of its texts has the git
      * object id of the file of the commit, and it has every file of the
      * folder of the commit, no more (`blobs`, from the check of the copy).
+     * The window gets its turn after each part of the texts (R124).
      */
-    manifestOf(
+    async manifestOf(
         origin: string,
         commit: string,
-        blobs: ReadonlyMap<string, string> | undefined
-    ): ManifestTexts | undefined {
+        blobs: ReadonlyMap<string, string> | undefined,
+        turn: Turn = nextTurn
+    ): Promise<ManifestTexts | undefined> {
         const text = this.texts.manifest
         if (text === undefined || blobs === undefined || !this.#ofOrigin(origin)) {
             return undefined
@@ -569,6 +589,8 @@ export class StoredState {
             return undefined
         }
         const texts: (readonly [string, string | undefined])[] = []
+        // A hash of each text: the window gets its turn after each part (R124).
+        const parts = new Parts(turn)
         for (const item of value['files'] as unknown[]) {
             if (!Array.isArray(item) || item.length !== 2) {
                 return undefined
@@ -584,6 +606,7 @@ export class StoredState {
                 return undefined
             }
             texts.push([file, content])
+            await parts.item()
         }
         return texts.length === blobs.size &&
             new Set(texts.map(([file]) => file)).size === blobs.size
@@ -651,8 +674,10 @@ export class StoredState {
  * The lists of the last check that succeeded on this device, with the start
  * of that check, for the view while a check runs (PERF-01). `undefined`
  * when there are none, or they are not of the set of the header, of this
- * vault or of this version. The content store is not known before the
- * check: the lists of another origin are shown, and the check replaces them.
+ * vault or of this version. The lists of another build of the plugin are
+ * shown too (R124): `statusOfLists` drops lists of another form. The
+ * content store is not known before the check: the lists of another origin
+ * are shown, and the check replaces them.
  */
 export async function lastLists(device: {
     readonly local: LocalStore
@@ -660,7 +685,7 @@ export async function lastLists(device: {
 }): Promise<{ readonly lists: unknown; readonly written: number } | undefined> {
     const { local } = device
     try {
-        const header = headerOf(await local.loadCheckState?.('state'))
+        const header = headerOf(await local.loadCheckState?.('state'), true)
         if (header === undefined || header.vault !== device.vaultLocation) {
             return undefined
         }
@@ -733,8 +758,43 @@ function isPairs(value: unknown, isSecond: (item: unknown) => boolean): boolean 
     )
 }
 
+/** The keys of the queue of the lists, and of the lists: a field more or less is lists of another form (R124). */
+const QUEUE_KEYS = [
+    ...LIST_KEYS,
+    'behind',
+    'counts',
+    'pairings',
+    'proposals',
+    'renamed',
+    'tooLarge'
+]
+const STATUS_KEYS = [
+    'changedByObsidian',
+    'configurationChanged',
+    'edits',
+    'guardedEntries',
+    'openHashes',
+    'publicationReaders',
+    'queue',
+    'reached',
+    'sources',
+    'twins'
+]
+
+/** True when the record has each key of `keys`, and no other but `optional`. */
+function hasKeys(
+    value: Record<string, unknown>,
+    keys: readonly string[],
+    optional: readonly string[] = []
+): boolean {
+    return (
+        keys.every((key) => key in value) &&
+        Object.keys(value).every((key) => keys.includes(key) || optional.includes(key))
+    )
+}
+
 function isQueue(value: unknown): boolean {
-    if (!isRecord(value) || !isSize(value['behind'])) {
+    if (!isRecord(value) || !hasKeys(value, QUEUE_KEYS) || !isSize(value['behind'])) {
         return false
     }
     const { counts } = value
@@ -792,6 +852,7 @@ function isFolders(value: unknown): boolean {
 export function statusOfLists(value: unknown): Status | undefined {
     if (
         !isRecord(value) ||
+        !hasKeys(value, STATUS_KEYS, ['configurationFolders']) ||
         !isQueue(value['queue']) ||
         typeof value['reached'] !== 'boolean' ||
         !isEvents(value['edits']) ||

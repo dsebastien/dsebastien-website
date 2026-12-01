@@ -36,6 +36,8 @@ import { foldMoves, formerPathsAfter } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
 import { noteFactsOf } from './stored-state.ts'
 import type { CheckRecords, NoteFacts } from './stored-state.ts'
+import { nextTurn, Parts } from './turns.ts'
+import type { Turn } from './turns.ts'
 import { guardName } from '@dsebastien-website/resolver'
 
 // The publication queue: what waits for a publication (PUB-18 of the spec).
@@ -568,7 +570,7 @@ export async function computeQueue(input: {
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
     const twins = obsidianTwins([...notes.keys(), ...scanned.others, ...denied])
-    const moves = applyMoves(input.manifest, folded, {
+    const moves = await applyMoves(input.manifest, folded, {
         underGuard: (path) =>
             guardOfPath(path, input.configuration) !== undefined || ignored.has(path),
         inVault: (path) => notes.has(path),
@@ -990,9 +992,10 @@ function showsMove(
  * The moves of the rename journals (`documentation/Canonical Form.md`, "The
  * rename journal"): the entries at their last paths, the moves, the entries
  * that moved under a guard (they stay, and are forced removals), and the
- * warnings of the moves that do not happen.
+ * warnings of the moves that do not happen. The window gets its turn after
+ * each part of the entries (R124).
  */
-export function applyMoves(
+export async function applyMoves(
     entries: ReadonlyMap<string, ManifestEntry>,
     folded: ReturnType<typeof foldMoves>,
     vault: {
@@ -1003,8 +1006,9 @@ export function applyMoves(
         isVaultName: (path: string) => boolean
         /** The other file with the Obsidian path of this path, when there is one. */
         twinOf: (path: string) => string | undefined
-    }
-): {
+    },
+    turn: Turn = nextTurn
+): Promise<{
     readonly manifest: Map<string, ManifestEntry>
     readonly moves: Move[]
     readonly underGuard: Set<string>
@@ -1015,7 +1019,8 @@ export function applyMoves(
     /** The unpublished entries that leave the manifest: another entry moved into the path that their note left (rule 6 of the moves). */
     readonly displaced: ManifestEntry[]
     readonly warnings: RenameWarning[]
-} {
+}> {
+    const parts = new Parts(turn)
     const warnings: RenameWarning[] = [...folded.warnings]
     const underGuard = new Set<string>()
     const final = new Map<string, string>()
@@ -1028,6 +1033,7 @@ export function applyMoves(
     // removals does not apply to them (issue 105).
     const movedElsewhere = new Set<string>()
     for (const from of sortByCodePoint([...entries.keys()])) {
+        await parts.item()
         const to = folded.positions.get(from) ?? from
         final.set(from, from)
         if (to === from) {
@@ -1115,14 +1121,30 @@ export function applyMoves(
     }
     // An unpublished entry that stays at its path gives it to a published
     // note that moved into it, only when the note of the scan at that path
-    // has the source of that published entry (rules 5 and 6).
-    const yields = (from: string): boolean => {
+    // has the source of that published entry (rules 5 and 6). The entries
+    // that moved, by their new paths, for the `final` of now: one pass over
+    // it, not one for each entry left behind (R124).
+    const holdersOf = (): Map<string, string[]> => {
+        const holders = new Map<string, string[]>()
+        for (const [other, to] of final) {
+            if (to !== other) {
+                const list = holders.get(to)
+                if (list === undefined) {
+                    holders.set(to, [other])
+                } else {
+                    list.push(other)
+                }
+            }
+        }
+        return holders
+    }
+    const yieldsWith = (holdersByPath: Map<string, string[]>, from: string): boolean => {
         if (!leftBehind.has(from)) {
             return false
         }
-        const holders = [...final].filter(([other, to]) => to === from && other !== from)
+        const holders = holdersByPath.get(from) ?? []
         const [holder] = holders
-        const entry = holder === undefined ? undefined : entries.get(holder[0])
+        const entry = holder === undefined ? undefined : entries.get(holder)
         return (
             holders.length === 1 &&
             entry?.state === 'published' &&
@@ -1135,10 +1157,17 @@ export function applyMoves(
         changed = false
         const groups = new Map<string, string[]>()
         const add = (key: string, from: string): void => {
-            groups.set(key, [...(groups.get(key) ?? []), from])
+            const group = groups.get(key)
+            if (group === undefined) {
+                groups.set(key, [from])
+            } else {
+                group.push(from)
+            }
         }
+        const holdersByPath = holdersOf()
         for (const [from, to] of final) {
-            if (yields(from)) {
+            await parts.item()
+            if (yieldsWith(holdersByPath, from)) {
                 continue
             }
             add(`path\n${to}`, from)
@@ -1166,11 +1195,13 @@ export function applyMoves(
     // An unpublished entry whose path another entry took leaves the manifest
     // (rule 6 of the moves, issue 105): the published note took the path
     // that the unpublished note left.
-    const leaving = new Set([...final.keys()].filter((from) => yields(from)))
+    const holdersByPath = holdersOf()
+    const leaving = new Set([...final.keys()].filter((from) => yieldsWith(holdersByPath, from)))
     const displaced: ManifestEntry[] = []
     const manifest = new Map<string, ManifestEntry>()
     const moves: Move[] = []
     for (const [from, to] of final) {
+        await parts.item()
         const entry = entries.get(from)
         if (entry === undefined) {
             continue

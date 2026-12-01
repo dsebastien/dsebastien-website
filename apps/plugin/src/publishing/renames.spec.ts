@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import { parseMarkers, readJournals } from './renames.ts'
+import type { ManifestEntry } from './manifest.ts'
+import { applyMoves } from './queue.ts'
+import { foldMoves, parseMarkers, readJournals } from './renames.ts'
 import type { RenameJournals } from './ports.ts'
+import { PART_SIZE } from './turns.ts'
 
 // The read marker and the lines of a rename journal (issue 37, R66). The
 // cases are the lists `markers` and `journalLines` of
@@ -67,5 +70,64 @@ describe('line of a rename journal', () => {
         expect(state.lines).toEqual([])
         expect(state.warnings).toEqual([])
         expect(state.read).toBe(false)
+    })
+})
+
+describe('the moves of a large manifest (R124)', () => {
+    const TIME = '2031-04-01T08:00:00Z'
+    const LATER = '2031-04-02T08:00:00Z'
+
+    function entryAt(path: string, state: string): ManifestEntry {
+        return {
+            path,
+            state,
+            firstPublished: TIME,
+            formerPaths: [],
+            sourceHash: `sha256:${path.length.toString(16).padStart(64, '0')}`
+        } as unknown as ManifestEntry
+    }
+
+    test('are the moves of the journal, and the window gets its turn after each part', async () => {
+        const entries = new Map<string, ManifestEntry>()
+        for (let index = 0; index < 2 * PART_SIZE; index += 1) {
+            const path = `Notes/${String(index)}.md`
+            entries.set(path, entryAt(path, 'published'))
+        }
+        // A published note moved into the path that an unpublished note left.
+        entries.set('Old.md', entryAt('Old.md', 'unpublished'))
+        entries.set('Moved.md', entryAt('Moved.md', 'published'))
+        const moved = entries.get('Moved.md')
+        const folded = foldMoves(
+            entries.keys(),
+            [{ from: 'Moved.md', kind: 'note', time: LATER, to: 'Old.md' }],
+            new Set(['Old.md'])
+        )
+        let turns = 0
+
+        const result = await applyMoves(
+            entries,
+            folded,
+            {
+                underGuard: () => false,
+                inVault: (path) => path !== 'Moved.md',
+                sourceHashAt: (path) =>
+                    path === 'Old.md' ? moved?.sourceHash : entries.get(path)?.sourceHash,
+                isVaultName: () => true,
+                twinOf: () => undefined
+            },
+            () => {
+                turns += 1
+                return Promise.resolve()
+            }
+        )
+
+        expect(result.moves).toEqual([{ from: 'Moved.md', to: 'Old.md' }])
+        expect(result.displaced.map((entry) => entry.path)).toEqual(['Old.md'])
+        expect(result.manifest.get('Old.md')?.formerPaths).toEqual([
+            { path: 'Moved.md', time: LATER }
+        ])
+        expect(result.manifest.size).toBe(2 * PART_SIZE + 1)
+        expect(result.warnings.map((warning) => warning.path)).toEqual(['Old.md'])
+        expect(turns).toBeGreaterThanOrEqual(2)
     })
 })

@@ -38,9 +38,14 @@ import type {
     TakedownEntry,
     TakedownMarker
 } from '../publishing/deploy.ts'
-import { contentHash } from '../publishing/hash.ts'
+import { contentHash, sha256Hex } from '../publishing/hash.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
-import { configurationChangeText, onlyProgressChanged, PublicationCenter } from './center.ts'
+import {
+    configurationChangeText,
+    onlyProgressChanged,
+    PublicationCenter,
+    STALE_LISTS
+} from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
@@ -2592,6 +2597,167 @@ describe('the stored state of a check in the publication center (issue 151, R121
         await after.publish()
         expect(after.state.error).toContain('the lists are the last known ones')
         expect(await readdir(join(copy, 'manifest')).catch(() => [])).toEqual([])
+        await device.local.release(lock.text)
+    }, 120_000)
+
+    /**
+     * Changes the stored state of the device as another build of the plugin
+     * left it (R124): the build id of its version, and with `lists`, the
+     * text of its lists (with its hash in the header, so the set holds).
+     */
+    async function asOtherBuild(
+        stores: TestStores,
+        vault: string,
+        copy: string,
+        change: { form?: string; lists?: (lists: Record<string, unknown>) => unknown } = {}
+    ): Promise<void> {
+        const { local } = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+        const header = JSON.parse((await local.loadCheckState?.('state')) ?? '{}') as {
+            version: string
+            parts: Record<string, string | null>
+        }
+        const [form, ...rest] = header.version.split('.')
+        expect(rest.at(-1)).toBe('source')
+        header.version = [change.form ?? form, ...rest.slice(0, -1), '0123456789abcdef'].join('.')
+        if (change.lists !== undefined) {
+            const lists = JSON.parse((await local.loadCheckState?.('lists')) ?? '{}') as Record<
+                string,
+                unknown
+            >
+            const text = JSON.stringify(change.lists(lists))
+            await local.saveCheckState?.('lists', text)
+            header.parts['lists'] = sha256Hex(text)
+        }
+        await local.saveCheckState?.('state', JSON.stringify(header))
+    }
+
+    test('after a new build, the view gets the last known lists at once, marked, and the check reads every note again', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, copy } = await setUp(stores)
+        await ageVault(vault)
+        // Past the margin of a racy time: the files get records (R121).
+        await Bun.sleep(RACY_MARGIN + 200)
+        await center.check()
+        const lists = center.state.queue
+        await asOtherBuild(stores, vault, copy)
+
+        const after = restarted(stores, vault, copy)
+        const seen = counts(after)
+        const marked: { asOf: Date | undefined; activity: string; step: string | undefined }[] = []
+        after.subscribe(() => {
+            const { listsAsOf, queue, activity, progress } = after.state
+            if (queue !== undefined && marked.length === 0) {
+                marked.push({ asOf: listsAsOf, activity, step: progress?.step })
+            }
+        })
+        await after.check()
+
+        // Shown before the check read a note, with the mark of last known lists.
+        expect(marked[0]?.activity).toBe('checking')
+        expect(marked[0]?.asOf).toBeInstanceOf(Date)
+        expect(marked[0]?.step).not.toBe('reading the notes')
+        // The check of a new build trusts no file record: it reads every note.
+        const read = seen.at(-1)
+        expect(read?.stored).toBe(0)
+        expect(read?.read).toBe(read?.total)
+        expect(after.state.queue).toEqual(lists)
+        expect(after.state.listsAsOf).toBeUndefined()
+    }, 120_000)
+
+    test('a dry run and a publication refuse the last known lists of another build', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, copy } = await setUp(stores)
+        await center.check()
+        await asOtherBuild(stores, vault, copy)
+
+        // Another run holds the lock: the check of the new build fails.
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+        const lock = await device.local.lock({
+            command: 'publish',
+            device: 'garden-shed',
+            face: 'cli',
+            time: '2031-04-02T08:00:00Z'
+        })
+        expect(lock.taken).toBe(true)
+        const after = restarted(stores, vault, copy)
+        await after.check()
+        expect(after.state.listsAsOf).toBeInstanceOf(Date)
+        expect(after.state.queue?.new).toContain(NOTE)
+        after.choose((known, choices) => toggleRow(known, choices, NOTE))
+
+        await after.dryRun()
+        expect(after.state.error).toBe(STALE_LISTS)
+        await after.publish()
+        expect(after.state.error).toBe(STALE_LISTS)
+        expect(await readdir(join(copy, 'manifest')).catch(() => [])).toEqual([])
+        await device.local.release(lock.text)
+    }, 120_000)
+
+    test('the lists of a stored state of another form, or with lists of another form, are no lists', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, copy } = await setUp(stores)
+        await center.check()
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+        const lock = await device.local.lock({
+            command: 'publish',
+            device: 'garden-shed',
+            face: 'cli',
+            time: '2031-04-02T08:00:00Z'
+        })
+        const original = {
+            state: (await device.local.loadCheckState?.('state')) ?? '',
+            lists: (await device.local.loadCheckState?.('lists')) ?? ''
+        }
+        const restore = async (): Promise<void> => {
+            await device.local.saveCheckState?.('state', original.state)
+            await device.local.saveCheckState?.('lists', original.lists)
+        }
+        const changes = [
+            // Another form of the files of the stored state.
+            { form: '999' },
+            // A field more in the status, or in the queue: a status of another form.
+            { lists: (lists: Record<string, unknown>) => ({ ...lists, later: [] }) },
+            {
+                lists: (lists: Record<string, unknown>) => ({
+                    ...lists,
+                    queue: { ...(lists['queue'] as object), later: [] }
+                })
+            },
+            // A field less.
+            {
+                lists: (lists: Record<string, unknown>) => {
+                    const { publicationReaders: _gone, ...rest } = lists
+                    return rest
+                }
+            }
+        ]
+        for (const change of changes) {
+            await restore()
+            await asOtherBuild(stores, vault, copy, change)
+            const after = restarted(stores, vault, copy)
+            await after.check()
+            expect(after.state.error).toBeDefined()
+            expect(after.state.queue).toBeUndefined()
+            expect(after.state.listsAsOf).toBeUndefined()
+        }
+        // The same lists of another build, as a control: they show.
+        await restore()
+        await asOtherBuild(stores, vault, copy)
+        const control = restarted(stores, vault, copy)
+        await control.check()
+        expect(control.state.listsAsOf).toBeInstanceOf(Date)
         await device.local.release(lock.text)
     }, 120_000)
 })

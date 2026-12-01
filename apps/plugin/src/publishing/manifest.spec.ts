@@ -6,10 +6,12 @@ import {
     KEPT_FINGERPRINTS,
     keepsFingerprint,
     manifestFile,
+    manifestOfTexts,
     noteId,
     readManifestWithHash
 } from './manifest.ts'
 import type { ContentStore } from './ports.ts'
+import { PART_SIZE } from './turns.ts'
 
 // The fingerprints of a manifest entry after a publication (decision R108).
 // The Rust twin has the same tests (`cli/src/manifest.rs`).
@@ -144,5 +146,26 @@ describe('the read of the manifest and its hash', () => {
         expect(await rejectionOf(readManifestWithHash(storeOf(files)))).toBe(
             `${String(keys[40])} is not a manifest entry`
         )
+    })
+
+    test('the manifest of stored texts is the one of the read, and the window gets its turn after each part (R124)', async () => {
+        const files = new Map<string, string | undefined>()
+        for (let index = 0; index < 2 * PART_SIZE + 1; index += 1) {
+            const { file, text } = entryText(`Note ${String(index)}.md`)
+            files.set(file, text)
+        }
+        files.set('manifest/gone.json', undefined)
+        let turns = 0
+        const counted = (): Promise<void> => {
+            turns += 1
+            return Promise.resolve()
+        }
+
+        const read = await readManifestWithHash(storeOf(files))
+        const stored = await manifestOfTexts(read.texts, counted)
+
+        expect(stored.hash).toBe(read.hash)
+        expect([...stored.entries]).toEqual([...read.entries])
+        expect(turns).toBe(2)
     })
 })

@@ -15,6 +15,7 @@ import {
     StoredState,
     STORED_STATE_VERSION
 } from './stored-state.ts'
+import { PART_SIZE } from './turns.ts'
 
 // The stored state of a check (issue 151, R121): the file records that a
 // check takes again when the file system says the same of a file. The output
@@ -307,37 +308,65 @@ describe('the stored manifest', () => {
 
     test('is taken again for the same commit when each text has the object id of the commit', async () => {
         const local = await stored()
-        expect((await opened(local)).manifestOf(PLACE.origin, COMMIT, BLOBS)).toEqual(TEXTS)
+        expect(await (await opened(local)).manifestOf(PLACE.origin, COMMIT, BLOBS)).toEqual(TEXTS)
     })
 
     test('is read again for another commit, another place, a text or a set of files that the commit does not have', async () => {
         const local = await stored()
         const state = await opened(local)
-        expect(state.manifestOf(PLACE.origin, 'b'.repeat(40), BLOBS)).toBeUndefined()
-        expect(state.manifestOf('https://example.invalid/other.git', COMMIT, BLOBS)).toBeUndefined()
+        expect(await state.manifestOf(PLACE.origin, 'b'.repeat(40), BLOBS)).toBeUndefined()
         expect(
-            (await opened(local, 'C:/vaults/other')).manifestOf(PLACE.origin, COMMIT, BLOBS)
+            await state.manifestOf('https://example.invalid/other.git', COMMIT, BLOBS)
+        ).toBeUndefined()
+        expect(
+            await (await opened(local, 'C:/vaults/other')).manifestOf(PLACE.origin, COMMIT, BLOBS)
         ).toBeUndefined()
         // An edit of the stored text that still parses.
         const edited = new Map(BLOBS)
         edited.set('manifest/two.json', blobOf('{"two":3}\n'))
-        expect(state.manifestOf(PLACE.origin, COMMIT, edited)).toBeUndefined()
+        expect(await state.manifestOf(PLACE.origin, COMMIT, edited)).toBeUndefined()
         // The same text with the line ends of Windows in the copy.
         const crlf = new Map(BLOBS)
         crlf.set('manifest/two.json', blobOf('{"two":2}\r\n'))
-        expect(state.manifestOf(PLACE.origin, COMMIT, crlf)).toBeUndefined()
+        expect(await state.manifestOf(PLACE.origin, COMMIT, crlf)).toBeUndefined()
         // A file more, or a file less, in the commit.
         expect(
-            state.manifestOf(
+            await state.manifestOf(
                 PLACE.origin,
                 COMMIT,
                 new Map([...BLOBS, ['manifest/three.json', blobOf('{}')]])
             )
         ).toBeUndefined()
         expect(
-            state.manifestOf(PLACE.origin, COMMIT, new Map([...BLOBS].slice(0, 1)))
+            await state.manifestOf(PLACE.origin, COMMIT, new Map([...BLOBS].slice(0, 1)))
         ).toBeUndefined()
-        expect(state.manifestOf(PLACE.origin, COMMIT, undefined)).toBeUndefined()
+        expect(await state.manifestOf(PLACE.origin, COMMIT, undefined)).toBeUndefined()
+    })
+
+    test('the object ids of a large manifest are checked in parts: the window gets its turn after each part (R124)', async () => {
+        const many: [string, string][] = []
+        for (let index = 0; index < 2 * PART_SIZE + 1; index += 1) {
+            many.push([
+                `manifest/${String(index)}.json`,
+                `{"n":${String(index)}}
+`
+            ])
+        }
+        const local = memoryStore({ now: 5_000 })
+        const state = await opened(local)
+        state.keepManifest(COMMIT, many)
+        await state.save(state.records(PLACE.origin, LIST), [], {}, true)
+        let turns = 0
+        const counted = (): Promise<void> => {
+            turns += 1
+            return Promise.resolve()
+        }
+        const blobs = new Map(many.map(([file, text]) => [file, blobOf(text)]))
+
+        expect(
+            await (await opened(local)).manifestOf(PLACE.origin, COMMIT, blobs, counted)
+        ).toEqual(many)
+        expect(turns).toBe(2)
     })
 
     test('a check that does not allow the manifest leaves the stored one as it is', async () => {
@@ -345,6 +374,6 @@ describe('the stored manifest', () => {
         const state = await opened(local)
         state.keepManifest('c'.repeat(40), [])
         await state.save(new CheckRecords(PLACE, LIST, 6_000), [], {}, false)
-        expect((await opened(local)).manifestOf(PLACE.origin, COMMIT, BLOBS)).toEqual(TEXTS)
+        expect(await (await opened(local)).manifestOf(PLACE.origin, COMMIT, BLOBS)).toEqual(TEXTS)
     })
 })

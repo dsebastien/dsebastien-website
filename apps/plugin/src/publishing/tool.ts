@@ -307,9 +307,9 @@ async function manifestOf(
     const texts =
         stored === undefined || head === undefined
             ? undefined
-            : stored.state.manifestOf(stored.origin, head, blobs)
+            : await stored.state.manifestOf(stored.origin, head, blobs)
     if (texts !== undefined) {
-        return manifestOfTexts(texts)
+        return await manifestOfTexts(texts)
     }
     const read = await readManifestWithHash(device.store)
     if (head !== undefined) {
