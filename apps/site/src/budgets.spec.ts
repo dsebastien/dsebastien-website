@@ -127,7 +127,7 @@ describe('the budget of the bytes of a note page', () => {
             })
         )
         expect(large.failures).toEqual([
-            `CSS: ${String(large.measure.css)} bytes with Brotli, the budget is 12000`
+            `CSS: ${String(large.measure.css)} bytes with Brotli, the budget is 12100`
         ])
     })
 
@@ -138,7 +138,7 @@ describe('the budget of the bytes of a note page', () => {
         )
 
         expect(result.failures).toContain(
-            `CSS: ${String(result.measure.css)} bytes with Brotli, the budget is 12000`
+            `CSS: ${String(result.measure.css)} bytes with Brotli, the budget is 12100`
         )
     })
 

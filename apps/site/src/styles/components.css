@@ -1129,6 +1129,29 @@
     @apply xl:grid-cols-[13rem_minmax(0,1fr)];
 }
 
+/* The wide right rail (issue 158, R130): from 1440 px the right rail follows
+   the screen, from 18rem at 1440 px to 30rem from 1920 px; the text keeps its
+   41rem in the middle of the page, between two columns as wide as the rail,
+   and the outline keeps its 13rem beside the text. The local graph grows with
+   the rail. The reader mode keeps its layout. */
+@media (width >= 90rem) {
+    :root:not([data-reader]) .note-layout {
+        --rail: clamp(18rem, 18rem + (100vw - 90rem) * 0.4, 30rem);
+        max-width: none;
+        grid-template-columns: var(--rail) minmax(0, 41rem) var(--rail);
+        justify-content: center;
+    }
+
+    .note-outline {
+        justify-self: end;
+        width: 13rem;
+    }
+
+    .local-graph-stage {
+        height: max(20rem, var(--rail) * 0.9);
+    }
+}
+
 :root[data-reader] .note-text {
     font-size: var(--reader-size);
     line-height: var(--reader-leading);

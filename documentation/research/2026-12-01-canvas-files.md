@@ -167,7 +167,7 @@ Measured on the prototype, with Brotli, for the sample canvas (12 nodes, 8 edges
 | ------------------------------------------------ | ----------- | ------------ | -------------------------------------- |
 | The fragment of the page (board and list)        | 16,382 B    | 2,540 B      | in the 30 KB of the HTML               |
 | The board alone                                  | 9,650 B     | 1,951 B      | the list costs 0.6 KB more with Brotli |
-| The component classes of a canvas (not minified) | about 17 KB | about 2.4 KB | in the one CSS file of 12 KB           |
+| The component classes of a canvas (not minified) | about 17 KB | about 2.4 KB | in the one CSS file of 12.1 KB (R130)  |
 | The script with the page (buttons, first events) | 2,354 B     | 916 B        | in the 10 KB of script                 |
 | The zoom and the pan, at the first use           | 5,263 B     | 1,994 B      | no budget yet                          |
 | The pictures, at the first opening of their menu | 14,654 B    | 5,345 B      | no budget yet                          |
