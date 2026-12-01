@@ -3,7 +3,7 @@ import { Window } from 'happy-dom'
 import { SERVICE_WORKER_PATH } from '@dsebastien-website/resolver'
 import { installItemScript } from '../appearance.ts'
 import { install, INSTALL_STEPS, installOffer } from './install.ts'
-import { REGISTER_DELAY, SERVICE_WORKER, startPwa } from './start.ts'
+import { lateImport, REGISTER_DELAY, SERVICE_WORKER, startPwa } from './start.ts'
 
 // The page side of the PWA (issue 109, R118): the service worker is
 // registered a few seconds after the page shows, and the site offers to install itself
@@ -166,6 +166,26 @@ describe('the service worker', () => {
             expect(imports).toBe(shown ? 1 : 0)
             if (!shown) loaded(page)
             expect(imports).toBe(1)
+        }
+    })
+
+    test('a motion file that fails to load leaves no error of the page', async () => {
+        const unhandled: unknown[] = []
+        const note = (reason: unknown): void => {
+            unhandled.push(reason)
+        }
+        process.on('unhandledRejection', note)
+        try {
+            let loads = 0
+            lateImport(() => {
+                loads += 1
+                return Promise.reject(new Error('404: the file of an older release'))
+            })()
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            expect(loads).toBe(1)
+            expect(unhandled).toEqual([])
+        } finally {
+            process.off('unhandledRejection', note)
         }
     })
 

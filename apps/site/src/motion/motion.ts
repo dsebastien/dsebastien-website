@@ -54,10 +54,15 @@ export function revealRadius(x: number, y: number, width: number, height: number
     return Math.hypot(Math.max(x, width - x), Math.max(y, height - y))
 }
 
+/** True when the reader asks for less motion, now. */
+function reduced(window: Window & typeof globalThis): boolean {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 /** Starts the motion on a page. */
 export function startMotion(window: Window & typeof globalThis, sheet: string): void {
     const document = window.document
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (reduced(window)) return
     if (document.querySelector(`link[${MOTION_SHEET}]`) !== null) return
     afterFirstPicture(window, () => {
         if (document.querySelector(`link[${MOTION_SHEET}]`) === null) linkSheet(document, sheet)
@@ -260,7 +265,10 @@ function watchChanges(window: Window & typeof globalThis): void {
     const root = document.documentElement
     let replaying = false
     const onEvent = (event: Event): void => {
-        if (replaying || typeof document.startViewTransition !== 'function') return
+        // The setting is read at each change: a reader can ask for less motion at any time.
+        if (replaying || reduced(window) || typeof document.startViewTransition !== 'function') {
+            return
+        }
         const change = changeOf(window, event)
         if (change === undefined) return
         event.stopImmediatePropagation()
@@ -268,15 +276,29 @@ function watchChanges(window: Window & typeof globalThis): void {
         const box = change.at.getBoundingClientRect()
         const x = box.left + box.width / 2
         const y = box.top + box.height / 2
-        root.setAttribute(REVEAL, '')
-        const transition = document.startViewTransition(() => {
+        const done = (): void => {
+            root.removeAttribute(REVEAL)
+        }
+        const update = (): void => {
             replaying = true
             try {
                 change.run()
             } finally {
                 replaying = false
             }
-        })
+        }
+        root.setAttribute(REVEAL, '')
+        let transition: ViewTransition
+        try {
+            transition = document.startViewTransition(update)
+        } catch {
+            // No transition (another one runs, a page that is hidden): the change all the same.
+            done()
+            update()
+            return
+        }
+        // A failure in the change is the one of the change: no promise of the transition stays unhandled.
+        transition.updateCallbackDone.catch(() => undefined)
         const radius = revealRadius(x, y, window.innerWidth, window.innerHeight)
         const at = `at ${String(x)}px ${String(y)}px`
         transition.ready.then(
@@ -297,9 +319,6 @@ function watchChanges(window: Window & typeof globalThis): void {
             },
             () => undefined
         )
-        const done = (): void => {
-            root.removeAttribute(REVEAL)
-        }
         transition.finished.then(done, done)
     }
     document.addEventListener('click', onEvent, true)

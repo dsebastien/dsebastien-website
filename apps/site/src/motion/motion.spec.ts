@@ -261,7 +261,11 @@ describe('the reveal of a change of the mode or the theme', () => {
                 expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(true)
                 update()
                 inTransition = false
-                return { ready: Promise.reject(new Error('skipped')), finished }
+                return {
+                    ready: Promise.reject(new Error('skipped')),
+                    updateCallbackDone: Promise.resolve(),
+                    finished
+                }
             }
         })
         startMotion(win, SHEET)
@@ -284,5 +288,79 @@ describe('the reveal of a change of the mode or the theme', () => {
         startMotion(win, SHEET)
         button.click()
         expect(changes).toBe(1)
+    })
+
+    /** A page with the mode button, which counts its changes. */
+    function modePage(): { document: Document; win: PageWindow; changes: () => number } {
+        const { document, win } = page(
+            '<header><button type="button" data-mode-switch>Mode</button></header>'
+        )
+        let changes = 0
+        document.querySelector('button')?.addEventListener('click', () => {
+            changes += 1
+        })
+        return { document, win, changes: () => changes }
+    }
+
+    test('reads the setting at each change: a reader who asks for less motion later gets none', () => {
+        const { document, win, changes } = modePage()
+        let transitions = 0
+        Object.assign(document, {
+            startViewTransition: () => {
+                transitions += 1
+                throw new Error('not expected')
+            }
+        })
+        startMotion(win, SHEET)
+        ;(window as Window).happyDOM.settings.device.prefersReducedMotion = 'reduce'
+        document.querySelector('button')?.click()
+        expect(transitions).toBe(0)
+        expect(changes()).toBe(1)
+    })
+
+    test('makes the change when the browser refuses the transition', () => {
+        const { document, win, changes } = modePage()
+        Object.assign(document, {
+            startViewTransition: () => {
+                throw new Error('a transition runs already')
+            }
+        })
+        startMotion(win, SHEET)
+        document.querySelector('button')?.click()
+        expect(changes()).toBe(1)
+        expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(false)
+    })
+
+    test('leaves no promise unhandled when the change fails in the transition', async () => {
+        const { document, win } = modePage()
+        document.querySelector('button')?.addEventListener('click', () => {
+            throw new Error('the change fails')
+        })
+        const unhandled: unknown[] = []
+        const note = (reason: unknown): void => {
+            unhandled.push(reason)
+        }
+        process.on('unhandledRejection', note)
+        try {
+            Object.assign(document, {
+                startViewTransition: (update: () => void) => {
+                    // The callback of a browser fails: its promises reject.
+                    try {
+                        update()
+                    } catch {
+                        // The browser keeps the failure in the promises below.
+                    }
+                    const done = Promise.reject(new Error('the change fails'))
+                    return { ready: done, updateCallbackDone: done, finished: done }
+                }
+            })
+            startMotion(win, SHEET)
+            document.querySelector('button')?.click()
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            expect(unhandled).toEqual([])
+            expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(false)
+        } finally {
+            process.off('unhandledRejection', note)
+        }
     })
 })

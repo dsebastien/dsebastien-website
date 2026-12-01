@@ -30,10 +30,19 @@ export const INSTALL_PROMPT = 'notes.install'
 /** The event on the window when the offer changes. */
 export const INSTALL_CHANGE = 'notes-install'
 
-/** The import of the motion of the site, after the page shows. */
-function importMotion(): void {
-    void import('../motion/motion-bundle.ts')
+/**
+ * Runs an import after the page shows. A file that fails (gone after a
+ * release, a visit offline before it was ever kept) leaves the page as it
+ * is: with no motion, and no error of the page.
+ */
+export function lateImport(load: () => Promise<unknown>): () => void {
+    return () => {
+        load().catch(() => undefined)
+    }
 }
+
+/** The import of the motion of the site. */
+const importMotion = lateImport(() => import('../motion/motion-bundle.ts'))
 
 /**
  * Starts the PWA on a page.
