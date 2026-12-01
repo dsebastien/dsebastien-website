@@ -1,13 +1,7 @@
 import { compareEachCodePoint as compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { TYPE_FAMILIES, typeFamilyOf } from '../type-labels.ts'
 import { clusterLabelsOf, clustersOf } from './clusters.ts'
-import {
-    encodeEdges,
-    filterFolderOf,
-    GRAPH_FORMAT,
-    graphPathOf,
-    type GraphData
-} from './graph-format.ts'
+import { encodeEdges, GRAPH_FORMAT, graphPathOf, type GraphData } from './graph-format.ts'
 import { LAYOUT_SEED, layoutOf } from './layout.ts'
 
 // The data of the global graph of a build (issue 52, GRAPH-01, R115). Only
@@ -40,18 +34,45 @@ function folderOf(vaultPath: string): string {
     return vaultPath.split('/').slice(0, -1).join('/')
 }
 
-/**
- * The folder of a note in the filter of the graph: the first two levels of
- * its folder, so that the folders of a type (`30 Areas/33 Permanent notes`)
- * stay apart and the list stays short. `''` is the root of the vault.
- */
-export function graphFolderOf(vaultPath: string): string {
-    return filterFolderOf(folderOf(vaultPath))
+/** A folder of the filter of the graph: its path, and its text in the list. */
+export interface FilterFolder {
+    readonly folder: string
+    readonly label: string
 }
 
-/** The folders of the filter of a graph data file, in code point order. */
-export function filterFoldersOf(data: GraphData): string[] {
-    return [...new Set(data.folders.map(filterFolderOf))].sort(compareCodePoints)
+/** The indent of a folder of the second level in the list of the filter. */
+const FILTER_INDENT = ' '.repeat(4)
+
+/**
+ * The folders of the filter of a graph data file (issue 155, R125): the first
+ * two levels of the folders of the notes, as a tree. Each folder of the first
+ * level comes first, also with no note of its own, then its folders of the
+ * second level, indented, by their names. A deeper folder is in the folder of
+ * the second level above it (`isInFolder`), so that the list stays short. The
+ * root is not in the list: "Every folder" is the root with every folder under
+ * it. The order is that of the code points, level by level, so that the
+ * folders of `Notes` come before `Notes 2`.
+ */
+export function filterFoldersOf(data: GraphData): FilterFolder[] {
+    const tops = new Map<string, Set<string>>()
+    for (const folder of data.folders) {
+        const [top, second] = folder.split('/')
+        if (top === undefined || top === '') continue
+        const seconds = tops.get(top) ?? new Set<string>()
+        if (second !== undefined) seconds.add(second)
+        tops.set(top, seconds)
+    }
+    return [...tops.keys()]
+        .sort(compareCodePoints)
+        .flatMap((top) => [
+            { folder: top, label: top },
+            ...[...(tops.get(top) ?? [])]
+                .sort(compareCodePoints)
+                .map((second) => ({
+                    folder: `${top}/${second}`,
+                    label: `${FILTER_INDENT}${second}`
+                }))
+        ])
 }
 
 /** The graph data of these published notes and links. */

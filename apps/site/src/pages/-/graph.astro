@@ -155,10 +155,8 @@ for (let node = 0; node < data.titles.length; node += 1) {
                     </label>
                     <select id='graph-folder' class='field mt-2 w-full' data-graph-folder>
                         <option value=''>Every folder</option>
-                        {filterFoldersOf(data).map((folder) => (
-                            <option value={`/${folder}`}>
-                                {folder === '' ? 'Top level' : folder}
-                            </option>
+                        {filterFoldersOf(data).map(({ folder, label }) => (
+                            <option value={`/${folder}`}>{label}</option>
                         ))}
                     </select>
                 </div>

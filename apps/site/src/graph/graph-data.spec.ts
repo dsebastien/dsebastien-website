@@ -9,15 +9,10 @@ import {
     graphDataFrom,
     graphPathOf,
     graphPathsOf,
+    isInFolder,
     NODE_FIELDS
 } from './graph-format.ts'
-import {
-    filterFoldersOf,
-    graphDataOf,
-    graphDataText,
-    graphFolderOf,
-    type GraphNote
-} from './graph-data.ts'
+import { filterFoldersOf, graphDataOf, graphDataText, type GraphNote } from './graph-data.ts'
 
 // The graph data of a build (issue 52, GRAPH-01): invented notes only.
 
@@ -108,7 +103,6 @@ describe('the graph data', () => {
             ['Permanent note', TYPE_FAMILIES.indexOf('knowledge')]
         ])
         expect(data.folders).toEqual(['', '30 Areas/33 Permanent notes', '30 Areas/34 Library'])
-        expect(filterFoldersOf(data)).toEqual([...data.folders])
         const field = (node: number, offset: number): number | undefined =>
             data.nodes[node * NODE_FIELDS + offset]
         // Gardens of Mars is a book in the library; Loose has no type, at the root.
@@ -146,10 +140,47 @@ describe('the graph data', () => {
         expect(graphPathsOf(data)).toEqual(['/elsewhere/Odd'])
     })
 
-    test('names a folder by its first two levels', () => {
-        expect(graphFolderOf('Top.md')).toBe('')
-        expect(graphFolderOf('A/Note.md')).toBe('A')
-        expect(graphFolderOf('A/B/C/Note.md')).toBe('A/B')
+    // Issue 155 (R125): a folder of the filter holds its sub-folders, at any depth.
+    test('takes a folder with every folder under it, and only those', () => {
+        expect(isInFolder('Notes', 'Notes')).toBe(true)
+        expect(isInFolder('Notes/A', 'Notes')).toBe(true)
+        expect(isInFolder('Notes/A/B/C', 'Notes')).toBe(true)
+        expect(isInFolder('Notes/A/B/C', 'Notes/A')).toBe(true)
+        // A name that starts with the name of the folder is not under it.
+        expect(isInFolder('Notes 2', 'Notes')).toBe(false)
+        expect(isInFolder('Notes2/A', 'Notes')).toBe(false)
+        // A folder above the wanted one, a sister and the root are not in it.
+        expect(isInFolder('Notes', 'Notes/A')).toBe(false)
+        expect(isInFolder('Notes/B', 'Notes/A')).toBe(false)
+        expect(isInFolder('', 'Notes')).toBe(false)
+        // The root holds every folder.
+        expect(isInFolder('', '')).toBe(true)
+        expect(isInFolder('Notes/A', '')).toBe(true)
+    })
+
+    test('lists the first two levels of the folders as a tree', () => {
+        const data = {
+            ...graphDataOf([], []),
+            folders: ['', 'Notes 2', 'Notes/A/Deep/Deeper', 'Notes/B', 'Zoo/C']
+        }
+        // Each folder of the first level, also with no note of its own, and
+        // under it its folders of the second level, indented by its name.
+        expect(filterFoldersOf(data)).toEqual([
+            { folder: 'Notes', label: 'Notes' },
+            { folder: 'Notes/A', label: '    A' },
+            { folder: 'Notes/B', label: '    B' },
+            { folder: 'Notes 2', label: 'Notes 2' },
+            { folder: 'Zoo', label: 'Zoo' },
+            { folder: 'Zoo/C', label: '    C' }
+        ])
+    })
+
+    test('lists the folders of a data file with the notes of each', () => {
+        expect(filterFoldersOf(graphDataOf(NOTES, LINKS)).map(({ folder }) => folder)).toEqual([
+            '30 Areas',
+            '30 Areas/33 Permanent notes',
+            '30 Areas/34 Library'
+        ])
     })
 
     test('is a file that the page reads, of the form of this version only', () => {

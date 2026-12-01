@@ -169,7 +169,11 @@ export function graphPathsOf(data: GraphData): string[] {
     })
 }
 
-/** The folder of the filter of the graph: the first two levels of a folder of the notes. */
-export function filterFolderOf(folder: string): string {
-    return folder.split('/').slice(0, 2).join('/')
+/**
+ * Whether a folder of the notes is in the folder of the filter of the graph:
+ * that folder or a folder under it, at any depth (issue 155, R125). `Notes 2`
+ * is not under `Notes`, and `''`, the root of the vault, holds every folder.
+ */
+export function isInFolder(folder: string, wanted: string): boolean {
+    return wanted === '' || folder === wanted || folder.startsWith(`${wanted}/`)
 }

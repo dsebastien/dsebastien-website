@@ -4,9 +4,9 @@ import { startFullScreen } from './full-screen.ts'
 import {
     decodeEdges,
     discsOf,
-    filterFolderOf,
     graphDataFrom,
     graphPathsOf,
+    isInFolder,
     NODE_FIELDS,
     type GraphData
 } from './graph-format.ts'
@@ -122,8 +122,6 @@ export async function startGraphPage(document: Document): Promise<void> {
     }
     const graph = viewGraphOf(data)
     const paths = graphPathsOf(data)
-    // The folder of the filter of each folder of the notes (its first two levels).
-    const filterFolders = data.folders.map(filterFolderOf)
     const card = root.querySelector<HTMLElement>('[data-graph-card]')
     const familyOf = (node: number): string => data.families[graph.color[node] ?? 0] ?? 'others'
     const typeOf = (node: number): string | undefined => {
@@ -174,15 +172,16 @@ export async function startGraphPage(document: Document): Promise<void> {
                 .filter((box) => box.checked)
                 .map((box) => box.value)
         )
-        const wantedFolder =
-            folder === null || folder.value === '' ? undefined : folder.value.slice(1)
+        // The selected folder and every folder under it (issue 155, R125).
+        const wanted = folder === null ? '' : folder.value.slice(1)
+        const inFolder = data.folders.map((one) => isInFolder(one, wanted))
         visible = new Uint8Array(graph.count)
         let shown = 0
         for (let node = 0; node < graph.count; node += 1) {
-            const inFolder =
-                wantedFolder === undefined ||
-                filterFolders[data.nodes[node * NODE_FIELDS + 3] ?? 0] === wantedFolder
-            if (inFolder && families.has(familyOf(node))) {
+            if (
+                inFolder[data.nodes[node * NODE_FIELDS + 3] ?? 0] === true &&
+                families.has(familyOf(node))
+            ) {
                 visible[node] = 1
                 shown += 1
             }
