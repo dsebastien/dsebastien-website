@@ -1,3 +1,4 @@
+import type * as Pictures from './export.ts'
 import type * as PanZoom from './pan-zoom.ts'
 import type { Action, LiveBoard } from './pan-zoom.ts'
 
@@ -92,6 +93,39 @@ for (const canvas of document.querySelectorAll<HTMLElement>('[data-canvas]')) {
             }
         })
         seen.observe(box)
+    }
+
+    // The pictures of the canvas (D29): their file loads when the menu opens,
+    // so a press on a choice finds it ready and the browser still knows the press.
+    const menu = canvas.querySelector<HTMLDetailsElement>('[data-canvas-export-menu]')
+    const message = canvas.querySelector<HTMLElement>('[data-canvas-message]')
+    if (menu !== null && message !== null) {
+        let pictures: Promise<typeof Pictures> | undefined
+        const loadPictures = (): Promise<typeof Pictures> =>
+            (pictures ??= import(new URL('export.js', import.meta.url).href) as Promise<
+                typeof Pictures
+            >)
+        menu.addEventListener('toggle', () => {
+            if (menu.open) void loadPictures()
+        })
+        menu.addEventListener('click', (event) => {
+            const button =
+                event.target instanceof Element
+                    ? event.target.closest<HTMLElement>('[data-canvas-export]')
+                    : null
+            const [way, format] = (button?.dataset['canvasExport'] ?? '').split('-')
+            if ((way !== 'copy' && way !== 'download') || (format !== 'png' && format !== 'svg')) {
+                return
+            }
+            message.textContent = 'Making the picture…'
+            void loadPictures()
+                .then((module) => module.exportCanvas(canvas, way, format))
+                .catch(() => 'The picture could not be made.')
+                .then((text) => {
+                    message.textContent = text
+                    menu.open = false
+                })
+        })
     }
 
     const controls = canvas.querySelector<HTMLElement>('[data-canvas-controls]')

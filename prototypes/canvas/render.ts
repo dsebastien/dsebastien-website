@@ -325,6 +325,40 @@ function icon(path: string): string {
     )
 }
 
+/** The name of the menu of the pictures of a canvas. */
+export const PICTURES = 'Copy or download as an image'
+
+/**
+ * The menu of the pictures of the whole canvas (D29): a copy and a download,
+ * as PNG and as SVG. A `details` element, so it opens with no script; the
+ * script of the page makes the picture.
+ */
+function pictures(): string {
+    const choice = (action: string, label: string): string =>
+        tag(
+            'button',
+            { 'type': 'button', 'class': 'canvas-export-choice', 'data-canvas-export': action },
+            label
+        )
+    return tag(
+        'details',
+        { 'class': 'canvas-export', 'data-canvas-export-menu': true },
+        tag(
+            'summary',
+            { 'class': 'canvas-control', 'aria-label': PICTURES, 'title': PICTURES },
+            icon('M12 4v11M7 11l5 5 5-5M5 20h14')
+        ) +
+            tag(
+                'div',
+                { class: 'canvas-export-panel' },
+                choice('copy-png', 'Copy as PNG') +
+                    choice('copy-svg', 'Copy as SVG') +
+                    choice('download-png', 'Download PNG') +
+                    choice('download-svg', 'Download SVG')
+            )
+    )
+}
+
 /** The buttons of the board, beside the switch. They are hidden until the script of the page shows them. */
 function controls(): string {
     const button = (action: string, label: string, path: string): string =>
@@ -345,7 +379,8 @@ function controls(): string {
         button('in', 'Zoom in', 'M12 5v14M5 12h14') +
             button('out', 'Zoom out', 'M5 12h14') +
             button('fit', 'Show the whole canvas', 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5') +
-            button('full', 'Full screen', 'M4 4h16v16H4z')
+            button('full', 'Full screen', 'M4 4h16v16H4z') +
+            pictures()
     )
 }
 
@@ -509,7 +544,9 @@ function board(
                     'viewBox': `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`,
                     'width': frame.width,
                     'height': frame.height,
-                    'data-canvas-picture': true
+                    'data-canvas-picture': true,
+                    // The frame of the whole canvas: the zoom changes the `viewBox`.
+                    'data-canvas-frame': `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`
                 },
                 tag('g', { 'class': 'canvas-groups', 'aria-hidden': 'true' }, groups.join('')) +
                     tag('g', { 'class': 'canvas-edges', 'aria-hidden': 'true' }, lines.join('')) +
@@ -582,8 +619,29 @@ export function renderCanvas(canvas: Canvas, context: CanvasContext): string {
     const page = context.form === 'page'
     return tag(
         'figure',
-        { 'class': `canvas canvas-${context.form}`, 'data-canvas': true },
-        (page ? tag('div', { class: 'canvas-bar' }, switchOf(context.prefix) + controls()) : '') +
+        {
+            'class': `canvas canvas-${context.form}`,
+            'data-canvas': true,
+            'data-canvas-title': context.title
+        },
+        (page
+            ? tag(
+                  'div',
+                  { class: 'canvas-bar' },
+                  switchOf(context.prefix) +
+                      controls() +
+                      // What a copy or a download did: a screen reader says it.
+                      tag(
+                          'p',
+                          {
+                              'class': 'canvas-message',
+                              'role': 'status',
+                              'data-canvas-message': true
+                          },
+                          ''
+                      )
+              )
+            : '') +
             board(canvas, order, byId, context) +
             (page ? list(canvas, order, byId) : '') +
             (page || context.href === undefined

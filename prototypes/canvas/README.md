@@ -18,11 +18,14 @@ bun prototypes/canvas/shoot.ts
 
 # Optional: the wheel, the drag, the keys and the touches, sent as real events to Chrome.
 bun prototypes/canvas/check-gestures.ts
+
+# Optional: the pictures of a canvas (copy and download, PNG and SVG), with real clicks.
+bun prototypes/canvas/check-export.ts
 ```
 
 Open `http://localhost:4182`. The header has the pages and the four looks (two themes, two modes). Query parameters: `design` (`aurora`, `signal`), `mode` (`dark`, `light`), `script=off` (the page with no script), `view` (`board`, `list`) and `embed=1` (a canvas as an embed in the text of an invented note).
 
-On the page of a canvas the wheel zooms and a drag moves the board; in a note the wheel zooms after a click on the board, or with the control key. Two fingers move and zoom, one finger scrolls the page.
+On the page of a canvas the wheel zooms and a drag moves the board; in a note the wheel zooms after a click on the board, or with the control key. Two fingers move and zoom, one finger scrolls the page. The last button of the bar copies or downloads the whole canvas as a PNG or as an SVG.
 
 ## A second vault, outside git
 
@@ -43,5 +46,5 @@ The script only reads the vault and the content store. A card of a note that the
 - `site.ts`: the path from a vault to the pages, with the real Markdown processor and the real page step of the site. `excerpt.ts`: the start of a note for its card.
 - `extra.ts`, `import.ts`: the second vault, outside git.
 - `canvas.css`: the component classes, on the tokens of the site.
-- `client/`: the script of the page (`loader.ts`), the zoom and the pan that load at the first use of a board (`pan-zoom.ts`), and their rules as plain functions (`view.ts`).
-- `serve.ts`, `shoot.ts`, `check-gestures.ts`: the server, the screenshots, and the check of the gestures with real events.
+- `client/`: the script of the page (`loader.ts`), the zoom and the pan that load at the first use of a board (`pan-zoom.ts`), and their rules as plain functions (`view.ts`); the pictures of a canvas (`export.ts`, with its rules in `export-rules.ts`), which load when their menu opens.
+- `serve.ts`, `shoot.ts`, `check-gestures.ts`, `check-export.ts`: the server, the screenshots, and the checks of the gestures and of the pictures with real events.

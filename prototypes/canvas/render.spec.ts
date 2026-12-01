@@ -138,6 +138,8 @@ describe('renderCanvas', () => {
         expect(embed).not.toContain('canvas-switch')
         expect(embed).not.toContain('canvas-reading')
         expect(embed).not.toContain('data-canvas-controls')
+        // The pictures are made on the page of the canvas, which the embed links to.
+        expect(embed).not.toContain('data-canvas-export')
         // The ids of a page are in the list form only.
         expect(embed).not.toMatch(/\sid="/u)
     })
@@ -215,6 +217,16 @@ describe('renderCanvas', () => {
             context({ form: 'embed' })
         )
         expect(out.indexOf('Large card')).toBeLessThan(out.indexOf('Small label'))
+    })
+
+    test('the page has the menu of the pictures and a place for its message', () => {
+        for (const action of ['copy-png', 'copy-svg', 'download-png', 'download-svg']) {
+            expect(html).toContain(`data-canvas-export="${action}"`)
+        }
+        expect(html).toContain('<p class="canvas-message" role="status" data-canvas-message></p>')
+        expect(html).toContain('data-canvas-title="Garden plan"')
+        // The frame of the whole canvas, which a zoom does not change.
+        expect(html).toContain('data-canvas-frame="-48 -48 596 596"')
     })
 
     test('a small canvas keeps the usual size of its labels', () => {

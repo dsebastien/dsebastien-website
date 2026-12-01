@@ -306,9 +306,9 @@ function indexPage(site: Sites, look: Look): string {
     )
 }
 
-// The scripts of the page: two files, the second one loads at the first use.
+// The scripts of the page: the first file comes with the page, the others load at their first use.
 
-async function script(name: 'loader' | 'pan-zoom'): Promise<string> {
+async function script(name: 'loader' | 'pan-zoom' | 'export'): Promise<string> {
     const result = await Bun.build({
         entrypoints: [join(HERE, 'client', `${name}.ts`)],
         target: 'browser',
@@ -352,9 +352,9 @@ const server = Bun.serve({
                 headers: { 'cache-control': 'max-age=3600' }
             })
         }
-        if (url.pathname === '/-/canvas/loader.js' || url.pathname === '/-/canvas/pan-zoom.js') {
-            const name = url.pathname.endsWith('loader.js') ? 'loader' : 'pan-zoom'
-            return new Response(await script(name), {
+        const part = /^\/-\/canvas\/(loader|pan-zoom|export)\.js$/u.exec(url.pathname)?.[1]
+        if (part === 'loader' || part === 'pan-zoom' || part === 'export') {
+            return new Response(await script(part), {
                 headers: { 'content-type': 'text/javascript; charset=utf-8' }
             })
         }

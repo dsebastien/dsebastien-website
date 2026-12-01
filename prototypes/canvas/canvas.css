@@ -277,6 +277,39 @@
         @apply inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-control text-primary transition-colors any-pointer-coarse:h-11 any-pointer-coarse:w-11;
     }
 
+    /* The menu of the pictures of the canvas (D29), and the message of a copy or a download. */
+    .canvas-export {
+        @apply relative;
+    }
+
+    .canvas-export > summary {
+        @apply list-none;
+    }
+
+    .canvas-export > summary::-webkit-details-marker {
+        @apply hidden;
+    }
+
+    .canvas-export[open] > summary {
+        @apply bg-surface-elevated;
+    }
+
+    .canvas-export-panel {
+        @apply absolute top-full right-0 z-20 mt-2 grid min-w-48 gap-1 rounded-control border border-border bg-surface-elevated p-1 shadow-raised;
+    }
+
+    .canvas-export-choice {
+        @apply cursor-pointer rounded-control px-3 py-2 text-left text-sm text-primary transition-colors any-pointer-coarse:min-h-11;
+    }
+
+    .canvas-export-choice:hover {
+        @apply bg-surface text-link-hover;
+    }
+
+    .canvas-message {
+        @apply m-0 basis-full text-sm text-muted empty:hidden;
+    }
+
     .canvas-control:hover {
         @apply bg-surface text-link-hover;
     }

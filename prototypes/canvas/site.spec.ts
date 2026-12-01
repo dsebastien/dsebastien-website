@@ -102,7 +102,9 @@ describe('the page of a canvas', () => {
 
 describe('the embed of a canvas in a note', () => {
     test('is the board of the canvas with a link to its page', () => {
-        expect(journal).toContain('<figure class="canvas canvas-embed" data-canvas>')
+        expect(journal).toContain(
+            '<figure class="canvas canvas-embed" data-canvas data-canvas-title="Garden plan">'
+        )
         expect(journal).toContain(
             '<a href="/10+Garden/Garden+plan.canvas">Open the canvas “Garden plan”</a>'
         )
