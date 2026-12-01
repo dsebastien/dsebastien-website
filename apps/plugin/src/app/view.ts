@@ -1299,7 +1299,18 @@ export class PublicationCenterView extends ItemView {
                           report.report.attachmentsRemoved.map((one) => one.path)
                       ],
                       ['Moved', report.report.moved.map((move) => `${move.from} → ${move.to}`)],
-                      ['Skipped (their live version stays)', report.report.skipped],
+                      // Each skipped note with its reason (issue 154).
+                      ...(
+                          report.skipped ?? [
+                              {
+                                  reason: 'not in the plan that the agent published',
+                                  paths: report.report.skipped
+                              }
+                          ]
+                      ).map((group): [string, readonly string[]] => [
+                          `Skipped, their live version stays (${group.reason})`,
+                          group.paths
+                      ]),
                       ['Failed', report.report.failed.map((one) => `${one.path}: ${one.reason}`)],
                       [
                           'Not indexed: the post on the main site is not verified',

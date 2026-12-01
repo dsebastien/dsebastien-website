@@ -663,6 +663,72 @@ export function progressStepText(progress: Progress): string {
 }
 
 /**
+ * Why a changed note was skipped by a publication (issue 154): each reason
+ * that the plan knows (`planLists`), in the words of the view.
+ */
+export const SKIP_REASONS = {
+    held: 'not ticked: you unticked it',
+    technical: 'a technical update, and the line "Technical updates" was not ticked',
+    movedEdited: 'moved, and its text changed: it waits for a tick of its own',
+    older: 'older than the published version: it waits for a tick of its own',
+    tooLarge: 'held: it links a file above the size limit of an attachment',
+    changedAfterCheck:
+        'changed after the check, so it was not in the plan: the next check lists it',
+    other: 'not in the plan of the publication'
+} as const
+
+/**
+ * The skipped notes of a publication report, in groups by reason (issue
+ * 154), from the lists of the check and the selection of the publication,
+ * and the notes of the plan above the size limit (`tooLarge` of the stored
+ * plan). A group lists its notes in the order of `skipped`; the groups come
+ * in the order of `SKIP_REASONS`, and a group with no note is left out.
+ */
+export function skippedReasons(
+    queue: QueueLists,
+    selection: NormalSelection,
+    tooLarge: readonly { readonly path: string }[],
+    skipped: readonly string[]
+): { readonly reason: string; readonly paths: readonly string[] }[] {
+    const held = new Set(selection.hold)
+    const included = new Set(selection.include)
+    const technical = new Set(queue.technicalUpdates)
+    const movedEdited = new Set(queue.movedEdited)
+    const older = new Set(queue.olderThanPublished)
+    const large = new Set(tooLarge.map((item) => item.path))
+    const changed = new Set(queue.changed)
+    const reasonOf = (path: string): keyof typeof SKIP_REASONS => {
+        if (!changed.has(path)) {
+            return 'changedAfterCheck'
+        }
+        if (held.has(path)) {
+            return technical.has(path) ? 'technical' : 'held'
+        }
+        if (movedEdited.has(path) && !included.has(path)) {
+            return 'movedEdited'
+        }
+        if (older.has(path) && !included.has(path)) {
+            return 'older'
+        }
+        return large.has(path) ? 'tooLarge' : 'other'
+    }
+    const groups = new Map<keyof typeof SKIP_REASONS, string[]>()
+    for (const path of skipped) {
+        const reason = reasonOf(path)
+        const group = groups.get(reason)
+        if (group === undefined) {
+            groups.set(reason, [path])
+        } else {
+            group.push(path)
+        }
+    }
+    return (Object.keys(SKIP_REASONS) as (keyof typeof SKIP_REASONS)[]).flatMap((key) => {
+        const paths = groups.get(key)
+        return paths === undefined ? [] : [{ reason: SKIP_REASONS[key], paths }]
+    })
+}
+
+/**
  * The bar of a check that runs (issue 154): the count of a step with a known
  * total (`value` of `max`), and no value for a step with no total, which the
  * bar shows as a step that runs. No check runs: no bar.

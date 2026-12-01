@@ -6,6 +6,7 @@ import {
     planOfChoices,
     reconcile,
     selectionOf,
+    skippedReasons,
     stateOfNote
 } from '../publishing/center.ts'
 import type { Choices, NoteState } from '../publishing/center.ts'
@@ -254,6 +255,15 @@ export type Report =
           readonly kind: 'publication'
           readonly report: PublicationReport
           readonly addresses: readonly Address[]
+          /**
+           * The skipped notes of the report, in groups by reason (issue 154).
+           * Absent for a publication of an agent: its plan is not the one of
+           * the ticks of the view.
+           */
+          readonly skipped?: readonly {
+              readonly reason: string
+              readonly paths: readonly string[]
+          }[]
           /** The refresh of the frozen lists after the run (R84), when it ended. */
           readonly lists?: ListsAfterRun
       }
@@ -1569,7 +1579,13 @@ export class PublicationCenter {
                 done.pushed = true
                 await this.#wrote([...report.propertySet, ...report.propertyRemoved])
                 this.#set({
-                    report: { kind: 'publication', report, addresses: addressesOf(report) }
+                    report: {
+                        kind: 'publication',
+                        report,
+                        addresses: addressesOf(report),
+                        // Why each skipped note stays as it is live (issue 154).
+                        skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped)
+                    }
                 })
                 this.#log(`Publication done: ${countsOf(report)}`)
                 this.#oweRefresh(device, report.propertySet, report.propertyRemoved)

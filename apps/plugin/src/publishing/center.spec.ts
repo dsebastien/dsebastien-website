@@ -9,6 +9,7 @@ import {
     planOfChoices,
     reconcile,
     setTicks,
+    skippedReasons,
     rowsOf,
     selectionOf,
     stateOfNote,
@@ -414,6 +415,74 @@ describe('the note beside the ticks of the shown rows (issue 154)', () => {
         expect(bulkText({ changes: 1200, technical: 3, own: 2, locked: 0 })).toBe(
             'These buttons change 1,200 of the shown notes. 3 technical updates follow the line "Technical updates" below. 2 need a tick of their own.'
         )
+    })
+})
+
+describe('the reasons of the skipped notes of a publication (issue 154)', () => {
+    test('gives each skipped note the reason that the plan knows, in groups', () => {
+        const queue = queueOf({
+            changed: ['Held.md', 'Large.md', 'Linked.md', 'Moved.md', 'Older.md', 'Other.md'],
+            technicalUpdates: ['Linked.md'],
+            movedEdited: ['Moved.md'],
+            olderThanPublished: ['Older.md']
+        })
+        const choices: Choices = { ...NO_CHOICES, hold: ['Held.md'], holdTechnical: true }
+        const skipped = [
+            'Held.md',
+            'Large.md',
+            'Late.md',
+            'Linked.md',
+            'Moved.md',
+            'Older.md',
+            'Other.md'
+        ]
+
+        expect(
+            skippedReasons(queue, selectionOf(queue, choices), [{ path: 'Large.md' }], skipped)
+        ).toEqual([
+            { reason: 'not ticked: you unticked it', paths: ['Held.md'] },
+            {
+                reason: 'a technical update, and the line "Technical updates" was not ticked',
+                paths: ['Linked.md']
+            },
+            {
+                reason: 'moved, and its text changed: it waits for a tick of its own',
+                paths: ['Moved.md']
+            },
+            {
+                reason: 'older than the published version: it waits for a tick of its own',
+                paths: ['Older.md']
+            },
+            {
+                reason: 'held: it links a file above the size limit of an attachment',
+                paths: ['Large.md']
+            },
+            {
+                reason: 'changed after the check, so it was not in the plan: the next check lists it',
+                paths: ['Late.md']
+            },
+            { reason: 'not in the plan of the publication', paths: ['Other.md'] }
+        ])
+    })
+
+    test('a ticked moved or older note that is skipped has another reason, and no skip gives no group', () => {
+        const queue = queueOf({
+            changed: ['Moved.md', 'Older.md'],
+            movedEdited: ['Moved.md'],
+            olderThanPublished: ['Older.md']
+        })
+        const choices: Choices = { ...NO_CHOICES, include: ['Moved.md', 'Older.md'] }
+        const selection = selectionOf(queue, choices)
+        expect(
+            skippedReasons(queue, selection, [{ path: 'Moved.md' }], ['Moved.md', 'Older.md'])
+        ).toEqual([
+            {
+                reason: 'held: it links a file above the size limit of an attachment',
+                paths: ['Moved.md']
+            },
+            { reason: 'not in the plan of the publication', paths: ['Older.md'] }
+        ])
+        expect(skippedReasons(queue, selection, [], [])).toEqual([])
     })
 })
 

@@ -2908,6 +2908,28 @@ describe('the findings of the first real pass in the publication center (issue 1
         expect(deployNotSetText(reportOfRun(1, 'it broke', kind))).toBeUndefined()
     })
 
+    test('the publication report says why each skipped note stays as it is live', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await center.publish()
+        for (const path of [NOTE, SECOND]) {
+            await appendFile(join(vault, path), '\nOne more line.\n')
+        }
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        expect(center.label()).toBe('Publish: 1 update')
+
+        await center.publish()
+
+        const { report } = center.state
+        expect(report?.kind === 'publication' ? report.report.skipped : []).toEqual([SECOND])
+        expect(report?.kind === 'publication' ? report.skipped : []).toEqual([
+            { reason: 'not ticked: you unticked it', paths: [SECOND] }
+        ])
+    }, 60_000)
+
     test('each check reads where a publication goes, and keeps the last one when it cannot', async () => {
         await using stores = await makeTestStores()
         const where: Destination[] = [
