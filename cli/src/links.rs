@@ -389,11 +389,26 @@ fn ends_in_md(path: &str) -> bool {
         && path[path.len() - 3..].eq_ignore_ascii_case(".md")
 }
 
+/// True when the name of a vault path ends in `.canvas` in any letter case
+/// (rule 3 of "The attachments of a note", issue 160): a canvas is never an
+/// attachment. Its bytes hold the vault path of each note on it and the text
+/// of each text card. The small letters of the table give the same result as
+/// the ASCII letter case here: no other code point has `a`, `c`, `n`, `s` or
+/// `v` as its small letter. The TypeScript twin is `isCanvasPath` of
+/// `apps/plugin/src/publishing/links.ts`.
+pub fn is_canvas(path: &str) -> bool {
+    const END: &str = ".canvas";
+    path.len() >= END.len()
+        && path.is_char_boundary(path.len() - END.len())
+        && path[path.len() - END.len()..].eq_ignore_ascii_case(END)
+}
+
 /// The targets of the links of a note, from its link paths: one item per link
 /// path that has a target, sorted by the link path. A target that a guard
 /// excludes gives no item, and a file whose name ends in `.md` in another
 /// letter case gives none: it is not a note, and as an attachment it would
-/// pass the guard of the ignore property.
+/// pass the guard of the ignore property. A canvas gives none either (issue
+/// 160).
 pub fn resolve_links(
     link_paths: &[String],
     from: &str,
@@ -416,7 +431,7 @@ pub fn resolve_links(
         #[allow(clippy::case_sensitive_file_extension_comparisons)]
         if path.ends_with(".md") {
             targets.links.push(item);
-        } else if !ends_in_md(path) {
+        } else if !ends_in_md(path) && !is_canvas(path) {
             targets.files.push(item);
         }
     }

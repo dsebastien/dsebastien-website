@@ -163,6 +163,37 @@ describe('published notes of a content store', () => {
         expect((await readPublication()).removed.map((note) => note.vaultPath)).toEqual(['Gone.md'])
     })
 
+    // Issue 160: a canvas is no attachment, also when an entry that an older
+    // version of the tool wrote, or a held update, still lists one. The
+    // deployment reads the same list, so it never uploads the canvas.
+    test('read no canvas as an attachment, in any letter case (issue 160)', async () => {
+        const item = (path: string, digit: string): Record<string, unknown> => ({
+            hash: `sha256:${digit.repeat(64)}`,
+            link: path.slice(path.lastIndexOf('/') + 1),
+            path,
+            size: 1
+        })
+        await contentStore({
+            'a.json': {
+                ...ENTRY,
+                id: 'aaaaaaaaaaaaaaaa',
+                path: 'Board.md',
+                attachments: [
+                    item('Kitchen/board.canvas', 'a'),
+                    item('Kitchen/Wall.CANVAS', 'b'),
+                    item('Kitchen/board.canvas.png', 'c'),
+                    item('Kitchen/plan.Canvas', 'd')
+                ]
+            }
+        })
+
+        const [note] = await readPublishedNotes()
+
+        expect(note?.attachments.map((file) => [file.link, file.key])).toEqual([
+            ['board.canvas.png', 'c'.repeat(64)]
+        ])
+    })
+
     test('read an entry with the fingerprints of its published texts as any other entry (issue 74)', async () => {
         const fingerprints = {
             hashes: [`sha256:${'a'.repeat(64)}`],

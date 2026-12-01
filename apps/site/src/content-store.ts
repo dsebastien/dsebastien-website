@@ -12,6 +12,7 @@ import {
     CONFIGURATION_FILE,
     parseConfiguration
 } from '../../plugin/src/publishing/configuration.ts'
+import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
 import { isNoteType, type NoteType } from '../../plugin/src/publishing/note-types.ts'
 import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/originals.ts'
 
@@ -356,15 +357,23 @@ function manifestOf(files: readonly { readonly file: string; readonly text: stri
             firstPublished: entry['firstPublished'],
             lastPublished: entry['lastPublished'],
             links: entry['links'].map((item) => ({ link: item.link, path: item.path })),
-            attachments: entry['attachments'].map((item) => ({
-                link: item.link,
-                key: item.hash.slice('sha256:'.length),
-                url: attachmentPath(item.hash, item.path),
-                name: item.path.slice(item.path.lastIndexOf('/') + 1),
-                ...(item.width === undefined || item.height === undefined
-                    ? {}
-                    : { width: item.width, height: item.height })
-            })),
+            // A canvas is no attachment (issue 160): an entry that an older
+            // version of the tool wrote, or a held update, can still list
+            // one. Its bytes hold the vault paths of the notes on it and the
+            // text of its cards, so no output of the build names its file,
+            // and a link or an embed of it is plain text (business rule 5).
+            // The deployment reads the same list, so it never uploads it.
+            attachments: entry['attachments']
+                .filter((item) => !isCanvasPath(item.path))
+                .map((item) => ({
+                    link: item.link,
+                    key: item.hash.slice('sha256:'.length),
+                    url: attachmentPath(item.hash, item.path),
+                    name: item.path.slice(item.path.lastIndexOf('/') + 1),
+                    ...(item.width === undefined || item.height === undefined
+                        ? {}
+                        : { width: item.width, height: item.height })
+                })),
             ...(isNoteType(noteType) ? { noteType } : {}),
             ...(isOriginal(original) ? { original: original.url } : {})
         })

@@ -117,9 +117,9 @@ exports[`rendering of the Markdown forms on the site embed-base: An embed of a b
 <p><a href="/-/attachments/497bb257370925f6ccbf70cb2030c2422b15f954a4d4f6efaead7dcc2368945a/Plants.base">Plants.base</a></p>"
 `;
 
-exports[`rendering of the Markdown forms on the site embed-canvas: An embed of a canvas is a link (REN-11, R45). 1`] = `
+exports[`rendering of the Markdown forms on the site embed-canvas: A canvas is no attachment (issue 160): until the page of a canvas exists, an embed of a canvas is plain text, never a link and never the bytes of the canvas (business rule 5, REN-11). 1`] = `
 "
-<p><a href="/-/attachments/fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6/Bed%20layout.canvas">Bed layout.canvas</a></p>"
+<p><span class="not-published">Bed layout.canvas</span></p>"
 `;
 
 exports[`rendering of the Markdown forms on the site callout-types: Each type of callout, an alias of a type and a type in capitals are callouts with their type, as the reading view of Obsidian marks them (REN-01). 1`] = `

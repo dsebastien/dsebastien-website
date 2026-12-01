@@ -43,6 +43,15 @@ const ODD = 'Attachments/shed.constructor'
 const ODD_BYTES = 'Invented bytes of a file with an odd name.\n'
 const ODD_KEY = 'fc39dee91a025660efc6ef902ba1695ddfe24e3192e57c95081c3a010d28f5e2'
 const ODD_URL = `/-/attachments/${ODD_KEY}/shed.constructor`
+/**
+ * A note that embeds a canvas (issue 160). Its entry lists the canvas, as an
+ * older version of the tool wrote it and as a held update keeps it: a canvas
+ * is no attachment, so the build shows the embed as plain text.
+ */
+const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
+const EMBED_FILE = '-/note/f3d234b38903bb02.html'
+const CANVAS = '50 Field guide/Bed layout.canvas'
+const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
 
 let stores: TestStores | undefined
 let vault = ''
@@ -84,8 +93,27 @@ beforeAll(async () => {
         contentStore,
         attachmentStorage: stores.attachmentStorage
     })
-    const planned = await plan(device, { include: [PLAN, TOUR, POND] })
+    const planned = await plan(device, { include: [PLAN, TOUR, POND, EMBED] })
     await publish(device, planned.id, { time: TIME, device: 'garden-shed', face: 'plugin' })
+    // The entry and the storage that an older version of the tool left: the
+    // entry of the note lists the canvas, and the storage has its bytes.
+    const manifest = join(contentStore, 'manifest')
+    for (const name of await readdir(manifest)) {
+        const text = await Bun.file(join(manifest, name)).text()
+        if (text.includes(`"path": "${EMBED}"`)) {
+            await writeFile(
+                join(manifest, name),
+                text.replace(
+                    '"attachments": [],',
+                    `"attachments": [{ "hash": "sha256:${CANVAS_KEY}", "link": "Bed layout.canvas", "path": "${CANVAS}", "size": 206 }],`
+                )
+            )
+        }
+    }
+    await writeFile(
+        join(stores.attachmentStorage, CANVAS_KEY),
+        await Bun.file(join(vault, CANVAS)).bytes()
+    )
 
     // The output folder is inside the site, in a folder that git ignores.
     const cache = join(SITE, '.cache')
@@ -146,6 +174,54 @@ describe('build of notes with attachments', () => {
         expect(await readOutput(POND_FILE)).toContain(
             `<img src="${IMAGE_URL}" alt="The plan of the plots" width="16" height="12" decoding="async" fetchpriority="high">`
         )
+    })
+
+    // Issue 160, business rule 5: a canvas is no attachment, also when an
+    // entry still lists it. No output of the build names its file or holds
+    // its text, and no address ends in .canvas.
+    test('shows an embed of a canvas as plain text, also when the entry still lists the canvas', async () => {
+        const html = await readOutput(EMBED_FILE)
+        expect(html).toContain('<span class="not-published">Bed layout.canvas</span>')
+        expect(html).not.toContain('/-/attachments/')
+    })
+
+    test('names the canvas in no output and gives no address that ends in .canvas', async () => {
+        const files = (await readdir(outputPath(), { recursive: true })).map((file) =>
+            file.replaceAll('\\', '/')
+        )
+        expect(files.filter((file) => file.toLowerCase().includes('canvas'))).toEqual([])
+        const texts = files.filter((file) =>
+            /\.(?:html|md|txt|json|xml|js|css|webmanifest)$/u.test(file)
+        )
+        expect(texts.length).toBeGreaterThan(0)
+        const naming: string[] = []
+        for (const file of texts) {
+            const text = await readOutput(file)
+            // The key of the canvas, the text of its text card and the vault
+            // path of the note on its file card: only the bytes of the canvas
+            // hold them.
+            for (const mark of [CANVAS_KEY, 'North bed', '10 Garden/Compost basics']) {
+                if (text.includes(mark)) {
+                    naming.push(`${file}: ${mark}`)
+                }
+            }
+            // An address: a link, a source, a place of a sitemap, the
+            // destination of a Markdown link, or a hashed path.
+            if (
+                /(?:href|src)="[^"]*\.canvas"|<loc>[^<]*\.canvas<\/loc>|\]\([^)]*\.canvas\)|\/-\/attachments\/[^\s"')]*\.canvas/iu.test(
+                    text
+                )
+            ) {
+                naming.push(`${file}: an address that ends in .canvas`)
+            }
+        }
+        expect(naming).toEqual([])
+        const map = JSON.parse(await readOutput('-/resolver-map.json')) as Record<string, unknown>
+        const addresses = Object.values(map).flatMap((part) =>
+            typeof part === 'object' && part !== null ? Object.keys(part) : []
+        )
+        expect(addresses.length).toBeGreaterThan(0)
+        expect(addresses.filter((address) => address.toLowerCase().endsWith('.canvas'))).toEqual([])
     })
 
     test('writes the hashed path of each attachment into the resolver map, and no file into the output', async () => {
@@ -236,6 +312,7 @@ describe('plain local server of attachments', () => {
         for (const path of [
             `/-/attachments/${DENIED_KEY}/shed-key.png`,
             `/-/attachments/${IMAGE_KEY}/other-name.png`,
+            `/-/attachments/${CANVAS_KEY}/Bed%20layout.canvas`,
             `/-/attachments/${IMAGE_KEY}`,
             `/-/attachments/..%2F..%2Fpackage.json`
         ]) {

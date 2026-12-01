@@ -11,7 +11,7 @@ import type { Configuration } from './configuration.ts'
 import { openProposals } from './edits.ts'
 import type { EditEvent, EditsLog } from './edits.ts'
 import { guardOfPath } from './guards.ts'
-import { LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
+import { isCanvasPath, LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
 import type { Targets } from './links.ts'
 import { keepsFingerprint } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
@@ -199,8 +199,8 @@ export interface Scan {
      * name is in such a folder, hidden names included, and the scan has no
      * file at its path with the hash of the entry (the file may have moved
      * there, and another file may have its old path: names only, so it fails
-     * closed). Such an attachment leaves the attachment storage, whatever the
-     * plan holds.
+     * closed). A canvas counts as such a file too (issue 160). Such an
+     * attachment leaves the attachment storage, whatever the plan holds.
      */
     readonly isGuardedFile: (path: string, hash: string) => Promise<boolean>
     /**
@@ -798,6 +798,12 @@ export async function computeQueue(input: {
         }
     }
     const isGuardedFile = async (path: string, hash: string): Promise<boolean> => {
+        // A canvas counts for no note, as a file under a guard: only an entry
+        // of an older version lists one (rule 3 of "The attachments of a
+        // note", issue 160).
+        if (isCanvasPath(path)) {
+            return true
+        }
         if (input.configuration.denyList.some((folder) => path.startsWith(`${folder}/`))) {
             return true
         }

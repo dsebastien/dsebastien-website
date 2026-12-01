@@ -452,12 +452,14 @@
             "links": [{ "link": "From", "path": "From.md" }]
         },
         {
-            "name": "a link to a file that is not a note is an attachment; a file under a guard and a name that ends in .md in capital letters give nothing",
+            "name": "a link to a file that is not a note is an attachment; a file under a guard, a name that ends in .md in capital letters and a canvas in any letter case give nothing (issue 160)",
             "files": [
                 "Alpha.md",
+                "Attachments/board.canvas.png",
                 "Attachments/plan.png",
                 "Drafts/Draft.MD",
                 "From.md",
+                "Kitchen/Wall.CANVAS",
                 "Kitchen/board.canvas",
                 "Locked/key.png",
                 "Notes/plan.png.md"
@@ -469,8 +471,8 @@
                     "path": "Attachments/plan.png"
                 },
                 {
-                    "link": "board.canvas",
-                    "path": "Kitchen/board.canvas"
+                    "link": "board.canvas.png",
+                    "path": "Attachments/board.canvas.png"
                 },
                 {
                     "link": "plan.png",
@@ -478,7 +480,7 @@
                 }
             ],
             "from": "From.md",
-            "text": "![[plan.png]] ![[key.png]] [[Draft.MD]] ![plan](Attachments/plan.png) [[board.canvas]] [[Alpha]] [[plan.png.md]] ![[plan.png|300]]\n",
+            "text": "![[plan.png]] ![[key.png]] [[Draft.MD]] ![plan](Attachments/plan.png) [[board.canvas]] ![[Board.Canvas]] [[Wall.CANVAS]] [[board.canvas.png]] [[Alpha]] [[plan.png.md]] ![[plan.png|300]]\n",
             "links": [
                 {
                     "link": "Alpha",

@@ -1210,6 +1210,93 @@ describe('parity of the withdrawn keys', () => {
         )
         expect(fromTypeScript.storage).toEqual({})
     }, 240_000)
+
+    // Issue 160: an entry that an older version wrote lists a canvas, which
+    // is no attachment now. Both implementations delete it from the
+    // attachment storage and write its key into withdrawn.json, whether the
+    // note is held, updated or unpublished in that first publication.
+    const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
+    const CANVAS = '50 Field guide/Bed layout.canvas'
+    const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
+
+    async function canvasStory(
+        toolOf: (vault: string, copy: string) => Tool,
+        way: 'held' | 'updated' | 'unpublished'
+    ): Promise<Result & { status: string }> {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        const tool = toolOf(vault, copy)
+        await tool.publish({ include: [EMBED] }, TIME)
+        const folder = join(copy, 'manifest')
+        for (const name of await readdir(folder)) {
+            const text = await Bun.file(join(folder, name)).text()
+            await writeFile(
+                join(folder, name),
+                text.replace(
+                    '"attachments": [],',
+                    `"attachments": [
+    {
+      "hash": "sha256:${CANVAS_KEY}",
+      "link": "Bed layout.canvas",
+      "path": "${CANVAS}",
+      "size": 206
+    }
+  ],`
+                )
+            )
+        }
+        await git(copy, 'add', '--all')
+        await git(copy, 'commit', '--quiet', '--message', 'An entry of an older version')
+        await sealHead(copy)
+        await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
+        await writeFile(
+            join(storageOf(copy), CANVAS_KEY),
+            await Bun.file(join(vault, CANVAS)).bytes()
+        )
+        const queue = await tool.status()
+        if (way === 'held') {
+            await tool.publish({ include: [], hold: [EMBED], accept: [EMBED] }, LATER)
+        } else if (way === 'updated') {
+            // The update drops the canvas, and the plan still names the entry
+            // in guardedAttachments, as for a file under a guard.
+            await tool.publish({ include: [], accept: [EMBED] }, LATER)
+        } else {
+            await tool.unpublish([EMBED], LATER)
+        }
+        return { ...(await resultOf(vault, copy)), status: queue }
+    }
+
+    test.each(['held', 'updated', 'unpublished'] as const)(
+        'both implementations withdraw the canvas of an older entry whose note is %s',
+        async (way) => {
+            const fromTypeScript = await canvasStory(typescriptTool, way)
+            const fromRust = await canvasStory(rustTool, way)
+
+            expect(fromRust.status).toEqual(fromTypeScript.status)
+            expect(fromRust.store).toEqual(fromTypeScript.store)
+            expect(fromRust.storage).toEqual(fromTypeScript.storage)
+            expect(fromTypeScript.store['withdrawn.json']).toBe(
+                `{
+  "keys": [
+    "${CANVAS_KEY}"
+  ]
+}
+`
+            )
+            expect(fromTypeScript.storage).toEqual({})
+            expect(JSON.parse(fromTypeScript.status)).toMatchObject({
+                technicalUpdates: [EMBED]
+            })
+            // Only a held entry, until its update, and an unpublished entry,
+            // which keeps its last lists, still name the canvas.
+            const naming = Object.entries(fromTypeScript.store).filter(
+                ([path, text]) => path.startsWith('manifest/') && text.includes(CANVAS)
+            )
+            expect(naming.length).toBe(way === 'updated' ? 0 : 1)
+        },
+        240_000
+    )
 })
 
 // A run that stops halfway (issue 36): each implementation must put back what

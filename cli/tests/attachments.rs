@@ -510,3 +510,149 @@ fn the_repair_of_a_lost_file_never_reads_a_file_above_the_size_limit_that_an_ent
     assert_eq!(paths(&report["attachmentsUploaded"]), Vec::<String>::new());
     assert_eq!(paths(&report["warnings"]), [IMAGE]);
 }
+
+// Issue 160: a canvas is no attachment (rule 3 of "The attachments of a
+// note"). Its bytes hold the vault path of each note on it and the text of
+// each text card. An entry that an older version wrote can still list it: the
+// canvas counts for no note, as a file under a guard. The TypeScript twin is
+// in `apps/plugin/src/publishing/publication.spec.ts`.
+const EMBED: &str = "50 Field guide/Embeds/Embed of a canvas.md";
+const CANVAS: &str = "50 Field guide/Bed layout.canvas";
+const CANVAS_KEY: &str = "fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6";
+
+/// The text of each manifest entry of the copy.
+fn entries(copy: &Path) -> Vec<String> {
+    fs::read_dir(copy.join("manifest"))
+        .expect("the manifest can be listed")
+        .map(|entry| {
+            fs::read_to_string(entry.expect("the entry can be read").path())
+                .expect("the entry can be read")
+        })
+        .collect()
+}
+
+/// Publishes the note that embeds the canvas, then makes its entry and the
+/// attachment storage what an older version of the tool left: the entry lists
+/// the canvas, and the storage has its bytes under its key.
+fn older_canvas_entry(setup: &Setup) {
+    assert_eq!(paths(&setup.publish(&[EMBED], &[])["published"]), [EMBED]);
+    let folder = setup.copy.join("manifest");
+    for entry in fs::read_dir(&folder).expect("the manifest can be listed") {
+        let path = entry.expect("the entry can be read").path();
+        let text = fs::read_to_string(&path).expect("the entry can be read");
+        let mut value: Value = serde_json::from_str(&text).expect("the entry is JSON");
+        value["attachments"] = json!([{
+            "hash": format!("sha256:{CANVAS_KEY}"),
+            "link": "Bed layout.canvas",
+            "path": CANVAS,
+            "size": 206
+        }]);
+        let mut written = serde_json::to_string_pretty(&value).expect("the entry is written");
+        written.push('\n');
+        fs::write(&path, written).expect("the entry is written");
+    }
+    let copy = text(&setup.copy);
+    git(&["-C", copy, "add", "--all"]);
+    git(&[
+        "-C",
+        copy,
+        "commit",
+        "--quiet",
+        "--message",
+        "An entry of an older version",
+    ]);
+    git(&["-C", copy, "push", "--quiet", "origin", "HEAD:main"]);
+    fs::copy(
+        setup.vault.join(CANVAS),
+        setup.stores.attachment_storage().join(CANVAS_KEY),
+    )
+    .expect("the storage has the canvas");
+}
+
+#[test]
+fn a_link_to_a_canvas_uploads_nothing_and_gives_no_attachment_item() {
+    let setup = set_up();
+
+    let report = setup.publish(&[EMBED], &[]);
+
+    assert_eq!(paths(&report["published"]), [EMBED]);
+    assert_eq!(setup.storage(), Vec::<String>::new());
+    let entries = entries(&setup.copy);
+    assert_eq!(entries.len(), 1);
+    assert!(
+        entries[0].contains("\"attachments\": [],"),
+        "{}",
+        entries[0]
+    );
+    assert!(!entries[0].contains(".canvas"), "{}", entries[0]);
+    assert!(!setup.copy.join("withdrawn.json").exists());
+}
+
+#[test]
+fn an_older_entry_that_lists_a_canvas_makes_its_note_a_technical_update() {
+    let setup = set_up();
+    older_canvas_entry(&setup);
+
+    let output = setup.run(&["status"]);
+
+    assert!(output.status.success(), "{}", errors_of(&output));
+    let queue: Value = serde_json::from_slice(&output.stdout).expect("the queue is JSON");
+    assert_eq!(paths(&queue["changed"]), [EMBED]);
+    assert_eq!(paths(&queue["technicalUpdates"]), [EMBED]);
+}
+
+#[test]
+fn the_canvas_of_an_older_entry_leaves_the_storage_and_goes_to_the_withdrawn_keys() {
+    let withdrawn = format!("{{\n  \"keys\": [\n    \"{CANVAS_KEY}\"\n  ]\n}}\n");
+    // The way of the note in the first publication, and whether an entry
+    // still names the canvas after it: a held entry until its update, and an
+    // unpublished entry, which keeps its last lists. The site reads neither.
+    for (way, listed) in [
+        ("held", true),
+        ("updated", false),
+        ("unpublished", true),
+        ("removed by force", false),
+    ] {
+        let setup = set_up();
+        older_canvas_entry(&setup);
+
+        let report = match way {
+            "held" => {
+                let output = setup.run(&["plan", &format!("--hold={EMBED}")]);
+                assert!(output.status.success(), "{}", errors_of(&output));
+                let plan: Value = serde_json::from_slice(&output.stdout).expect("the plan is JSON");
+                // The entry would lose a file: the command line names it (rule 10).
+                assert_eq!(paths(&plan["plan"]["guardedAttachments"]), [EMBED], "{way}");
+                let output = setup.run(&[
+                    "plan",
+                    &format!("--hold={EMBED}"),
+                    &format!("--accept={EMBED}"),
+                ]);
+                assert!(output.status.success(), "{}", errors_of(&output));
+                let plan: Value = serde_json::from_slice(&output.stdout).expect("the plan is JSON");
+                let output = setup.apply(plan["id"].as_str().expect("the plan has an id"));
+                serde_json::from_slice(&output.stdout)
+                    .unwrap_or_else(|_| panic!("the report is JSON: {}", errors_of(&output)))
+            }
+            "updated" => setup.publish(&[], &[]),
+            "unpublished" => setup.publish(&[], &[EMBED]),
+            _ => {
+                setup.add_ignore(EMBED);
+                setup.publish(&[], &[])
+            }
+        };
+
+        assert_eq!(paths(&report["attachmentsDeleted"]), [CANVAS_KEY], "{way}");
+        assert_eq!(setup.storage(), Vec::<String>::new(), "{way}");
+        assert_eq!(
+            fs::read_to_string(setup.copy.join("withdrawn.json")).expect("the list exists"),
+            withdrawn,
+            "{way}"
+        );
+        let named = entries(&setup.copy)
+            .iter()
+            .filter(|text| text.contains(CANVAS))
+            .count();
+        assert_eq!(named, usize::from(listed), "{way}");
+    }
+}

@@ -1269,6 +1269,122 @@ describe('attachments of a publication', () => {
         expect(report.warnings.map((warning) => warning.path)).toEqual([IMAGE])
         expect(reads.filter((path) => path === IMAGE)).toEqual([])
     }, 60_000)
+
+    // Issue 160: a canvas is no attachment (rule 3 of "The attachments of a
+    // note"). Its bytes hold the vault path of each note on it and the text
+    // of each text card. An entry that an older version wrote can still list
+    // it: the canvas counts for no note, as a file under a guard.
+    const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
+    const CANVAS = '50 Field guide/Bed layout.canvas'
+    const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
+    const WITHDRAWN = `{
+  "keys": [
+    "${CANVAS_KEY}"
+  ]
+}
+`
+
+    /** The text of each manifest entry of the copy. */
+    async function entries(copy: string): Promise<string[]> {
+        const folder = join(copy, 'manifest')
+        return await Promise.all(
+            (await readdir(folder)).map((name) => Bun.file(join(folder, name)).text())
+        )
+    }
+
+    /**
+     * Publishes the note that embeds the canvas, then makes its entry and the
+     * attachment storage what an older version of the tool left: the entry
+     * lists the canvas, and the storage has its bytes under its key.
+     */
+    async function olderCanvasEntry(setup: Setup): Promise<void> {
+        expect((await publishNotes(setup, { include: [EMBED] })).published).toEqual([EMBED])
+        const folder = join(setup.copy, 'manifest')
+        for (const name of await readdir(folder)) {
+            const text = await Bun.file(join(folder, name)).text()
+            await writeFile(
+                join(folder, name),
+                text.replace(
+                    '"attachments": [],',
+                    `"attachments": [
+    {
+      "hash": "sha256:${CANVAS_KEY}",
+      "link": "Bed layout.canvas",
+      "path": "${CANVAS}",
+      "size": 206
+    }
+  ],`
+                )
+            )
+        }
+        await commitInCopy(setup.copy, 'An entry of an older version')
+        await writeFile(
+            join(setup.stores.attachmentStorage, CANVAS_KEY),
+            await Bun.file(join(setup.vault, CANVAS)).bytes()
+        )
+    }
+
+    test('a link to a canvas uploads nothing and gives no attachment item', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+
+        const report = await publishNotes(setup, { include: [EMBED] })
+
+        expect(report.published).toEqual([EMBED])
+        expect(await storage(stores)).toEqual([])
+        const [entry] = await entries(setup.copy)
+        expect(entry).toContain('"attachments": [],')
+        expect(entry).not.toContain('.canvas')
+        expect(await Bun.file(join(setup.copy, 'withdrawn.json')).exists()).toBe(false)
+    }, 60_000)
+
+    test('an older entry that lists a canvas makes its note a technical update', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        await olderCanvasEntry(setup)
+
+        const queue = await status(setup.device)
+
+        expect(queue.changed).toEqual([EMBED])
+        expect(queue.technicalUpdates).toEqual([EMBED])
+    }, 60_000)
+
+    test.each([
+        ['held', { include: [], hold: [EMBED] }, true],
+        ['updated', { include: [] }, false],
+        ['unpublished', { include: [], remove: [EMBED] }, true],
+        ['removed by force', { include: [] }, false]
+    ] as const)(
+        'the canvas of an older entry leaves the storage and goes to withdrawn.json when its note is %s',
+        async (way, selection, listed) => {
+            await using stores = await makeTestStores()
+            const setup = await setUp(stores)
+            await olderCanvasEntry(setup)
+            if (way === 'removed by force') {
+                await addIgnore(setup.vault, EMBED)
+            }
+
+            const planned = await plan(setup.device, {
+                include: [...selection.include],
+                ...('hold' in selection ? { hold: [...selection.hold] } : {}),
+                ...('remove' in selection ? { remove: [...selection.remove] } : {})
+            })
+            const report = await publish(setup.device, planned.id, RUN)
+
+            expect(report.attachmentsDeleted).toEqual([CANVAS_KEY])
+            expect(await storage(stores)).toEqual([])
+            expect(await Bun.file(join(setup.copy, 'withdrawn.json')).text()).toBe(WITHDRAWN)
+            // A held entry still names the canvas until its update, and an
+            // unpublished entry keeps its last lists: the site reads neither.
+            const named = (await entries(setup.copy)).filter((text) => text.includes(CANVAS))
+            expect(named.length).toBe(listed ? 1 : 0)
+            // The pushed commit holds the same list.
+            expect(await git('--git-dir', stores.contentStore, 'show', 'main:withdrawn.json')).toBe(
+                WITHDRAWN.trimEnd()
+            )
+        },
+        60_000
+    )
 })
 
 /** The device with a vault that records the path of each read of a file, text or bytes. */

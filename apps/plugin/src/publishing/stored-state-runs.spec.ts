@@ -487,6 +487,107 @@ describe('the stored state of a check (issue 151, R121)', () => {
         300_000
     )
 
+    // Issue 160: a canvas is no attachment now. The stored state keeps the
+    // link paths of a note and the facts of the bytes of a file, never the
+    // targets of the links, so a state that an older build kept, with a
+    // record of a canvas, cannot make the canvas an attachment again.
+    test('a stored state that holds a record of a canvas, as an older build kept it, gives no attachment item (issue 160)', async () => {
+        const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
+        const CANVAS = '50 Field guide/Bed layout.canvas'
+        const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
+        await using stores = await makeTestStores()
+        const world = await worldOf(stores)
+        await pastTheMargin()
+        await check(world.stored)
+        const first = await plan(world.stored, { include: [EMBED] })
+        await publish(world.stored, first.id, RUN)
+        // The entry and the storage that an older version left: the entry
+        // lists the canvas, and the storage has its bytes under its key.
+        const folder = join(world.copy, 'manifest')
+        for (const name of await readdir(folder)) {
+            const text = await readFile(join(folder, name), 'utf8')
+            await writeFile(
+                join(folder, name),
+                text.replace(
+                    '"attachments": [],',
+                    `"attachments": [
+    {
+      "hash": "sha256:${CANVAS_KEY}",
+      "link": "Bed layout.canvas",
+      "path": "${CANVAS}",
+      "size": 206
+    }
+  ],`
+                )
+            )
+        }
+        await git('-C', world.copy, 'add', '--all')
+        await git(
+            '-C',
+            world.copy,
+            'commit',
+            '--quiet',
+            '--message',
+            'An entry of an older version'
+        )
+        await sealHead(world.copy)
+        await git('-C', world.copy, 'push', '--quiet', 'origin', 'HEAD:main')
+        await copyFile(join(world.vault, CANVAS), join(stores.attachmentStorage, CANVAS_KEY))
+        await pastTheMargin()
+        await check(world.stored)
+        // The record of the canvas that an older build kept: its stat and
+        // the facts of its bytes, in the stored state of the device.
+        const local = world.stored.local
+        const files = JSON.parse((await local.loadCheckState?.('files')) ?? '') as {
+            files: unknown[]
+        }
+        const canvasStat = await world.stored.vault.stat?.(CANVAS)
+        expect(canvasStat).toBeDefined()
+        files.files = [
+            ...files.files.filter((row) => !(Array.isArray(row) && row[0] === CANVAS)),
+            [
+                CANVAS,
+                canvasStat?.size,
+                canvasStat?.mtime,
+                canvasStat?.ctime,
+                canvasStat?.file,
+                { hash: `sha256:${CANVAS_KEY}` }
+            ]
+        ]
+        const filesText = JSON.stringify(files)
+        const header = JSON.parse((await local.loadCheckState?.('state')) ?? '') as {
+            parts: { files: string }
+        }
+        header.parts.files = new Bun.CryptoHasher('sha256').update(filesText).digest('hex')
+        await local.saveCheckState?.('files', filesText)
+        await local.saveCheckState?.('state', JSON.stringify(header))
+
+        const stored = await check(world.stored)
+        const full = await check(world.none)
+        const planned = await plan(world.stored, { include: [] })
+        const report = await publish(world.stored, planned.id, RUN)
+
+        // The check took notes from the stored state, and gives what a full check gives.
+        expect(stored.notes?.stored ?? 0).toBeGreaterThan(0)
+        expect(stored.text).toBe(full.text)
+        expect(stored.status.queue.technicalUpdates).toEqual([EMBED])
+        expect(planned.plan.update).toEqual([EMBED])
+        expect(report.updated).toEqual([EMBED])
+        expect(report.attachmentsDeleted).toEqual([CANVAS_KEY])
+        for (const name of await readdir(folder)) {
+            expect(await readFile(join(folder, name), 'utf8')).not.toContain(CANVAS)
+        }
+        expect(await readdir(stores.attachmentStorage)).toEqual([])
+        expect(await readFile(join(world.copy, 'withdrawn.json'), 'utf8')).toBe(
+            `{
+  "keys": [
+    "${CANVAS_KEY}"
+  ]
+}
+`
+        )
+    }, 120_000)
+
     test('an edit that keeps the size and the time of a published note and adds the ignore property is a forced removal', async () => {
         await using stores = await makeTestStores()
         const world = await worldOf(stores)

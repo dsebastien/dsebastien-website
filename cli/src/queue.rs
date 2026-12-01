@@ -15,7 +15,7 @@ use crate::edits::{EditLog, Event};
 use crate::frontmatter::{remove_property, set_property};
 use crate::guards::{guard_of, in_deny_list};
 use crate::hash::content_hash;
-use crate::links::{LinkIndex, link_paths_of, resolve_links, same_links};
+use crate::links::{LinkIndex, is_canvas, link_paths_of, resolve_links, same_links};
 use crate::manifest::{ManifestEntry, State, keeps_fingerprint};
 use crate::names::{
     first_part, folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
@@ -226,9 +226,15 @@ impl Scan {
     /// name is in such a folder, hidden names included, and the scan has no
     /// file at its path with the hash of the entry (the file may have moved
     /// there, and another file may have its old path: names only, so it fails
-    /// closed). Such an attachment leaves the attachment storage, whatever the
-    /// plan holds.
+    /// closed). A canvas counts as such a file too (issue 160). Such an
+    /// attachment leaves the attachment storage, whatever the plan holds.
     pub fn is_guarded_file(&self, vault: &Vault, path: &str, hash: &str) -> bool {
+        // A canvas counts for no note, as a file under a guard: only an entry
+        // of an older version lists one (rule 3 of "The attachments of a
+        // note", issue 160).
+        if is_canvas(path) {
+            return true;
+        }
         if self
             .configuration
             .deny_list

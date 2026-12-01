@@ -387,14 +387,29 @@
         {
             "id": "embed-canvas",
             "note": "50 Field guide/Embeds/Embed of a canvas.md",
-            "covers": "An embed of a canvas is a link (REN-11, R45).",
+            "covers": "A canvas is no attachment (issue 160): until the page of a canvas exists, an embed of a canvas is plain text, never a link and never the bytes of the canvas (business rule 5, REN-11).",
             "source": "^!\\[\\[Bed layout\\.canvas\\]\\]$",
             "checks": [
                 {
-                    "has": "a[href^=\"/-/attachments/\"][href$=\".canvas\"]"
+                    "has": "a",
+                    "text": "Bed layout",
+                    "count": 0
+                },
+                {
+                    "has": ".not-published",
+                    "text": "Bed layout"
+                },
+                {
+                    "lacks": "/-/attachments/"
+                },
+                {
+                    "lacks": ".canvas\""
                 },
                 {
                     "lacks": "North bed"
+                },
+                {
+                    "lacks": "Compost basics"
                 },
                 {
                     "lacks": "![["

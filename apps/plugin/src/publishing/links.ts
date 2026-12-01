@@ -413,11 +413,21 @@ export interface Targets {
 }
 
 /**
+ * True when the name of a vault path ends in `.canvas` in any letter case
+ * (rule 3 of "The attachments of a note", issue 160): a canvas is never an
+ * attachment. Its bytes hold the vault path of each note on it and the text
+ * of each text card. The Rust twin is `is_canvas` of `cli/src/links.rs`.
+ */
+export function isCanvasPath(path: string): boolean {
+    return smallLetters(path).endsWith('.canvas')
+}
+
+/**
  * The targets of the links of a note: one item per link path that has a
  * target, sorted by the link path. A target that a guard excludes gives no
  * item, and a file whose name ends in `.md` in another letter case gives
  * none: it is not a note, and as an attachment it would pass the guard of
- * the ignore property.
+ * the ignore property. A canvas gives none either (issue 160).
  */
 export function linksOf(
     source: string,
@@ -444,7 +454,7 @@ export function linksOfPaths(
         }
         if (path.endsWith('.md')) {
             links.push({ link, path })
-        } else if (!smallLetters(path).endsWith('.md')) {
+        } else if (!smallLetters(path).endsWith('.md') && !isCanvasPath(path)) {
             files.push({ link, path })
         }
     }
