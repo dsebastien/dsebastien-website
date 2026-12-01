@@ -73,7 +73,7 @@ html.palette-open {
 }
 
 .palette-option-title {
-    @apply font-semibold break-words;
+    @apply font-semibold wrap-anywhere;
 }
 
 .palette-option-under {

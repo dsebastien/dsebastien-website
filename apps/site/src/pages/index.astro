@@ -120,7 +120,7 @@ function counted(value: number, one: string, many: string): string {
                         <ol class='grid gap-2'>
                             {(list.pages[0]?.notes ?? []).slice(0, RECENT_ON_HOME).map((note) => (
                                 <li class='flex items-baseline justify-between gap-4'>
-                                    <a class='link-control min-w-0 break-words' href={note.path}>
+                                    <a class='link-control min-w-0' href={note.path}>
                                         {note.title}
                                     </a>
                                     {note.date !== undefined && (

@@ -20,7 +20,7 @@ const { notes } = Astro.props
     </h2>
     <ul class='grid gap-3 sm:grid-cols-2'>
         {notes.map((note) => (
-            <li data-related-note={note.signal}>
+            <li class='min-w-0' data-related-note={note.signal}>
                 <a class='card-link h-full' href={note.path}>
                     <span class='block font-semibold break-words'>{note.title}</span>
                     <span class='mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>

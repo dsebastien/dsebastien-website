@@ -41,6 +41,8 @@ import { MOBILE_RULES, type MobileFinding } from './mobile-rules.ts'
 const SITE = fileURLToPath(new URL('..', import.meta.url))
 const WIDE = '50 Field guide/Text/Wide content.md'
 const PROPERTIES = '50 Field guide/Text/Properties.md'
+/** A note with neighbors in its local graph. */
+const GRAPH_NOTE = '10 Garden/Rain barrel.md'
 /** A folder with no folder note: the site shows a list (URL-16). */
 const LIST_FOLDER = '50 Field guide/Text'
 const WIDTHS = [320, 390, 768] as const
@@ -419,26 +421,82 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 60_000)
 
-    // Issue 185: the title of a note in a card or a row of a list page is one
-    // long word with no break point. The page takes such a word in every title
-    // of its list, with and without motion, and must not scroll sideways.
+    // Issue 185: the title of a note in a card or a row of a list is one long
+    // word with no break point. Each list takes such a word in each of its
+    // titles, with and without motion: the page must not scroll sideways, and
+    // the first title must stay whole inside its list (not cut, not hidden).
     test('a list title of one long word does not make a phone page scroll sideways', async () => {
         const word = 'Greenhousewateringcanrotationscheduleforthewholesummerandcompostbins'
-        const titles = [
-            '[data-listed-note] > span:first-child',
-            '[data-backlink] > a',
-            '.search-result-link',
-            'main section ul > li > a'
-        ].join(', ')
-        const lists = [
-            { name: 'folder', path: folderPath('50 Field guide') },
-            { name: 'folder list', path: folderPath(LIST_FOLDER) },
-            { name: 'type hub', path: '' },
-            { name: 'tag page', path: tagPagePath('garden', 1) },
-            { name: 'other', path: otherNotesPath(1) },
-            { name: 'recent', path: recentPath('updated', 1) },
-            { name: 'backlinks', path: '' },
-            { name: 'search', path: `${SEARCH_PATH}?q=garden` }
+        const listed = '[data-listed-note] > span:first-child'
+        const hrefOf = async (page: Page, from: string, selector: string): Promise<string> => {
+            await page.goto(from)
+            return (await page.locator(selector).first().getAttribute('href')) ?? ''
+        }
+        const lists: {
+            name: string
+            path: (page: Page) => Promise<string> | string
+            titles: string
+            open?: (page: Page) => Promise<void>
+        }[] = [
+            {
+                name: 'folder cards',
+                path: () => folderPath('50 Field guide'),
+                titles: 'main section ul.grid > li > a'
+            },
+            {
+                name: 'folder rows',
+                path: () => folderPath(LIST_FOLDER),
+                titles: 'main section ul.card > li > a'
+            },
+            {
+                name: 'type hub',
+                path: (page) => hrefOf(page, canonicalPath(WIDE), '[data-type-badge]'),
+                titles: listed
+            },
+            { name: 'tag page', path: () => tagPagePath('garden', 1), titles: listed },
+            { name: 'other', path: () => otherNotesPath(1), titles: listed },
+            { name: 'recent', path: () => recentPath('updated', 1), titles: listed },
+            {
+                name: 'backlinks',
+                path: (page) =>
+                    hrefOf(page, canonicalPath(BUDGET_SAMPLE.hub), 'a[href^="/-/backlinks/"]'),
+                titles: '[data-backlink] > a'
+            },
+            {
+                name: 'search',
+                path: () => `${SEARCH_PATH}?q=garden`,
+                titles: '.search-result-link',
+                open: async (page) => {
+                    await page.waitForSelector('.search-result')
+                }
+            },
+            { name: 'home recent', path: () => '/', titles: '[data-recent] ol > li > a' },
+            {
+                name: 'related notes',
+                path: () => canonicalPath(BUDGET_SAMPLE.hub),
+                titles: '[data-related-note] > a > span:first-child'
+            },
+            {
+                name: 'local graph',
+                path: () => canonicalPath(GRAPH_NOTE),
+                titles: '[data-graph-neighbors] a',
+                open: async (page) => {
+                    await page.locator('[data-sheet-button="graph"]').tap()
+                    await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+                }
+            },
+            {
+                name: 'palette',
+                path: () => canonicalPath(WIDE),
+                titles: '.palette-option-title',
+                open: async (page) => {
+                    await page.locator('[data-palette]').first().tap()
+                    const field = page.getByRole('dialog').getByRole('combobox')
+                    await field.waitFor()
+                    await field.fill('gar')
+                    await page.getByRole('dialog').getByRole('option').first().waitFor()
+                }
+            }
         ]
         const wide: string[] = []
         for (const width of [320, 360, 390]) {
@@ -447,31 +505,57 @@ describe('the mobile rules (issue 91)', () => {
                 try {
                     const page = await context.newPage()
                     for (const list of lists) {
-                        let path = list.path
-                        if (list.name === 'type hub' || list.name === 'backlinks') {
-                            const [from, selector] =
-                                list.name === 'type hub'
-                                    ? [canonicalPath(WIDE), '[data-type-badge]']
-                                    : [canonicalPath(BUDGET_SAMPLE.hub), 'a[href^="/-/backlinks/"]']
-                            await page.goto(from)
-                            path = (await page.locator(selector).first().getAttribute('href')) ?? ''
-                        }
-                        await visit(page, path)
-                        if (list.name === 'search') await page.waitForSelector('.search-result')
+                        const label = `${list.name} at ${String(width)} px${reduced ? ', less motion' : ''}`
+                        await visit(page, await list.path(page))
+                        await list.open?.(page)
                         const count = await page.evaluate(
                             ([selector, text]) => {
                                 const found = document.querySelectorAll(selector)
                                 for (const title of found) title.textContent = text
                                 return found.length
                             },
-                            [titles, word] as const
+                            [list.titles, word] as const
                         )
                         await still(page)
+                        expect(count, label).toBeGreaterThan(0)
+                        const cut = await page.evaluate((selector) => {
+                            const first = document.querySelector<HTMLElement>(selector)
+                            const box = first?.closest('ul, ol, [role="listbox"]')
+                            if (first == null || box == null) return ['no title in a list']
+                            const problems: string[] = []
+                            // The text itself stays inside the list.
+                            const range = document.createRange()
+                            range.selectNodeContents(first)
+                            const words = range.getBoundingClientRect()
+                            const edges = box.getBoundingClientRect()
+                            if (words.left < edges.left - 1 || words.right > edges.right + 1) {
+                                problems.push(
+                                    `its text spans ${String(Math.round(words.width))} px in a list of ${String(Math.round(edges.width))} px`
+                                )
+                            }
+                            // Nothing from the title up to its list cuts or hides it.
+                            for (
+                                let node: HTMLElement | null = first;
+                                node !== null;
+                                node = node === box ? null : node.parentElement
+                            ) {
+                                const style = getComputedStyle(node)
+                                const checked =
+                                    node === first
+                                        ? style.display !== 'inline'
+                                        : style.overflowX !== 'visible'
+                                if (checked && node.scrollWidth > node.clientWidth + 1) {
+                                    problems.push(
+                                        `<${node.tagName.toLowerCase()}> holds ${String(node.scrollWidth)} px in ${String(node.clientWidth)} px`
+                                    )
+                                }
+                            }
+                            return problems
+                        }, list.titles)
+                        wide.push(...cut.map((text) => `${label}: the first title: ${text}`))
                         const findings = (await page.evaluate(MOBILE_RULES, width)).filter(
                             (finding) => finding.rule === 'width'
                         )
-                        const label = `${list.name} at ${String(width)} px${reduced ? ', less motion' : ''}`
-                        expect(count, label).toBeGreaterThan(0)
                         wide.push(...describeFindings(findings).map((text) => `${label}: ${text}`))
                     }
                 } finally {
@@ -480,7 +564,7 @@ describe('the mobile rules (issue 91)', () => {
             }
         }
         expect(wide).toEqual([])
-    }, 300_000)
+    }, 600_000)
 
     // Every note page of the fixture site, at the smallest width: a form of
     // Markdown that is wider than a phone shows here.
@@ -928,7 +1012,7 @@ describe('the mobile rules (issue 91)', () => {
             const context = await phone(390, mode)
             try {
                 const page = await context.newPage()
-                await visit(page, canonicalPath('10 Garden/Rain barrel.md'))
+                await visit(page, canonicalPath(GRAPH_NOTE))
                 const button = page.locator('[data-sheet-button="graph"]')
                 await button.tap()
                 const sheet = page.locator('[data-local-graph]')
