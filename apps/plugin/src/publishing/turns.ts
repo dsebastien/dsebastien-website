@@ -14,10 +14,10 @@ export const nextTurn: Turn = () =>
     })
 
 /**
- * The items of one part: about 0.15 ms an entry of the manifest in the
- * window of Obsidian, so a part stays well under 100 ms.
+ * The items of one part: up to about 0.4 ms an entry of the manifest in
+ * the window of Obsidian, so a part stays under 100 ms.
  */
-export const PART_SIZE = 400
+export const PART_SIZE = 200
 
 /** Counts the items of a long loop, and gives the interface its turn after each part. */
 export class Parts {

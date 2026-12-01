@@ -367,6 +367,8 @@ describe('the stored manifest', () => {
             await (await opened(local)).manifestOf(PLACE.origin, COMMIT, blobs, counted)
         ).toEqual(many)
         expect(turns).toBe(2)
+        // One line per file after the line of the commit: no parse of the whole manifest.
+        expect(local.files.get('manifest')?.split('\n').length).toBe(many.length + 1)
     })
 
     test('a check that does not allow the manifest leaves the stored one as it is', async () => {

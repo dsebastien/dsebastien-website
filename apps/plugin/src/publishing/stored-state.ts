@@ -32,8 +32,11 @@ import type { Turn } from './turns.ts'
  */
 export const SCAN_RULES_VERSION = 1
 
-/** The version of the form of the files of the stored state. */
-const STATE_FORM = 2
+/**
+ * The version of the form of the files of the stored state. 3: the stored
+ * manifest is one line per file (R124).
+ */
+const STATE_FORM = 3
 
 // The build of the plugin, which `scripts/build.ts` gives as a hash of the
 // sources of the plugin: each new build checks every file one time. When the
@@ -584,14 +587,18 @@ export class StoredState {
         if (text === undefined || blobs === undefined || !this.#ofOrigin(origin)) {
             return undefined
         }
-        const value = parsed(text)
-        if (!isRecord(value) || value['commit'] !== commit || !Array.isArray(value['files'])) {
+        // One line of JSON per file after the line of the commit: each one
+        // is parsed and hashed in its turn, so the window gets its turn after
+        // each part (R124), and no parse holds the whole manifest at once.
+        const lines = text.split('\n')
+        const head = parsed(lines[0] ?? '')
+        if (!isRecord(head) || head['commit'] !== commit) {
             return undefined
         }
         const texts: (readonly [string, string | undefined])[] = []
-        // A hash of each text: the window gets its turn after each part (R124).
         const parts = new Parts(turn)
-        for (const item of value['files'] as unknown[]) {
+        for (const line of lines.slice(1)) {
+            const item = parsed(line)
             if (!Array.isArray(item) || item.length !== 2) {
                 return undefined
             }
@@ -643,7 +650,10 @@ export class StoredState {
             lists: JSON.stringify(lists),
             manifest:
                 manifest && kept !== undefined
-                    ? JSON.stringify({ commit: kept.commit, files: kept.texts })
+                    ? [
+                          JSON.stringify({ commit: kept.commit }),
+                          ...kept.texts.map((item) => JSON.stringify(item))
+                      ].join('\n')
                     : undefined
         }
         const parts: Record<Part, string | null> = { files: null, manifest: null, lists: null }
