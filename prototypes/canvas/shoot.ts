@@ -2,7 +2,7 @@
 // DevTools protocol, in real time (headless Chrome gets the size of a phone
 // wrong from the command line). Needs the server of `serve.ts` running.
 //
-//     bun prototypes/canvas/shoot.ts [output folder] [name filter]
+//     bun prototypes/canvas/shoot.ts [output folder] [name filter] [--extra]
 //
 // The default output folder is `.content/shots-82/` (ignored by git).
 
@@ -12,8 +12,15 @@ import { join } from 'node:path'
 const CHROME = process.env['CHROME'] ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const DEBUG_PORT = 9282
 const SITE = 'http://localhost:4182'
-const output = process.argv[2] ?? join(import.meta.dirname, '../../.content/shots-82')
-const filter = process.argv[3] ?? ''
+// With `--extra`: the canvases of the second vault (`extra.ts`), each on a
+// desktop and on a phone, into `.content/shots-82-real/`, with a list of
+// their titles (`index.txt`). The names of the files are numbers.
+const options = process.argv.slice(2).filter((each) => !each.startsWith('--'))
+const extra = process.argv.includes('--extra')
+const output =
+    options[0] ??
+    join(import.meta.dirname, extra ? '../../.content/shots-82-real' : '../../.content/shots-82')
+const filter = options[1] ?? ''
 
 interface Shot {
     readonly name: string
@@ -40,6 +47,7 @@ const SHOTS: readonly Shot[] = [
     { name: 'page-desktop-list', path: `${CANVAS}?mode=dark&view=list`, full: true },
     { name: 'page-desktop-zoomed', path: `${CANVAS}?mode=dark`, act: click('in', 3) },
     { name: 'page-desktop-small-canvas', path: `${SMALL}?mode=light` },
+    { name: 'page-phone-table', path: `${SMALL}?mode=dark`, phone: true, full: true },
     { name: 'page-phone-dark', path: `${CANVAS}?mode=dark`, phone: true, full: true },
     { name: 'page-phone-light', path: `${CANVAS}?mode=light`, phone: true, full: true },
     { name: 'page-phone-signal-dark', path: `${CANVAS}?design=signal&mode=dark`, phone: true },
@@ -55,7 +63,34 @@ const SHOTS: readonly Shot[] = [
     { name: 'note-phone-dark', path: `${NOTE}?mode=dark`, phone: true, full: true }
 ]
 
+/** The shots of the canvases of the second vault, from the list of pages of the server. */
+async function extraShots(): Promise<Shot[]> {
+    const pages = (await (await fetch(`${SITE}/-/pages.json`)).json()) as {
+        href: string
+        title: string
+        extra: boolean
+    }[]
+    const canvases = pages.filter((page) => page.extra)
+    await Bun.write(
+        join(output, 'index.txt'),
+        canvases
+            .map(
+                (page, index) => `${String(index + 1).padStart(2, '0')} ${page.title}
+`
+            )
+            .join('')
+    )
+    return canvases.flatMap((page, index) => {
+        const number = String(index + 1).padStart(2, '0')
+        return [
+            { name: `real-${number}-desktop`, path: `${page.href}?mode=dark` },
+            { name: `real-${number}-phone`, path: `${page.href}?mode=dark`, phone: true }
+        ]
+    })
+}
+
 mkdirSync(output, { recursive: true })
+const shots = extra ? await extraShots() : SHOTS
 const chrome = Bun.spawn(
     [
         CHROME,
@@ -138,7 +173,7 @@ try {
     await send('Page.enable')
     await send('Log.enable')
     await send('Runtime.enable')
-    for (const shot of SHOTS.filter((each) => each.name.includes(filter))) {
+    for (const shot of shots.filter((each) => each.name.includes(filter))) {
         const phone = shot.phone === true
         const size = phone ? { width: 390, height: 844 } : { width: 1600, height: 1000 }
         await send('Emulation.setDeviceMetricsOverride', {

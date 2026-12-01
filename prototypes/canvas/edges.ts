@@ -80,6 +80,8 @@ export interface EdgeGeometry {
     readonly middle: Point
     readonly fromSide: Side
     readonly toSide: Side
+    /** A box that holds the whole line: the frame of the picture must hold it too. */
+    readonly bounds: Box
 }
 
 /** The line of an edge between two nodes. */
@@ -96,7 +98,17 @@ export function edgeGeometry(from: Box, to: Box, fromSide?: Side, toSide?: Side)
     )
     const controlStart = moved(stubStart, OUT[sideFrom], reach)
     const controlEnd = moved(stubEnd, OUT[sideTo], reach)
+    // A curve never leaves the box of its ends and of its control points.
+    const points = [start, end, controlStart, controlEnd]
+    const left = Math.min(...points.map((point) => point.x))
+    const top = Math.min(...points.map((point) => point.y))
     return {
+        bounds: {
+            x: left,
+            y: top,
+            width: Math.max(...points.map((point) => point.x)) - left,
+            height: Math.max(...points.map((point) => point.y)) - top
+        },
         path: `M ${written(start)} L ${written(stubStart)} C ${written(controlStart)}, ${written(controlEnd)}, ${written(stubEnd)} L ${written(end)}`,
         start,
         end,

@@ -69,7 +69,11 @@ describe('the page of a canvas', () => {
 
     test('a file card shows its note, a heading of a note, an image or a link to a file', () => {
         expect(plan).toContain('<a href="/10+Garden/Compost+basics">Compost basics</a>')
-        expect(plan).toContain('data-embed-of="/10+Garden/Compost+basics"')
+        // The card names the first heading of the note: it is a card of the note, with one title.
+        expect(plan).not.toContain('Compost basics &gt; Compost basics')
+        expect(plan).toContain('<p>A heap needs <strong>green</strong>')
+        expect(plan).not.toContain('<h1>Compost basics</h1>')
+        expect(plan).toContain('data-embed-of="/10+Garden/Watering+plan"')
         expect(plan).toContain(
             '<a href="/10+Garden/Watering+plan#summer">Watering plan &gt; Summer</a>'
         )

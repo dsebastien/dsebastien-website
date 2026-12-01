@@ -8,26 +8,40 @@ import { join } from 'node:path'
 
 const DATA = join(import.meta.dirname, 'data')
 
-/** A note of the invented vault. */
+/** A note of a vault. */
 export interface VaultNote {
     readonly path: string
     /** True when the author published it. */
     readonly published: boolean
-    readonly text: string
+    /** Its text. A published note with no text here is only the target of a link. */
+    readonly text?: string
 }
 
-/** A file of the invented vault that is not a note. */
+/** A file of a vault that is not a note. */
 export interface VaultFile {
     readonly path: string
     readonly contentType: string
     bytes(): Promise<Uint8Array<ArrayBuffer>>
 }
 
-/** A canvas of the invented vault. */
+/** A canvas of a vault. */
 export interface VaultCanvas {
     readonly path: string
     readonly published: boolean
     text(): Promise<string>
+}
+
+/** What the prototype shows: the notes, the files and the canvases of one vault. */
+export interface Vault {
+    readonly notes: readonly VaultNote[]
+    readonly files: readonly VaultFile[]
+    readonly canvases: readonly VaultCanvas[]
+    /**
+     * The site that has the pages of the notes, when it is not the prototype
+     * itself: a link to a note leads there, and the prototype has the pages of
+     * the canvases only.
+     */
+    readonly notesSite?: string
 }
 
 /** A text that only the note that is not published holds: the output must never show it. */
@@ -142,3 +156,6 @@ export const CANVASES: readonly VaultCanvas[] = [
         text: () => Bun.file(join(DATA, 'seed-swap.json')).text()
     }
 ]
+
+/** The invented vault. */
+export const INVENTED: Vault = { notes: NOTES, files: FILES, canvases: CANVASES }

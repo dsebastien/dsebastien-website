@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { CanvasNode } from './canvas.ts'
 import { arrowHead, edgeGeometry, facingSide } from './edges.ts'
-import { frameOf, readingOrder, type Placed } from './layout.ts'
+import { drawingOrder, frameOf, readingOrder, type Placed } from './layout.ts'
 
 function card(id: string, x: number, y: number, width = 200, height = 100): CanvasNode {
     return { id, type: 'text', text: id, x, y, width, height }
@@ -69,6 +69,23 @@ describe('readingOrder', () => {
     })
 })
 
+describe('drawingOrder', () => {
+    test('keeps the reading order of cards that do not overlap', () => {
+        const [a, b, c] = [card('a', 0, 0), card('b', 300, 0), card('c', 0, 300)]
+        expect(drawingOrder([a, b, c], [c, b, a]).map((node) => node.id)).toEqual(['a', 'b', 'c'])
+    })
+
+    test('draws a card after the card of the file that it lies on', () => {
+        // The label is higher in the file, and before the picture in the reading order.
+        const label = card('label', 20, 20, 100, 40)
+        const picture = card('picture', 40, 40, 600, 400)
+        const other = card('other', 800, 0)
+        expect(
+            drawingOrder([label, picture, other], [picture, other, label]).map((node) => node.id)
+        ).toEqual(['picture', 'label', 'other'])
+    })
+})
+
 describe('edgeGeometry', () => {
     const box = (x: number, y: number, width = 200, height = 100) => ({ x, y, width, height })
     const numbers = (path: string): number[] => (path.match(/-?\d+(?:\.\d+)?/gu) ?? []).map(Number)
@@ -100,6 +117,11 @@ describe('edgeGeometry', () => {
             x: 100,
             y: 400
         })
+    })
+
+    test('gives a box that holds the whole line, also where it turns beyond its nodes', () => {
+        const { bounds } = edgeGeometry(box(0, 0), box(900, 0), 'right', 'right')
+        expect(bounds).toEqual({ x: 200, y: 50, width: 1057, height: 0 })
     })
 
     test('an end with no side takes the side that faces the other node', () => {

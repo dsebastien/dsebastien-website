@@ -19,12 +19,24 @@ bun prototypes/canvas/shoot.ts
 
 Open `http://localhost:4182`. The header has the pages and the four looks (two themes, two modes). Query parameters: `design` (`aurora`, `signal`), `mode` (`dark`, `light`), `script=off` (the page with no script) and `view` (`board`, `list`).
 
+## A second vault, outside git
+
+To judge the prototype on real canvases, copy the canvases of one folder of a vault, and what their cards may show, into `.content/real/` (ignored by git):
+
+```sh
+bun prototypes/canvas/import.ts <vault> <folder of the canvases, in the vault> <copy of the content store> <site of the notes>
+bun prototypes/canvas/shoot.ts --extra
+```
+
+The script only reads the vault and the content store. A card of a note that the manifest of the store has as published shows the start of its cleaned note; every other card of a note shows as a note that is not published. A link to a published note leads to the site of the notes (its address, with no slash at the end). When the folder exists, the header of the server lists these canvases. Remove the folder to go back to the invented vault alone.
+
 ## The parts
 
 - `canvas.ts`: the reader of a canvas (an allow list of kinds and keys) and the filter that turns a file card whose file must not show into a card with its box only (`shownCanvas()`).
 - `layout.ts`: the frame of the picture and the reading order. `edges.ts`: the line of an edge, as Obsidian draws it.
 - `render.ts`: the fragment of a page: the board (one SVG, with the cards as HTML at their places) and the list. No script, no `style` attribute.
-- `site.ts`: the path from the invented vault to the pages, with the real Markdown processor and the real page step of the site.
+- `site.ts`: the path from a vault to the pages, with the real Markdown processor and the real page step of the site. `excerpt.ts`: the start of a note for its card.
+- `extra.ts`, `import.ts`: the second vault, outside git.
 - `canvas.css`: the component classes, on the tokens of the site.
 - `client/`: the script that shows the buttons, and the zoom and the pan that load at the first press.
 - `serve.ts`, `shoot.ts`: the server and the screenshots.

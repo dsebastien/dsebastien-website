@@ -11,9 +11,11 @@
 // `design` (`aurora` or `signal`), `mode` (`dark` or `light`), `script=off`
 // (no script on the page) and `view` (`board` or `list`: that choice made).
 
+import { stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inlineCodeOf } from '../../apps/site/src/page-policy.ts'
+import { EXTRA_FOLDER, extraVault } from './extra.ts'
 import { buildSite, type PrototypePage, type PrototypeSite } from './site.ts'
 
 const HERE = import.meta.dirname
@@ -54,6 +56,40 @@ function lookOf(request: Request): Look {
 
 function escaped(text: string): string {
     return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+}
+
+// The sites: the invented vault, built at each request, and the second vault
+// of `extra.ts` when its folder exists, built one time for each state of it.
+
+/** The pages of both vaults, with the pages of the second vault named. */
+interface Sites extends PrototypeSite {
+    /** The addresses of the pages of the second vault. */
+    readonly extra: ReadonlySet<string>
+}
+
+let extraSite: { changed: number; site: PrototypeSite } | undefined
+
+async function sites(): Promise<Sites> {
+    const invented = await buildSite()
+    let changed: number | undefined
+    try {
+        changed = (await stat(join(EXTRA_FOLDER, 'site.json'))).mtimeMs
+    } catch {
+        // No second vault.
+    }
+    if (changed === undefined) return { ...invented, extra: new Set() }
+    if (extraSite?.changed !== changed) {
+        const vault = await extraVault()
+        if (vault === undefined) return { ...invented, extra: new Set() }
+        extraSite = { changed, site: await buildSite(vault) }
+    }
+    const { site } = extraSite
+    return {
+        stored: new Map([...invented.stored, ...site.stored]),
+        pages: [...invented.pages, ...site.pages],
+        files: new Map([...invented.files, ...site.files]),
+        extra: new Set(site.pages.map((page) => page.href))
+    }
 }
 
 // The style sheet: Tailwind compiles the style sheet of the site and
@@ -97,7 +133,7 @@ async function loadStylesheet(id: string, base: string): Promise<Stylesheet> {
     }
 }
 
-async function styleSheet(site: PrototypeSite): Promise<string> {
+async function styleSheet(site: Sites): Promise<string> {
     const tailwind = (await import(
         pathToFileURL(Bun.resolveSync('tailwindcss', SITE)).href
     )) as Tailwind
@@ -119,7 +155,7 @@ async function styleSheet(site: PrototypeSite): Promise<string> {
 
 // The frame of a page: a small header with the pages and the switches.
 
-function frame(site: PrototypeSite, look: Look, title: string, path: string, main: string): string {
+function frame(site: Sites, look: Look, title: string, path: string, main: string): string {
     const pageLink = (page: PrototypePage): string =>
         `<a class="link" href="${page.href}">${escaped(page.title)}</a>`
     const choice = (label: string, design: string, mode: string): string => {
@@ -145,12 +181,24 @@ function frame(site: PrototypeSite, look: Look, title: string, path: string, mai
 <div class="mx-auto flex w-full max-w-[100rem] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm">
 <a class="display text-lg text-primary" href="/">Canvas prototype</a>
 <nav class="flex flex-wrap gap-x-4 gap-y-1" aria-label="Pages">${site.pages
-        .filter((page) => page.kind === 'canvas' || page.title === 'Garden journal')
+        .filter(
+            (page) =>
+                !site.extra.has(page.href) &&
+                (page.kind === 'canvas' || page.title === 'Garden journal')
+        )
         .map(pageLink)
         .join('')}</nav>
 <nav class="ml-auto flex flex-wrap gap-1" aria-label="Theme and mode">
 ${choice('Aurora dark', 'aurora', 'dark')}${choice('Aurora light', 'aurora', 'light')}${choice('Signal dark', 'signal', 'dark')}${choice('Signal light', 'signal', 'light')}
 </nav>
+${
+    site.extra.size === 0
+        ? ''
+        : `<details class="w-full border-t border-border pt-2"><summary class="cursor-pointer text-muted any-pointer-coarse:flex any-pointer-coarse:min-h-11 any-pointer-coarse:items-center">Canvases of the vault (${String(site.extra.size)})</summary><nav class="flex flex-wrap gap-x-4 gap-y-1 pt-2" aria-label="Canvases of the vault">${site.pages
+              .filter((page) => site.extra.has(page.href))
+              .map(pageLink)
+              .join('')}</nav></details>`
+}
 </div>
 </header>
 <main class="mx-auto w-full max-w-[100rem] flex-1 px-4 py-8">
@@ -162,7 +210,7 @@ ${look.script ? '<script type="module" src="/-/canvas/loader.js"></script>' : ''
 `
 }
 
-function pageOf(site: PrototypeSite, page: PrototypePage, look: Look): string {
+function pageOf(site: Sites, page: PrototypePage, look: Look): string {
     if (page.kind === 'canvas') {
         // A query of the screenshots makes the choice that a reader makes with the switch.
         const html =
@@ -196,7 +244,7 @@ ${html}`
     )
 }
 
-function indexPage(site: PrototypeSite, look: Look): string {
+function indexPage(site: Sites, look: Look): string {
     const items = site.pages
         .map(
             (page) =>
@@ -280,7 +328,18 @@ const server = Bun.serve({
                 headers: { 'content-type': 'text/javascript; charset=utf-8' }
             })
         }
-        const site = await buildSite()
+        const site = await sites()
+        if (url.pathname === '/-/pages.json') {
+            // The pages, for the script of the screenshots.
+            return Response.json(
+                site.pages.map(({ href, title, kind }) => ({
+                    href,
+                    title,
+                    kind,
+                    extra: site.extra.has(href)
+                }))
+            )
+        }
         if (url.pathname === '/-/prototype.css') {
             return new Response(await styleSheet(site), {
                 headers: { 'content-type': 'text/css; charset=utf-8' }

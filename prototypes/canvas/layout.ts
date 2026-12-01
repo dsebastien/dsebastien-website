@@ -25,6 +25,18 @@ export function frameOf(nodes: readonly Box[], margin = FRAME_MARGIN): Box {
     }
 }
 
+/**
+ * The size of the letters of a label, in the pixels of the canvas. A canvas
+ * shows whole in its box, so on a large canvas a label of a fixed size is too
+ * small to read: a label takes a share of the width of the canvas, and never
+ * less than its usual size.
+ *
+ * @param share how many times the size goes into the width of the canvas
+ */
+export function labelSize(usual: number, canvasWidth: number, share: number): number {
+    return Math.max(usual, Math.round(canvasWidth / share))
+}
+
 /** A node in the reading order, with the nodes inside it when it is a group. */
 export interface Placed {
     readonly node: CanvasNode
@@ -95,4 +107,44 @@ export function readingOrder(nodes: readonly CanvasNode[]): Placed[] {
             inside: node.type === 'group' ? place(node.id) : []
         }))
     return place(undefined)
+}
+
+function overlap(one: Box, two: Box): boolean {
+    return (
+        one.x < two.x + two.width &&
+        two.x < one.x + one.width &&
+        one.y < two.y + two.height &&
+        two.y < one.y + one.height
+    )
+}
+
+/**
+ * The order in which the board draws its cards: the reading order, but where
+ * two cards overlap, the lower one of the file comes first, so the upper one
+ * is drawn over it (JSON Canvas lists the nodes from the lowest to the
+ * highest). A small card on a large one is often a label of it.
+ *
+ * @param reading the cards in the reading order
+ * @param layers the same cards in the order of the file
+ */
+export function drawingOrder<T extends Box>(reading: readonly T[], layers: readonly T[]): T[] {
+    const layer = new Map(layers.map((node, index) => [node, index]))
+    const left = [...reading]
+    const ordered: T[] = []
+    while (left.length > 0) {
+        // The first card of the reading order that no card still to come lies under.
+        const next =
+            left.find((node) =>
+                left.every(
+                    (other) =>
+                        other === node ||
+                        !overlap(node, other) ||
+                        (layer.get(other) ?? 0) > (layer.get(node) ?? 0)
+                )
+            ) ?? left[0]
+        if (next === undefined) break
+        ordered.push(next)
+        left.splice(left.indexOf(next), 1)
+    }
+    return ordered
 }

@@ -118,15 +118,9 @@
         @apply mx-auto block;
     }
 
-    /* A canvas that fits: as wide as its box at most, never larger than its own size. */
-    .canvas-board-fit .canvas-picture {
+    /* The picture shows whole: as wide as its box at most, never larger than its own size. */
+    .canvas-picture {
         @apply h-auto max-w-full;
-    }
-
-    /* A very wide canvas keeps a size that can be read, and its box scrolls both ways. */
-    .canvas-board-scroll .canvas-view {
-        @apply overflow-auto;
-        max-height: 80vh;
     }
 
     .canvas-group-frame {
@@ -146,7 +140,6 @@
     .canvas-group-label {
         @apply font-sans;
         fill: var(--canvas-color, var(--color-muted));
-        font-size: 22px;
         font-weight: 600;
     }
 
@@ -222,7 +215,12 @@
         @apply mb-2 text-sm font-semibold break-words text-muted;
     }
 
+    .canvas-card-more {
+        @apply mt-2 text-sm;
+    }
+
     .canvas-card-title a,
+    .canvas-card-more a,
     .canvas-leads a {
         @apply link;
     }
@@ -319,6 +317,8 @@
 
     .canvas-list {
         @apply m-0 grid list-none gap-4 p-0;
+        /* A column never grows with what it holds: a wide table scrolls inside its card. */
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .canvas-list-group {
@@ -347,7 +347,7 @@
     }
 
     .canvas-reading .canvas-card {
-        @apply h-auto rounded-card border-2 bg-surface;
+        @apply h-auto overflow-x-auto rounded-card border-2 bg-surface;
         border-color: var(--canvas-color, var(--color-border-strong));
     }
 

@@ -9,7 +9,7 @@ import { fit, moved, resized, viewBoxOf, zoomAt, type Frame, type Size, type Vie
 const DRAG_START = 4
 
 /** One step of a zoom button or key. */
-const ZOOM_STEP = 1.3
+const ZOOM_STEP = 1.5
 
 /** One step of an arrow key, in pixels of the screen. */
 const KEY_STEP = 80

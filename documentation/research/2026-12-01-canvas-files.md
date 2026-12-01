@@ -4,7 +4,7 @@ Run on 2026-12-01 for the first part of issue 82 (decision R50: Canvas files are
 
 **Answer: write our own, and take two small parts of the Quartz plugin.** The plugin reads a vault folder, writes the path of every note of a canvas into the page, and its output cannot pass the Content Security Policy of the site. A prototype on invented data (`prototypes/canvas/`) shows that a canvas can be a static fragment with no script and no `style` attribute, in both themes and both modes, with a list form for a phone. The publishing side is not built: it changes what leaves the vault, and its points are decisions of the author (section 3).
 
-Nothing here is decided. Each open point is a numbered question (D1 to D21), with the recommendation first.
+Nothing here is decided. Each open point is a numbered question (D1 to D27), with the recommendation first. D22 to D27 come from a second run on 15 canvases of the author (section 3.8).
 
 ## 1. JSON Canvas 1.0: what the site must support
 
@@ -84,7 +84,7 @@ Other options: (2) the build only, as for `links` today: simpler, no technical u
 
 ### 3.2 Cards (b)
 
-**D7. What does a file card of a published note show?** Recommended: the name of the note as a link to its page, then the start of the note, cut by the build to what a card can hold (a limit of words), or the heading or the block of its `subpath`. Other options: (2) the whole note with a scroll inside the card, as Obsidian (the HTML of a canvas with many cards grows past the budget, and a scroll inside the board is a risk in Safari); (3) the title and the description only, as a note card (CARD-03). The prototype embeds the whole note and cuts it with CSS.
+**D7. What does a file card of a published note show?** Recommended: the name of the note as a link to its page, then the start of the note, cut by the build to what a card can hold (a limit of characters that follows the size of the card, and stops at the end of a block), or the heading or the block of its `subpath`. Other options: (2) the whole note with a scroll inside the card, as Obsidian (the HTML of a canvas with many cards grows past the budget, and a scroll inside the board is a risk in Safari); (3) the title and the description only, as a note card (CARD-03). The prototype does it (`excerpt.ts`): at least 500 characters, more for a large card.
 
 **D8. Images and other files.** Recommended: the rules of an embed in a note. An image is an image with its variants (issue 87), a video or a sound gets the player of the browser, every other file is a link with its kind ("PDF file"). A file card of another canvas is a link to its page: a board never holds a board. A base is a link until issue 83.
 
@@ -103,9 +103,9 @@ CSS shows one of them: the list below the medium breakpoint, the board from it, 
 
 The risk of the recommendation: WebKit has old errors for HTML inside a `foreignObject` (content with `position`, `transform` or `opacity` is drawn at a wrong place). Not verified here: the slice must run the board in WebKit in the UI tests, and keep the content of a card free of those properties, or give WebKit the list.
 
-**D12. The reading order.** Recommended: by the places. From the top to the bottom, and in a row from the left to the right; a group comes with the nodes inside it; a node is in the smallest group that holds its middle (JSON Canvas does not say which nodes a group holds). The cards have this order in the board too, so the keyboard and a screen reader follow it. Other options: (2) the order of the file (the order of the layers); (3) along the edges, from the cards that no edge leads to. Text cards are Markdown through the same conversion as a note (point 3 of the issue): each text card and each file card is, for the page step, a small note of its own, so links and embeds go through the one resolver. The prototype does it with `markdownProcessor()` and `SitePages`, unchanged.
+**D12. The reading order.** Recommended: by the places. From the top to the bottom, and in a row from the left to the right; a group comes with the nodes inside it; a node is in the smallest group that holds its middle (JSON Canvas does not say which nodes a group holds). The cards have this order in the board too, so the keyboard and a screen reader follow it, with one exception: where two cards overlap, the lower one of the file is drawn first (D26). Other options: (2) the order of the file (the order of the layers); (3) along the edges, from the cards that no edge leads to. Text cards are Markdown through the same conversion as a note (point 3 of the issue): each text card and each file card is, for the page step, a small note of its own, so links and embeds go through the one resolver. The prototype does it with `markdownProcessor()` and `SitePages`, unchanged.
 
-**D13. The size of the static board.** Recommended: as wide as its box and never larger than its own size; a canvas wider than 2,000 px keeps 60 percent of its size and its box scrolls (at most 80 percent of the height of the screen). An embed always fits its column. Other option: always full size in a box that scrolls.
+**D13. The size of the static board.** Recommended: the whole canvas, as wide as its box and never larger than its own size, at every size of canvas; an embed the same in its column. The first version of this note kept 60 percent of the size of a canvas wider than 2,000 px in a box that scrolls: on the canvases of the author that box opened on an empty corner (section 3.8), so the prototype dropped it. A large canvas is then an overview: see D22. Other option: full size in a box that scrolls, which starts at the top left corner.
 
 **D14. A card whose text is longer than its box.** Recommended: the board cuts it, the list shows all of it. The sizes of the cards were made for the fonts of Obsidian, so the site cuts a little more than Obsidian. Other options: (2) a scroll inside the card; (3) a smaller text in the cards of the board.
 
@@ -147,6 +147,42 @@ Recommended: a canvas page keeps the budgets of the default note page (PERF-20).
 
 The mobile rules (section 15.1.1 of the spec): the buttons and the switch are 44 px on a touch screen, a hover changes only colors, the page never scrolls sideways (checked in each screenshot), the list is the default below the medium breakpoint, and the images of the cards load lazily.
 
+### 3.8 What the canvases of the author raise
+
+A second run, on 15 canvases of one folder of the vault of the author, read through `import.ts` into a folder that git ignores, with the rehearsal content store as the state of what is published. Nothing of them is in this repository: the numbers below are counts.
+
+| Measure                        | Value                                                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Canvases that the reader takes | 15 of 15, with every node and every edge; one key of a plugin was dropped                          |
+| Nodes and edges                | 7 to 160 nodes (631 in all), 6 to 156 edges; 65 groups, 466 text cards, 99 file cards, 1 link card |
+| Width of the frame             | 951 to 12,456 px; 8 of 15 are wider than 2,000 px, 2 are wider than 11,000 px                      |
+| File cards of notes            | 95: 60 of published notes, 35 of notes that are not published (on 2 canvases)                      |
+| File cards with a heading      | 34: 23 name the first heading of the note, which is its title; 11 name another heading             |
+| Text cards with no text        | 29                                                                                                 |
+| Pairs of cards that overlap    | 15                                                                                                 |
+| Colors as a hexadecimal value  | 24 nodes                                                                                           |
+| The fragment of a page, raw    | 9.5 KB to 340 KB                                                                                   |
+| The fragment of a page, Brotli | 1.3 KB to 29.4 KB: the largest is just under the 30 KB of the HTML budget                          |
+| The build of the 15 fragments  | 0.6 s                                                                                              |
+
+The rule for the files of the cards in this run: a file card of an image is an attachment of the canvas (D8, as a file of a note by R45), so it is copied unless it is in a folder of the deny list; a file that a text card or a note of a card embeds is copied only when a published note lists it. 14 files were copied, and a published note already lists 11 of them.
+
+What broke in the prototype, and is corrected with a test on invented data: the box that scrolls opened on an empty corner of a large canvas (D13); the page of a phone scrolled sideways when a card of the list held a wide table; an edge that turns beyond its nodes was cut by the frame; a card of the first heading of a note showed the title two times and the whole note; a card that lies on another one could be drawn under it; a card with no text made an empty box in the list.
+
+**D22. A very large canvas.** The static board of a canvas of 12,000 px is an overview at one eighth of its size: the frames and the labels of the groups can be read (the prototype makes the label of a group grow with the canvas, up to the width of its group), the text of a card cannot. Recommended: keep it so. The overview, then the zoom or the list to read; the label of an edge keeps its size, because a canvas can have a hundred of them. Other options: (2) the first view on the first group; (3) one page per group; (4) a size limit above which a canvas is the list and a picture.
+
+**D23. A file card that names a heading.** Recommended: a card of the first heading of its note, when that heading is the title, is a card of the note (one title, the start of the text; done in the prototype). A card of another heading shows that section, cut as a note is (D7); the prototype shows the whole section.
+
+**D24. A link card of a video.** A link card is as large as the player that it held in Obsidian, and a plain link leaves it empty. Recommended: the video card of the site (CARD-09: the still image, the player after a click) for an address of a video, a plain link card for every other address.
+
+**D25. A text card with no text.** Authors use it as a shape or as a point where edges meet. Recommended: the board draws its box; the list leaves it out, unless an edge leads to it or from it, and then it is named "An empty card" (done in the prototype).
+
+**D26. Cards that overlap.** Recommended: where two cards overlap, the board draws the lower one of the file first (JSON Canvas lists the nodes from the lowest to the highest), so a small card on a picture stays on it; everywhere else the reading order holds (done in the prototype, which for this gives up the grouping of the cards in the board; the list keeps it). Other option: the order of the file for the whole board.
+
+**D27. A canvas with many cards of notes that are not published.** One canvas of the run has 26 such cards among its 160 nodes: boxes with one sentence. Recommended: the plan of the tool says, for each canvas, how many cards will be withheld and for which notes (in the tool only, never in the store), so the author publishes those notes first, or accepts the boxes. Other option: the choice of D6 per canvas (leave the cards out). The same holds for a text card whose one line is an embed that cannot show (a view of a plugin, a file that is not published): it shows its link text as plain text today, and should be a withheld card.
+
+What still looks poor after the corrections: the text of a card is at the top of its box, where Obsidian often shows one line in the middle; the fonts of the site make a text a little longer than in Obsidian, so some cards cut their last line; many edges that cross a large canvas are thin lines in the overview.
+
 ## 4. What must be built two times (business rule 17)
 
 In both implementations of the publishing logic, with shared cases (a new `fixtures/canonical/canvas.json`) and the parity test: the selection of a `.canvas` path; the guards (the deny list, and the ignore list of D2); the reader of a canvas and its allow list; the withheld cards and the exact bytes of the cleaned canvas (a new section of `Canonical Form.md`, written first); the `links` and the `attachments` of the entry; the entry of a canvas in the manifest and its strict read; the technical update of D5; the unpublish, the takedown and the forced removal; the renames of a canvas in the rename journal; the fingerprints of R108 on the source of a canvas (Obsidian writes the file again at each move of a card, so a canvas is often "changed"); the MCP tools. The state property `public_note` has no place in a canvas: the manifest alone holds the state.
@@ -181,9 +217,11 @@ What it shows, on an invented vault (`vault.ts`, `data/`):
 - The board and the list with no script (`?script=off`), in both themes and both modes; the list on a phone; the zoom and the pan after a press of a button.
 - The proof for the card that is not published: `site.spec.ts` checks that the text that would reach the content store and every page hold no path, no name, no heading and no text of that note.
 
+A second vault, outside git: `bun prototypes/canvas/import.ts <vault> <folder of the canvases> <copy of the content store> <site of the notes>` copies the canvases of one folder of a vault, and what their cards may show, into `.content/real/`. When that folder exists, the server lists these canvases in its header ("Canvases of the vault"), and `bun prototypes/canvas/shoot.ts --extra` takes a picture of each one. A link of a card to a published note leads to the site of the notes that the command names.
+
 Run it: `bun prototypes/canvas/serve.ts`, then `http://localhost:4182`. The tests: `bun test --isolate prototypes/canvas`. The screenshots: `bun prototypes/canvas/shoot.ts` (into `.content/shots-82/`).
 
-Limits of the prototype: the renderer writes HTML as text (the build would work on the HTML tree, as `page.ts`); the ids of the content of a card are removed from the board and are not made unique in the list; a note card holds the whole note; a group has no image; the six preset colors take tokens that exist; a card with a hexadecimal color has no color in the list; the full screen is the plain API of the browser, with no fallback for an iPhone.
+Limits of the prototype: the renderer writes HTML as text (the build would work on the HTML tree, as `page.ts`); the ids of the content of a card are removed from the board and are not made unique in the list; a note card holds the start of its note, but a card of a heading holds the whole section; the cards of the board are not grouped for a screen reader (D26); a group has no image; the six preset colors take tokens that exist; a card with a hexadecimal color has no color in the list; the full screen is the plain API of the browser, with no fallback for an iPhone.
 
 ## 7. Not verified
 
@@ -192,7 +230,7 @@ Limits of the prototype: the renderer writes HTML as text (the build would work 
 - The budgets of R57 as times (Lighthouse), and the size of the one CSS file with the classes of a canvas.
 - Whether Obsidian keeps a top-level key that it does not know in a canvas file (D2).
 - What the live site shows today for a link to a canvas (its shell needs a browser).
-- A large canvas (hundreds of cards): the sample has 12 nodes.
+- The times of a large canvas in a browser (the largest of the run has 160 nodes and 156 edges): only its bytes and its pictures were checked.
 
 ## Sources
 

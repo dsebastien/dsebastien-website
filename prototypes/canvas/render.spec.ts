@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readCanvas, type Canvas } from './canvas.ts'
-import { NOT_PUBLISHED, renderCanvas, type CanvasContext } from './render.ts'
+import { EMPTY_CARD, NOT_PUBLISHED, renderCanvas, type CanvasContext } from './render.ts'
 
 function canvasOf(nodes: unknown[], edges: unknown[] = []): Canvas {
     return readCanvas(JSON.stringify({ nodes, edges }))
@@ -140,15 +140,97 @@ describe('renderCanvas', () => {
         expect(embed).not.toMatch(/\sid="/u)
     })
 
-    test('a very wide canvas keeps 60 percent of its size, and its box scrolls', () => {
+    test('a very wide canvas shows whole too, and its labels grow with it', () => {
         const wide = renderCanvas(
-            canvasOf([
-                { id: 'a', type: 'text', text: 'a', x: 0, y: 0, ...box },
-                { id: 'b', type: 'text', text: 'b', x: 4704, y: 0, ...box }
-            ]),
+            canvasOf(
+                [
+                    { id: 'g', type: 'group', label: 'Beds', x: 0, y: 0, width: 3000, height: 400 },
+                    {
+                        id: 'n',
+                        type: 'group',
+                        label: 'A narrow group',
+                        x: 4000,
+                        y: 0,
+                        width: 300,
+                        height: 400
+                    },
+                    { id: 'a', type: 'text', text: 'a', x: 100, y: 100, ...box },
+                    { id: 'b', type: 'text', text: 'b', x: 8800, y: 100, ...box }
+                ],
+                [{ id: 'e', fromNode: 'a', toNode: 'b', label: 'far' }]
+            ),
             context()
         )
-        expect(wide).toContain('class="canvas-board canvas-board-scroll"')
-        expect(wide).toContain('viewBox="-48 -48 5000 196" width="3000" height="118"')
+        // 9,000 px of nodes: a label of a group is 100 px. The label of an edge keeps its size.
+        expect(wide).toContain('viewBox="-180 -180 9360 760" width="9360" height="760"')
+        expect(wide).toContain('font-size="100">Beds</text>')
+        expect(wide).toContain('>far</text>')
+        expect(wide.match(/font-size=/gu)).toHaveLength(2)
+        // A label is never wider than its group: 300 px for 14 letters.
+        expect(wide).toContain('font-size="35">A narrow group</text>')
+    })
+
+    test('the list leaves out a card with no text, unless an edge names it', () => {
+        const out = renderCanvas(
+            canvasOf(
+                [
+                    { id: 'shape', type: 'text', text: '  ', x: 0, y: 0, ...box, color: '3' },
+                    { id: 'hub', type: 'text', text: '', x: 300, y: 0, ...box },
+                    { id: 'a', type: 'text', text: 'Words', x: 600, y: 0, ...box }
+                ],
+                [{ id: 'e', fromNode: 'a', toNode: 'hub' }]
+            ),
+            context()
+        )
+        // The board keeps the three boxes, the list has two cards.
+        expect(out.match(/<foreignObject/gu)).toHaveLength(3)
+        expect(out.match(/<li class="canvas-list-item/gu)).toHaveLength(2)
+        expect(out).toContain(`Leads to <a href="#canvas-2">${EMPTY_CARD}</a>.`)
+    })
+
+    test('a card that lies on another card is drawn after it', () => {
+        const out = renderCanvas(
+            canvasOf([
+                {
+                    id: 'picture',
+                    type: 'text',
+                    text: 'Large card',
+                    x: 40,
+                    y: 40,
+                    width: 600,
+                    height: 400
+                },
+                {
+                    id: 'label',
+                    type: 'text',
+                    text: 'Small label',
+                    x: 20,
+                    y: 20,
+                    width: 100,
+                    height: 40
+                }
+            ]),
+            context({ form: 'embed' })
+        )
+        expect(out.indexOf('Large card')).toBeLessThan(out.indexOf('Small label'))
+    })
+
+    test('a small canvas keeps the usual size of its labels', () => {
+        expect(html).not.toContain('font-size=')
+    })
+
+    test('the frame holds an edge that leaves the box of the nodes', () => {
+        const out = renderCanvas(
+            canvasOf(
+                [
+                    { id: 'a', type: 'text', text: 'a', x: 0, y: 0, ...box },
+                    { id: 'b', type: 'text', text: 'b', x: 400, y: 0, ...box }
+                ],
+                [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'right' }]
+            ),
+            context()
+        )
+        // The line turns beyond the right side of the second node: 7 px of stub and 150 px of curve.
+        expect(out).toContain('viewBox="-48 -48 853 196"')
     })
 })

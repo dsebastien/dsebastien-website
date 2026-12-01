@@ -1,6 +1,13 @@
-import type { Canvas, CanvasEdge, CanvasNode, FileNode, TextNode } from './canvas.ts'
+import type { Box, Canvas, CanvasEdge, CanvasNode, FileNode, TextNode } from './canvas.ts'
 import { arrowHead, edgeGeometry } from './edges.ts'
-import { frameOf, readingOrder, type Placed } from './layout.ts'
+import {
+    drawingOrder,
+    FRAME_MARGIN,
+    frameOf,
+    labelSize,
+    readingOrder,
+    type Placed
+} from './layout.ts'
 
 // The fragment of a page that the build makes of a canvas (prototype of
 // issue 82). It works with no script and holds no `style` attribute, which
@@ -28,6 +35,8 @@ export interface ShownFile {
     readonly href?: string
     /** The HTML of the content: the text of the note, the image. Empty for a file with no view. */
     readonly html: string
+    /** True when the note has more text than the card shows. */
+    readonly more?: boolean
 }
 
 /** What the build gives the renderer of a canvas. */
@@ -45,16 +54,18 @@ export interface CanvasContext {
     fileOf(node: FileNode): ShownFile | undefined
 }
 
+/** The name of a text card with no text, for the edges that lead to it. */
+export const EMPTY_CARD = 'An empty card'
+
 /** The text of a card whose note is not published. It names nothing. */
 export const NOT_PUBLISHED = 'A note that is not published'
 
 /**
- * The widest canvas whose board is as wide as its box: a wider one would be
- * too small to read there (less than 60 percent of its size in a box of
- * 1,200 px), so it keeps 60 percent of its size and its box scrolls.
+ * The usual size of the label of a group, and its share of the width of a
+ * large canvas. The label of an edge keeps its size, as the text of a card:
+ * a large canvas can have a hundred of them, and they would hide the cards.
  */
-export const FIT_LIMIT = 2000
-const SCROLL_SCALE = 0.6
+const GROUP_LABEL = { size: 22, share: 90 } as const
 
 const CORNER = 12
 
@@ -128,7 +139,7 @@ function firstLine(text: string): string {
                     .replace(/[*_=~`]/gu, '')
                     .trim()
             )
-            .find((each) => each !== '') ?? 'Text'
+            .find((each) => each !== '') ?? EMPTY_CARD
     return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line
 }
 
@@ -197,7 +208,14 @@ function shownNode(node: CanvasNode, id: string, context: CanvasContext): Shown 
                           )) +
                     (file.html === ''
                         ? ''
-                        : tag('div', { class: 'canvas-card-body note-text' }, file.html))
+                        : tag('div', { class: 'canvas-card-body note-text' }, file.html)) +
+                    (file.more === true && file.href !== undefined
+                        ? tag(
+                              'p',
+                              { class: 'canvas-card-more' },
+                              tag('a', { href: file.href }, 'Read the note')
+                          )
+                        : '')
             }
         }
         case 'link': {
@@ -331,13 +349,21 @@ function controls(): string {
     )
 }
 
+/** The size of the label of a group: the size of the canvas, but never wider than the group. */
+function sizeOfLabel(group: { width: number; label?: string }, size: number): number {
+    const letters = Math.max(1, group.label?.length ?? 1)
+    return Math.max(GROUP_LABEL.size, Math.min(size, Math.floor(group.width / (0.6 * letters))))
+}
+
 function board(
     canvas: Canvas,
     order: readonly Placed[],
     byId: ReadonlyMap<string, Shown>,
     context: CanvasContext
 ): string {
-    const frame = frameOf(canvas.nodes)
+    // The picture shows whole in its box, so the labels of a large canvas grow with it.
+    const width = frameOf(canvas.nodes, 0).width
+    const groupSize = labelSize(GROUP_LABEL.size, width, GROUP_LABEL.share)
     const groups: string[] = []
     for (const node of flat(order)) {
         if (node.type !== 'group') continue
@@ -359,7 +385,12 @@ function board(
                         ? ''
                         : tag(
                               'text',
-                              { class: 'canvas-group-label', x: node.x + 4, y: node.y - 12 },
+                              {
+                                  'class': 'canvas-group-label',
+                                  'x': node.x + 4,
+                                  'y': node.y - Math.round(sizeOfLabel(node, groupSize) * 0.5),
+                                  'font-size': sizeOfLabel(node, groupSize)
+                              },
                               escaped(node.label)
                           ))
             )
@@ -367,11 +398,13 @@ function board(
     }
     const lines: string[] = []
     const labels: string[] = []
+    const reached: Box[] = []
     for (const edge of canvas.edges) {
         const from = byId.get(edge.fromNode)?.node
         const to = byId.get(edge.toNode)?.node
         if (from === undefined || to === undefined) continue
         const geometry = edgeGeometry(from, to, edge.fromSide, edge.toSide)
+        reached.push(geometry.bounds)
         const stroke = colorOf(edge.color, 'stroke')
         const fill = colorOf(edge.color, 'fill')
         const heads =
@@ -413,14 +446,14 @@ function board(
             )
         }
     }
-    const cards = (placed: readonly Placed[]): string =>
-        placed
-            .map(({ node, inside }) => {
+    // The cards in the reading order, but a card that lies on another one comes after it.
+    const reading = flat(order).filter((node) => node.type !== 'group')
+    const layers = canvas.nodes.filter((node) => node.type !== 'group')
+    const cards = (): string =>
+        drawingOrder(reading, layers)
+            .map((node) => {
                 const shown = byId.get(node.id)
                 if (shown === undefined) return ''
-                if (node.type === 'group') {
-                    return tag('g', { 'role': 'group', 'aria-label': shown.name }, cards(inside))
-                }
                 const color = colorOf(node.color, 'both')
                 const place = { x: node.x, y: node.y, width: node.width, height: node.height }
                 const leads = leadsOf(shown, canvas.edges, byId, false)
@@ -447,17 +480,19 @@ function board(
                 )
             })
             .join('')
-    // A canvas that is wider than the limit keeps a part of its size, and its box scrolls.
-    const fits = context.form === 'embed' || frame.width <= FIT_LIMIT
-    const scale = fits ? 1 : SCROLL_SCALE
+    // The frame holds the nodes, the lines of the edges, and the label above a group.
+    const frame = frameOf(
+        [...canvas.nodes, ...reached],
+        Math.max(FRAME_MARGIN, Math.round(groupSize * 1.8))
+    )
     return tag(
         'div',
         {
-            'class': `canvas-board ${fits ? 'canvas-board-fit' : 'canvas-board-scroll'}`,
+            'class': 'canvas-board',
             'data-canvas-board': true,
             'data-pagefind-ignore': context.form === 'page'
         },
-        // The box of the picture can scroll, so the keyboard must reach it.
+        // After a zoom the box holds more than it shows: the keyboard must reach it.
         tag(
             'div',
             {
@@ -472,13 +507,13 @@ function board(
                 {
                     'class': 'canvas-picture',
                     'viewBox': `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`,
-                    'width': Math.round(frame.width * scale),
-                    'height': Math.round(frame.height * scale),
+                    'width': frame.width,
+                    'height': frame.height,
                     'data-canvas-picture': true
                 },
                 tag('g', { 'class': 'canvas-groups', 'aria-hidden': 'true' }, groups.join('')) +
                     tag('g', { 'class': 'canvas-edges', 'aria-hidden': 'true' }, lines.join('')) +
-                    tag('g', { class: 'canvas-nodes' }, cards(order)) +
+                    tag('g', { class: 'canvas-nodes' }, cards()) +
                     tag(
                         'g',
                         { 'class': 'canvas-edge-labels', 'aria-hidden': 'true' },
@@ -498,6 +533,17 @@ function list(canvas: Canvas, order: readonly Placed[], byId: ReadonlyMap<string
                 .map(({ node, inside }) => {
                     const shown = byId.get(node.id)
                     if (shown === undefined) return ''
+                    // A card with no text is a shape of the board: the list leaves it
+                    // out, unless an edge leads to it or from it.
+                    if (
+                        node.type === 'text' &&
+                        node.text.trim() === '' &&
+                        !canvas.edges.some(
+                            (edge) => edge.fromNode === node.id || edge.toNode === node.id
+                        )
+                    ) {
+                        return ''
+                    }
                     const color = node.color?.startsWith('#') === false ? node.color : undefined
                     const colorClass = color === undefined ? '' : ` canvas-color-${color}`
                     const leads = leadsOf(shown, canvas.edges, byId, true)

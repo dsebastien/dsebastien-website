@@ -28,6 +28,15 @@
             "y": 115,
             "width": 280,
             "height": 130
+        },
+        {
+            "id": "s-table",
+            "type": "text",
+            "text": "| Seed | Brought by | Bags | Sown in | Notes |\n| --- | --- | --- | --- | --- |\n| Runner bean | Garden club of the street | 12 | May | Climbs two metres, needs strong poles |\n| Butternut squash | Allotment number seventeen | 4 | April, under glass | Keeps until February |",
+            "x": 0,
+            "y": 460,
+            "width": 680,
+            "height": 180
         }
     ],
     "edges": [

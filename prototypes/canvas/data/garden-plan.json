@@ -52,6 +52,7 @@
             "id": "f-compost",
             "type": "file",
             "file": "10 Garden/Compost basics.md",
+            "subpath": "#Compost basics",
             "x": 940,
             "y": 60,
             "width": 380,
