@@ -24,6 +24,12 @@
 // the labels of the hubs as the reader zooms in, never one over another
 // (`drawing.ts`). On a screen held upright the discs take their tall
 // arrangement. The local graph keeps the drawing of R122.
+//
+// The motion of both graphs (issue 153, R127, `motion.ts`), for a reader who
+// accepts motion: the first picture grows in, the keys, the buttons and the
+// whole graph move the camera in a tween, a search answer flies to its note,
+// the light of a neighborhood fades in and out, the labels that a zoom shows
+// fade in, a filter cross-fades, and the nodes glide when a phone turns.
 
 import type { ClusterDisc } from './graph-format.ts'
 import {
@@ -48,6 +54,18 @@ import {
     type ScreenDisc
 } from './drawing.ts'
 import { adjacencyOf, neighborsIn, nodeRadius, type Adjacency } from './highlight.ts'
+import {
+    acceptsMotion,
+    cameraAt,
+    clamp01,
+    easeInOut,
+    easeOut,
+    GRAPH_MOTION,
+    grownParts,
+    mix,
+    type Camera,
+    type Tween
+} from './motion.ts'
 import { resized, wheelZooms } from './transform.ts'
 
 /** The clusters of a graph, as the view draws them (the global graph). */
@@ -170,6 +188,22 @@ export class GraphView {
     #pinch: { distance: number; x: number; y: number } | undefined
     readonly #abort = new AbortController()
     readonly #resize: ResizeObserver
+    // The state of the animations.
+    #now = 0
+    #more = false
+    #tween: Tween | undefined
+    #light = 0
+    #lightAt = 0
+    #lightGoal = 0
+    #lightFocus: number | undefined
+    #intro: number | undefined
+    #mask: HTMLCanvasElement | undefined
+    #turn: { start: number; fromX: Float32Array; fromY: Float32Array; tall: boolean } | undefined
+    #turnX: Float32Array | undefined
+    #turnY: Float32Array | undefined
+    #filterFade: { start: number; picture: HTMLCanvasElement } | undefined
+    #labelsOn = { hubs: false, pills: false, zoomed: false }
+    #labelsAt = { hubs: 0, pills: 0, zoomed: 0 }
 
     constructor(canvas: HTMLCanvasElement, graph: ViewGraph, options: ViewOptions) {
         const context = canvas.getContext('2d')
@@ -189,15 +223,133 @@ export class GraphView {
         this.#resize = new ResizeObserver(() => {
             const first = this.#width === 0
             const turned = this.#measure()
-            if (first || turned) this.fit()
+            if (first || turned) this.#fitNow()
             // A turn to the other arrangement keeps the selected node in the middle.
-            if (turned && this.#selected !== undefined) this.select(this.#selected, true)
+            if (turned && this.#selected !== undefined) this.#center(this.#selected)
             this.redraw()
         })
         this.#resize.observe(canvas)
         this.#measure()
-        this.fit()
+        this.#fitNow()
+        // The first picture grows in.
+        this.#startIntro()
         this.#drawNow()
+    }
+
+    /** Starts the first appearance of the picture, for a reader who accepts motion. */
+    #startIntro(): void {
+        this.#intro = acceptsMotion() ? performance.now() : undefined
+    }
+
+    /** Moves the camera, at once or in a tween (`fly`: out, then in). */
+    #moveTo(to: Camera, how: 'ease' | 'fly' | 'now'): void {
+        if (how === 'now' || !this.#drawn) {
+            this.#tween = undefined
+            this.#scale = to.scale
+            this.#panX = to.panX
+            this.#panY = to.panY
+            this.redraw()
+            return
+        }
+        this.#tween = {
+            from: { scale: this.#scale, panX: this.#panX, panY: this.#panY },
+            to,
+            start: performance.now(),
+            duration: how === 'fly' ? GRAPH_MOTION.fly : GRAPH_MOTION.ease,
+            fly: how === 'fly'
+        }
+        this.redraw()
+    }
+
+    /** Where the camera goes, or where it is. */
+    #target(): Camera {
+        return this.#tween?.to ?? { scale: this.#scale, panX: this.#panX, panY: this.#panY }
+    }
+
+    /** The camera of a tween at a time (`cameraAt()` of `motion.ts`). */
+    #stepTween(now: number): void {
+        const tween = this.#tween
+        if (tween === undefined) return
+        const { camera, done } = cameraAt(tween, now, this.#width, this.#height)
+        this.#scale = camera.scale
+        this.#panX = camera.panX
+        this.#panY = camera.panY
+        if (done) this.#tween = undefined
+        else this.#more = true
+    }
+
+    /** The amount of the light of a neighborhood, from 0 to 1, and its node. */
+    #stepLight(now: number): { focus: number | undefined; amount: number } {
+        const focus = this.#focus()
+        if (focus !== undefined) this.#lightFocus = focus
+        const goal = focus === undefined ? 0 : 1
+        if (goal !== this.#lightGoal) {
+            this.#lightGoal = goal
+            this.#lightAt = now
+        }
+        if (!acceptsMotion()) {
+            this.#light = goal
+        } else if (this.#light !== goal) {
+            const step =
+                (now - this.#lightAt) / (goal === 1 ? GRAPH_MOTION.lightOn : GRAPH_MOTION.lightOff)
+            this.#light =
+                goal === 1 ? Math.min(1, this.#light + step) : Math.max(0, this.#light - step)
+            if (this.#light !== goal) this.#more = true
+        }
+        this.#lightAt = now
+        const shown =
+            focus ??
+            (this.#light > 0 &&
+            this.#lightFocus !== undefined &&
+            this.#visible[this.#lightFocus] === 1
+                ? this.#lightFocus
+                : undefined)
+        if (shown === undefined) this.#light = 0
+        return { focus: shown, amount: easeOut(this.#light) * (shown === undefined ? 0 : 1) }
+    }
+
+    /** The places of a turn between the wide and the tall arrangement. */
+    #stepTurn(now: number): void {
+        const turn = this.#turn
+        const clusters = this.#map?.clusters
+        if (turn === undefined || clusters === undefined) return
+        const part = clamp01((now - turn.start) / GRAPH_MOTION.turn)
+        const toX = turn.tall ? clusters.tallX : this.#graph.x
+        const toY = turn.tall ? clusters.tallY : this.#graph.y
+        if (part >= 1) {
+            this.#turn = undefined
+            this.#x = toX
+            this.#y = toY
+            return
+        }
+        const eased = easeInOut(part)
+        const count = this.#graph.count
+        const x = (this.#turnX ??= new Float32Array(count))
+        const y = (this.#turnY ??= new Float32Array(count))
+        for (let node = 0; node < count; node += 1) {
+            x[node] = mix(turn.fromX[node] ?? 0, toX[node] ?? 0, eased)
+            y[node] = mix(turn.fromY[node] ?? 0, toY[node] ?? 0, eased)
+        }
+        this.#x = x
+        this.#y = y
+        this.#more = true
+    }
+
+    /** The part of a turn that is done (1 with none). */
+    #turnPart(): number {
+        return this.#turn === undefined
+            ? 1
+            : easeInOut(clamp01((this.#now - this.#turn.start) / GRAPH_MOTION.turn))
+    }
+
+    /** The alpha of a kind of labels that just showed (they fade in at their zoom level). */
+    #labelAlpha(kind: 'hubs' | 'pills' | 'zoomed', shows: boolean): number {
+        if (shows && !this.#labelsOn[kind]) this.#labelsAt[kind] = this.#now
+        this.#labelsOn[kind] = shows
+        if (!shows || !acceptsMotion()) return 1
+        const alpha = clamp01((this.#now - this.#labelsAt[kind]) / GRAPH_MOTION.labels)
+        if (alpha < 1) this.#more = true
+        return alpha
     }
 
     /** True once a picture is drawn. */
@@ -211,6 +363,14 @@ export class GraphView {
 
     /** Shows only the nodes marked 1, and the edges between them. */
     setVisible(visible: Uint8Array): void {
+        // The old picture fades out over the new one.
+        if (acceptsMotion() && this.#drawn && this.#width > 0) {
+            const picture = document.createElement('canvas')
+            picture.width = this.#canvas.width
+            picture.height = this.#canvas.height
+            picture.getContext('2d')?.drawImage(this.#canvas, 0, 0)
+            this.#filterFade = { start: performance.now(), picture }
+        }
         this.#visible = visible
         this.#litOrder = undefined
         if (this.#selected !== undefined && visible[this.#selected] !== 1) {
@@ -240,27 +400,47 @@ export class GraphView {
     /** Selects a node, or none; `center` moves it to the middle and zooms in to it. */
     select(node: number | undefined, center = false): void {
         this.#selected = node
-        if (node !== undefined && center) {
-            this.#scale = Math.max(this.#scale, this.#fitScale() * 6, 1.2)
-            this.#panX = this.#width / 2 - (this.#x[node] ?? 0) * this.#scale
-            this.#panY = this.#height / 2 - (this.#y[node] ?? 0) * this.#scale
-        }
+        // A search answer flies to its note.
+        if (node !== undefined && center) this.#center(node, acceptsMotion() ? 'fly' : 'now')
         this.#options.onSelect?.(node, 'program')
         this.redraw()
     }
 
-    /** Shows the whole graph. */
+    /** Moves a node to the middle and zooms in to it. */
+    #center(node: number, how: 'ease' | 'fly' | 'now' = 'now'): void {
+        const scale = Math.max(this.#target().scale, this.#fitScale() * 6, 1.2)
+        this.#moveTo(
+            {
+                scale,
+                panX: this.#width / 2 - (this.#x[node] ?? 0) * scale,
+                panY: this.#height / 2 - (this.#y[node] ?? 0) * scale
+            },
+            how
+        )
+    }
+
+    /** Shows the whole graph, in a tween when the reader asks for it. */
     fit(): void {
-        const bounds = this.#bounds()
+        this.#fitNow(acceptsMotion() ? 'ease' : 'now')
+    }
+
+    #fitNow(how: 'ease' | 'now' = 'now'): void {
+        const bounds = this.#bounds(true)
         if (bounds === undefined || this.#width === 0) return
-        this.#scale = this.#fitScale(bounds)
-        this.#panX = this.#width / 2 - ((bounds.left + bounds.right) / 2) * this.#scale
-        this.#panY = this.#height / 2 - ((bounds.top + bounds.bottom) / 2) * this.#scale
-        this.redraw()
+        const scale = this.#fitScale(bounds)
+        this.#moveTo(
+            {
+                scale,
+                panX: this.#width / 2 - ((bounds.left + bounds.right) / 2) * scale,
+                panY: this.#height / 2 - ((bounds.top + bounds.bottom) / 2) * scale
+            },
+            how
+        )
     }
 
     /** Zooms by a factor, around a point of the canvas (its middle by default). */
     zoomBy(factor: number, x = this.#width / 2, y = this.#height / 2): void {
+        this.#tween = undefined
         const fitted = this.#fitScale()
         const scale = Math.min(Math.max(this.#scale * factor, fitted / 4), fitted * 400)
         this.#panX = x - ((x - this.#panX) * scale) / this.#scale
@@ -270,9 +450,41 @@ export class GraphView {
     }
 
     panBy(dx: number, dy: number): void {
+        this.#tween = undefined
         this.#panX += dx
         this.#panY += dy
         this.redraw()
+    }
+
+    /** A zoom of a key, eased from where the camera goes. */
+    #keyZoom(factor: number): void {
+        if (!acceptsMotion()) {
+            this.zoomBy(factor)
+            return
+        }
+        const from = this.#target()
+        const fitted = this.#fitScale()
+        const scale = Math.min(Math.max(from.scale * factor, fitted / 4), fitted * 400)
+        const x = this.#width / 2
+        const y = this.#height / 2
+        this.#moveTo(
+            {
+                scale,
+                panX: x - ((x - from.panX) * scale) / from.scale,
+                panY: y - ((y - from.panY) * scale) / from.scale
+            },
+            'ease'
+        )
+    }
+
+    /** A pan of a key, eased from where the camera goes. */
+    #keyPan(dx: number, dy: number): void {
+        if (!acceptsMotion()) {
+            this.panBy(dx, dy)
+            return
+        }
+        const from = this.#target()
+        this.#moveTo({ scale: from.scale, panX: from.panX + dx, panY: from.panY + dy }, 'ease')
     }
 
     /** Reads the colors again (a change of the theme or of the mode) and draws. */
@@ -346,22 +558,40 @@ export class GraphView {
         if (clusters === undefined || this.#width === 0) return false
         const tall = arrangementOf(this.#width, this.#height) === 'tall'
         if (tall === this.#tall) return false
+        // The nodes glide from the places they show to the other arrangement.
+        if (acceptsMotion() && this.#drawn) {
+            const moving = this.#x === this.#turnX
+            this.#turn = {
+                start: performance.now(),
+                fromX: moving ? Float32Array.from(this.#x) : this.#x,
+                fromY: moving ? Float32Array.from(this.#y) : this.#y,
+                tall
+            }
+        }
         this.#tall = tall
         this.#x = tall ? clusters.tallX : this.#graph.x
         this.#y = tall ? clusters.tallY : this.#graph.y
         return true
     }
 
-    #bounds(): { left: number; right: number; top: number; bottom: number } | undefined {
+    #bounds(
+        final = false
+    ): { left: number; right: number; top: number; bottom: number } | undefined {
         const graph = this.#graph
+        // During a turn, the places of the end of the turn.
+        const clusters = this.#map?.clusters
+        const xs =
+            final && clusters !== undefined ? (this.#tall ? clusters.tallX : graph.x) : this.#x
+        const ys =
+            final && clusters !== undefined ? (this.#tall ? clusters.tallY : graph.y) : this.#y
         let left = Infinity
         let right = -Infinity
         let top = Infinity
         let bottom = -Infinity
         for (let node = 0; node < graph.count; node += 1) {
             if (this.#visible[node] !== 1) continue
-            const x = this.#x[node] ?? 0
-            const y = this.#y[node] ?? 0
+            const x = xs[node] ?? 0
+            const y = ys[node] ?? 0
             if (x < left) left = x
             if (x > right) right = x
             if (y < top) top = y
@@ -410,15 +640,65 @@ export class GraphView {
     }
 
     #drawNow(): void {
+        // The animations step, the picture draws, then the overlays.
+        const now = performance.now()
+        this.#now = now
+        this.#stepTween(now)
+        this.#stepTurn(now)
+        const light = this.#stepLight(now)
         if (this.#map !== undefined) {
-            this.#drawMap(this.#map)
+            this.#drawMap(this.#map, light)
+        } else {
+            this.#drawPlain(light)
+        }
+        this.#drawFade(now)
+        const more = this.#more
+        this.#more = false
+        if (more) this.redraw()
+    }
+
+    /** The old picture of a filter change, fading out over the new one. */
+    #drawFade(now: number): void {
+        const fade = this.#filterFade
+        if (fade === undefined) return
+        const part = clamp01((now - fade.start) / GRAPH_MOTION.filter)
+        if (part >= 1) {
+            this.#filterFade = undefined
             return
         }
         const context = this.#context
+        context.save()
+        context.setTransform(1, 0, 0, 1, 0, 0)
+        context.globalAlpha = 1 - easeOut(part)
+        context.drawImage(fade.picture, 0, 0)
+        context.restore()
+        this.#more = true
+    }
+
+    /** The part of the first appearance that is done (1 with none). */
+    #introPart(duration: number): number {
+        if (this.#intro === undefined) return 1
+        const part = clamp01((this.#now - this.#intro) / duration)
+        if (part >= 1) this.#intro = undefined
+        else this.#more = true
+        return part
+    }
+
+    /** The picture of a graph with no clusters (the local graph). */
+    #drawPlain(light: { focus: number | undefined; amount: number }): void {
+        const context = this.#context
         const graph = this.#graph
         const colors = this.#colors
-        const x = this.#x
-        const y = this.#y
+        // The first picture spreads out from the note in the middle.
+        const intro = this.#introPart(GRAPH_MOTION.localIntro)
+        const spread = easeOut(intro)
+        const middle = this.#options.center ?? 0
+        const spreadOf = (places: Float32Array): Float32Array =>
+            intro >= 1
+                ? places
+                : places.map((place) => mix(places[middle] ?? 0, place, 0.15 + 0.85 * spread))
+        const x = spreadOf(this.#x)
+        const y = spreadOf(this.#y)
         const scale = this.#scale
         const panX = this.#panX
         const panY = this.#panY
@@ -427,7 +707,8 @@ export class GraphView {
         context.clearRect(0, 0, width, height)
         const visible = this.#visible
         const selected = this.#selected
-        const focus = this.#focus()
+        const focus = light.focus
+        const amount = light.amount
         const neighbors = focus === undefined ? [] : this.#nearOf(focus)
         const near = focus === undefined ? undefined : this.#near
         const sxOf = (node: number): number => (x[node] ?? 0) * scale + panX
@@ -443,7 +724,7 @@ export class GraphView {
             context.lineTo(sxOf(b), syOf(b))
         }
         context.strokeStyle = colors.edge
-        context.globalAlpha = focus === undefined ? 0.45 : 0.12
+        context.globalAlpha = mix(0.45, 0.12, amount)
         context.lineWidth = 1
         context.stroke()
         // The nodes, one path per family; a lit neighborhood comes after, on top.
@@ -459,7 +740,8 @@ export class GraphView {
             context.moveTo(sx + radius, sy)
             context.arc(sx, sy, radius, 0, Math.PI * 2)
         }
-        context.globalAlpha = focus !== undefined ? 0.2 : lit === undefined ? 1 : 0.35
+        const rest = lit === undefined ? 1 : 0.35
+        context.globalAlpha = mix(rest, 0.2, amount)
         for (let family = 0; family < colors.families.length; family += 1) {
             context.beginPath()
             for (let node = 0; node < graph.count; node += 1) {
@@ -478,7 +760,9 @@ export class GraphView {
             }
             context.strokeStyle = colors.selected
             context.lineWidth = 1.5
+            context.globalAlpha = amount
             context.stroke()
+            context.globalAlpha = mix(rest, 1, amount)
             for (let family = 0; family < colors.families.length; family += 1) {
                 context.beginPath()
                 fill(family, focus)
@@ -505,6 +789,9 @@ export class GraphView {
         if (focus !== undefined) ringed.add(focus)
         for (const node of ringed) {
             const strong = node === selected || node === focus
+            // The ring of a node that is only lit fades with its light.
+            context.globalAlpha =
+                node === focus && node !== selected && !marked.includes(node) ? amount : 1
             context.beginPath()
             context.arc(
                 sxOf(node),
@@ -519,8 +806,18 @@ export class GraphView {
             context.strokeStyle = node === selected ? colors.selected : colors.text
             context.stroke()
         }
-        this.#drawLabels(marked, focus, neighbors)
-        this.#mark(focus, neighbors)
+        context.globalAlpha = 1
+        // A light that fades out shows the labels of the picture with no light.
+        const fading = focus !== undefined && this.#focus() === undefined
+        this.#drawLabels(marked, fading ? undefined : focus, fading ? [] : neighbors, x, y)
+        if (intro < 1) {
+            context.save()
+            context.globalCompositeOperation = 'destination-in'
+            context.globalAlpha = easeOut(intro)
+            context.fillRect(0, 0, this.#width, this.#height)
+            context.restore()
+        }
+        this.#mark(this.#focus(), neighbors)
     }
 
     /** Some nodes from the most links to the fewest; a tie keeps their order. */
@@ -595,14 +892,20 @@ export class GraphView {
 
     /** The middle of the disc of a cluster on the screen, in the arrangement of the picture. */
     #discAt(disc: ClusterDisc): { x: number; y: number } {
+        // During a turn, the disc glides with its nodes.
+        const part = this.#turnPart()
+        const toX = this.#tall ? disc.tallX : disc.x
+        const toY = this.#tall ? disc.tallY : disc.y
+        const fromX = this.#tall ? disc.x : disc.tallX
+        const fromY = this.#tall ? disc.y : disc.tallY
         return {
-            x: (this.#tall ? disc.tallX : disc.x) * this.#scale + this.#panX,
-            y: (this.#tall ? disc.tallY : disc.y) * this.#scale + this.#panY
+            x: mix(fromX, toX, part) * this.#scale + this.#panX,
+            y: mix(fromY, toY, part) * this.#scale + this.#panY
         }
     }
 
     /** The picture of a graph with clusters (the global graph, issue 152, R123). */
-    #drawMap(map: MapState): void {
+    #drawMap(map: MapState, light: { focus: number | undefined; amount: number }): void {
         const context = this.#context
         const graph = this.#graph
         const colors = this.#colors
@@ -618,7 +921,10 @@ export class GraphView {
         const { bundles, sizes } = this.#shown(map)
         context.clearRect(0, 0, width, height)
         const zoom = scale / this.#fitScale()
-        const focus = this.#focus()
+        const focus = light.focus
+        const amount = light.amount
+        // The first picture, each cluster in turn from the largest.
+        const grown = this.#grown(map, sizes)
         const neighbors = focus === undefined ? [] : this.#nearOf(focus)
         const near = focus === undefined ? undefined : this.#near
         const sxOf = (node: number): number => (x[node] ?? 0) * scale + panX
@@ -644,47 +950,52 @@ export class GraphView {
             context.stroke()
         })
         // The edges: far, one bundle per pair of linked clusters; near, the edges of the part in view.
-        context.lineCap = 'round'
-        context.strokeStyle = colors.edge
-        const dim = focus === undefined ? 1 : 0.4
-        const far = isFar(zoom) && bundles.length > 0
-        if (far) {
-            const most = bundles[0]?.links ?? 1
-            for (const bundle of bundles.slice(0, 40)) {
-                const one = discs[bundle.a]
-                const two = discs[bundle.b]
-                if (one === undefined || two === undefined) continue
-                const from = this.#discAt(one)
-                const to = this.#discAt(two)
-                context.beginPath()
-                context.moveTo(from.x, from.y)
-                context.lineTo(to.x, to.y)
-                context.lineWidth = 0.5 + (3.5 * Math.log(1 + bundle.links)) / Math.log(1 + most)
-                context.globalAlpha = 0.11 * dim
-                context.stroke()
+        const dim = mix(1, 0.4, amount)
+        const drawEdges = (): void => {
+            context.lineCap = 'round'
+            context.strokeStyle = colors.edge
+            const far = isFar(zoom) && bundles.length > 0
+            if (far) {
+                const most = bundles[0]?.links ?? 1
+                for (const bundle of bundles.slice(0, 40)) {
+                    const one = discs[bundle.a]
+                    const two = discs[bundle.b]
+                    if (one === undefined || two === undefined) continue
+                    const from = this.#discAt(one)
+                    const to = this.#discAt(two)
+                    context.beginPath()
+                    context.moveTo(from.x, from.y)
+                    context.lineTo(to.x, to.y)
+                    context.lineWidth =
+                        0.5 + (3.5 * Math.log(1 + bundle.links)) / Math.log(1 + most)
+                    context.globalAlpha = 0.11 * dim
+                    context.stroke()
+                }
+            } else {
+                // An edge with an end in view and the other end not far away: a long edge
+                // crosses the picture and says less than the bundles.
+                const paths = EDGE_ALPHAS.map(() => new Path2D())
+                const reach = Math.max(width, height) * 0.6
+                const edges = graph.edges
+                for (let index = 0; index + 1 < edges.length; index += 2) {
+                    const a = edges[index] ?? 0
+                    const b = edges[index + 1] ?? 0
+                    if (visible[a] !== 1 || visible[b] !== 1) continue
+                    if (!inView(a, 40) && !inView(b, 40)) continue
+                    if (!inView(a, reach) || !inView(b, reach)) continue
+                    const path = paths[map.steps[index / 2] ?? 0]
+                    path?.moveTo(sxOf(a), syOf(a))
+                    path?.lineTo(sxOf(b), syOf(b))
+                }
+                context.lineWidth = zoom > 8 ? 1 : 0.8
+                paths.forEach((path, step) => {
+                    context.globalAlpha = (EDGE_ALPHAS[step] ?? 0.1) * dim
+                    context.stroke(path)
+                })
             }
-        } else {
-            // An edge with an end in view and the other end not far away: a long edge
-            // crosses the picture and says less than the bundles.
-            const paths = EDGE_ALPHAS.map(() => new Path2D())
-            const reach = Math.max(width, height) * 0.6
-            const edges = graph.edges
-            for (let index = 0; index + 1 < edges.length; index += 2) {
-                const a = edges[index] ?? 0
-                const b = edges[index + 1] ?? 0
-                if (visible[a] !== 1 || visible[b] !== 1) continue
-                if (!inView(a, 40) && !inView(b, 40)) continue
-                if (!inView(a, reach) || !inView(b, reach)) continue
-                const path = paths[map.steps[index / 2] ?? 0]
-                path?.moveTo(sxOf(a), syOf(a))
-                path?.lineTo(sxOf(b), syOf(b))
-            }
-            context.lineWidth = zoom > 8 ? 1 : 0.8
-            paths.forEach((path, step) => {
-                context.globalAlpha = (EDGE_ALPHAS[step] ?? 0.1) * dim
-                context.stroke(path)
-            })
         }
+        // During the first appearance, the edges come last, under the rest.
+        if (grown === undefined) drawEdges()
         // The nodes, one path per family, from the fewest links to the most;
         // the larger ones one by one, with a ring of the background that keeps them apart.
         const lit = this.#lit
@@ -702,7 +1013,8 @@ export class GraphView {
             path?.moveTo(sxOf(node) + radius, syOf(node))
             path?.arc(sxOf(node), syOf(node), radius, 0, Math.PI * 2)
         }
-        context.globalAlpha = focus !== undefined ? 0.2 : lit === undefined ? 1 : 0.35
+        const rest = lit === undefined ? 1 : 0.35
+        context.globalAlpha = mix(rest, 0.2, amount)
         paths.forEach((path, family) => {
             context.fillStyle = colors.families[family] ?? colors.edge
             context.fill(path)
@@ -730,9 +1042,10 @@ export class GraphView {
             }
             context.strokeStyle = colors.selected
             context.lineWidth = 1.25
-            context.globalAlpha = Math.min(0.8, Math.max(0.18, 6 / Math.sqrt(neighbors.length)))
+            context.globalAlpha =
+                Math.min(0.8, Math.max(0.18, 6 / Math.sqrt(neighbors.length))) * amount
             context.stroke()
-            context.globalAlpha = 1
+            context.globalAlpha = mix(rest, 1, amount)
             context.lineWidth = 1
             context.strokeStyle = colors.halo
             for (const node of [...neighbors, focus]) {
@@ -760,9 +1073,13 @@ export class GraphView {
         if (this.#selected !== undefined && visible[this.#selected] === 1)
             ringed.add(this.#selected)
         if (focus !== undefined) ringed.add(focus)
+        context.globalAlpha = 1
         for (const node of ringed) {
             const strong = node === this.#selected || node === focus
             const radius = Math.max(this.#radius(node), 2)
+            // The ring of a node that is only lit fades with its light.
+            context.globalAlpha =
+                node === focus && node !== this.#selected && !marked.includes(node) ? amount : 1
             context.beginPath()
             context.arc(sxOf(node), syOf(node), radius, 0, Math.PI * 2)
             context.fillStyle = colors.families[graph.color[node] ?? 0] ?? colors.edge
@@ -773,8 +1090,78 @@ export class GraphView {
             context.strokeStyle = node === this.#selected ? colors.selected : colors.text
             context.stroke()
         }
-        this.#drawMapLabels(map, sizes, zoom, marked, focus, neighbors)
-        this.#mark(focus, neighbors)
+        context.globalAlpha = 1
+        if (grown !== undefined) {
+            // Each disc shows as its part grows, then the edges come under it.
+            const mask = this.#maskOf(map, grown)
+            context.save()
+            context.setTransform(1, 0, 0, 1, 0, 0)
+            context.globalCompositeOperation = 'destination-in'
+            context.drawImage(mask, 0, 0)
+            context.restore()
+            context.save()
+            context.globalCompositeOperation = 'destination-over'
+            const edges = clamp01((grown.part - 0.35) / 0.65)
+            context.globalAlpha = edges
+            if (edges > 0) drawEdges()
+            context.restore()
+            context.globalAlpha = 1
+        }
+        // A light that fades out shows the labels of the picture with no light.
+        const fading = focus !== undefined && this.#focus() === undefined
+        this.#drawMapLabels(
+            map,
+            sizes,
+            zoom,
+            marked,
+            fading ? undefined : focus,
+            fading ? [] : neighbors,
+            grown
+        )
+        this.#mark(this.#focus(), neighbors)
+    }
+
+    /** The part of each cluster that has grown in, or nothing once the picture is whole. */
+    #grown(
+        map: MapState,
+        sizes: readonly number[]
+    ): { part: number; of: Float32Array } | undefined {
+        if (this.#intro === undefined) return undefined
+        const grown = grownParts(
+            map.clusters.discs.map((_, cluster) => sizes[cluster] ?? 0),
+            this.#now - this.#intro
+        )
+        if (grown === undefined) this.#intro = undefined
+        else this.#more = true
+        return grown
+    }
+
+    /** The mask of the first appearance, a disc per cluster that grows and fades in. */
+    #maskOf(map: MapState, grown: { of: Float32Array }): HTMLCanvasElement {
+        const mask = (this.#mask ??= document.createElement('canvas'))
+        if (mask.width !== this.#canvas.width || mask.height !== this.#canvas.height) {
+            mask.width = this.#canvas.width
+            mask.height = this.#canvas.height
+        }
+        const context = mask.getContext('2d')
+        if (context === null) return mask
+        const ratio = this.#canvas.width / Math.max(this.#width, 1)
+        context.setTransform(ratio, 0, 0, ratio, 0, 0)
+        context.clearRect(0, 0, this.#width, this.#height)
+        // Only the alpha of the mask counts: any color of the theme.
+        context.fillStyle = this.#colors.text
+        map.clusters.discs.forEach((disc, cluster) => {
+            const part = grown.of[cluster] ?? 0
+            if (part <= 0) return
+            const eased = easeOut(part)
+            const middle = this.#discAt(disc)
+            const radius = (disc.radius * this.#scale + 10) * (0.35 + 0.65 * eased)
+            context.globalAlpha = eased
+            context.beginPath()
+            context.arc(middle.x, middle.y, radius, 0, Math.PI * 2)
+            context.fill()
+        })
+        return mask
     }
 
     /**
@@ -792,7 +1179,8 @@ export class GraphView {
         zoom: number,
         marked: readonly number[],
         focus: number | undefined,
-        neighbors: readonly number[]
+        neighbors: readonly number[],
+        grown?: { of: Float32Array }
     ): void {
         const context = this.#context
         const graph = this.#graph
@@ -800,10 +1188,12 @@ export class GraphView {
         const width = this.#width
         const height = this.#height
         const boxes: Box[] = []
+        // The labels of the clusters and of the hubs fade in as the zoom crosses their level.
+        const hubsAlpha = this.#labelAlpha('hubs', focus === undefined && showsHubLabels(zoom))
         context.textBaseline = 'middle'
         context.lineJoin = 'round'
         const measure = (text: string): number => context.measureText(text).width
-        const nodeLabel = (node: number, strong: boolean): void => {
+        const nodeLabel = (node: number, strong: boolean, alpha = 1): void => {
             if (this.#visible[node] !== 1) return
             const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
             const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
@@ -822,11 +1212,13 @@ export class GraphView {
             const box = { left: left - 3, right: left + textWidth + 3, top: sy - 9, bottom: sy + 9 }
             if (!strong && overlapsAny(box, boxes)) return
             boxes.push(box)
+            context.globalAlpha = alpha
             context.lineWidth = 4
             context.strokeStyle = colors.halo
             context.strokeText(text, left, sy)
             context.fillStyle = colors.text
             context.fillText(text, left, sy)
+            context.globalAlpha = 1
         }
         // A lit neighborhood (issue 157): the label of the lit node, then the
         // pills of the clusters, then the labels of its neighbors around them.
@@ -847,6 +1239,11 @@ export class GraphView {
             sizes,
             zoom,
             focus === undefined ? undefined : this.#linkedClusters(map, focus, neighbors)
+        )
+        // The pills fade in as they come: at the zoom of their level, or with a light.
+        const pillsAlpha = this.#labelAlpha(
+            'pills',
+            forms.some((form) => form !== undefined)
         )
         // A pill covers no lit node where it can: the lit node and its 400
         // neighbors with the most links, in view.
@@ -942,19 +1339,22 @@ export class GraphView {
                 if (box === undefined) continue
                 boxes.push(box)
                 named.add(disc.label)
+                const alpha =
+                    pillsAlpha * (grown === undefined ? 1 : easeOut(grown.of[cluster] ?? 0))
                 context.beginPath()
                 context.roundRect(box.left, box.top, box.right - box.left, box.bottom - box.top, 8)
-                context.globalAlpha = 0.88
+                context.globalAlpha = 0.88 * alpha
                 context.fillStyle = colors.surface
                 context.fill()
-                context.globalAlpha = strong ? 0.3 : 0.15
+                context.globalAlpha = (strong ? 0.3 : 0.15) * alpha
                 context.lineWidth = 1
                 context.strokeStyle = colors.disc
                 context.stroke()
-                context.globalAlpha = 1
+                context.globalAlpha = alpha
                 // The quiet form: the muted text of the page (`--graph-edge`), AA on the pill.
                 context.fillStyle = strong ? colors.text : colors.edge
                 context.fillText(text, box.left + 8, (box.top + box.bottom) / 2 + 0.5)
+                context.globalAlpha = 1
             }
         }
         if (focus !== undefined) {
@@ -971,7 +1371,7 @@ export class GraphView {
             const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
             const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
             if (this.#visible[node] !== 1 || sx < 0 || sy < 0 || sx > width || sy > height) continue
-            nodeLabel(node, false)
+            nodeLabel(node, false, hubsAlpha)
             shown += 1
         }
     }
@@ -984,7 +1384,9 @@ export class GraphView {
     #drawLabels(
         marked: readonly number[],
         focus: number | undefined,
-        neighbors: readonly number[]
+        neighbors: readonly number[],
+        xs: Float32Array = this.#x,
+        ys: Float32Array = this.#y
     ): void {
         const context = this.#context
         const graph = this.#graph
@@ -1000,9 +1402,15 @@ export class GraphView {
         add(this.#hovered)
         add(this.#options.center)
         for (const node of marked.slice(0, 20)) add(node)
+        const fixed = shown.length
         // A lit neighborhood, or zoomed in: the labels of the nodes in view, the
         // most linked first (the order of the nodes by their links is made once).
         const fitted = this.#fitScale()
+        // The labels of a zoom fade in as the zoom crosses their level.
+        const zoomedAlpha = this.#labelAlpha(
+            'zoomed',
+            focus === undefined && this.#scale > fitted * 3 && graph.count > 60
+        )
         const candidates =
             focus !== undefined
                 ? this.#litByLinks(focus, neighbors)
@@ -1013,8 +1421,8 @@ export class GraphView {
         for (const node of candidates) {
             if (inView >= LABELS) break
             if (this.#visible[node] !== 1) continue
-            const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
-            const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
+            const sx = (xs[node] ?? 0) * this.#scale + this.#panX
+            const sy = (ys[node] ?? 0) * this.#scale + this.#panY
             if (sx >= 0 && sy >= 0 && sx <= this.#width && sy <= this.#height) {
                 add(node)
                 inView += 1
@@ -1024,10 +1432,10 @@ export class GraphView {
         context.textBaseline = 'middle'
         context.lineJoin = 'round'
         const boxes: { left: number; right: number; top: number; bottom: number }[] = []
-        for (const node of shown) {
+        for (const [index, node] of shown.entries()) {
             const text = truncate(graph.label(node))
-            const sx = (this.#x[node] ?? 0) * this.#scale + this.#panX
-            const sy = (this.#y[node] ?? 0) * this.#scale + this.#panY
+            const sx = (xs[node] ?? 0) * this.#scale + this.#panX
+            const sy = (ys[node] ?? 0) * this.#scale + this.#panY
             const textWidth = context.measureText(text).width
             // A label goes away from the middle of the picture, so it stays in view.
             const gap = this.#radius(node) + 4
@@ -1054,12 +1462,14 @@ export class GraphView {
                 continue
             }
             boxes.push(box)
+            context.globalAlpha = index >= fixed ? zoomedAlpha : 1
             context.lineWidth = 3
             context.strokeStyle = colors.halo
             context.strokeText(text, left, sy)
             context.fillStyle = colors.text
             context.fillText(text, left, sy)
         }
+        context.globalAlpha = 1
     }
 
     #point(event: PointerEvent | WheelEvent): { x: number; y: number } {
@@ -1073,6 +1483,8 @@ export class GraphView {
         canvas.addEventListener(
             'pointerdown',
             (event) => {
+                // A finger or a mouse takes the camera from a tween.
+                this.#tween = undefined
                 const point = this.#point(event)
                 this.#pointers.set(event.pointerId, point)
                 canvas.setPointerCapture(event.pointerId)
@@ -1205,25 +1617,25 @@ export class GraphView {
                 const step = 60
                 const actions: Record<string, () => void> = {
                     'ArrowLeft': () => {
-                        this.panBy(step, 0)
+                        this.#keyPan(step, 0)
                     },
                     'ArrowRight': () => {
-                        this.panBy(-step, 0)
+                        this.#keyPan(-step, 0)
                     },
                     'ArrowUp': () => {
-                        this.panBy(0, step)
+                        this.#keyPan(0, step)
                     },
                     'ArrowDown': () => {
-                        this.panBy(0, -step)
+                        this.#keyPan(0, -step)
                     },
                     '+': () => {
-                        this.zoomBy(1.25)
+                        this.#keyZoom(1.25)
                     },
                     '=': () => {
-                        this.zoomBy(1.25)
+                        this.#keyZoom(1.25)
                     },
                     '-': () => {
-                        this.zoomBy(0.8)
+                        this.#keyZoom(0.8)
                     },
                     '0': () => {
                         this.select(undefined)
