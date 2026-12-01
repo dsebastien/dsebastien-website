@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
+    bulkScope,
+    bulkText,
     describePlan,
     filterRows,
     NO_CHOICES,
@@ -388,6 +390,28 @@ describe('the ticks of the shown rows', () => {
             remove: [],
             pair: []
         })
+    })
+})
+
+describe('the note beside the ticks of the shown rows (issue 154)', () => {
+    test('counts the rows that the buttons change, and the rows that they leave, by reason', () => {
+        const paired = pairByHand(NO_CHOICES, 'Garden/Gone.md', 'Garden/Renamed outside.md')
+        const rows = rowsOf(QUEUE, NO_CHOICES)
+        expect(bulkScope(rows.changed)).toEqual({ changes: 1, technical: 1, own: 0, locked: 0 })
+        expect(bulkScope(rows.toRemove)).toEqual({ changes: 0, technical: 0, own: 1, locked: 2 })
+        expect(bulkScope(rowsOf(QUEUE, paired).new)).toEqual({
+            changes: 1,
+            technical: 0,
+            own: 0,
+            locked: 1
+        })
+        expect(bulkText(bulkScope(rows.new))).toBeUndefined()
+        expect(bulkText(bulkScope(rows.toRemove))).toBe(
+            'These buttons change 0 of the shown notes. 1 needs a tick of its own. 2 are locked (a forced removal or a pairing).'
+        )
+        expect(bulkText({ changes: 1200, technical: 3, own: 2, locked: 0 })).toBe(
+            'These buttons change 1,200 of the shown notes. 3 technical updates follow the line "Technical updates" below. 2 need a tick of their own.'
+        )
     })
 })
 

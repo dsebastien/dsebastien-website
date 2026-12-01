@@ -371,6 +371,69 @@ export function setTicks(
     return { ...choices, include: [...include], hold: [...hold], unpublish: [...unpublish] }
 }
 
+/**
+ * What "select shown" and "unselect shown" do with these rows (issue 154):
+ * the rows that they change, and apart the rows that they never change: the
+ * technical updates, which follow their one line (PUB-24); the rows that need
+ * a tick of their own (a moved note whose text changed, R67, a note missing
+ * from this vault, PUB-95, a note older than the published version, R108);
+ * and the locked rows (a forced removal, a pairing).
+ */
+export function bulkScope(rows: readonly Row[]): {
+    changes: number
+    technical: number
+    own: number
+    locked: number
+} {
+    const scope = { changes: 0, technical: 0, own: 0, locked: 0 }
+    for (const one of rows) {
+        if (one.group === 'technical') {
+            scope.technical += 1
+        } else if (
+            one.group === 'movedEdited' ||
+            one.group === 'missing' ||
+            one.group === 'older'
+        ) {
+            scope.own += 1
+        } else if (one.locked || !one.checkable) {
+            scope.locked += 1
+        } else {
+            scope.changes += 1
+        }
+    }
+    return scope
+}
+
+/**
+ * The note beside "select shown" and "unselect shown" (issue 154), or
+ * `undefined` when they change every shown row.
+ */
+export function bulkText(scope: ReturnType<typeof bulkScope>): string | undefined {
+    if (scope.technical + scope.own + scope.locked === 0) {
+        return undefined
+    }
+    const count = (value: number): string => value.toLocaleString('en-US')
+    const parts = [
+        `These buttons change ${count(scope.changes)} of the shown notes.`,
+        ...(scope.technical > 0
+            ? [
+                  `${count(scope.technical)} technical ${scope.technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below.`
+              ]
+            : []),
+        ...(scope.own > 0
+            ? [
+                  `${count(scope.own)} ${scope.own === 1 ? 'needs' : 'need'} a tick of ${scope.own === 1 ? 'its' : 'their'} own.`
+              ]
+            : []),
+        ...(scope.locked > 0
+            ? [
+                  `${count(scope.locked)} ${scope.locked === 1 ? 'is' : 'are'} locked (a forced removal or a pairing).`
+              ]
+            : [])
+    ]
+    return parts.join(' ')
+}
+
 /** The choices after a tick or an untick of the one line of the technical updates. */
 export function toggleTechnical(choices: Choices): Choices {
     return { ...choices, holdTechnical: !choices.holdTechnical }

@@ -1,6 +1,8 @@
 import { FuzzySuggestModal, ItemView, Menu, Modal, Notice, Setting, setIcon } from 'obsidian'
 import type { App, WorkspaceLeaf } from 'obsidian'
 import {
+    bulkScope,
+    bulkText,
     describePlan,
     filterRows,
     markUnpublish,
@@ -607,6 +609,11 @@ export class PublicationCenterView extends ItemView {
                 this.#changed()
                 center.choose((current, choices) => setTicks(current, choices, paths, ticked))
             })
+        }
+        // The rows that the two buttons never change, and why (issue 154).
+        const note = bulkText(bulkScope(this.#shown))
+        if (note !== undefined) {
+            this.#summary.createSpan({ cls: 'vault-publish-bulk', text: note })
         }
         if (this.#list === 'changed' && queue.technicalUpdates.length > 0) {
             const line = this.#summary.createEl('label', { cls: 'vault-publish-technical' })

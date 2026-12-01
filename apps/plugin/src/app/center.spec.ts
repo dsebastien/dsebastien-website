@@ -21,7 +21,17 @@ import {
     sealHead
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
-import { NO_CHOICES, toggleRow, markUnpublish } from '../publishing/center.ts'
+import {
+    bulkScope,
+    bulkText,
+    filterRows,
+    NO_CHOICES,
+    rowsOf,
+    setTicks,
+    toggleRow,
+    markUnpublish
+} from '../publishing/center.ts'
+import type { Row } from '../publishing/center.ts'
 import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
 import {
     deploymentText,
@@ -59,6 +69,7 @@ import type { Device, Vault } from '../publishing/ports.ts'
 const NOTE = '10 Garden/Frost dates explained.md'
 const SECOND = '10 Garden/Compost basics.md'
 const NEW_BED = '10 Garden/A new bed.md'
+const PLAN = '10 Garden/Garden plan.md'
 
 async function git(...args: string[]): Promise<string> {
     const child = Bun.spawn(['git', ...args], { env: gitEnvironment(), stdout: 'pipe' })
@@ -2786,5 +2797,80 @@ describe('the stored state of a check in the publication center (issue 151, R121
         await control.check()
         expect(control.state.listsAsOf).toBeInstanceOf(Date)
         await device.local.release(lock.text)
+    }, 120_000)
+})
+
+describe('the findings of the first real pass in the publication center (issue 154)', () => {
+    test('select shown and unselect shown tick every edited note of Changed, each time, and name the rows that they leave', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) =>
+            setTicks(
+                queue,
+                choices,
+                rowsOf(queue, choices).new.map((row) => row.path),
+                true
+            )
+        )
+        await center.publish()
+        const moved = '10 Garden/Moved/Frost dates explained.md'
+        await mkdir(join(vault, '10 Garden', 'Moved'), { recursive: true })
+        await rm(join(vault, NOTE))
+        await writeFile(join(vault, moved), 'Another text at the new path.\n')
+        await mkdir(join(vault, JOURNAL, '..'), { recursive: true })
+        await writeFile(
+            join(vault, JOURNAL),
+            `{"from":"${NOTE}","kind":"note","time":"2031-04-02T08:00:00Z","to":"${moved}"}\n`
+        )
+        for (const path of [SECOND, PLAN]) {
+            await appendFile(join(vault, path), '\nOne more line.\n')
+        }
+        await center.check()
+        const changed = (): Row[] => {
+            const { queue, choices } = center.state
+            return queue === undefined ? [] : rowsOf(queue, choices).changed
+        }
+        const groups = (rows: readonly Row[], group: Row['group']): Row[] =>
+            rows.filter((row) => row.group === group)
+        const technical = groups(changed(), 'technical').length
+        expect(technical).toBeGreaterThan(0)
+        expect(groups(changed(), 'movedEdited').map((row) => row.path)).toEqual([moved])
+        expect(groups(changed(), 'changed').map((row) => row.path)).toEqual([SECOND, PLAN])
+        // Each use, with no filter and with a filter on, three times.
+        for (const filter of [
+            { text: '', folder: '' },
+            { text: 'garden', folder: '10 Garden' }
+        ]) {
+            for (const round of [1, 2, 3]) {
+                for (const ticked of [false, true]) {
+                    const shown = filterRows(changed(), filter)
+                    center.choose((queue, choices) =>
+                        setTicks(
+                            queue,
+                            choices,
+                            shown.map((row) => row.path),
+                            ticked
+                        )
+                    )
+                    const after = filterRows(changed(), filter)
+                    expect({ round, ticked, edited: groups(after, 'changed') }).toEqual({
+                        round,
+                        ticked,
+                        edited: groups(after, 'changed').map((row) => ({ ...row, ticked }))
+                    })
+                    // A technical update follows its one line (PUB-24), a
+                    // moved note whose text changed waits for a tick of
+                    // its own (R67): the buttons never change them.
+                    expect(groups(after, 'technical').every((row) => row.ticked)).toBe(true)
+                    expect(groups(after, 'movedEdited').every((row) => !row.ticked)).toBe(true)
+                }
+            }
+        }
+        const scope = bulkScope(changed())
+        expect(scope).toEqual({ changes: 2, technical, own: 1, locked: 0 })
+        expect(bulkText(scope)).toBe(
+            `These buttons change 2 of the shown notes. ${String(technical)} technical ${technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below. 1 needs a tick of its own.`
+        )
     }, 120_000)
 })

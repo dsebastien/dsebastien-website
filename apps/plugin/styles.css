@@ -53,6 +53,7 @@
 }
 
 .vault-publish-technical,
+.vault-publish-bulk,
 .vault-publish-older {
     flex-basis: 100%;
 }
