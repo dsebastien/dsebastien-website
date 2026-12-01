@@ -817,11 +817,17 @@ test.describe('the motion of the site', () => {
     test('the change of the mode reveals the new mode and keeps the choice', async ({
         page
     }, info) => {
-        test.skip(!isDesktop(info.project.name), 'a phone changes the mode in its Appearance panel')
         await openMoving(page, 'short')
         const before = await page.evaluate(() => document.documentElement.dataset['theme'])
-        await page.locator('button[data-mode-switch]').click()
         const after = before === 'dark' ? 'light' : 'dark'
+        if (isDesktop(info.project.name)) {
+            await page.locator('button[data-mode-switch]').click()
+        } else {
+            // A phone changes the mode in its Appearance panel.
+            await page.locator('[data-appearance-button]').click()
+            await page.locator(`label:has([data-mode-choice][value="${after}"])`).click()
+            await expect(page.locator(`[data-mode-choice][value="${after}"]`)).toBeChecked()
+        }
         await expect(page.locator('html')).toHaveAttribute('data-theme', after)
         expect(await page.evaluate(() => localStorage.getItem('mode'))).toBe(after)
         await expect(page.locator('html')).not.toHaveAttribute('data-motion-reveal')
