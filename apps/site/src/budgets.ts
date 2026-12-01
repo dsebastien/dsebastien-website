@@ -6,6 +6,7 @@ import { toText } from 'hast-util-to-text'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 import { brotliCompressSync, constants } from 'node:zlib'
 import { init as initLexer, parse as parseModule } from 'es-module-lexer'
 import type { AnalyticsSettings } from './analytics/analytics.ts'
@@ -166,11 +167,14 @@ const CHUNK_NAME = /([\w.-]+)\.([\w-]{8})\.(js|css)(?![\w.-])/gu
 /**
  * A built file as the budget of the first opening of the palette measures it
  * (R93): each name of a chunk of the build that it holds (`chunks`, the files
- * of `_astro`) with its hash set to one fixed text of the same length. A hash
- * is 8 random characters that compress differently in each build, so the
- * Brotli size of a file moved by a few bytes on a change of any other script;
- * the measure does not. Only a name that is a chunk of the build changes, and
- * the file itself does not.
+ * of `_astro`) with its hash set to a text fixed per name of the chunk: the
+ * first 8 characters of the SHA-256 of the name in base64url, the alphabet of
+ * the hashes of the bundler. A hash changes on a change of any other script,
+ * and 8 random characters compress differently in each build, so the Brotli
+ * size moved by a few bytes; the fixed text never changes between builds and
+ * compresses as a real hash does, so the measure stays within a few bytes of
+ * the real transfer. Only a name that is a chunk of the build changes, and the
+ * file itself does not.
  */
 export function withFixedHashes(
     text: string,
@@ -180,7 +184,8 @@ export function withFixedHashes(
     const fixed = text.replace(CHUNK_NAME, (whole, name: string, _hash: string, kind: string) => {
         if (!chunks.has(whole)) return whole
         replaced.push(whole)
-        return `${name}.xxxxxxxx.${kind}`
+        const hash = createHash('sha256').update(name).digest('base64url').slice(0, 8)
+        return `${name}.${hash}.${kind}`
     })
     return { text: fixed, replaced }
 }

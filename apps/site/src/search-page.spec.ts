@@ -492,9 +492,10 @@ describe('the command palette', () => {
         expect(files.filter((file) => file.endsWith('.css'))).toEqual([])
         expect(await readFile(join(dir, palette), 'utf8')).toContain('.palette-option')
         expect(selectAll('link[rel="stylesheet"]', page)).toHaveLength(1)
-        // The measure: the files with the hashes of the chunk names fixed
-        // (`withFixedHashes`), so that it does not move with the hashes of a
-        // build; the real transfer can differ from it by a few bytes.
+        // The measure: the files with the hash of each chunk name set to a
+        // text fixed per name that looks like a hash (`withFixedHashes`), so
+        // that it does not move with the hashes of a build and stays within a
+        // few bytes of the real transfer (R93).
         const chunks = new Set(await readdir(join(dir, '_astro')))
         let bytes = 0
         let replaced = 0
@@ -518,6 +519,15 @@ describe('the command palette', () => {
         const first = withFixedHashes(one, chunks(one))
         expect(first.text).toBe(withFixedHashes(two, chunks(two)).text)
         expect(first.replaced).toEqual(['type-labels.Nl3Csvy2.js', 'part.AbCd-_12.js'])
+        // Each name has its own text, of the same length and in the alphabet of
+        // a hash, so that it compresses as a real hash does.
+        const fixed = [...first.text.matchAll(/\.\/([\w-]+)\.([\w-]+)\.js/gu)]
+        expect(fixed.map(([, name = '']) => name)).toEqual(['type-labels', 'part'])
+        const [labels = '', part = ''] = fixed.map(([, , hash = '']) => hash)
+        expect(labels).toMatch(/^[\w-]{8}$/u)
+        expect(part).toMatch(/^[\w-]{8}$/u)
+        expect(labels).not.toBe(part)
+        expect(labels).not.toBe('Nl3Csvy2')
         // A text that only looks like a chunk name, and is no file of the build, stays.
         const other = 'const name="config.settings.js";const word="abc.defghijk.css"'
         expect(withFixedHashes(other, new Set()).text).toBe(other)
