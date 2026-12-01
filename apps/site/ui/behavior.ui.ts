@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
-import { PAGES, PAGE_TYPES, openPage, settle, statusOf, type PageType } from './pages.ts'
+import {
+    FIXED_TIME,
+    PAGES,
+    PAGE_TYPES,
+    openPage,
+    settle,
+    statusOf,
+    type PageType
+} from './pages.ts'
 
 // The behavior of the pages in real engines (issue 92): Chromium, WebKit and
 // Firefox, at the phone and the desktop size of their project. The fixture
@@ -713,6 +721,109 @@ test.describe('the graph', () => {
         await page.keyboard.press('Escape')
         await expect(local).toHaveAttribute('aria-pressed', 'false')
         await expect(block).toHaveAttribute('open', '')
+    })
+})
+
+// Issue 153 (R127): the motion of the site, for a reader who accepts it. The
+// other tests and the screenshots run with less motion, the setting of the
+// suite, so no animation moves a picture: these check that a part that moves
+// ends as it ends with none, and that the keys still work during its motion.
+test.describe('the motion of the site', () => {
+    /** Opens a page for a reader who accepts motion, once its late style sheet is there. */
+    async function openMoving(page: Page, type: PageType): Promise<void> {
+        await page.clock.setFixedTime(FIXED_TIME)
+        await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' })
+        await page.goto(PAGES[type], { waitUntil: 'load' })
+        await settle(page)
+        await page.waitForFunction(
+            () => document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
+        )
+    }
+
+    /** Waits until no animation of the page runs, but the ones with no end. */
+    async function still(page: Page): Promise<void> {
+        await page.waitForFunction(() =>
+            document
+                .getAnimations()
+                .every(
+                    (animation) =>
+                        animation.playState !== 'running' ||
+                        animation.timeline !== document.timeline ||
+                        animation.effect?.getComputedTiming().iterations === Infinity
+                )
+        )
+    }
+
+    test('a folding block or a sheet that opens ends where it ends with no motion', async ({
+        page
+    }, info) => {
+        const open = async (): Promise<string> => {
+            if (isDesktop(info.project.name)) {
+                await page.locator('[data-properties] > summary').click()
+            } else {
+                await page.getByRole('button', { name: 'Properties', exact: true }).click()
+            }
+            await expect(page.locator('[data-properties]')).toHaveAttribute('open', '')
+            await still(page)
+            return page.locator('[data-properties] dl').evaluate((element) => {
+                const box = element.getBoundingClientRect()
+                const style = getComputedStyle(element)
+                return [box.x, box.y, box.width, box.height]
+                    .map((value) => Math.round(value))
+                    .concat([Number(style.opacity)])
+                    .join(' ')
+            })
+        }
+        await openMoving(page, 'person')
+        const moving = await open()
+        await openPage(page, 'person', 'dark')
+        expect(moving).toBe(await open())
+    })
+
+    test('the palette opens and closes', async ({ page }, info) => {
+        await openMoving(page, 'short')
+        if (isDesktop(info.project.name)) await page.keyboard.press('Control+k')
+        else await page.locator('[data-palette]').click()
+        const palette = page.locator('dialog.palette')
+        await expect(palette).toHaveAttribute('open', '')
+        await expect(palette.locator('input')).toBeFocused()
+        await page.keyboard.type('garden')
+        await expect(palette.getByRole('option').first()).toBeVisible()
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await expect(palette).not.toHaveAttribute('open')
+        await expect(palette).toBeHidden()
+        await page.locator('[data-palette]').focus()
+        await page.keyboard.press('Control+k')
+        await expect(palette).toHaveAttribute('open', '')
+        await page.keyboard.press('Escape')
+        await expect(palette).toBeHidden()
+    })
+
+    test('Escape still leaves the full screen of the graph', async ({ page }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+        })
+        await openMoving(page, 'graph')
+        const button = page.getByRole('button', { name: 'Full screen' })
+        await button.click()
+        await expect(page.locator('[data-graph]')).toHaveAttribute('data-graph-maximized', '')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-graph]')).not.toHaveAttribute('data-graph-maximized')
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    test('the change of the mode reveals the new mode and keeps the choice', async ({
+        page
+    }, info) => {
+        test.skip(!isDesktop(info.project.name), 'a phone changes the mode in its Appearance panel')
+        await openMoving(page, 'short')
+        const before = await page.evaluate(() => document.documentElement.dataset['theme'])
+        await page.locator('button[data-mode-switch]').click()
+        const after = before === 'dark' ? 'light' : 'dark'
+        await expect(page.locator('html')).toHaveAttribute('data-theme', after)
+        expect(await page.evaluate(() => localStorage.getItem('mode'))).toBe(after)
+        await expect(page.locator('html')).not.toHaveAttribute('data-motion-reveal')
     })
 })
 
