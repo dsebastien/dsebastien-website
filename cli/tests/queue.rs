@@ -1983,8 +1983,15 @@ fn a_publication_larger_than_the_limit_of_the_system_for_arguments_is_possible()
 /// The scan lists each folder of the vault one time per run (issue 69). When it
 /// listed the folder of each note again, `status` on 6,000 notes in one folder
 /// took about 7 s with the debug build. It now takes far less than the budget,
-/// which leaves room for a slow runner.
+/// which leaves room for a slow runner. Not on Windows: its hosted runner writes
+/// and reads 6,000 small files at a speed that changes from run to run, and the
+/// budget of time failed there with no change of the scan; the Linux run guards
+/// the rule.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "a budget of time: the file speed of the Windows runner varies too much"
+)]
 fn the_time_of_a_scan_grows_with_the_number_of_notes_in_a_folder_not_with_its_square() {
     let setup = Setup::scenario(&json!({ "vault": {}, "denyList": [] }));
     fs::create_dir(setup.vault.join("Big")).expect("the folder can be made");
