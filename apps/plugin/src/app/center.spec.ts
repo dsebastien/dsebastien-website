@@ -2978,6 +2978,58 @@ describe('the findings of the first real pass in the publication center (issue 1
         expect(deployNotSetText(reportOfNothing(relative.error, kind))).toBeUndefined()
         expect(deployNotSetText(reportOfStartError('bun was not found', kind))).toBeUndefined()
         expect(deployNotSetText(reportOfRun(1, 'it broke', kind))).toBeUndefined()
+        // A takedown that deployed nothing leaves its pages live: an error, with its own text.
+        const takedown = reportOfNothing(notSet.error, { push: 'ok', takedown: true })
+        expect(deployNotSetText(takedown)).toBeUndefined()
+        expect(takedown.error).toBe(notSet.error)
+        // A deployment that is set but misses another part is an error, as
+        // the line of the destination says.
+        const deployment = { ...settings, siteCode: '/deploy/site', target: '/private/t.json' }
+        const partial = deployCommandOf({ ...deployment, attachments: '' }, false, false)
+        if (!('error' in partial)) {
+            throw new Error('a missing attachment storage deploys nothing')
+        }
+        expect(deployNotSetText(reportOfNothing(partial.error, kind))).toBeUndefined()
+        // The folder of the site code is missing with another part: no deployment is set.
+        const both = deployCommandOf({ ...settings, attachments: '' }, false, false)
+        if (!('error' in both)) {
+            throw new Error('both settings deploy nothing')
+        }
+        expect(deployNotSetText(reportOfNothing(both.error, kind))).toContain(
+            'set the folder of the site code, the target file of the deployment and the attachment storage in the settings'
+        )
+    })
+
+    test('the text of the Rust program for a deploy that is not set is the one that the rule reads', async () => {
+        const source = await readFile(
+            join(import.meta.dir, '..', '..', '..', '..', 'cli', 'tests', 'deploy.rs'),
+            'utf8'
+        )
+        const texts = [...source.matchAll(/"(nothing was deployed: [^"]* not set \([^"]*\))"/gu)]
+            .map((found) => found[1])
+            .filter((text): text is string => text !== undefined)
+        expect(texts.length).toBeGreaterThan(0)
+        const kind = { push: 'ok', takedown: false } as const
+        for (const text of texts) {
+            expect({ text, state: deployNotSetText(reportOfNothing(text, kind)) }).toEqual({
+                text,
+                state: expect.stringContaining('No deployment is set on this device') as string
+            })
+        }
+        // The same text as the logic of the plugin, for the same settings.
+        const made = deployCommandOf(
+            {
+                siteCode: '',
+                target: '/private/t.json',
+                envFile: '',
+                bun: '',
+                contentStore: '/stores/copy',
+                attachments: '/stores/attachments'
+            },
+            false,
+            false
+        )
+        expect('error' in made ? made.error : undefined).toBe(texts[0])
     })
 
     test('the publication report says why each skipped note stays as it is live', async () => {

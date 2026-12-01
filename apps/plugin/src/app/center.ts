@@ -484,6 +484,10 @@ function addressesOf(report: PublicationReport): Address[] {
         .map((path) => ({ path, url: addressOf(path) }))
 }
 
+/** The names of the two settings of a deployment in the messages of the deploy (`SETTINGS` of the logic). */
+export const SITE_CODE_NAME = 'the folder of the site code'
+export const TARGET_NAME = 'the target file of the deployment'
+
 /**
  * The state of a deploy report that deployed nothing because a setting that
  * a deploy needs is not set on this device (issue 154): a state of the
@@ -492,12 +496,16 @@ function addressesOf(report: PublicationReport): Address[] {
  * too: the author asked for a deploy).
  */
 export function deployNotSetText(report: DeployReport): string | undefined {
-    if (report.build !== 'skipped' || report.deploy !== 'skipped') {
+    // A takedown that deployed nothing leaves its pages live: an error.
+    if (report.takedown || report.build !== 'skipped' || report.deploy !== 'skipped') {
         return undefined
     }
     const found = /^nothing was deployed: (.+) (?:is|are) not set \(/u.exec(report.error ?? '')
     const names = found?.[1]
-    if (names === undefined) {
+    // Only a device with no deployment at all: the folder of the site code
+    // or the target file is missing. A deployment that is set but misses
+    // another part stays an error, as the line of the destination says.
+    if (names === undefined || !(names.includes(SITE_CODE_NAME) || names.includes(TARGET_NAME))) {
         return undefined
     }
     return `No deployment is set on this device, so nothing was deployed: the notes are in the content store, and the site shows them after the next deploy. To deploy after each publication, set ${names} in the settings of Vault Publish, section "Deploy after a push".`
