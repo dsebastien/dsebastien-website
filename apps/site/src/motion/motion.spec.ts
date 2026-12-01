@@ -337,7 +337,7 @@ describe('the reveal of a change of the mode or the theme', () => {
             throw new Error('the change fails')
         })
         const unhandled: unknown[] = []
-        const note = (reason: unknown): void => {
+        const note: NodeJS.UnhandledRejectionListener = (reason) => {
             unhandled.push(reason)
         }
         process.on('unhandledRejection', note)
@@ -360,7 +360,7 @@ describe('the reveal of a change of the mode or the theme', () => {
             expect(unhandled).toEqual([])
             expect(document.documentElement.hasAttribute('data-motion-reveal')).toBe(false)
         } finally {
-            process.off('unhandledRejection', note)
+            ;(process as NodeJS.EventEmitter).removeListener('unhandledRejection', note)
         }
     })
 })

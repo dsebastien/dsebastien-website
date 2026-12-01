@@ -171,7 +171,7 @@ describe('the service worker', () => {
 
     test('a motion file that fails to load leaves no error of the page', async () => {
         const unhandled: unknown[] = []
-        const note = (reason: unknown): void => {
+        const note: NodeJS.UnhandledRejectionListener = (reason) => {
             unhandled.push(reason)
         }
         process.on('unhandledRejection', note)
@@ -185,7 +185,7 @@ describe('the service worker', () => {
             expect(loads).toBe(1)
             expect(unhandled).toEqual([])
         } finally {
-            process.off('unhandledRejection', note)
+            ;(process as NodeJS.EventEmitter).removeListener('unhandledRejection', note)
         }
     })
 
