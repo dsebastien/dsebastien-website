@@ -24,7 +24,7 @@ import {
 } from '@dsebastien-website/resolver'
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
-import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET } from './budgets.ts'
+import { brotliSize, FIRST_PALETTE_BROTLI, PAGE_BUDGET, withFixedHashes } from './budgets.ts'
 import { createSearch } from './search/engine.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
@@ -492,14 +492,36 @@ describe('the command palette', () => {
         expect(files.filter((file) => file.endsWith('.css'))).toEqual([])
         expect(await readFile(join(dir, palette), 'utf8')).toContain('.palette-option')
         expect(selectAll('link[rel="stylesheet"]', page)).toHaveLength(1)
+        // The measure: the files with the hashes of the chunk names fixed
+        // (`withFixedHashes`), so that it does not move with the hashes of a
+        // build; the real transfer can differ from it by a few bytes.
+        const chunks = new Set(await readdir(join(dir, '_astro')))
         let bytes = 0
+        let replaced = 0
         for (const file of files) {
             expect(file, file).not.toContain('pagefind')
             expect(file, file).not.toContain('titles')
-            bytes += brotliSize(await readFile(join(dir, file)))
+            const stable = withFixedHashes(await readFile(join(dir, file), 'utf8'), chunks)
+            replaced += stable.replaced.length
+            bytes += brotliSize(new TextEncoder().encode(stable.text))
         }
+        expect(replaced).toBeGreaterThan(0)
         expect(bytes).toBeGreaterThan(2_000)
         expect(bytes).toBeLessThanOrEqual(FIRST_PALETTE_BROTLI)
+    })
+
+    test('measures the first opening the same with any hashes of the chunk names', () => {
+        const one = 'import{a}from"./type-labels.Nl3Csvy2.js";import("./part.AbCd-_12.js")'
+        const two = 'import{a}from"./type-labels.Zz9y8X7w.js";import("./part.q-_QQq11.js")'
+        const chunks = (text: string): Set<string> =>
+            new Set([...text.matchAll(/"\.\/([^"]+)"/gu)].map(([, name = '']) => name))
+        const first = withFixedHashes(one, chunks(one))
+        expect(first.text).toBe(withFixedHashes(two, chunks(two)).text)
+        expect(first.replaced).toEqual(['type-labels.Nl3Csvy2.js', 'part.AbCd-_12.js'])
+        // A text that only looks like a chunk name, and is no file of the build, stays.
+        const other = 'const name="config.settings.js";const word="abc.defghijk.css"'
+        expect(withFixedHashes(other, new Set()).text).toBe(other)
+        expect(withFixedHashes(one, new Set()).replaced).toEqual([])
     })
 
     test('the server error page has no loader: it runs no script (NAV-20)', async () => {

@@ -160,6 +160,31 @@ export function brotliSize(bytes: Uint8Array): number {
     }).byteLength
 }
 
+/** The hash of a chunk name: 8 characters between the name and `.js` or `.css`. */
+const CHUNK_NAME = /([\w.-]+)\.([\w-]{8})\.(js|css)(?![\w.-])/gu
+
+/**
+ * A built file as the budget of the first opening of the palette measures it
+ * (R93): each name of a chunk of the build that it holds (`chunks`, the files
+ * of `_astro`) with its hash set to one fixed text of the same length. A hash
+ * is 8 random characters that compress differently in each build, so the
+ * Brotli size of a file moved by a few bytes on a change of any other script;
+ * the measure does not. Only a name that is a chunk of the build changes, and
+ * the file itself does not.
+ */
+export function withFixedHashes(
+    text: string,
+    chunks: ReadonlySet<string>
+): { text: string; replaced: string[] } {
+    const replaced: string[] = []
+    const fixed = text.replace(CHUNK_NAME, (whole, name: string, _hash: string, kind: string) => {
+        if (!chunks.has(whole)) return whole
+        replaced.push(whole)
+        return `${name}.xxxxxxxx.${kind}`
+    })
+    return { text: fixed, replaced }
+}
+
 const encoder = new TextEncoder()
 
 /**
