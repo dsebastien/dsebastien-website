@@ -1,0 +1,561 @@
+/*
+ * The animations of the prototype of issue 153. Each rule is behind the token
+ * of its entry in the attribute `data-a` of the root (`html[data-a~='id']`),
+ * so the panel turns one entry on or off alone. `--a-k` is 4 in the slower
+ * mode. Every rule is in a block for a reader who accepts motion: with
+ * `prefers-reduced-motion: reduce`, nothing of this file moves.
+ *
+ * The durations take the motion tokens of the theme where one fits
+ * (`--duration-quick`: Aurora 200 ms, Signal 120 ms; `--duration-sweep`:
+ * Aurora 320 ms, Signal 160 ms) and its easing (`--ease-standard`).
+ */
+
+html {
+    --a-k: 1;
+}
+
+html[data-a-slow] {
+    --a-k: 4;
+}
+
+@keyframes a-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes a-rise {
+    from {
+        opacity: 0;
+        translate: 0 4px;
+    }
+}
+
+@keyframes a-drop {
+    from {
+        opacity: 0;
+        translate: 0 -6px;
+    }
+}
+
+@keyframes a-pop {
+    from {
+        opacity: 0;
+        scale: 0.96;
+    }
+}
+
+@keyframes a-sheet {
+    from {
+        opacity: 0;
+        translate: 0 -8px;
+        scale: 0.98;
+    }
+}
+
+@keyframes a-palette {
+    from {
+        opacity: 0;
+        translate: 0 -6px;
+        scale: 0.985;
+    }
+}
+
+@keyframes a-palette-phone {
+    from {
+        opacity: 0;
+        translate: 0 12px;
+    }
+}
+
+@keyframes a-bar-down {
+    from {
+        opacity: 0;
+        translate: 0 -100%;
+    }
+}
+
+@keyframes a-bar-up {
+    from {
+        translate: 0 100%;
+    }
+}
+
+@keyframes a-header {
+    from {
+        box-shadow: none;
+    }
+}
+
+@keyframes a-out-left {
+    to {
+        opacity: 0;
+        translate: -16px 0;
+    }
+}
+
+@keyframes a-in-right {
+    from {
+        opacity: 0;
+        translate: 16px 0;
+    }
+}
+
+@keyframes a-out-right {
+    to {
+        opacity: 0;
+        translate: 16px 0;
+    }
+}
+
+@keyframes a-in-left {
+    from {
+        opacity: 0;
+        translate: -16px 0;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    /* ---------- The move between two pages (cross-document view transitions) ---------- */
+
+    /* Both pages opt in; the script skips the transition when no entry of it is on. */
+    @view-transition {
+        navigation: auto;
+    }
+
+    /* During a move, the header is its own group: it is the same on both pages, so it stays still. */
+    html[data-a-vt='nav'] .site-header {
+        view-transition-name: a-header;
+    }
+
+    html[data-a-vt='nav']::view-transition-group(*) {
+        animation-duration: calc(240ms * var(--a-k));
+        animation-timing-function: var(--ease-standard);
+    }
+
+    /* page-fade: the default cross-fade of the root, shorter. Off: the new page replaces the old at once. */
+    html[data-a-vt='nav']:not([data-a~='page-fade'])::view-transition-old(root),
+    html[data-a-vt='nav']:not([data-a~='page-fade'])::view-transition-new(root) {
+        animation: none;
+    }
+
+    html[data-a-vt='nav'][data-a~='page-fade']::view-transition-old(root),
+    html[data-a-vt='nav'][data-a~='page-fade']::view-transition-new(root) {
+        animation-duration: calc(200ms * var(--a-k));
+    }
+
+    /* nav-direction: forward, the content leaves to the left; back, to the right. */
+    html[data-a-vt='nav'][data-a~='nav-direction'][data-a-dir='forward']::view-transition-old(
+            root
+        ) {
+        animation: a-out-left calc(200ms * var(--a-k)) var(--ease-standard) both;
+    }
+
+    html[data-a-vt='nav'][data-a~='nav-direction'][data-a-dir='forward']::view-transition-new(
+            root
+        ) {
+        animation: a-in-right calc(240ms * var(--a-k)) var(--ease-standard) both;
+    }
+
+    html[data-a-vt='nav'][data-a~='nav-direction'][data-a-dir='back']::view-transition-old(root) {
+        animation: a-out-right calc(200ms * var(--a-k)) var(--ease-standard) both;
+    }
+
+    html[data-a-vt='nav'][data-a~='nav-direction'][data-a-dir='back']::view-transition-new(root) {
+        animation: a-in-left calc(240ms * var(--a-k)) var(--ease-standard) both;
+    }
+
+    /* title-morph: the script names the title on both pages `a-title`. */
+    /* The title of a note is a block as wide as the page: its picture takes the width of its text. */
+    html[data-a-vt='nav'] h1[data-note-title] {
+        width: fit-content;
+    }
+
+    html[data-a-vt='nav']::view-transition-group(a-title) {
+        animation-duration: calc(280ms * var(--a-k));
+    }
+
+    /* The panel of the prototype stays out of every transition. */
+    .a-proto-fab {
+        view-transition-name: a-proto-fab;
+    }
+
+    .a-proto-panel {
+        view-transition-name: a-proto-panel;
+    }
+
+    /* ---------- The change of theme and of mode (same-document view transitions) ---------- */
+
+    html[data-a-vt='fade']::view-transition-old(root),
+    html[data-a-vt='fade']::view-transition-new(root) {
+        animation-duration: calc(240ms * var(--a-k));
+        animation-timing-function: ease;
+    }
+
+    /* The reveal: the script draws a circle that grows from the control on the new picture. */
+    html[data-a-vt='reveal']::view-transition-old(root),
+    html[data-a-vt='reveal']::view-transition-new(root) {
+        animation: none;
+        mix-blend-mode: normal;
+    }
+
+    html[data-a-vt='fade'] .a-proto-fab,
+    html[data-a-vt='reveal'] .a-proto-fab,
+    html[data-a-vt='fade'] .a-proto-panel,
+    html[data-a-vt='reveal'] .a-proto-panel {
+        view-transition-name: none;
+    }
+
+    /* ---------- The folding blocks: properties, outline, local graph ---------- */
+
+    /* fold-fade: the content of a block that opens rises in. Every browser; the close is instant. */
+    html[data-a~='fold-fade'] details[open]:not([data-graph-filters]) > :not(summary) {
+        animation: a-rise calc(var(--duration-sweep) * var(--a-k)) var(--ease-standard) both;
+    }
+
+    /* fold-height: the block grows and shrinks to its height (Chromium 131 and later). */
+    @supports selector(::details-content) {
+        html[data-a~='fold-height'] {
+            interpolate-size: allow-keywords;
+        }
+
+        html[data-a~='fold-height'] details:not([data-graph-filters])::details-content {
+            block-size: 0;
+            overflow: clip;
+            transition:
+                block-size calc(var(--duration-sweep) * var(--a-k)) var(--ease-standard),
+                content-visibility calc(var(--duration-sweep) * var(--a-k)) allow-discrete;
+        }
+
+        html[data-a~='fold-height'] details[open]:not([data-graph-filters])::details-content {
+            block-size: auto;
+        }
+    }
+
+    /* ---------- The sheets of a phone ---------- */
+
+    /* sheets: a sheet drops in from under the header. The close stays instant: a fade out would
+       first put the sheet back in the column of the page, and move the text. */
+    html[data-a~='sheets'] [data-sheet][data-sheet-open] {
+        animation: a-sheet calc(var(--duration-sweep) * var(--a-k)) var(--ease-standard) both;
+        transform-origin: top center;
+    }
+
+    /* ---------- The small panels: Appearance, reader settings, the filters and the answers of the graph ---------- */
+
+    html[data-a~='popovers'] :is([data-appearance-panel], [data-reader-panel]):not([hidden]) {
+        animation: a-pop calc(var(--duration-quick) * var(--a-k)) var(--ease-standard) both;
+        transform-origin: top right;
+    }
+
+    html[data-a~='popovers'] [data-graph-filters][open] .graph-filter-panel,
+    html[data-a~='popovers'] .graph-results:not([hidden]) {
+        animation: a-pop calc(var(--duration-quick) * var(--a-k)) var(--ease-standard) both;
+        transform-origin: bottom center;
+    }
+
+    /* ---------- The command palette ---------- */
+
+    html[data-a~='palette-open'] .palette[open] .palette-panel {
+        animation: a-palette-phone calc(var(--duration-quick) * var(--a-k)) var(--ease-standard)
+            both;
+    }
+
+    @media (width >= 40rem) {
+        html[data-a~='palette-open'] .palette[open] .palette-panel {
+            animation-name: a-palette;
+        }
+    }
+
+    html[data-a~='palette-open'] .palette[open]::backdrop {
+        animation: a-fade calc(var(--duration-quick) * var(--a-k)) ease both;
+    }
+
+    /* The close fades the dialog out of the top layer (Chromium 117 and later; elsewhere instant). */
+    html[data-a~='palette-open'] .palette {
+        transition:
+            opacity calc(120ms * var(--a-k)) ease,
+            display calc(120ms * var(--a-k)) allow-discrete,
+            overlay calc(120ms * var(--a-k)) allow-discrete;
+    }
+
+    html[data-a~='palette-open'] .palette:not([open]) {
+        opacity: 0;
+    }
+
+    /* ---------- The results that arrive (the script marks the new rows) ---------- */
+
+    html:is([data-a~='palette-results'], [data-a~='search-results']) .a-in {
+        animation: a-rise calc(160ms * var(--a-k)) var(--ease-standard) both;
+        animation-delay: calc(var(--a-i, 0) * 18ms * var(--a-k));
+    }
+
+    /* ---------- Cards and rows under a mouse ---------- */
+
+    @media (hover: hover) and (pointer: fine) {
+        html[data-a~='cards-hover'] :is(.card-link, .note-text a.link-card-link) {
+            transition-property: color, background-color, border-color, box-shadow, translate;
+            transition-duration: calc(var(--duration-quick) * var(--a-k));
+        }
+
+        html[data-a~='cards-hover'] :is(.card-link, .note-text a.link-card-link):hover {
+            translate: 0 -2px;
+        }
+    }
+
+    /* ---------- The press of a finger or a mouse ---------- */
+
+    html[data-a~='press']
+        :is(
+            .button,
+            .button-quiet,
+            .chip,
+            .chip-current,
+            .badge-link,
+            .appearance-choice,
+            .graph-answer,
+            .palette-option
+        ) {
+        transition-property: color, background-color, border-color, box-shadow, scale;
+        transition-duration: calc(90ms * var(--a-k));
+        transition-timing-function: ease-out;
+    }
+
+    html[data-a~='press']
+        :is(
+            .button,
+            .button-quiet,
+            .chip,
+            .chip-current,
+            .badge-link,
+            .appearance-choice,
+            .graph-answer,
+            .palette-option
+        ):active {
+        scale: 0.96;
+    }
+
+    html[data-a~='press'] :is(.card-link, .search-result, .note-text a.link-card-link) {
+        transition-property: color, background-color, border-color, box-shadow, translate, scale;
+        transition-duration: calc(90ms * var(--a-k));
+    }
+
+    html[data-a~='press'] :is(.card-link, .search-result, .note-text a.link-card-link):active {
+        scale: 0.985;
+        translate: 0 0;
+    }
+
+    /* ---------- The header on scroll (scroll-driven animation) ---------- */
+
+    @supports (animation-timeline: scroll()) {
+        html[data-a~='header-scroll'] .site-header {
+            animation: a-header linear both;
+            animation-timeline: scroll(root block);
+            animation-range: 0 64px;
+        }
+    }
+
+    /* ---------- The bars: the current section of a phone, the newsletter ---------- */
+
+    html[data-a~='bars'] .section-bar:not([hidden]) {
+        animation: a-bar-down calc(var(--duration-quick) * var(--a-k)) var(--ease-standard) both;
+    }
+
+    html[data-a~='bars'] [data-newsletter]:not([hidden]) {
+        animation: a-bar-up calc(var(--duration-sweep) * var(--a-k)) var(--ease-standard) both;
+    }
+
+    /* ---------- Images that load late ---------- */
+
+    html[data-a~='image-fade'] img.a-img {
+        transition: opacity calc(240ms * var(--a-k)) ease;
+    }
+
+    html[data-a~='image-fade'] img.a-img:not(.a-img-on) {
+        opacity: 0;
+    }
+
+    /* ---------- The card of a node of a graph ---------- */
+
+    html[data-a~='graph-card'] .graph-card:not([hidden]) {
+        animation: a-pop calc(var(--duration-quick) * var(--a-k)) var(--ease-standard) both;
+        transform-origin: bottom left;
+    }
+}
+
+/* ---------- The panel of the prototype (not a candidate) ---------- */
+
+.a-proto-fab {
+    position: fixed;
+    top: 50%;
+    right: max(6px, env(safe-area-inset-right));
+    z-index: 2147483000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-top: -22px;
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 999px;
+    background: var(--theme-surface-elevated);
+    color: var(--theme-primary);
+    opacity: 0.75;
+    box-shadow: 0 4px 16px -6px rgb(0 0 0 / 0.5);
+    cursor: pointer;
+}
+
+.a-proto-fab:hover,
+.a-proto-fab:focus-visible {
+    opacity: 1;
+}
+
+.a-proto-panel {
+    position: fixed;
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: 2147483001;
+    display: flex;
+    flex-direction: column;
+    width: min(400px, calc(100vw - 16px));
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 12px;
+    background: var(--theme-surface);
+    color: var(--theme-primary);
+    font:
+        14px/1.35 system-ui,
+        sans-serif;
+    box-shadow: 0 12px 40px -12px rgb(0 0 0 / 0.6);
+}
+
+.a-proto-panel[hidden] {
+    display: none;
+}
+
+@media (width < 40rem) {
+    .a-proto-panel {
+        top: auto;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        width: auto;
+        max-height: 75dvh;
+        border-radius: 12px 12px 0 0;
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+}
+
+.a-proto-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--theme-border);
+}
+
+.a-proto-title {
+    flex: 1 1 auto;
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.a-proto-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 8px;
+    background: var(--theme-well);
+    color: var(--theme-primary);
+    font: inherit;
+    cursor: pointer;
+}
+
+.a-proto-button[aria-pressed='true'] {
+    background: var(--theme-secondary);
+    color: var(--theme-on-secondary);
+}
+
+.a-proto-note {
+    margin: 0;
+    padding: 6px 12px;
+    color: var(--theme-muted);
+    font-size: 12px;
+}
+
+.a-proto-note[data-warn] {
+    color: var(--theme-warning);
+    font-weight: 600;
+}
+
+.a-proto-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0 6px 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+}
+
+.a-proto-group {
+    margin: 10px 6px 4px;
+    color: var(--theme-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.a-proto-entry {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-height: 44px;
+    padding: 8px 6px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.a-proto-entry:hover {
+    background: var(--theme-well);
+}
+
+.a-proto-entry input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 1px 0 0;
+    accent-color: var(--theme-secondary);
+}
+
+.a-proto-name {
+    display: block;
+    font-weight: 600;
+}
+
+.a-proto-where,
+.a-proto-kind {
+    display: block;
+    color: var(--theme-muted);
+    font-size: 12px;
+}
+
+.a-proto-replay {
+    min-height: 32px;
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.a-proto-copy {
+    display: block;
+    width: calc(100% - 20px);
+    height: 120px;
+    margin: 6px 10px 10px;
+    font:
+        12px/1.3 ui-monospace,
+        monospace;
+}
