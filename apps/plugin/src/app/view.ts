@@ -1298,6 +1298,13 @@ export class PublicationCenterView extends ItemView {
         close.addEventListener('click', () => {
             center.closeReport()
         })
+        // The place that this publication used (issue 154).
+        if (report.kind === 'publication' && report.destination !== undefined) {
+            panel.createDiv({
+                cls: 'vault-publish-destination',
+                text: isolateNames(destinationText(report.destination))
+            })
+        }
         const lines: [string, readonly string[]][] =
             report.kind === 'publication'
                 ? [

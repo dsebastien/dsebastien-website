@@ -3002,6 +3002,40 @@ describe('the findings of the first real pass in the publication center (issue 1
         ])
     }, 60_000)
 
+    test('a dry run and a publication read where a publication goes at their click, and the report names it', async () => {
+        await using stores = await makeTestStores()
+        let host = 'first.example.org'
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            destination: () =>
+                Promise.resolve({
+                    copy: '/stores/copy',
+                    origin: 'https://git.example.org/store.git',
+                    deploy: { kind: 'host', host }
+                })
+        })
+        await center.check()
+        expect(center.state.destination?.deploy).toEqual({
+            kind: 'host',
+            host: 'first.example.org'
+        })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        host = 'second.example.org'
+        await center.dryRun()
+        expect(center.state.destination?.deploy).toEqual({
+            kind: 'host',
+            host: 'second.example.org'
+        })
+        host = 'third.example.org'
+        await center.publish()
+
+        const { report } = center.state
+        expect(report?.kind === 'publication' ? report.destination?.deploy : undefined).toEqual({
+            kind: 'host',
+            host: 'third.example.org'
+        })
+    }, 60_000)
+
     test('each check reads where a publication goes, and keeps the last one when it cannot', async () => {
         await using stores = await makeTestStores()
         const where: Destination[] = [

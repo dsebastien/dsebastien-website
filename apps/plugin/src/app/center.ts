@@ -265,6 +265,8 @@ export type Report =
               readonly reason: string
               readonly paths: readonly string[]
           }[]
+          /** Where this publication went, as read at its click (issue 154). */
+          readonly destination?: Destination
           /** The refresh of the frozen lists after the run (R84), when it ended. */
           readonly lists?: ListsAfterRun
       }
@@ -1279,6 +1281,20 @@ export class PublicationCenter {
         return failure === undefined ? {} : { failure }
     }
 
+    /**
+     * Reads where a publication goes again (issue 154), at a check and at the
+     * click of a dry run or a publication, so a setting changed meanwhile
+     * never leaves a stale place on the screen. A read that fails keeps the
+     * last one.
+     */
+    async #readDestination(): Promise<Destination | undefined> {
+        const where = await this.host.destination?.().catch(() => undefined)
+        if (where !== undefined) {
+            this.#set({ destination: where })
+        }
+        return where ?? this.#state.destination
+    }
+
     /** Closes the message of the last publication or takedown that failed. */
     closeFailure(): void {
         const { failure: _closed, ...rest } = this.#state
@@ -1569,6 +1585,8 @@ export class PublicationCenter {
                 throw new Error(STALE_LISTS)
             }
             const device = this.#device()
+            // Where the publication would go, read at the click (issue 154).
+            await this.#readDestination()
             const stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
             this.#set({ dryRun: stored })
             this.#log(
@@ -1607,6 +1625,9 @@ export class PublicationCenter {
                 )
                 const selection = selectionOf(queue, choices)
                 const device = this.#device()
+                // The place of this run, read at the click (issue 154): the
+                // report names it.
+                const destination = await this.#readDestination()
                 let stored: StoredPlan
                 try {
                     stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
@@ -1653,7 +1674,8 @@ export class PublicationCenter {
                         report,
                         addresses: addressesOf(report),
                         // Why each skipped note stays as it is live (issue 154).
-                        skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped)
+                        skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped),
+                        ...(destination === undefined ? {} : { destination })
                     }
                 })
                 this.#log(`Publication done: ${countsOf(report)}`)
