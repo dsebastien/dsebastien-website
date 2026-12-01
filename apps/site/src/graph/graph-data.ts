@@ -62,17 +62,14 @@ export function filterFoldersOf(data: GraphData): FilterFolder[] {
         if (second !== undefined) seconds.add(second)
         tops.set(top, seconds)
     }
-    return [...tops.keys()]
-        .sort(compareCodePoints)
-        .flatMap((top) => [
-            { folder: top, label: top },
-            ...[...(tops.get(top) ?? [])]
-                .sort(compareCodePoints)
-                .map((second) => ({
-                    folder: `${top}/${second}`,
-                    label: `${FILTER_INDENT}${second}`
-                }))
-        ])
+    const out: FilterFolder[] = []
+    for (const top of [...tops.keys()].sort(compareCodePoints)) {
+        out.push({ folder: top, label: top })
+        for (const second of [...(tops.get(top) ?? [])].sort(compareCodePoints)) {
+            out.push({ folder: `${top}/${second}`, label: `${FILTER_INDENT}${second}` })
+        }
+    }
+    return out
 }
 
 /** The graph data of these published notes and links. */
