@@ -52,3 +52,14 @@ export interface WheelState {
 export function wheelZooms(state: WheelState): boolean {
     return state.always || state.focused || state.ctrl || state.full
 }
+
+/** One step of a zoom of a key or a button: in by this factor, out by its inverse. */
+export const ZOOM_STEP = 1.25
+
+/** One step of an arrow key, in pixels of the screen. */
+export const PAN_STEP = 60
+
+/** The factor of a zoom for one event of a wheel: a turn down is a step away. */
+export function wheelFactor(deltaY: number, deltaMode: number): number {
+    return Math.exp(-deltaY * (deltaMode === 1 ? 0.05 : 0.002))
+}

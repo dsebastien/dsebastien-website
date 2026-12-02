@@ -1,6 +1,7 @@
 import { showCard, startCard } from './card.ts'
 import { startFullScreen } from './full-screen.ts'
 import { colorsOf, GraphView } from './view.ts'
+import { ZOOM_STEP } from './transform.ts'
 
 // The picture of the local graph of a note (issue 52, PAGE-06, R115): the
 // note in the middle and its neighbors around it, from the list of the
@@ -132,10 +133,10 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
         })
     }
     block.querySelector('[data-graph-zoom="in"]')?.addEventListener('click', () => {
-        view.zoomBy(1.25)
+        view.zoomBy(ZOOM_STEP)
     })
     block.querySelector('[data-graph-zoom="out"]')?.addEventListener('click', () => {
-        view.zoomBy(0.8)
+        view.zoomBy(1 / ZOOM_STEP)
     })
     block.querySelector('[data-graph-fit]')?.addEventListener('click', () => {
         view.select(undefined)
