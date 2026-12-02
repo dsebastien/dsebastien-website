@@ -73,7 +73,7 @@ describe('the page of a canvas, with no script (D11)', () => {
     })
 
     test('the list has the cards in the reading order, each with where it leads', () => {
-        const items = selectAll('[data-canvas-list] > li', page())
+        const items = selectAll('[data-cv-list] > li', page())
 
         expect(items.map((item) => item.properties['id'])).toEqual([
             'canvas-card-1',
@@ -91,7 +91,7 @@ describe('the page of a canvas, with no script (D11)', () => {
         const text = renderCanvas(CANVAS, { title: 'Garden plan', cardOf })
 
         expect(text.split(EMPTY_CARD).length - 1).toBe(2)
-        expect(selectAll('[data-canvas-list] > li', page()).length).toBe(5)
+        expect(selectAll('[data-cv-list] > li', page()).length).toBe(5)
     })
 
     test('a hexadecimal color of a node is an attribute; any other text is no attribute', () => {
@@ -153,7 +153,34 @@ describe('the images of the page of a canvas', () => {
 
 describe('the links of the cards', () => {
     test('the list holds every link of a card, as text of a note; the board none', () => {
-        expect(selectAll('[data-canvas-board] a', page())).toHaveLength(0)
-        expect(selectAll('[data-canvas-list] [data-note-body] a', page())).toHaveLength(1)
+        expect(selectAll('[data-cv-board] a', page())).toHaveLength(0)
+        expect(selectAll('[data-cv-list] [data-note-body] a', page())).toHaveLength(1)
+    })
+})
+
+describe('the switch and the colors (R133)', () => {
+    test('two radio buttons with no choice come before the list and the board', () => {
+        const html = renderCanvas(CANVAS, { title: 'Garden plan', cardOf })
+        const radios = selectAll('.cv-view > input[type="radio"]', page())
+
+        expect(radios.map((radio) => radio.properties['id'])).toEqual(['cv-board', 'cv-list'])
+        expect(radios.every((radio) => radio.properties['checked'] === undefined)).toBe(true)
+        expect(html.indexOf('cv-list mt-6')).toBeLessThan(html.indexOf('cv-board mt-6'))
+        expect(html.indexOf('id="cv-list"')).toBeLessThan(html.indexOf('cv-list mt-6'))
+    })
+
+    test('a preset color is the class of its token, on the line of a card and of an edge', () => {
+        const canvas: Canvas = {
+            nodes: [
+                { id: 'a', type: 'text', text: 'A', x: 0, y: 0, width: 10, height: 10, color: '4' },
+                { id: 'b', type: 'text', text: 'B', x: 50, y: 0, width: 10, height: 10, color: '7' }
+            ],
+            edges: [{ id: 'e', fromNode: 'a', toNode: 'b', color: '2' }]
+        }
+        const html = renderCanvas(canvas, { title: 'C', cardOf })
+
+        expect(html).toContain('class="cv-c4"')
+        expect(html).toContain('<g class="cv-c2">')
+        expect(html).not.toContain('canvas-c7')
     })
 })

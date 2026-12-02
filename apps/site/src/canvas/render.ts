@@ -6,14 +6,15 @@ import { arrowHead, chipBox, drawingOrder, edgePath, frameOf, readingOrder } fro
 // `foreignObject`) and the list of the same cards in the reading order (D12).
 // The page holds no `style` attribute: the policy of the pages refuses one.
 //
-// The look waits for a decision of the author on the bytes of its CSS (R57:
-// the one CSS file of a page has no room for the switch of D11). Until then
-// the page uses only the classes that the site has already and passes the
-// mobile rules on every screen: the list is shown, and the board is in a
-// closed `<details>` under it ("The board"), as wide as its column and never
-// wider. A screen reader meets the list, and the board once it opens it. The
-// six preset colors show as the line of a card until they have their tokens;
-// a hexadecimal color is an attribute of SVG (point 6 of the issue).
+// The look (R133): the rules are in the one CSS file of the site
+// (`components.css`): the list on a narrow screen, the board from the medium
+// one, and two radio buttons before them that choose one with no script; the
+// form that is not shown is `display: none`, so a screen reader meets one.
+// The board is as wide as its column and never wider. Its cards show their
+// links as plain text until the zoom of issue 167: on a phone they would be
+// too small to touch (R95); the list holds every link. A preset color is a
+// class of a token (`cv-c1` to `cv-c6`); a hexadecimal color is an
+// attribute of SVG (point 6 of the issue).
 
 /** The words of the chip of a withheld card (D6, business rule 5): they name nothing. */
 export const NOT_PUBLISHED = 'Not published'
@@ -74,6 +75,11 @@ function stroke(color: string | undefined): string {
     return hexColor(color) ?? 'currentColor'
 }
 
+/** The class of a preset color of JSON Canvas (`1` to `6`): a token of the theme; none for any other text. */
+function colorClass(color: string | undefined): string {
+    return color !== undefined && /^[1-6]$/u.test(color) ? ` class="cv-c${color}"` : ''
+}
+
 /** The board: groups, then edges, then cards in the drawing order (D26). */
 function board(
     canvas: Canvas,
@@ -90,7 +96,7 @@ function board(
     for (const node of canvas.nodes) {
         if (node.type !== 'group') continue
         parts.push(
-            `<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none" stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
+            `<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
         )
         if (node.label !== undefined && node.label !== '') {
             parts.push(
@@ -105,7 +111,7 @@ function board(
         const path = edgePath(boxOf(from), boxOf(to), edge.fromSide, edge.toSide)
         const paint = stroke(edge.color)
         parts.push(
-            `<path data-canvas-edge d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
+            `<g${colorClass(edge.color)}><path data-canvas-edge d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
         )
         if ((edge.toEnd ?? 'arrow') === 'arrow') {
             parts.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
@@ -113,6 +119,7 @@ function board(
         if (edge.fromEnd === 'arrow') {
             parts.push(`<path d="${arrowHead(path.from, path.fromSide)}" fill="${paint}"/>`)
         }
+        parts.push('</g>')
         if (edge.label !== undefined && edge.label !== '') {
             parts.push(
                 `<text x="${String(path.middle.x)}" y="${String(path.middle.y)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${escaped(edge.label)}</text>`
@@ -124,7 +131,7 @@ function board(
         if (node.type === 'withheld') {
             const chip = chipBox(node)
             parts.push(
-                `<rect data-canvas-chip x="${String(chip.x)}" y="${String(chip.y)}" width="${String(chip.width)}" height="${String(chip.height)}" rx="${String(chip.height / 2)}" fill="none" stroke="currentColor"/>`,
+                `<rect data-canvas-chip x="${String(chip.x)}" y="${String(chip.y)}" width="${String(chip.width)}" height="${String(chip.height)}" rx="${String(chip.height / 2)}" class="cv-chip"/>`,
                 `<text x="${String(chip.x + chip.width / 2)}" y="${String(chip.y + chip.height / 2)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${NOT_PUBLISHED}</text>`
             )
             continue
@@ -133,11 +140,11 @@ function board(
         const place = `x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}"`
         parts.push(
             `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full overflow-hidden rounded-card bg-surface px-4 py-3 text-sm">${withoutLinks(withoutIds(card?.html ?? ''))}</div></foreignObject>`,
-            `<rect ${place} rx="8" fill="none" stroke="${stroke(node.color)}" stroke-width="2"/>`
+            `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`
         )
     }
     const box = `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`
-    return `<details class="fold mt-6" data-canvas-board data-pagefind-ignore><summary class="fold-summary">The board</summary><svg viewBox="${box}" width="100%" class="block w-full text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}">${parts.join('')}</svg></details>`
+    return `<figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><svg viewBox="${box}" width="100%" class="block w-full text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}">${parts.join('')}</svg></figure>`
 }
 
 /** The title of a node for the list and the edges. */
@@ -190,7 +197,7 @@ function list(
         }
         return `<li id="${id}" class="mt-4">${body}${leadsOf(node).join('')}</li>`
     })
-    return `<ol class="mt-6" data-canvas-list>${items.join('')}</ol>`
+    return `<ol class="cv-list mt-6" data-cv-list>${items.join('')}</ol>`
 }
 
 /** The HTML of the board and the list of a canvas that the build shows. */
@@ -211,5 +218,9 @@ export function renderCanvas(canvas: Canvas, page: CanvasPage): string {
     const first = list(canvas, reading, shown).replace(/<img\b[^>]*>/u, (image) =>
         image.replace(/\sloading="lazy"/u, '').replace(/\s*\/?>$/u, ' fetchpriority="high">')
     )
-    return `${first}${board(canvas, reading, shown, page.title)}`
+    // The switch (D11): no button is chosen at first, so the width chooses.
+    // The radio buttons come before both forms: CSS reads them with `~`.
+    const choice = (id: string, label: string): string =>
+        `<input type="radio" name="canvas-form" id="${id}" class="sr-only"><label for="${id}" class="chip">${label}</label>`
+    return `<div class="cv-view mt-6">${choice('cv-board', 'Board')} ${choice('cv-list', 'List')}${first}${board(canvas, reading, shown, page.title)}</div>`
 }

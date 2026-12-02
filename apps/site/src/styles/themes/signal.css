@@ -44,6 +44,13 @@
     --theme-badge-work: #bb2b76;
     --theme-badge-work-edge: #fd8fbe;
     --theme-badge-work-hover: #a60f65;
+    /* The six preset colors of a canvas (issue 165, R133). */
+    --theme-canvas-1: #f2555a;
+    --theme-canvas-2: #f7853a;
+    --theme-canvas-3: #e9c046;
+    --theme-canvas-4: #4cbb5e;
+    --theme-canvas-5: #3fb8c8;
+    --theme-canvas-6: #a77de8;
     --theme-badge-reading: #9b5f00;
     --theme-badge-reading-edge: #e4ab6b;
     --theme-badge-reading-hover: #845000;
@@ -163,6 +170,13 @@
     --theme-badge-work: #b42370;
     --theme-badge-work-edge: #960059;
     --theme-badge-work-hover: #9f005f;
+    /* The six preset colors of a canvas (issue 165, R133). */
+    --theme-canvas-1: #c8323a;
+    --theme-canvas-2: #b85a12;
+    --theme-canvas-3: #8f6d00;
+    --theme-canvas-4: #2a7e3b;
+    --theme-canvas-5: #0b7d8c;
+    --theme-canvas-6: #7a4bc4;
     --theme-badge-reading: #935a00;
     --theme-badge-reading-edge: #754600;
     --theme-badge-reading-hover: #7c4b00;

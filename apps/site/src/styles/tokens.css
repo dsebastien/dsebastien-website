@@ -59,6 +59,12 @@
     --color-badge-work: var(--theme-badge-work);
     --color-badge-work-edge: var(--theme-badge-work-edge);
     --color-badge-work-hover: var(--theme-badge-work-hover);
+    --color-canvas-1: var(--theme-canvas-1);
+    --color-canvas-2: var(--theme-canvas-2);
+    --color-canvas-3: var(--theme-canvas-3);
+    --color-canvas-4: var(--theme-canvas-4);
+    --color-canvas-5: var(--theme-canvas-5);
+    --color-canvas-6: var(--theme-canvas-6);
     --color-badge-reading: var(--theme-badge-reading);
     --color-badge-reading-edge: var(--theme-badge-reading-edge);
     --color-badge-reading-hover: var(--theme-badge-reading-hover);
