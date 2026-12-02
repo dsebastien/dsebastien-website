@@ -215,6 +215,7 @@ describe('the publication of a canvas', () => {
             'attachments',
             'cleanedHash',
             'cleaningVersion',
+            'fingerprints',
             'firstPublished',
             'formerPaths',
             'id',
@@ -235,6 +236,11 @@ describe('the publication of a canvas', () => {
         expect(entry?.['sourceHash']).toBe(
             `sha256:${new Bun.CryptoHasher('sha256').update(BOARD_TEXT).digest('hex')}`
         )
+        // The fingerprint of a canvas is its source hash (issue 163).
+        expect(entry?.['fingerprints']).toEqual({
+            hashes: [entry?.['sourceHash']],
+            ignoredProperties: ['created', 'updated']
+        })
         // The tool never writes into a canvas: no state property.
         expect(await readFile(join(vault, BOARD), 'utf8')).toBe(BOARD_TEXT)
     })

@@ -306,9 +306,11 @@ fn read_line(bytes: &[u8]) -> Option<JournalLine> {
         text_of("time")?,
         text_of("to")?,
     );
-    // Letter case is never ignored in the logic.
+    // Letter case is never ignored in the logic. A line note moves a note or
+    // a canvas, never one into the other (issue 163).
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
-    let notes = from.ends_with(".md") && to.ends_with(".md");
+    let notes = (from.ends_with(".md") && to.ends_with(".md"))
+        || (from.ends_with(".canvas") && to.ends_with(".canvas"));
     let folder = match kind.as_str() {
         "folder" => true,
         "note" if notes => false,

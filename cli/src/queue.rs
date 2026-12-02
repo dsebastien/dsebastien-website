@@ -9,7 +9,8 @@ use serde::Serialize;
 
 use crate::attachments::{FileReader, TooLarge, attachments_of, sort_too_large, too_large_of};
 use crate::canvas::{
-    CANVAS_CLEANING_VERSION, CanvasContext, ReadCanvas, canvas_targets, is_canvas_file, read_canvas,
+    CANVAS_CLEANING_VERSION, CanvasContext, ReadCanvas, canvas_targets, clean_canvas,
+    is_canvas_file, read_canvas,
 };
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, fingerprint_of, source_of};
 use crate::configuration::Configuration;
@@ -762,9 +763,7 @@ fn guarded_of(
 fn pairable(candidates: &[String], twins: &BTreeMap<String, String>) -> Vec<String> {
     candidates
         .iter()
-        .filter(|path| {
-            !is_changed_by_obsidian(path) && !twins.contains_key(*path) && !is_canvas_file(path)
-        })
+        .filter(|path| !is_changed_by_obsidian(path) && !twins.contains_key(*path))
         .cloned()
         .collect()
 }
@@ -864,16 +863,33 @@ impl<'a> Targeting<'a> {
         }
     }
 
+    fn context(&self) -> CanvasContext<'_> {
+        CanvasContext {
+            files: &self.files,
+            guarded: self.guarded,
+            published: &self.published,
+            index: self.index,
+        }
+    }
+
+    /// True when the stored cleaned canvas of a published canvas is not the
+    /// one that it has now: a card whose state changed makes it a technical
+    /// update, also where `links` cannot see it (section "Technical updates
+    /// of a canvas", issue 163). False for a note.
+    fn cleaned_differs(&self, path: &str, entry: &ManifestEntry) -> bool {
+        if !is_canvas_file(path) {
+            return false;
+        }
+        self.canvases.get(path).is_none_or(|read| {
+            content_hash(&clean_canvas(read, path, &self.context()).cleaned) != entry.cleaned_hash
+        })
+    }
+
     /// The links and the files of a published note or canvas. A canvas that
     /// was not read, as it is held, has none.
     fn of(&self, path: &String) -> Targets {
         if is_canvas_file(path) {
-            let context = CanvasContext {
-                files: &self.files,
-                guarded: self.guarded,
-                published: &self.published,
-                index: self.index,
-            };
+            let context = self.context();
             return self.canvases.get(path).map_or_else(
                 || Targets {
                     links: Vec::new(),
@@ -934,6 +950,8 @@ fn queue_of(
         }
         let targets = targeting.of(path);
         Ok(!same_links(&targets.links, &entry.links)
+            // A card of a canvas is shown or withheld now and was not (issue 163).
+            || targeting.cleaned_differs(path, entry)
             || attachments_of(&targets.files, vault, &files)? != entry.attachments
             // The Starter Kit gives the note another type, or the type
             // changed, or a post on the main site to check again (R90).
@@ -1082,20 +1100,21 @@ fn read_notes(
                 .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
             let Some(bytes) = bytes else { continue };
             let hash = bytes_hash(&bytes);
-            if published_paths.contains(&path)
-                && let Ok(read) = read_canvas(&bytes)
-            {
+            let published = published_paths.contains(&path);
+            if published && let Ok(read) = read_canvas(&bytes) {
                 canvases.insert(path.clone(), read);
             }
             notes.insert(
                 path,
                 ScannedNote {
                     text_hash: hash.clone(),
+                    // Its fingerprint is its source hash: it has no
+                    // properties (issue 163).
+                    fingerprint: published.then(|| hash.clone()),
                     source_hash: hash,
                     state_is_set: false,
                     names_state: false,
                     post: None,
-                    fingerprint: None,
                 },
             );
             continue;
@@ -1154,25 +1173,27 @@ fn published_paths_of(
 
 /// The pairings of the queue (PUB-62): a source hash of exactly one published
 /// note of `missing` and of exactly one candidate that has no manifest entry.
+/// The notes and the canvases are paired apart, each kind with its own counts
+/// (issue 163).
 fn pairings_of(
     missing: &[String],
     candidates: &[String],
     manifest: &BTreeMap<String, ManifestEntry>,
     notes: &BTreeMap<String, ScannedNote>,
 ) -> Vec<Move> {
-    let mut gone: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    let mut gone: BTreeMap<(bool, &str), Vec<&String>> = BTreeMap::new();
     for path in missing {
         if let Some(entry) = manifest.get(path) {
-            gone.entry(entry.source_hash.as_str())
+            gone.entry((is_canvas_file(path), entry.source_hash.as_str()))
                 .or_default()
                 .push(path);
         }
     }
-    let mut found: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    let mut found: BTreeMap<(bool, &str), Vec<&String>> = BTreeMap::new();
     for path in candidates {
         if let Some(note) = notes.get(path).filter(|_| !manifest.contains_key(path)) {
             found
-                .entry(note.source_hash.as_str())
+                .entry((is_canvas_file(path), note.source_hash.as_str()))
                 .or_default()
                 .push(path);
         }
@@ -1206,8 +1227,7 @@ fn without_suffix(path: &str) -> &str {
 fn waiting_for_moves(missing: &[String], applied: &[Move]) -> Vec<String> {
     missing
         .iter()
-        // A pairing names notes only: the renames of a canvas are issue 163.
-        .filter(|path| !applied.iter().any(|one| &one.to == *path) && !is_canvas_file(path))
+        .filter(|path| !applied.iter().any(|one| &one.to == *path))
         .cloned()
         .collect()
 }

@@ -477,11 +477,6 @@ fn refuse_paths(selection: &Selection) -> Result<(), String> {
                 .filter(|path| !held_to(path)),
         )
         .collect();
-    let paired: BTreeSet<&str> = selection
-        .pair
-        .iter()
-        .flat_map(|pairing| [pairing.from.as_str(), pairing.to.as_str()])
-        .collect();
     // A path of accept has the form of a note too. It can be in another
     // list: a forced removal can also be named in remove.
     for path in all.iter().copied().chain(&selection.accept) {
@@ -491,17 +486,22 @@ fn refuse_paths(selection: &Selection) -> Result<(), String> {
         // Letter case is never ignored in the logic.
         #[allow(clippy::case_sensitive_file_extension_comparisons)]
         let is_note = path.ends_with(".md");
-        // A canvas is selected as a note (R129, issue 161), but a pairing
-        // names notes only: the renames of a canvas are issue 163.
-        let is_paired = paired.contains(path.as_str());
-        if !is_note && (is_paired || !is_canvas_file(path)) {
+        // A canvas is selected and paired as a note (R129, issues 161 and 163).
+        if !is_note && !is_canvas_file(path) {
             return refuse(
                 path,
-                if is_paired {
-                    "is not a note: its name does not end in .md"
-                } else {
-                    "is not a note or a canvas: its name does not end in .md or in .canvas"
-                },
+                "is not a note or a canvas: its name does not end in .md or in .canvas",
+            );
+        }
+    }
+    for pairing in &selection.pair {
+        if is_canvas_file(&pairing.from) != is_canvas_file(&pairing.to) {
+            return refuse(
+                &pairing.to,
+                &format!(
+                    "cannot be paired with \"{}\": a pairing pairs two notes or two canvases",
+                    pairing.from
+                ),
             );
         }
     }

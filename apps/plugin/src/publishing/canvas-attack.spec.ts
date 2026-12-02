@@ -151,7 +151,8 @@ describe('attack 1: file cards', () => {
         expect(first).toContain('withheld')
         expect(first).not.toContain('Other.canvas')
         await publish(device, (await plan(device, { include: [other] })).id, LATER)
-        // A card of a canvas is no technical update before issue 163: the card stays withheld.
+        // The run that publishes the other canvas does not update this one:
+        // its card shows at the next technical update (issue 163).
         expect((await filesOf(copy)).get(`canvases/${BOARD}`) ?? '').not.toContain('Other.canvas')
     })
 })

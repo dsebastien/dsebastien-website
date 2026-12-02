@@ -139,9 +139,18 @@ export function renameLine(
     if (kind === 'folder') {
         return { from, kind: 'folder', time, to }
     }
-    // A file that is a note before and after: another file is no note of the
-    // manifest, and a note that loses its end leaves the vault of the tool.
-    return from.endsWith('.md') && to.endsWith('.md') ? { from, kind: 'note', time, to } : undefined
+    // A file that is a note before and after, or a canvas before and after
+    // (issue 163): another file is no entry of the manifest, and a file that
+    // changes its kind leaves one for the other.
+    return sameKind(from, to) ? { from, kind: 'note', time, to } : undefined
+}
+
+/** True when both paths are notes, or both are canvases (rule 4 of the journal, issue 163). */
+function sameKind(from: string, to: string): boolean {
+    return (
+        (from.endsWith('.md') && to.endsWith('.md')) ||
+        (from.endsWith('.canvas') && to.endsWith('.canvas'))
+    )
 }
 
 /** Reads one line of a journal: `undefined` when it is not a valid line. */
@@ -171,7 +180,7 @@ function readLine(bytes: Uint8Array): JournalLine | undefined {
         !isVaultPath(from) ||
         !isVaultPath(to) ||
         !isCanonicalTime(time) ||
-        (kind === 'note' && (!from.endsWith('.md') || !to.endsWith('.md')))
+        (kind === 'note' && !sameKind(from, to))
     ) {
         return undefined
     }

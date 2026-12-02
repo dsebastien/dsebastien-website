@@ -321,6 +321,7 @@ fn writes_the_cleaned_canvas_and_an_entry_with_no_aliases_and_leaves_the_canvas_
             "attachments",
             "cleanedHash",
             "cleaningVersion",
+            "fingerprints",
             "firstPublished",
             "formerPaths",
             "id",
@@ -351,6 +352,11 @@ fn writes_the_cleaned_canvas_and_an_entry_with_no_aliases_and_leaves_the_canvas_
         write!(digest, "{byte:02x}").expect("a text can be written");
     }
     assert_eq!(entry["sourceHash"], format!("sha256:{digest}"));
+    // The fingerprint of a canvas is its source hash (issue 163).
+    assert_eq!(
+        entry["fingerprints"],
+        json!({ "hashes": [format!("sha256:{digest}")], "ignoredProperties": ["created", "updated"] })
+    );
     // The tool never writes into a canvas: no state property.
     assert_eq!(
         fs::read_to_string(setup.vault.join(BOARD)).expect("the board can be read"),
