@@ -146,6 +146,8 @@ describe('a file card that the manifest of this build does not have', () => {
         '/Garden/Pub.md',
         // `\P` was no escape: the value is the text without it.
         'GardenPub.md',
+        'Garden\\Pub.md',
+        'Garden\\..\\Garden\\Pub.md',
         'Garden/Pub.md\u0000',
         'https://example.org/Garden/Pub.md',
         'Garden/Pub',
