@@ -1316,10 +1316,12 @@
    an element of a foreignObject that has a layer of its own at a wrong place,
    at the size of the page and outside the card. The text of a card has no
    paint containment, and nothing in it is positioned or transformed: raw HTML
-   cannot leave its card (the foreignObject clips the rest); an SVG in a card
-   keeps its transforms. Two rules: in one, the minifier makes the four
-   properties one transform that is not `none`. WebKit still draws a filter,
-   an isolation, a blend or a will-change outside the card. */
+   cannot leave its card (the foreignObject clips the rest). An element inside
+   an SVG of a card keeps its transform (`svg svg *`: the board is the first
+   SVG), and only it. Two rules: in one, the minifier makes the four
+   properties one transform that is not `none`. The build leaves out of a card
+   what needs a position (`onBoard()` of `canvas/render.ts`). WebKit still
+   draws a filter, an isolation, a blend or a will-change outside the card. */
 .cv-board foreignObject * {
     contain: none;
     position: static !important;
@@ -1328,7 +1330,7 @@
     scale: none !important;
 }
 
-.cv-board foreignObject :not(svg *) {
+.cv-board foreignObject :not(svg svg *) {
     transform: none !important;
 }
 

@@ -1,3 +1,6 @@
+import type { Element, ElementContent } from 'hast'
+import { fromHtml } from 'hast-util-from-html'
+import { toHtml } from 'hast-util-to-html'
 import type { Canvas, CanvasEdge, CanvasNode, FileNode, LinkNode, TextNode } from './cleaned.ts'
 import { arrowHead, chipBox, drawingOrder, edgePath, frameOf, readingOrder } from './layout.ts'
 
@@ -61,6 +64,59 @@ function hexColor(color: string | undefined): string | undefined {
 /** The HTML of a card with no id: the board and the list both hold it. */
 function withoutIds(html: string): string {
     return html.replace(/\sid="[^"]*"/gu, '')
+}
+
+/** The classes of an element. */
+function classesOf(element: Element): string[] {
+    const classes = element.properties['className']
+    return Array.isArray(classes) ? classes.map(String) : []
+}
+
+/**
+ * True for the footnotes of a note: their list, and the mark of a footnote
+ * (a `sup` that holds a link to it). With no id, the mark leads nowhere,
+ * and the browser can raise it only by a position.
+ */
+function isFootnotes(element: Element): boolean {
+    if (element.tagName === 'section') return element.properties['dataFootnotes'] !== undefined
+    if (element.tagName !== 'sup') return false
+    const holds = (nodes: ElementContent[]): boolean =>
+        nodes.some(
+            (node) =>
+                node.type === 'element' &&
+                ((node.tagName === 'a' && node.properties['dataFootnoteRef'] !== undefined) ||
+                    holds(node.children))
+        )
+    return holds(element.children)
+}
+
+/**
+ * The HTML of a card on the board, with no id. Nothing in it is positioned
+ * (`components.css`, the rule of WebKit, point 9 of "The build" of the
+ * canonical form), so the build leaves out of it what needs a position: the
+ * play mark of a video card stays in the flow, under its still image, as on
+ * a card with no image; the footnotes and a text for screen readers only
+ * (`sr-only`) go, as they would show at the baseline or in the text. The
+ * list holds them. Raw HTML with the classes of a position stays, static.
+ */
+function onBoard(html: string): string {
+    const tree = fromHtml(html, { fragment: true })
+    const walk = (nodes: ElementContent[]): ElementContent[] =>
+        nodes.flatMap((node): ElementContent[] => {
+            if (node.type !== 'element') return [node]
+            const classes = classesOf(node)
+            if (isFootnotes(node) || classes.includes('sr-only')) return []
+            delete node.properties['id']
+            if (classes.includes('link-card-video')) {
+                node.properties['className'] = classes.filter(
+                    (name) => name !== 'link-card-with-image'
+                )
+            }
+            node.children = walk(node.children)
+            return [node]
+        })
+    tree.children = walk(tree.children as ElementContent[])
+    return toHtml(tree)
 }
 
 function isEmptyText(node: CanvasNode): boolean {
@@ -138,7 +194,7 @@ function board(
         // The text of a card has no clip of its own: the `foreignObject` clips it,
         // and WebKit draws a card with a layer of its own at a wrong place (D11).
         parts.push(
-            `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${withoutIds(card?.html ?? '')}</div></foreignObject>`,
+            `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
             `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`
         )
     }

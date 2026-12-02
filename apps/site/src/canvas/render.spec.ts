@@ -2,6 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import type { Element } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { selectAll } from 'hast-util-select'
+import { toText } from 'hast-util-to-text'
+import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
+import { markdownProcessor } from '../rendering/markup.ts'
+import { canvasFormsOf } from './canvas-pages.ts'
 import type { Canvas } from './cleaned.ts'
 import { EMPTY_CARD, NOT_PUBLISHED, renderCanvas, type CardOf } from './render.ts'
 
@@ -217,5 +221,136 @@ describe('the switch and the colors (R133)', () => {
         expect(html).toContain('class="cv-c4"')
         expect(html).toContain('<g class="cv-c2">')
         expect(html).not.toContain('canvas-c7')
+    })
+})
+
+// A card of a published note on the board (issue 167, the rule of WebKit):
+// no element of a card on the board is positioned (`components.css`), so
+// what the build writes there must need no position. At the seam of the
+// build, with the Markdown processor of the site. Invented names only.
+
+const renderer = await markdownProcessor().createRenderer({ syntaxHighlight: false })
+const markup = async (text: string): Promise<string> => (await renderer.render(text)).code
+const TIME = '2031-01-01T00:00:00Z'
+const STILL = { path: `/-/link-previews/${'b'.repeat(64)}.webp`, width: 480, height: 270 }
+
+/** The card of the published note `Garden/Tour.md` with this text, on the board and in the list. */
+async function noteCard(source: string): Promise<{ board: Element; list: Element }> {
+    const tour: PublishedNote = {
+        id: 'cccccccccccccccc',
+        vaultPath: 'Garden/Tour.md',
+        path: '/Garden/Tour',
+        file: '-/note/cccccccccccccccc.html',
+        markdownFile: '-/md/cccccccccccccccc.md',
+        aliases: [],
+        formerPaths: [],
+        title: 'Tour',
+        firstPublished: TIME,
+        lastPublished: TIME,
+        links: [],
+        attachments: []
+    }
+    const beds: PublishedCanvas = {
+        id: 'dddddddddddddddd',
+        vaultPath: 'Beds.canvas',
+        resolverPath: 'Beds.canvas.md',
+        path: '/Beds.canvas',
+        file: '-/canvas/dddddddddddddddd.html',
+        markdownFile: '-/md/dddddddddddddddd.md',
+        formerPaths: [],
+        title: 'Beds',
+        firstPublished: TIME,
+        lastPublished: TIME,
+        links: [{ link: 'Garden/Tour', path: 'Garden/Tour.md' }],
+        attachments: []
+    }
+    const node = {
+        id: 'c',
+        type: 'file',
+        file: 'Garden/Tour.md',
+        x: 0,
+        y: 0,
+        width: 600,
+        height: 600
+    }
+    const forms = await canvasFormsOf({
+        canvases: [beds],
+        notes: [tour],
+        siteNotes: [
+            {
+                vaultPath: tour.vaultPath,
+                path: tour.path,
+                markup: await markup(source),
+                links: new Map(),
+                files: new Map()
+            }
+        ],
+        options: { previewOf: () => ({ image: STILL, title: 'A tour of the beds' }) },
+        readStored: () => Promise.resolve(JSON.stringify({ edges: [], nodes: [node] })),
+        readNote: () => Promise.resolve(source),
+        markup
+    })
+    const html = forms.get(beds.vaultPath)?.html ?? ''
+    const [board] = selectAll('[data-cv-board] foreignObject > div', root(html))
+    const [list] = selectAll('[data-cv-list] > li', root(html))
+    if (board === undefined || list === undefined) throw new Error('no card')
+    return { board, list }
+}
+
+function root(html: string): Element {
+    return {
+        type: 'element',
+        tagName: 'div',
+        properties: {},
+        children: fromHtml(html, { fragment: true }).children as Element['children']
+    }
+}
+
+describe('a card of a published note on the board, where nothing is positioned (issue 167)', () => {
+    test('the play mark of a video card stays in the flow, not over the still image', async () => {
+        const { board, list } = await noteCard(
+            '![Tour](https://www.youtube.com/watch?v=GardenTour1)\n'
+        )
+
+        expect(selectAll('.link-card-video .link-card-play', board)).toHaveLength(1)
+        expect(selectAll('.link-card-video.link-card-with-image', board)).toHaveLength(0)
+        expect(selectAll('.link-card-video .link-card-poster', board)).toHaveLength(1)
+        // The list is no board: its card keeps the play mark over the image.
+        expect(selectAll('.link-card-video.link-card-with-image', list)).toHaveLength(1)
+    })
+
+    test('the marks of the footnotes and their list stay off the board; another sup stays', async () => {
+        const { board, list } = await noteCard(
+            'Sow the beans[^1] in m<sup>2</sup> beds.\n\n[^1]: After the frost.\n'
+        )
+
+        expect(selectAll('a[data-footnote-ref]', board)).toHaveLength(0)
+        expect(selectAll('[data-footnotes]', board)).toHaveLength(0)
+        expect(selectAll('sup', board)).toHaveLength(1)
+        expect(toText(board)).toContain('Sow the beans in m2 beds.')
+        expect(toText(board)).not.toContain('After the frost.')
+        // The list is no board: it keeps them.
+        expect(selectAll('a[data-footnote-ref]', list)).toHaveLength(1)
+        expect(selectAll('[data-footnotes]', list)).toHaveLength(1)
+    })
+
+    test('a text for screen readers only stays off the board, where it could show', async () => {
+        const { board, list } = await noteCard(
+            'Turn the heap <span class="sr-only">(a note for a reader)</span>weekly.\n'
+        )
+
+        expect(selectAll('.sr-only', board)).toHaveLength(0)
+        expect(toText(board)).toContain('Turn the heap weekly.')
+        expect(toText(board)).not.toContain('a note for a reader')
+        expect(selectAll('.sr-only', list)).toHaveLength(1)
+    })
+
+    test('raw HTML with the classes of a position keeps its text, in the flow of its card', async () => {
+        const { board } = await noteCard(
+            '<div class="relative"><span class="absolute">Mulch</span> <span class="sticky">the</span> <span class="fixed">paths</span></div>'
+        )
+
+        expect(toText(board)).toContain('Mulch the paths')
+        expect(selectAll('.absolute, .relative, .sticky, .fixed', board)).toHaveLength(4)
     })
 })
