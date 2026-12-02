@@ -362,13 +362,15 @@ describe('the choices on the fixture vault', () => {
 })
 
 describe('the ticks of the shown rows', () => {
-    test('never tick a note that is missing from this vault: each one is a choice of its own (PUB-95)', () => {
+    test('never tick a note that is missing from this vault, and untick it (PUB-95, R132)', () => {
         const ticked = setTicks(QUEUE, NO_CHOICES, ['Garden/Gone.md'], true)
         expect(selectionOf(QUEUE, ticked).remove).toEqual([])
         const one = toggleRow(QUEUE, NO_CHOICES, 'Garden/Gone.md')
-        expect(selectionOf(QUEUE, setTicks(QUEUE, one, ['Garden/Gone.md'], false)).remove).toEqual([
-            'Garden/Gone.md'
-        ])
+        expect(selectionOf(QUEUE, one).remove).toEqual(['Garden/Gone.md'])
+        // To untick is always safe: nothing stays selected but a locked row.
+        expect(selectionOf(QUEUE, setTicks(QUEUE, one, ['Garden/Gone.md'], false)).remove).toEqual(
+            []
+        )
     })
 
     test('tick or untick every row that the author can tick, and leave the locked rows', () => {
@@ -550,7 +552,7 @@ describe('the note beside the ticks of the shown rows (issue 154, R132)', () => 
         expect(bulkScope(ticked, filterRows(ticked, inA)).select.technical).toBe(0)
     })
 
-    test('names the locked rows and the ticked notes missing from this vault in New and To remove', () => {
+    test('names the locked rows in New and To remove, and no other row of unselect shown', () => {
         const rows = rowsOf(QUEUE, NO_CHOICES)
         expect(bulkText(bulkScope(rows.new, rows.new))).toBeUndefined()
         expect(bulkText(bulkScope(rows.toRemove, rows.toRemove))).toBe(
@@ -558,7 +560,7 @@ describe('the note beside the ticks of the shown rows (issue 154, R132)', () => 
         )
         const gone = rowsOf(QUEUE, toggleRow(QUEUE, NO_CHOICES, 'Garden/Gone.md')).toRemove
         expect(bulkText(bulkScope(gone, gone))).toBe(
-            'Unselect shown leaves 1 note that needs a tick of its own. Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
+            'Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
         )
         const paired = rowsOf(
             QUEUE,
