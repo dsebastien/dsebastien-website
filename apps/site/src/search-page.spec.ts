@@ -178,9 +178,7 @@ beforeAll(async () => {
     })
     const queue = await status(device)
     const include = queue.new.filter((path) => path !== NOT_SELECTED)
-    // A canvas is published too (issue 161), but it has no page yet: the
-    // build leaves its entry out of every output, so it is no published note.
-    for (const path of include.filter((one) => one.endsWith('.md'))) published.add(path)
+    for (const path of include) published.add(path)
     const planned = await plan(device, { include })
     const run = await publish(device, planned.id, {
         time: '2031-05-01T00:00:00Z',

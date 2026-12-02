@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     copyFixtureVault,
@@ -165,7 +165,8 @@ describe('the publication of a canvas', () => {
         await using stores = await makeTestStores()
         const { vault, copy, device } = await setUp(stores)
 
-        expect((await status(device)).new).toContain(BOARD)
+        // The queue lists no canvas before issue 164; a plan takes one by its path.
+        expect((await status(device)).new).not.toContain(BOARD)
         const planned = await plan(device, { include: [BOARD, COMPOST] })
         expect(planned.plan.publish).toEqual([COMPOST, BOARD])
         const report = await publish(device, planned.id, RUN)
@@ -271,6 +272,7 @@ describe('the publication of a canvas', () => {
         expect(planned.withheldCards).toEqual([
             {
                 path: BOARD,
+                addresses: [],
                 cards: 6,
                 files: [MISSING, DISPUTE, DRAFT, ALARM, LOCKED_IMAGE, COMPOST].sort((one, two) =>
                     one < two ? -1 : one > two ? 1 : 0
@@ -388,14 +390,40 @@ describe('the removal of a canvas', () => {
         expect(await entryOf(copy, BOARD)).toBeUndefined()
     })
 
-    test('a published note that is unpublished becomes a technical update of the canvas', async () => {
+    test('a takedown of a note withholds its card when the canvas is gone from the vault', async () => {
         await using stores = await makeTestStores()
-        const { device } = await setUp(stores)
+        const { vault, copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
-        expect((await status(device)).unchanged).toContain(BOARD)
+        await rm(join(vault, BOARD))
+
+        await takedown(device, [COMPOST], LATER)
+
+        const stored = (await filesOf(copy)).get(`canvases/${BOARD}`) ?? ''
+        expect(stored).toContain('"id": "f1"')
+        expect(stored).not.toContain('"file": "10 Garden/Compost basics.md"')
+        expect(stored).not.toContain('#Compost basics')
+    })
+
+    test('an unpublish of a note withholds its card in the stored canvas, in the same run', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
 
         await unpublish(device, [COMPOST], LATER)
 
-        expect((await status(device)).technicalUpdates).toEqual([BOARD])
+        const stored = (await filesOf(copy)).get(`canvases/${BOARD}`) ?? ''
+        const board = JSON.parse(stored) as { nodes: Record<string, unknown>[] }
+        expect(board.nodes.find((node) => node['id'] === 'f1')).toEqual({
+            height: 200,
+            id: 'f1',
+            type: 'withheld',
+            width: 300,
+            x: 400,
+            y: 0
+        })
+        expect(stored).not.toContain('"file": "10 Garden/Compost basics.md"')
+        const entry = await entryOf(copy, BOARD)
+        expect(entry?.['links']).toEqual([{ link: 'Compost basics', path: COMPOST }])
+        expect(entry?.['lastPublished']).toBe(RUN.time)
     })
 })

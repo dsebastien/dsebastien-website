@@ -14,7 +14,7 @@ use crate::attachments::{
 use crate::canonical::to_canonical_json;
 use crate::canvas::{
     CANVAS_CLEANING_VERSION, CANVASES_FOLDER, CanvasContext, clean_canvas, content_file_of,
-    is_canvas_file, read_canvas,
+    is_canvas_file, read_canvas, without_gone_cards,
 };
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
 use crate::configuration::{CONFIGURATION_FILE, Configuration, is_vault_path, parse_configuration};
@@ -45,7 +45,9 @@ use crate::originals::{CheckResult, CheckedNote, MainSite, Original};
 use crate::plan::{
     PublicationPlan, Selection, attachments_after_plan, forced_removals, plan_with_sizes,
 };
-use crate::queue::{GuardChange, Move, Scan, compute_guard_queues, compute_queue, moved_entry};
+use crate::queue::{
+    GuardChange, Move, Scan, compute_guard_queues, compute_queue, moved_entry, shown_queue,
+};
 use crate::renames::{
     JournalState, RENAMES_FILE, RenameJournals, fold_moves, moved_folder, parse_markers,
     read_journals,
@@ -458,7 +460,10 @@ pub fn status(device: &Device) -> Result<String, String> {
     if matches!(read_journal(device)?, Some(RunJournal::Write { .. })) {
         return Err("a publication stopped halfway on this device. status writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back".to_owned());
     }
-    canonical(&to_value(&read_state(device, Fetch::None)?.scan.queue)?)
+    // No face shows or ticks a canvas before issue 164.
+    canonical(&to_value(&shown_queue(
+        &read_state(device, Fetch::None)?.scan.queue,
+    ))?)
 }
 
 /// The source, the cleaned note, the links and the attachments of one note of
@@ -481,10 +486,13 @@ struct NoteTexts {
 struct WithheldCards {
     /// The vault path of the canvas.
     path: String,
-    /// The number of its withheld cards.
+    /// The number of its withheld cards, file cards and link cards.
     cards: usize,
-    /// The file of each withheld card, each one time, in the order of the code points.
+    /// The file of each withheld file card, each one time, in the order of the code points.
     files: Vec<String>,
+    /// The address of each withheld link card, each one time, in the order
+    /// of the code points: the reason that the tool shows, never in the store.
+    addresses: Vec<String>,
 }
 
 /// A canvas that a plan holds: not JSON Canvas, or a note keeps its URL (issue 161).
@@ -685,17 +693,21 @@ fn canvas_texts_of(
     attachments: Vec<Attachment>,
     canvas: ReadCanvasNote,
 ) -> (NoteTexts, Option<WithheldCards>) {
-    let withheld = (!canvas.withheld.is_empty()).then(|| WithheldCards {
-        path: path.to_owned(),
-        cards: canvas.withheld.len(),
-        // The set gives the files in the order of the code points.
-        files: canvas
-            .withheld
+    // A set gives the texts in the order of the code points.
+    let once = |texts: &[String]| -> Vec<String> {
+        texts
             .iter()
             .cloned()
             .collect::<BTreeSet<String>>()
             .into_iter()
-            .collect(),
+            .collect()
+    };
+    let cards = canvas.withheld.len() + canvas.withheld_addresses.len();
+    let withheld = (cards > 0).then(|| WithheldCards {
+        path: path.to_owned(),
+        cards,
+        files: once(&canvas.withheld),
+        addresses: once(&canvas.withheld_addresses),
     });
     let texts = NoteTexts {
         aliases: Aliases::default(),
@@ -727,6 +739,7 @@ struct ReadNote {
 struct ReadCanvasNote {
     cleaned: String,
     withheld: Vec<String>,
+    withheld_addresses: Vec<String>,
 }
 
 /// The hashes that each note of `publish` or `update` lists from a file under
@@ -817,6 +830,7 @@ fn read_canvas_note(
             canvas: Some(ReadCanvasNote {
                 cleaned: cleaned.cleaned,
                 withheld: cleaned.withheld,
+                withheld_addresses: cleaned.withheld_addresses,
             }),
         },
         open,
@@ -1566,17 +1580,190 @@ fn write_withdrawn(
     Ok(journal.apply(&file)?.then_some(file.path))
 }
 
+/// A stored cleaned canvas that a run rewrites, with its entry (section "The
+/// stored canvases after a removal").
+struct CanvasRewrite {
+    path: String,
+    entry: ManifestEntry,
+    cleaned: String,
+}
+
+/// The stored cleaned canvases that a run rewrites: each published canvas of
+/// the manifest that the run does not write or remove, whose stored text has
+/// a file card that is gone. It reads the store alone, never the vault. Each
+/// withheld file leaves the `links` and the `attachments` of the entry.
+fn canvas_rewrites(
+    device: &Device,
+    manifest: &BTreeMap<String, ManifestEntry>,
+    skip: &BTreeSet<String>,
+    stored_at: &dyn Fn(&str) -> String,
+    gone: &dyn Fn(&str, &ManifestEntry) -> bool,
+) -> Result<Vec<CanvasRewrite>, String> {
+    let mut rewrites = Vec::new();
+    for (path, entry) in manifest {
+        if entry.state != State::Published || !is_canvas_file(path) || skip.contains(path) {
+            continue;
+        }
+        let Some(stored) = device.store.read(&stored_at(path))? else {
+            continue;
+        };
+        let Some((cleaned, files)) = without_gone_cards(&stored, &|file| gone(file, entry))? else {
+            continue;
+        };
+        let left: BTreeSet<String> = files.into_iter().collect();
+        let mut rewritten = entry.clone();
+        rewritten
+            .attachments
+            .retain(|item| !left.contains(&item.link));
+        rewritten.links.retain(|item| !left.contains(&item.link));
+        rewritten.cleaned_hash = content_hash(&cleaned);
+        rewrites.push(CanvasRewrite {
+            path: path.clone(),
+            entry: rewritten,
+            cleaned,
+        });
+    }
+    Ok(rewrites)
+}
+
+/// The rewrites of the stored canvases of a publication: a card is gone when
+/// its note or canvas is not published after the plan, or when the entry
+/// lists its file as an attachment that is under a guard now.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+fn publication_rewrites(
+    device: &Device,
+    computed: &Computed,
+) -> Result<Vec<CanvasRewrite>, String> {
+    let Computed { plan, scan, .. } = computed;
+    let leaving: BTreeSet<String> = plan
+        .remove()
+        .iter()
+        .chain(plan.forced_remove())
+        .cloned()
+        .collect();
+    let published_after: BTreeSet<String> = scan
+        .manifest
+        .iter()
+        .filter(|(path, entry)| entry.state == State::Published && !leaving.contains(*path))
+        .map(|(path, _)| path.clone())
+        .chain(plan.publish().iter().cloned())
+        .collect();
+    // A canvas that a move of a journal took is still at its old path in the copy.
+    let moved_from: BTreeMap<&str, &str> = plan
+        .moves()
+        .iter()
+        .map(|item| (item.to.as_str(), item.from.as_str()))
+        .collect();
+    let skip: BTreeSet<String> = plan
+        .publish()
+        .iter()
+        .chain(plan.update())
+        .cloned()
+        .chain(leaving.iter().cloned())
+        .collect();
+    canvas_rewrites(
+        device,
+        &scan.manifest,
+        &skip,
+        &|path| content_file_of(moved_from.get(path).copied().unwrap_or(path)),
+        &|file, entry| {
+            if file.ends_with(".md") || is_canvas_file(file) {
+                return !published_after.contains(file);
+            }
+            entry.attachments.iter().any(|item| {
+                item.link == file && scan.is_guarded_file(&device.vault, &item.path, &item.hash)
+            })
+        },
+    )
+}
+
+/// The two files of each rewrite of a stored canvas, with their new texts.
+fn rewrite_files(rewrites: &[CanvasRewrite]) -> Result<Vec<StoreFile>, String> {
+    let mut files = Vec::new();
+    for rewrite in rewrites {
+        files.push(StoreFile {
+            path: content_file_of(&rewrite.path),
+            text: Some(rewrite.cleaned.clone()),
+        });
+        files.push(StoreFile {
+            path: manifest_file(&rewrite.entry.id),
+            text: Some(canonical(&to_value(&rewrite.entry)?)?),
+        });
+    }
+    Ok(files)
+}
+
+/// Corrects the state property after a push that succeeded: the manifest of
+/// the copy is the manifest of the content store, and the vault now says the
+/// same.
+fn correct_after_push(
+    device: &Device,
+    scan: &Scan,
+    manifest: &BTreeMap<String, ManifestEntry>,
+) -> Correction {
+    let now_published: BTreeSet<String> = manifest
+        .iter()
+        .filter(|(_, entry)| entry.state == State::Published)
+        .map(|(path, _)| path.clone())
+        .collect();
+    correct_state(device, scan, &now_published)
+}
+
+/// What a publication found before its first write: the checks of the
+/// originals (PUB-100) and the stored canvases that it rewrites.
+struct RunFacts<'a> {
+    originals: &'a BTreeMap<String, CheckResult>,
+    rewrites: &'a [CanvasRewrite],
+}
+
+/// Writes the stored canvases that showed a note or a file that the run takes
+/// away: they fail as a forced removal does (business rule 4).
+fn apply_rewrites(
+    journal: &mut Backup,
+    rewrites: &[CanvasRewrite],
+    manifest: &mut BTreeMap<String, ManifestEntry>,
+    paths: &mut Vec<String>,
+) -> Result<(), String> {
+    for file in rewrite_files(rewrites)? {
+        let changed = journal.apply(&file).map_err(|error| {
+            format!(
+                "a canvas could not withhold a card of a note that leaves, at \"{}\": {error}",
+                file.path
+            )
+        })?;
+        if changed {
+            paths.push(file.path.clone());
+        }
+    }
+    for rewrite in rewrites {
+        manifest.insert(rewrite.path.clone(), rewrite.entry.clone());
+    }
+    Ok(())
+}
+
 /// The paths of the content store that the journal of a publication names:
 /// the paths of its plan, and `withdrawn.json` when the plan has one, or
 /// when the withdrawn keys change: a plan with no note still writes them
 /// (issue 120).
-fn journal_paths(device: &Device, current: &Computed, run: &Run) -> Result<Vec<String>, String> {
+fn journal_paths(
+    device: &Device,
+    current: &Computed,
+    run: &Run,
+) -> Result<(Vec<String>, Vec<CanvasRewrite>), String> {
+    let rewrites = publication_rewrites(device, current)?;
     let mut paths = store_paths_of(
         &current.plan,
         &current.scan,
         run.time,
         &current.configuration_hash,
     );
+    // The stored canvases that show a note or a file that the run takes away
+    // (section "The stored canvases after a removal").
+    for rewrite in &rewrites {
+        paths.push(content_file_of(&rewrite.path));
+        paths.push(manifest_file(&rewrite.entry.id));
+    }
+    sort_by_code_point(&mut paths);
     if !paths.is_empty()
         || withdrawn_after(device, &current.scan, &current.scan.manifest)?
             != device.store.read(WITHDRAWN_FILE)?
@@ -1584,7 +1771,7 @@ fn journal_paths(device: &Device, current: &Computed, run: &Run) -> Result<Vec<S
         paths.push(WITHDRAWN_FILE.to_owned());
         paths.sort();
     }
-    Ok(paths)
+    Ok((paths, rewrites))
 }
 
 /// True when a name has the form of a file of the attachment storage: a key,
@@ -2345,8 +2532,12 @@ fn write_all(
     computed: &Computed,
     run: &Run,
     commit: &Commit,
-    originals: &BTreeMap<String, CheckResult>,
+    facts: &RunFacts,
 ) -> Result<Written, String> {
+    let RunFacts {
+        originals,
+        rewrites,
+    } = facts;
     let Computed {
         plan, scan, texts, ..
     } = computed;
@@ -2371,6 +2562,7 @@ fn write_all(
     for path in plan.forced_remove() {
         manifest.remove(path);
     }
+    apply_rewrites(journal, rewrites, &mut manifest, &mut paths)?;
     // The entries after the moves: each unit of a note starts from its entry.
     let moved = manifest.clone();
     let mut failed = Vec::new();
@@ -2699,9 +2891,13 @@ fn apply_current(
     refuse_unaccepted(current, run)?;
     // The journal comes before the first write into the copy: a run that
     // stops halfway is put back by the next one.
-    let paths = journal_paths(device, current, run)?;
+    let (paths, rewrites) = journal_paths(device, current, run)?;
     // The posts are checked before the first write (PUB-100).
     let originals = check_originals(device, current, run.time);
+    let facts = RunFacts {
+        originals: &originals,
+        rewrites: &rewrites,
+    };
     let head = device.store.head();
     own_lock()?;
     if !paths.is_empty() {
@@ -2714,8 +2910,7 @@ fn apply_current(
                 plan: id.to_owned(),
             })?)?;
     }
-    // The journal after the run: `correct` while a correction is owed, else
-    // none.
+    // The journal after the run: `correct` while a correction is owed.
     let settle = |correct: bool| -> Result<(), String> {
         if correct {
             device
@@ -2737,7 +2932,7 @@ fn apply_current(
         current,
         run,
         commit,
-        &originals,
+        &facts,
     ) {
         Ok(written) => written,
         // Another run took the copy: this run touches nothing of it any more,
@@ -2777,18 +2972,11 @@ fn apply_current(
     // correction.
     let correct = !written.paths.is_empty() || owed;
     settle(correct)?;
-    let mut correction = Correction::default();
-    if correct {
-        // The push succeeded: the manifest of the copy is the manifest of the
-        // content store. The vault now says the same.
-        let now_published: BTreeSet<String> = written
-            .manifest
-            .iter()
-            .filter(|(_, entry)| entry.state == State::Published)
-            .map(|(path, _)| path.clone())
-            .collect();
-        correction = correct_state(device, &current.scan, &now_published);
-    }
+    let correction = if correct {
+        correct_after_push(device, &current.scan, &written.manifest)
+    } else {
+        Correction::default()
+    };
     // The copy follows the content store: the run fetched it and was not
     // behind, and a push, when there was one, succeeded.
     let cleanup = clean_storage(
@@ -3151,6 +3339,18 @@ fn take_down_locked(
         })?;
         paths.extend(files_of_note(path, &entry.id));
     }
+    // The stored canvases that show a note that is taken down withhold its
+    // card in the same commit (section "The stored canvases after a removal").
+    let taken_down: BTreeSet<String> = named.iter().cloned().collect();
+    let rewrites = canvas_rewrites(
+        device,
+        &manifest,
+        &taken_down,
+        &content_file_of,
+        &|file, _| taken_down.contains(file),
+    )?;
+    let rewritten = rewrite_files(&rewrites)?;
+    paths.extend(rewritten.iter().map(|file| file.path.clone()));
     sort_by_code_point(&mut paths);
     // The id names the takedown in the journal and in the message of its
     // commit, so a recovery finds the commit. It is outside the parity rule.
@@ -3183,6 +3383,7 @@ fn take_down_locked(
         device,
         &mut journal,
         &paths,
+        &rewritten,
         &message,
         key.as_deref(),
         own_lock,
@@ -3225,15 +3426,21 @@ fn remove_and_push(
     device: &Device,
     journal: &mut Backup,
     paths: &[String],
+    rewritten: &[StoreFile],
     message: &str,
     key: Option<&[u8]>,
     own_lock: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     let mut written = Vec::new();
     for path in paths {
+        // A path of a rewritten canvas gets its new text; the files of the
+        // notes that are taken down are removed.
         let removal = StoreFile {
             path: path.clone(),
-            text: None,
+            text: rewritten
+                .iter()
+                .find(|file| &file.path == path)
+                .and_then(|file| file.text.clone()),
         };
         if journal.apply(&removal)? {
             written.push(path.clone());

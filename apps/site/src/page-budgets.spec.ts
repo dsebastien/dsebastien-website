@@ -187,10 +187,7 @@ beforeAll(async () => {
             id: string
             path: string
         }
-        // A canvas has an entry and no page yet (issue 161): the build leaves it out.
-        if (!entry.path.endsWith('.canvas')) {
-            sampleFiles = { ...sampleFiles, [entry.path]: `${entry.id}.html` }
-        }
+        sampleFiles = { ...sampleFiles, [entry.path]: `${entry.id}.html` }
     }
 }, 300_000)
 

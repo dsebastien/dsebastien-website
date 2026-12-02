@@ -54,12 +54,18 @@ pub enum ReadNode {
         card_box: Data,
         file: String,
     },
+    Link {
+        data: Data,
+        /// The box and the color, which a withheld card keeps.
+        card_box: Data,
+        url: String,
+    },
 }
 
 impl ReadNode {
     fn data(&self) -> &Data {
         match self {
-            Self::Node(data) | Self::File { data, .. } => data,
+            Self::Node(data) | Self::File { data, .. } | Self::Link { data, .. } => data,
         }
     }
 }
@@ -193,8 +199,13 @@ fn read_canvas_value(value: &Value) -> Result<ReadCanvas, String> {
                 });
             }
             "link" => {
-                data.insert("url".to_owned(), Value::String(text(node, "url", &place)?));
-                nodes.push(ReadNode::Node(data));
+                let url = text(node, "url", &place)?;
+                data.insert("url".to_owned(), Value::String(url.clone()));
+                nodes.push(ReadNode::Link {
+                    data,
+                    card_box,
+                    url,
+                });
             }
             _ => {
                 optional_text(node, "label", &place, &mut data, None)?;
@@ -266,8 +277,87 @@ pub struct CleanedCanvas {
     pub cleaned: String,
     /// The links of the entry and the files of its attachments, each sorted by its link.
     pub targets: Targets,
-    /// The `file` of each withheld card, in the order of the nodes.
+    /// The `file` of each withheld file card, in the order of the nodes.
     pub withheld: Vec<String>,
+    /// The `url` of each withheld link card, in the order of the nodes.
+    pub withheld_addresses: Vec<String>,
+}
+
+/// True when the address of a link card is an absolute `http` or `https`
+/// address (rule 6 of "The cleaned canvas"): it starts with `http://` or
+/// `https://` in small letters, has more after it, and holds no control
+/// character and no space (U+0000 to U+0020, U+007F to U+009F).
+pub fn is_web_address(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    match rest {
+        None | Some("") => false,
+        Some(_) => !url
+            .chars()
+            .any(|character| character <= '\u{20}' || ('\u{7f}'..='\u{9f}').contains(&character)),
+    }
+}
+
+/// Rewrites a stored cleaned canvas (section "The stored canvases after a
+/// removal"): each file card whose file is gone becomes a withheld card, and
+/// every other node and every edge stays. `None` when no card is gone, with
+/// the files of the withheld cards otherwise.
+///
+/// # Errors
+///
+/// The text is not an object with the lists `nodes` and `edges`: only the
+/// tool writes it.
+pub fn without_gone_cards(
+    stored: &str,
+    gone: &dyn Fn(&str) -> bool,
+) -> Result<Option<(String, Vec<String>)>, String> {
+    let value = parse_json(stored)?;
+    let invalid =
+        || "a stored cleaned canvas is not an object with the lists nodes and edges".to_owned();
+    let Value::Object(top) = value else {
+        return Err(invalid());
+    };
+    let (Some(Value::Array(nodes)), Some(Value::Array(edges))) =
+        (top.get("nodes"), top.get("edges"))
+    else {
+        return Err(invalid());
+    };
+    let mut files = Vec::new();
+    let nodes: Vec<Value> = nodes
+        .iter()
+        .map(|node| match node {
+            Value::Object(object)
+                if object.get("type").and_then(Value::as_str) == Some("file")
+                    && object.get("file").and_then(Value::as_str).is_some_and(gone) =>
+            {
+                files.push(
+                    object
+                        .get("file")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+                let mut card = Data::new();
+                card.insert("type".to_owned(), Value::String(WITHHELD.to_owned()));
+                for key in ["color", "height", "id", "width", "x", "y"] {
+                    if let Some(item) = object.get(key) {
+                        card.insert(key.to_owned(), item.clone());
+                    }
+                }
+                Value::Object(card)
+            }
+            other => other.clone(),
+        })
+        .collect();
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut canvas = Data::new();
+    canvas.insert("edges".to_owned(), Value::Array(edges.clone()));
+    canvas.insert("nodes".to_owned(), Value::Array(nodes));
+    let cleaned = to_canonical_json(&Value::Object(canvas)).map_err(|error| error.to_string())?;
+    Ok(Some((cleaned, files)))
 }
 
 /// The targets of a canvas (rule 4 of "The entry of a canvas in the manifest").
@@ -305,6 +395,7 @@ pub fn canvas_targets(read: &ReadCanvas, path: &str, context: &CanvasContext) ->
 /// Cleans a canvas that `read_canvas` read: its shown cards and its withheld cards (rule 5).
 pub fn clean_canvas(read: &ReadCanvas, path: &str, context: &CanvasContext) -> CleanedCanvas {
     let mut withheld = Vec::new();
+    let mut withheld_addresses = Vec::new();
     let nodes: Vec<Value> = read
         .nodes
         .iter()
@@ -318,6 +409,20 @@ pub fn clean_canvas(read: &ReadCanvas, path: &str, context: &CanvasContext) -> C
                     Value::Object(data.clone())
                 } else {
                     withheld.push(file.clone());
+                    let mut card = card_box.clone();
+                    card.insert("type".to_owned(), Value::String(WITHHELD.to_owned()));
+                    Value::Object(card)
+                }
+            }
+            ReadNode::Link {
+                data,
+                card_box,
+                url,
+            } => {
+                if is_web_address(url) {
+                    Value::Object(data.clone())
+                } else {
+                    withheld_addresses.push(url.clone());
                     let mut card = card_box.clone();
                     card.insert("type".to_owned(), Value::String(WITHHELD.to_owned()));
                     Value::Object(card)
@@ -339,6 +444,7 @@ pub fn clean_canvas(read: &ReadCanvas, path: &str, context: &CanvasContext) -> C
             .expect("a cleaned canvas has a canonical form"),
         targets: canvas_targets(read, path, context),
         withheld,
+        withheld_addresses,
     }
 }
 
@@ -346,7 +452,7 @@ pub fn clean_canvas(read: &ReadCanvas, path: &str, context: &CanvasContext) -> C
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{CanvasContext, clean_canvas, read_canvas};
+    use super::{CanvasContext, clean_canvas, is_web_address, read_canvas, without_gone_cards};
     use crate::links::{LinkIndex, NoteLink};
     use serde_json::Value;
 
@@ -385,6 +491,51 @@ mod tests {
     }
 
     #[test]
+    fn rewrites_each_shared_stored_canvas_as_the_file_states() {
+        let shared: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
+        let stored = shared["stored"].as_array().expect("the file has the list");
+        assert!(stored.len() >= 4);
+        for case in stored {
+            let name = case["name"].as_str().expect("a name");
+            let gone: Vec<&str> = case["gone"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let rewrite =
+                without_gone_cards(case["stored"].as_str().expect("a text"), &|file: &str| {
+                    gone.contains(&file)
+                })
+                .expect("a stored canvas");
+            if case["unchanged"].as_bool() == Some(true) {
+                assert_eq!(rewrite, None, "{name}");
+            } else {
+                let files: Vec<String> = case["files"]
+                    .as_array()
+                    .expect("a list")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                assert_eq!(
+                    rewrite,
+                    Some((case["cleaned"].as_str().expect("a text").to_owned(), files)),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shows_only_an_absolute_http_or_https_address() {
+        assert!(is_web_address("https://example.org"));
+        assert!(!is_web_address("obsidian://open?file=x"));
+        assert!(is_web_address("https://example.org/\u{a0}"));
+        assert!(!is_web_address("https://example.org/\u{9f}"));
+    }
+
+    #[test]
     fn cleans_each_shared_canvas_as_the_file_states() {
         let shared: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
         let files = set(&shared, "files");
@@ -420,6 +571,12 @@ mod tests {
                 list.iter().filter_map(Value::as_str).collect()
             });
             assert_eq!(cleaned.withheld, withheld, "{name}");
+            let addresses: Vec<&str> = case["withheldAddresses"]
+                .as_array()
+                .map_or_else(Vec::new, |list| {
+                    list.iter().filter_map(Value::as_str).collect()
+                });
+            assert_eq!(cleaned.withheld_addresses, addresses, "{name}");
             if !withheld.is_empty() {
                 with_withheld += 1;
             }

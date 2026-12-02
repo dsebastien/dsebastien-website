@@ -42,6 +42,43 @@ function results(): string[] {
     )
 }
 
+/**
+ * The files of the cards of the stored canvases that name a note or a canvas
+ * that the manifest of the same step does not have as published (issue 161):
+ * after each step, a stored canvas holds no path of a note that is not
+ * published, also after an unpublish, a takedown or a forced removal.
+ */
+function storedLeaks(store: Record<string, string>): string[] {
+    const published = new Set<string>()
+    for (const [file, text] of Object.entries(store)) {
+        if (file.startsWith('manifest/')) {
+            const entry = JSON.parse(text) as { path?: string; state?: string }
+            if (entry.state === 'published' && entry.path !== undefined) {
+                published.add(entry.path)
+            }
+        }
+    }
+    const leaks: string[] = []
+    for (const [file, text] of Object.entries(store)) {
+        if (!file.startsWith('canvases/')) {
+            continue
+        }
+        const canvas = JSON.parse(text) as { nodes?: { type?: string; file?: string }[] }
+        for (const node of canvas.nodes ?? []) {
+            const target = node.file
+            if (
+                node.type === 'file' &&
+                target !== undefined &&
+                (target.endsWith('.md') || target.endsWith('.canvas')) &&
+                !published.has(target)
+            ) {
+                leaks.push(`${file}: ${target}`)
+            }
+        }
+    }
+    return leaks
+}
+
 describe('the short run of the random parity test', () => {
     test('both implementations give the same result at each step of each case', () => {
         const failures = runs
@@ -53,6 +90,25 @@ describe('the short run of the random parity test', () => {
             })
         expect(failures).toEqual([])
         expect(runs.length).toBe(SEEDS.length)
+    })
+
+    test('no stored canvas names a note or a canvas that is not published, at any step', () => {
+        const leaks: string[] = []
+        let canvases = 0
+        for (const run of runs) {
+            for (const [step, result] of run.typescript.entries()) {
+                const store = result.files.store
+                canvases += Object.keys(store).filter((file) => file.startsWith('canvases/')).length
+                leaks.push(
+                    ...storedLeaks(store).map(
+                        (leak) =>
+                            `seed ${String(run.given.seed)}, step ${String(step + 1)}: ${leak}`
+                    )
+                )
+            }
+        }
+        expect(leaks).toEqual([])
+        expect(canvases).toBeGreaterThan(0)
     })
 
     // The comparison must have something to compare: the cases reach the

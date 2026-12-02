@@ -8,7 +8,8 @@ import {
     cleanCanvas,
     contentFileOf,
     isCanvasFile,
-    readCanvas
+    readCanvas,
+    withoutGoneCards
 } from './canvas.ts'
 import type { CanvasContext } from './canvas.ts'
 import { linksOf } from './links.ts'
@@ -82,7 +83,7 @@ import type {
     Sealer,
     Verified
 } from './ports.ts'
-import { computeQueue, movedEntry, noteTypesOf } from './queue.ts'
+import { computeQueue, movedEntry, noteTypesOf, shownQueue } from './queue.ts'
 import type { GuardedEntry, Move, ProgressListener, PublicationQueue, Scan } from './queue.ts'
 import { foldMoves, movedFolder, parseMarkers, readJournals, RENAMES_FILE } from './renames.ts'
 import {
@@ -110,10 +111,15 @@ import type { Face } from './run.ts'
 export type WithheldCards = {
     /** The vault path of the canvas. */
     readonly path: string
-    /** The number of its withheld cards. */
+    /** The number of its withheld cards, file cards and link cards. */
     readonly cards: number
-    /** The file of each withheld card, each one time, in the order of the code points. */
+    /** The file of each withheld file card, each one time, in the order of the code points. */
     readonly files: readonly string[]
+    /**
+     * The address of each withheld link card, each one time, in the order of
+     * the code points: the reason that the tool shows, never in the store.
+     */
+    readonly addresses: readonly string[]
 }
 
 /** A plan and the id under which it is stored on the device. */
@@ -816,7 +822,8 @@ export type Status = {
 /** What `statusWithEdits` gives, from the state that it read. */
 async function statusOf(device: Device, state: State): Promise<Status> {
     return {
-        queue: { ...state.scan.queue, behind: state.behind },
+        // No face shows or ticks a canvas before issue 164.
+        queue: { ...shownQueue(state.scan.queue), behind: state.behind },
         reached: state.reached,
         edits: eventsSince(state.scan.edits),
         guardedEntries: state.scan.guardedEntries,
@@ -825,10 +832,12 @@ async function statusOf(device: Device, state: State): Promise<Status> {
                 ...state.scan.queue.new,
                 ...state.scan.queue.movedEdited,
                 ...state.scan.queue.olderThanPublished
-            ].flatMap((path): [string, string][] => {
-                const note = state.scan.notes.get(path)
-                return note === undefined ? [] : [[path, note.sourceHash]]
-            })
+            ]
+                .filter((path) => !isCanvasFile(path))
+                .flatMap((path): [string, string][] => {
+                    const note = state.scan.notes.get(path)
+                    return note === undefined ? [] : [[path, note.sourceHash]]
+                })
         ),
         configurationChanged: configurationChanged(state.scan.edits, state.configurationHash),
         ...(await foldersSincePublication(device, state.scan.edits, state.configurationHash)),
@@ -881,7 +890,9 @@ async function openHashesOf(
     if (guarded.size === 0) {
         return new Map()
     }
-    const paths = sortByCodePoint([...scan.queue.new, ...scan.queue.changed])
+    const paths = sortByCodePoint([...scan.queue.new, ...scan.queue.changed]).filter(
+        (path) => !isCanvasFile(path)
+    )
     const read = await readNotes(device, scan, paths, 'skip')
     return new Map(
         read.map((note) => [note.path, new Set([...note.open].filter((hash) => guarded.has(hash)))])
@@ -936,7 +947,11 @@ interface ReadNote {
     readonly attachments: readonly Attachment[]
     readonly open: ReadonlySet<string>
     /** The cleaned canvas and the files of its withheld cards, for a canvas (R129). */
-    readonly canvas?: { readonly cleaned: string; readonly withheld: readonly string[] }
+    readonly canvas?: {
+        readonly cleaned: string
+        readonly withheld: readonly string[]
+        readonly withheldAddresses: readonly string[]
+    }
 }
 
 /**
@@ -1034,7 +1049,11 @@ async function readCanvasNote(
         links: cleaned.targets.links,
         attachments,
         open,
-        canvas: { cleaned: cleaned.cleaned, withheld: cleaned.withheld }
+        canvas: {
+            cleaned: cleaned.cleaned,
+            withheld: cleaned.withheld,
+            withheldAddresses: cleaned.withheldAddresses
+        }
     }
 }
 
@@ -1226,10 +1245,11 @@ async function recordOf(
                 path,
                 sourceHash: contentHash(source)
             })
-            if (canvas.withheld.length > 0) {
+            if (canvas.withheld.length + canvas.withheldAddresses.length > 0) {
                 withheldCards.push({
+                    addresses: sortByCodePoint([...new Set(canvas.withheldAddresses)]),
                     path,
-                    cards: canvas.withheld.length,
+                    cards: canvas.withheld.length + canvas.withheldAddresses.length,
                     files: sortByCodePoint([...new Set(canvas.withheld)])
                 })
             }
@@ -2114,6 +2134,106 @@ async function repairStorage(
     return { uploaded, warnings }
 }
 
+/** A stored cleaned canvas that a run rewrites, with its entry (section "The stored canvases after a removal"). */
+interface CanvasRewrite {
+    readonly path: string
+    readonly entry: ManifestEntry
+    readonly cleaned: string
+}
+
+/**
+ * The stored cleaned canvases that a run rewrites: each published canvas of
+ * the manifest that the run does not write or remove, whose stored text has a
+ * file card that is gone. It reads the store alone, never the vault. Each
+ * withheld file leaves the `links` and the `attachments` of the entry.
+ */
+async function canvasRewrites(
+    device: Device,
+    manifest: ReadonlyMap<string, ManifestEntry>,
+    skip: ReadonlySet<string>,
+    storedAt: (path: string) => string,
+    gone: (file: string, entry: ManifestEntry) => Promise<boolean>
+): Promise<CanvasRewrite[]> {
+    const rewrites: CanvasRewrite[] = []
+    for (const path of sortByCodePoint([...manifest.keys()])) {
+        const entry = manifest.get(path)
+        if (entry?.state !== 'published' || !isCanvasFile(path) || skip.has(path)) {
+            continue
+        }
+        const stored = await device.store.read(storedAt(path))
+        if (stored === undefined) {
+            continue
+        }
+        const goneFiles = new Set<string>()
+        for (const file of storedFiles(stored)) {
+            if (await gone(file, entry)) {
+                goneFiles.add(file)
+            }
+        }
+        const rewrite = withoutGoneCards(stored, (file) => goneFiles.has(file))
+        if (rewrite === undefined) {
+            continue
+        }
+        const left = new Set(rewrite.files)
+        rewrites.push({
+            path,
+            cleaned: rewrite.cleaned,
+            entry: {
+                ...entry,
+                attachments: entry.attachments.filter((item) => !left.has(item.link)),
+                cleanedHash: contentHash(rewrite.cleaned),
+                links: entry.links.filter((item) => !left.has(item.link))
+            }
+        })
+    }
+    return rewrites
+}
+
+/** The `file` of each file card of a stored cleaned canvas. */
+function storedFiles(stored: string): string[] {
+    const files = new Set<string>()
+    withoutGoneCards(stored, (file) => {
+        files.add(file)
+        return false
+    })
+    return [...files]
+}
+
+/**
+ * The rewrites of the stored canvases of a publication: a card is gone when
+ * its note or canvas is not published after the plan, or when the entry lists
+ * its file as an attachment that is under a guard now.
+ */
+async function publicationRewrites(device: Device, computed: Computed): Promise<CanvasRewrite[]> {
+    const { scan, plan: lists } = computed
+    const leaving = new Set([...lists.remove, ...lists.forcedRemove])
+    const publishedAfter = new Set([
+        ...[...scan.manifest]
+            .filter(([path, entry]) => entry.state === 'published' && !leaving.has(path))
+            .map(([path]) => path),
+        ...lists.publish
+    ])
+    // A canvas that a move of a journal took is still at its old path in the copy.
+    const movedFrom = new Map(lists.move.map((move) => [move.to, move.from]))
+    return await canvasRewrites(
+        device,
+        scan.manifest,
+        new Set([...lists.publish, ...lists.update, ...leaving]),
+        (path) => contentFileOf(movedFrom.get(path) ?? path),
+        async (file, entry) => {
+            if (file.endsWith('.md') || isCanvasFile(file)) {
+                return !publishedAfter.has(file)
+            }
+            for (const item of entry.attachments) {
+                if (item.link === file && (await scan.isGuardedFile(item.path, item.hash))) {
+                    return true
+                }
+            }
+            return false
+        }
+    )
+}
+
 /**
  * Every path of the content store that the publication of a plan can write or
  * remove: the cleaned note and the manifest entry of each of its notes.
@@ -2202,6 +2322,8 @@ async function writeAll(
         readonly ownLock: () => Promise<void>
         /** The checks of the originals of the notes of the plan (PUB-100). */
         readonly originals: ReadonlyMap<string, CheckResult>
+        /** The stored canvases that the run rewrites. */
+        readonly rewrites: readonly CanvasRewrite[]
     }
 ): Promise<Written> {
     const { scan, texts } = computed
@@ -2335,6 +2457,26 @@ async function writeAll(
         } catch (error) {
             throw new Stop(
                 `a guard excludes "${path}", and it could not be removed from the content store: ${messageOf(error)}`,
+                { cause: error }
+            )
+        }
+    }
+    // The stored canvases that showed a note or a file that the run takes
+    // away: they fail as a forced removal does (business rule 4).
+    for (const rewrite of run.rewrites) {
+        try {
+            for (const file of [
+                { path: contentFileOf(rewrite.path), text: rewrite.cleaned },
+                { path: manifestFile(rewrite.entry.id), text: toCanonicalJson(rewrite.entry) }
+            ]) {
+                if (await journal.apply(file)) {
+                    written.push(file.path)
+                }
+            }
+            manifest.set(rewrite.path, rewrite.entry)
+        } catch (error) {
+            throw new Stop(
+                `the canvas "${rewrite.path}" could not withhold a card of a note that leaves: ${messageOf(error)}`,
                 { cause: error }
             )
         }
@@ -2643,7 +2785,19 @@ async function takeDownLocked(
     // The id names the takedown in the journal and in the message of its
     // commit, so a recovery finds the commit. It is outside the parity rule.
     const id = sha256Hex(toCanonicalJson({ manifest: manifestHash, takedown: named })).slice(0, 16)
-    const paths = sortByCodePoint(entries.flatMap((entry) => filesOfNote(entry.path, entry.id)))
+    // The stored canvases that show a note that is taken down withhold its
+    // card in the same commit (section "The stored canvases after a removal").
+    const takenDown = new Set(named)
+    const rewrites = await canvasRewrites(device, manifest, takenDown, contentFileOf, (file) =>
+        Promise.resolve(takenDown.has(file))
+    )
+    const paths = sortByCodePoint([
+        ...entries.flatMap((entry) => filesOfNote(entry.path, entry.id)),
+        ...rewrites.flatMap((rewrite) => [
+            contentFileOf(rewrite.path),
+            manifestFile(rewrite.entry.id)
+        ])
+    ])
     const head = await device.store.head()
     await ownLock()
     await device.local.saveJournal(
@@ -2652,8 +2806,13 @@ async function takeDownLocked(
     const journal = new Backup(device.store)
     try {
         const written: string[] = []
+        const rewritten = new Map<string, string>()
+        for (const rewrite of rewrites) {
+            rewritten.set(contentFileOf(rewrite.path), rewrite.cleaned)
+            rewritten.set(manifestFile(rewrite.entry.id), toCanonicalJson(rewrite.entry))
+        }
         for (const path of paths) {
-            if (await journal.apply({ path, text: undefined })) {
+            if (await journal.apply({ path, text: rewritten.get(path) })) {
                 written.push(path)
             }
         }
@@ -3015,7 +3174,16 @@ async function applyCurrent(
     // The journal comes before the first write into the copy: a run that
     // stops halfway is put back by the next one. A plan with no note still
     // writes the withdrawn keys when they change (issue 120).
-    const planned = storePathsOf(current.plan, scan, run.time, current.configurationHash)
+    // The stored canvases that show a note or a file that the run takes away
+    // (section "The stored canvases after a removal").
+    const rewrites = await publicationRewrites(device, current)
+    const planned = sortByCodePoint([
+        ...storePathsOf(current.plan, scan, run.time, current.configurationHash),
+        ...rewrites.flatMap((rewrite) => [
+            contentFileOf(rewrite.path),
+            manifestFile(rewrite.entry.id)
+        ])
+    ])
     const paths =
         planned.length > 0 ||
         (await withdrawnAfter(device, scan, scan.manifest)) !==
@@ -3063,7 +3231,8 @@ async function applyCurrent(
             ...run,
             plan: id,
             ownLock,
-            originals
+            originals,
+            rewrites
         })
     } catch (error) {
         // Another run took the copy: this run touches nothing of it any more,
