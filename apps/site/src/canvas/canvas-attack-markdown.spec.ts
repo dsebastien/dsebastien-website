@@ -286,8 +286,7 @@ describe('a text card is as it is written, as in the Markdown form of a note', (
     test.each([
         '[[Plan]]',
         '[[Private/Plan|the plan]]',
-        '![[Private note]]',
-        '![[Garden/Secret.md#SECRETHEAD]]',
+        'See ![[Private note]]',
         '[x](Garden/Secret.md)',
         'Not published',
         '## Edges\n\n- Pub -> Pub'
@@ -306,6 +305,19 @@ describe('a text card is as it is written, as in the Markdown form of a note', (
         expect(markdown).not.toContain('SECRETBODY')
         expect(markdown).not.toContain('Hidden title')
     })
+
+    test.each(['![[Private note]]', '![[Garden/Secret.md#SECRETHEAD]]'])(
+        '%j: a card whose one line is an embed that cannot show is `Not published` (issue 175)',
+        async (text) => {
+            const { markdown } = await build([{ ...NODE, id: 't', type: 'text', text }], {
+                links: [{ link: 'Private note', path: 'Private/Private note.md' }]
+            })
+            expect(markdown).toEndWith('\n\nNot published\n')
+            for (const word of ['Private', 'Secret', 'SECRETHEAD', 'SECRETBODY', 'Hidden title']) {
+                expect(markdown).not.toContain(word)
+            }
+        }
+    )
 
     test('a fence, a heading and HTML in a card do not hide a withheld card or the edge lines', async () => {
         const { markdown } = await build(

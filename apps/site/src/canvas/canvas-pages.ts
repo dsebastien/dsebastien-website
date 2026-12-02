@@ -1,10 +1,10 @@
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
-import type { ElementContent, Root } from 'hast'
+import type { ElementContent, Root, RootContent } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { toHtml } from 'hast-util-to-html'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { link, plainText } from '../llms.ts'
-import { encode } from '../rendering/mark.ts'
+import { decode, encode, MARK } from '../rendering/mark.ts'
 import { SitePages, type SiteNote, type SitePagesOptions } from '../rendering/page.ts'
 import {
     readCleanedCanvas,
@@ -13,7 +13,8 @@ import {
     type CanvasNode,
     type FileNode,
     type LinkNode,
-    type TextNode
+    type TextNode,
+    withheld
 } from './cleaned.ts'
 import { addressLink, canvasMarkdown } from './markdown.ts'
 import { escaped, renderCanvas, type ShownCard } from './render.ts'
@@ -160,6 +161,39 @@ function outsideSearch(html: string, embedsOnly = false): string {
     return toHtml(tree)
 }
 
+/** The elements of a fragment of HTML, without the white space between them. */
+function elementsOf(nodes: readonly RootContent[]): RootContent[] {
+    return nodes.filter((node) => node.type !== 'text' || node.value.trim() !== '')
+}
+
+/**
+ * The link path of the embed that is the one content of a text card: its
+ * markup is one paragraph with one embed mark and nothing else (issue 175).
+ */
+function loneEmbedOf(markup: string): string | undefined {
+    const [paragraph, ...more] = elementsOf(fromHtml(markup, { fragment: true }).children)
+    if (paragraph?.type !== 'element' || paragraph.tagName !== 'p' || more.length > 0) return
+    const [mark, ...rest] = elementsOf(paragraph.children)
+    if (
+        mark?.type !== 'element' ||
+        mark.tagName !== MARK.link ||
+        mark.properties['dataEmbed'] === undefined ||
+        rest.length > 0
+    ) {
+        return undefined
+    }
+    return decode(mark.properties['dataLink']) ?? ''
+}
+
+/** True when the page step shows a card as the plain text of a link that cannot show, and nothing else. */
+function isPlainTextOnly(html: string): boolean {
+    const [paragraph, ...more] = elementsOf(fromHtml(html, { fragment: true }).children)
+    if (paragraph?.type !== 'element' || paragraph.tagName !== 'p' || more.length > 0) return false
+    const [span, ...rest] = elementsOf(paragraph.children)
+    const classes = span?.type === 'element' ? span.properties['className'] : undefined
+    return rest.length === 0 && Array.isArray(classes) && classes.includes('not-published')
+}
+
 /** The two forms of a published canvas. */
 export interface CanvasForms {
     /** The HTML of its page: the board and the list. */
@@ -207,6 +241,8 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
     const shown = new Map<string, Canvas>()
     const cardNotes: SiteNote[] = []
     const wholeNotes = new Set<string>()
+    /** The text cards whose one content is an embed, with the link path of the embed (issue 175). */
+    const loneEmbeds = new Map<string, string>()
     for (const canvas of build.canvases) {
         // The second guard (D5): a file card shows only when this build
         // publishes its note or canvas, or has its file as an attachment of
@@ -221,10 +257,13 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
         for (const node of read.nodes) {
             const key = keyOf(canvas, node)
             if (node.type === 'text') {
+                const text = await build.markup(node.text)
+                const embed = loneEmbedOf(text)
+                if (embed !== undefined) loneEmbeds.set(key, embed)
                 cardNotes.push({
                     vaultPath: key,
                     path: canvas.path,
-                    markup: await build.markup(node.text),
+                    markup: text,
                     links: new Map(canvas.links.map((link) => [link.link, link.path])),
                     files
                 })
@@ -262,6 +301,30 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
         }
     }
     const pages = new SitePages([...build.siteNotes, ...cardNotes], build.options)
+    // A text card whose one line is an embed that cannot show is a withheld
+    // card (issue 175, D27): its note or file is not published in this build,
+    // so the page step would show its link text, or it is a view of the Bases
+    // plugin, which the site never runs (REN-14). Nothing of its text shows.
+    for (const canvas of build.canvases) {
+        const read = shown.get(canvas.vaultPath)
+        if (read === undefined) continue
+        const files = new Map(canvas.attachments.map((file) => [file.link, file]))
+        const cannotShow = (node: TextNode): boolean => {
+            const key = keyOf(canvas, node)
+            const embed = loneEmbeds.get(key)
+            if (embed === undefined) return false
+            const name = files.get(embed)?.name
+            return (
+                (name !== undefined && /\.base$/iu.test(name)) || isPlainTextOnly(pages.render(key))
+            )
+        }
+        shown.set(canvas.vaultPath, {
+            ...read,
+            nodes: read.nodes.map((node) =>
+                node.type === 'text' && cannotShow(node) ? withheld(node) : node
+            )
+        })
+    }
     const fileCard = (canvas: PublishedCanvas, node: FileNode): Card => {
         const key = keyOf(canvas, node)
         const board = boards.get(node.file)

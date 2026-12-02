@@ -200,7 +200,7 @@ export function readCleanedCanvas(text: string, what = 'a stored canvas'): Canva
 }
 
 /** The withheld card of a node: its id, its box and its color, and nothing else. */
-function withheld(node: CanvasNode): WithheldNode {
+export function withheld(node: CanvasNode): WithheldNode {
     return {
         ...(node.color === undefined ? {} : { color: node.color }),
         height: node.height,
