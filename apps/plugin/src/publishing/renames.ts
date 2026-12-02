@@ -453,8 +453,11 @@ export function ignoredPathsAfterMoves(
     hasCanvas: (path: string) => boolean
 ): string[] {
     const after: string[] = []
+    // A set: a list of 100,000 entries is read in a few seconds (issue 162).
+    const seen = new Set<string>()
     const add = (path: string): void => {
-        if (!after.includes(path)) {
+        if (!seen.has(path)) {
+            seen.add(path)
             after.push(path)
         }
     }

@@ -612,8 +612,10 @@ pub fn ignored_paths_after_moves(
     has_canvas: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     let mut after: Vec<String> = Vec::new();
+    // A set: a list of 100,000 entries is read in a few seconds (issue 162).
+    let mut seen = std::collections::BTreeSet::new();
     let mut add = |path: &str| {
-        if !after.iter().any(|one| one == path) {
+        if seen.insert(path.to_owned()) {
             after.push(path.to_owned());
         }
     };

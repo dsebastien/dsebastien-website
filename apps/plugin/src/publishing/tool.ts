@@ -300,7 +300,7 @@ function refuseUnnamedIgnoredPaths(scan: Scan): Scan {
     const [unnamed] = scan.unnamedIgnoredPaths
     if (unnamed !== undefined) {
         throw new Error(
-            `the ignored paths name "${unnamed}", which is not a canvas of the vault, with exactly that name (letter case and Unicode form). No publication is possible until the list is corrected`
+            `the ignored paths name "${unnamed}", which is not a canvas of the vault, with exactly that name (letter case and Unicode form). No publication is possible until the list is corrected: when the canvas was renamed or deleted, put its new path on the list (the edit ignore) and take the old path off (the edit unignore, which the author confirms), or correct configuration.json by hand`
         )
     }
     return scan

@@ -1,5 +1,5 @@
 {
-    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties` and `ignoredPaths` are what a valid text gives (no `ignoredPaths`: an empty list, R129) (no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse.",
+    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties` and `ignoredPaths` are what a valid text gives (no `ignoredPaths`: an empty list, R129) (no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse. `kind`, for a refused text, is the message that the build of the site gives: the kind of the fault, with no entry of a list and no key (a build log can be public).",
     "cases": [
         {
             "name": "no file",
@@ -28,42 +28,50 @@
         {
             "name": "noindex folders that are not a list",
             "text": "{\"denyList\": [], \"noindexFolders\": \"Seed Bank\"}",
-            "error": "configuration.json: the noindex folders must be a list of folders"
+            "error": "configuration.json: the noindex folders must be a list of folders",
+            "kind": "configuration.json: the noindex folders must be a list of folders"
         },
         {
             "name": "noindex folders as null",
             "text": "{\"denyList\": [], \"noindexFolders\": null}",
-            "error": "configuration.json: the noindex folders must be a list of folders"
+            "error": "configuration.json: the noindex folders must be a list of folders",
+            "kind": "configuration.json: the noindex folders must be a list of folders"
         },
         {
             "name": "a noindex folder that is not a text",
             "text": "{\"denyList\": [], \"noindexFolders\": [\"Seed Bank\", 3]}",
-            "error": "configuration.json: the noindex folders must be a list of folders"
+            "error": "configuration.json: the noindex folders must be a list of folders",
+            "kind": "configuration.json: the noindex folders must be a list of folders"
         },
         {
             "name": "a noindex folder that leaves the vault",
             "text": "{\"denyList\": [], \"noindexFolders\": [\"../Seed Bank\"]}",
-            "error": "configuration.json: the noindex folders entry \"../Seed Bank\" is not a vault path. Write a folder as \"Folder/Sub folder\""
+            "error": "configuration.json: the noindex folders entry \"../Seed Bank\" is not a vault path. Write a folder as \"Folder/Sub folder\"",
+            "kind": "configuration.json: an entry of the noindex folders is not a vault path"
         },
         {
             "name": "a noindex folder with a slash at its end",
             "text": "{\"denyList\": [], \"noindexFolders\": [\"Seed Bank/\"]}",
-            "error": "configuration.json: the noindex folders entry \"Seed Bank/\" is not a vault path. Write a folder as \"Folder/Sub folder\""
+            "error": "configuration.json: the noindex folders entry \"Seed Bank/\" is not a vault path. Write a folder as \"Folder/Sub folder\"",
+            "kind": "configuration.json: an entry of the noindex folders is not a vault path"
         },
         {
             "name": "a noindex folder with a backslash",
             "text": "{\"denyList\": [], \"noindexFolders\": [\"Pond\\\\Frogs\"]}",
-            "error": "configuration.json: the noindex folders entry \"Pond\\Frogs\" is not a vault path. Write a folder as \"Folder/Sub folder\""
+            "error": "configuration.json: the noindex folders entry \"Pond\\Frogs\" is not a vault path. Write a folder as \"Folder/Sub folder\"",
+            "kind": "configuration.json: an entry of the noindex folders is not a vault path"
         },
         {
             "name": "a wrong deny list comes first",
             "text": "{\"denyList\": \"Locked Shed\", \"noindexFolders\": 3}",
-            "error": "configuration.json: the deny list must be a list of folders"
+            "error": "configuration.json: the deny list must be a list of folders",
+            "kind": "configuration.json: the deny list must be a list of folders"
         },
         {
             "name": "a deny list entry that leaves the vault",
             "text": "{\"denyList\": [\"../Locked Shed\"]}",
-            "error": "configuration.json: the deny list entry \"../Locked Shed\" is not a vault path. Write a folder as \"Folder/Sub folder\""
+            "error": "configuration.json: the deny list entry \"../Locked Shed\" is not a vault path. Write a folder as \"Folder/Sub folder\"",
+            "kind": "configuration.json: an entry of the deny list is not a vault path"
         },
         {
             "name": "the properties that the fingerprint leaves out",
@@ -96,27 +104,32 @@
         {
             "name": "properties of the fingerprint that are not a list",
             "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": \"updated\"}",
-            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names",
+            "kind": "configuration.json: the fingerprint ignored properties must be a list of property names"
         },
         {
             "name": "properties of the fingerprint as null",
             "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": null}",
-            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names",
+            "kind": "configuration.json: the fingerprint ignored properties must be a list of property names"
         },
         {
             "name": "a property of the fingerprint that is not a text",
             "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"updated\", 3]}",
-            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names",
+            "kind": "configuration.json: the fingerprint ignored properties must be a list of property names"
         },
         {
             "name": "an empty property name of the fingerprint",
             "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": [\"\"]}",
-            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names",
+            "kind": "configuration.json: the fingerprint ignored properties must be a list of property names"
         },
         {
             "name": "a wrong deny list comes before wrong properties of the fingerprint",
             "text": "{\"denyList\": 3, \"fingerprintIgnoredProperties\": 3}",
-            "error": "configuration.json: the deny list must be a list of folders"
+            "error": "configuration.json: the deny list must be a list of folders",
+            "kind": "configuration.json: the deny list must be a list of folders"
         },
         {
             "name": "the ignored paths of two canvases, in their order",
@@ -142,102 +155,237 @@
         {
             "name": "ignored paths that are not a list",
             "text": "{\"denyList\": [], \"ignoredPaths\": \"Attic.canvas\"}",
-            "error": "configuration.json: the ignored paths must be a list of canvases"
+            "error": "configuration.json: the ignored paths must be a list of canvases",
+            "kind": "configuration.json: the ignored paths must be a list of canvases"
         },
         {
             "name": "ignored paths as null",
             "text": "{\"denyList\": [], \"ignoredPaths\": null}",
-            "error": "configuration.json: the ignored paths must be a list of canvases"
+            "error": "configuration.json: the ignored paths must be a list of canvases",
+            "kind": "configuration.json: the ignored paths must be a list of canvases"
         },
         {
             "name": "ignored paths as an object",
             "text": "{\"denyList\": [], \"ignoredPaths\": {\"Attic.canvas\": true}}",
-            "error": "configuration.json: the ignored paths must be a list of canvases"
+            "error": "configuration.json: the ignored paths must be a list of canvases",
+            "kind": "configuration.json: the ignored paths must be a list of canvases"
         },
         {
             "name": "an ignored path that is not a text",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Attic.canvas\", 3]}",
-            "error": "configuration.json: the ignored paths must be a list of canvases"
+            "error": "configuration.json: the ignored paths must be a list of canvases",
+            "kind": "configuration.json: the ignored paths must be a list of canvases"
         },
         {
             "name": "an empty ignored path",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"\"]}",
-            "error": "configuration.json: the ignored paths entry \"\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "an ignored path that leaves the vault",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"../Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths entry \"../Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"../Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "an ignored path with a dot part",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"./Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths entry \"./Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"./Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "an ignored path with a slash at its start",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"/Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths entry \"/Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"/Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "an ignored path with two slashes",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards//Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards//Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"Boards//Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "an ignored path with a backslash",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards\\\\Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards\\Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"Boards\\Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "the ignored path of a note",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.md\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards/Attic.md\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.md\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property",
+            "kind": "configuration.json: an entry of the ignored paths is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
         },
         {
             "name": "the ignored path of a folder",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+            "error": "configuration.json: the ignored paths entry \"Boards\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property",
+            "kind": "configuration.json: an entry of the ignored paths is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
         },
         {
             "name": "an ignored path that ends in .canvas in capital letters",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.CANVAS\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards/Attic.CANVAS\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.CANVAS\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property",
+            "kind": "configuration.json: an entry of the ignored paths is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
         },
         {
             "name": "an ignored path with a space at its end",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.canvas \"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards/Attic.canvas \" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.canvas \" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property",
+            "kind": "configuration.json: an entry of the ignored paths is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
         },
         {
             "name": "an ignored path with a slash at its end",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.canvas/\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards/Attic.canvas/\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.canvas/\" is not a vault path. Write a canvas as \"Folder/Board.canvas\"",
+            "kind": "configuration.json: an entry of the ignored paths is not a vault path"
         },
         {
             "name": "an ignored path that is on the list two times",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Attic.canvas\", \"Boards/Shed.canvas\", \"Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths name \"Attic.canvas\" two times"
+            "error": "configuration.json: the ignored paths name \"Attic.canvas\" two times",
+            "kind": "configuration.json: the ignored paths name an entry two times"
         },
         {
             "name": "the first wrong entry in the order of the list gives the message",
             "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.md\", \"../Attic.canvas\"]}",
-            "error": "configuration.json: the ignored paths entry \"Boards/Attic.md\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.md\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property",
+            "kind": "configuration.json: an entry of the ignored paths is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
         },
         {
             "name": "a wrong deny list comes before wrong ignored paths",
             "text": "{\"denyList\": 3, \"ignoredPaths\": 3}",
-            "error": "configuration.json: the deny list must be a list of folders"
+            "error": "configuration.json: the deny list must be a list of folders",
+            "kind": "configuration.json: the deny list must be a list of folders"
         },
         {
             "name": "wrong properties of the fingerprint come before wrong ignored paths",
             "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": 3, \"ignoredPaths\": 3}",
-            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names",
+            "kind": "configuration.json: the fingerprint ignored properties must be a list of property names"
+        },
+        {
+            "name": "the near key \"IgnoredPaths\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"IgnoredPaths\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"IgnoredPaths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignoredpaths\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignoredpaths\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignoredpaths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignoredPath\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignoredPath\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignoredPath\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignored_paths\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignored_paths\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignored_paths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignorePaths\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignorePaths\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignorePaths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignored-paths\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignored-paths\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignored-paths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"IGNORED_PATHS\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"IGNORED_PATHS\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"IGNORED_PATHS\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignoredPathss\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignoredPathss\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignoredPathss\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the near key \"ignoredPats\" stops the run, and the list it holds is never read as no list",
+            "text": "{\"denyList\": [], \"ignoredPats\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignoredPats\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "a near key of the deny list stops the run",
+            "text": "{\"denyList\": [], \"DenyList\": [\"Locked\"]}",
+            "error": "configuration.json: the key \"DenyList\" is not a key of the configuration, but it is close to \"denyList\": a guard under another name guards nothing. Write \"denyList\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "a near key of the noindex folders stops the run",
+            "text": "{\"denyList\": [], \"noindex_folders\": []}",
+            "error": "configuration.json: the key \"noindex_folders\" is not a key of the configuration, but it is close to \"noindexFolders\": a guard under another name guards nothing. Write \"noindexFolders\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "a near key of the properties of the fingerprint stops the run",
+            "text": "{\"denyList\": [], \"fingerprint_ignored_properties\": []}",
+            "error": "configuration.json: the key \"fingerprint_ignored_properties\" is not a key of the configuration, but it is close to \"fingerprintIgnoredProperties\": a guard under another name guards nothing. Write \"fingerprintIgnoredProperties\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "a near key stops the run also next to the right key",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [], \"ignoredPath\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: the key \"ignoredPath\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "the first near key in the order of the code points gives the message",
+            "text": "{\"denyList\": [], \"ignorePaths\": [], \"IgnoredPaths\": []}",
+            "error": "configuration.json: the key \"IgnoredPaths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "a near key comes before a wrong deny list",
+            "text": "{\"denyList\": 3, \"ignored_paths\": []}",
+            "error": "configuration.json: the key \"ignored_paths\" is not a key of the configuration, but it is close to \"ignoredPaths\": a guard under another name guards nothing. Write \"ignoredPaths\", or give the key a name that is not close to a key of the tool",
+            "kind": "configuration.json: a key is close to a key of the configuration"
+        },
+        {
+            "name": "a key with a character of no width stops the run",
+            "text": "{\"denyList\": [], \"ignoredPaths\\u200b\": [\"Boards/Shed.canvas\"]}",
+            "error": "configuration.json: a key holds a character outside U+0020 to U+007E, which no key of the configuration has",
+            "kind": "configuration.json: a key holds a character outside U+0020 to U+007E, which no key of the configuration has"
+        },
+        {
+            "name": "a key with a letter outside ASCII stops the run",
+            "text": "{\"denyList\": [], \"ignoredPäths\": []}",
+            "error": "configuration.json: a key holds a character outside U+0020 to U+007E, which no key of the configuration has",
+            "kind": "configuration.json: a key holds a character outside U+0020 to U+007E, which no key of the configuration has"
+        },
+        {
+            "name": "a key with a control character stops the run",
+            "text": "{\"denyList\": [], \"ignored\\tPaths\": []}",
+            "error": "configuration.json: a key holds a character outside U+0020 to U+007E, which no key of the configuration has",
+            "kind": "configuration.json: a key holds a character outside U+0020 to U+007E, which no key of the configuration has"
+        },
+        {
+            "name": "another key that is not close to a key of the tool is kept",
+            "text": "{\"version\": 2, \"denyList\": [], \"a\": \"b\", \"ignoredStuff\": 1}",
+            "denyList": [],
+            "noindexFolders": [],
+            "ignoredPaths": []
         },
         {
             "name": "a text that is not JSON",
             "text": "{ not json",
-            "error": "configuration.json is not JSON"
+            "error": "configuration.json is not JSON",
+            "kind": "configuration.json is not JSON"
         }
     ]
 }
