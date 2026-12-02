@@ -1,5 +1,5 @@
 import { SITE_NAME } from '../site.ts'
-import { link, plainText } from '../llms.ts'
+import { plainText } from '../llms.ts'
 import type { Canvas, CanvasEdge, CanvasNode, FileNode, LinkNode, TextNode } from './cleaned.ts'
 import { readingOrder } from './layout.ts'
 import { EMPTY_CARD, NOT_PUBLISHED } from './render.ts'
@@ -58,9 +58,20 @@ function arrowOf(edge: CanvasEdge): string {
     return from ? (to ? '<->' : '<-') : to ? '->' : '--'
 }
 
-/** The address of a link card as the destination of a Markdown link. */
+/**
+ * The address of a link card as one Markdown link, for every address that
+ * the build shows: the destination always between `<` and `>`, each `<`,
+ * `>` and white space character percent-encoded (the same address for a
+ * browser), and each backslash escaped, so a `\(` or a `)` never ends the
+ * link and the reader gets the address back.
+ */
 export function addressLink(host: string, url: string): string {
-    return link(host, url.replaceAll('<', '%3C').replaceAll('>', '%3E'))
+    const destination = url
+        .replaceAll('<', '%3C')
+        .replaceAll('>', '%3E')
+        .replace(/\s/gu, (sign) => encodeURIComponent(sign))
+        .replaceAll('\\', '\\\\')
+    return `[${plainText(host)}](<${destination}>)`
 }
 
 /** The Markdown form of a canvas that the build shows. */
