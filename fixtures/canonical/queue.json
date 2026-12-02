@@ -12110,20 +12110,20 @@
                 },
                 {
                     "do": "store",
-                    "why": "a number with a fraction in the configuration",
+                    "why": "a key that the tool does not know, with a number with a fraction",
                     "files": {
                         "configuration.json": "{\"denyList\": [\"Spare\"], \"x\": 1.5}\n"
                     }
                 },
                 {
                     "do": "edit",
-                    "why": "a number that the two implementations would write in other forms stops every deny, also one that would be a proposal",
+                    "why": "a key that the tool does not know stops every deny, also one that would be a proposal (issue 162)",
                     "action": "deny",
                     "path": "Images",
                     "time": "2031-08-01T11:00:00Z",
                     "face": "mcp-server",
                     "refused": true,
-                    "says": "is not a whole number"
+                    "says": "the key \"x\" is not a key of this version of the tool"
                 },
                 {
                     "do": "store",
@@ -12134,13 +12134,13 @@
                 },
                 {
                     "do": "edit",
-                    "why": "a negative zero stops a deny too",
+                    "why": "a key that the tool does not know stops a deny, also with a negative zero",
                     "action": "deny",
                     "path": "Other",
                     "time": "2031-08-01T12:00:00Z",
                     "face": "mcp-server",
                     "refused": true,
-                    "says": "is not a whole number"
+                    "says": "the key \"x\" is not a key of this version of the tool"
                 }
             ]
         },

@@ -923,38 +923,46 @@ fn a_number_with_a_fraction_or_an_exponent_in_the_configuration_stops_a_deny() {
 
         let output = setup.edit("deny", FOLDER);
 
-        assert_refused(&output, "is not a whole number");
-        assert!(
-            errors_of(&output).contains(number),
-            "{}",
-            errors_of(&output)
+        // The key stops it before the number (issue 162).
+        assert_refused(
+            &output,
+            "the key \"version\" is not a key of this version of the tool",
         );
         assert_eq!(setup.state(), before);
     }
-    // A text that looks like such a number, and a whole number, are kept.
+    // A key that the tool does not know stops it too, also with a whole
+    // number (issue 162).
     setup.commit_file(
         "configuration.json",
         "{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"most\": -9007199254740991, \"note\": \"1.5e3\", \"version\": -3, \"zero\": 0}\n",
+    );
+    assert_refused(
+        &setup.edit("deny", FOLDER),
+        "the key \"most\" is not a key of this version of the tool",
+    );
+    setup.commit_file(
+        "configuration.json",
+        "{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"noindexFolders\": [\"1.5e3\"]}\n",
     );
     let output = setup.edit("deny", FOLDER);
     assert!(output.status.success(), "{}", errors_of(&output));
     assert_eq!(
         read(&setup.copy.join("configuration.json")),
         format!(
-            "{{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\",\n    \"{FOLDER}\"\n  ],\n  \"most\": -9007199254740991,\n  \"note\": \"1.5e3\",\n  \"version\": -3,\n  \"zero\": 0\n}}\n"
+            "{{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\",\n    \"{FOLDER}\"\n  ],\n  \"noindexFolders\": [\n    \"1.5e3\"\n  ]\n}}\n"
         )
     );
 }
 
 /// R114: the command line program applies a noindex and an index at once,
-/// keeps every other key of the configuration, and refuses a number that the
-/// two implementations would write with other bytes before any write.
+/// keeps the other keys of the configuration, and refuses a key that the tool
+/// does not know before any write (issue 162).
 #[test]
 fn the_noindex_folders_change_at_once_from_the_command_line() {
     let setup = set_up();
     setup.commit_file(
         "configuration.json",
-        "{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"version\": 2}
+        "{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"fingerprintIgnoredProperties\": [\"updated\"]}
 ",
     );
 
@@ -969,10 +977,12 @@ fn the_noindex_folders_change_at_once_from_the_command_line() {
     \"80 Templates\",
     \"90 Locked Shed\"
   ],
+  \"fingerprintIgnoredProperties\": [
+    \"updated\"
+  ],
   \"noindexFolders\": [
     \"{FOLDER}\"
-  ],
-  \"version\": 2
+  ]
 }}
 "
         )
@@ -996,8 +1006,10 @@ fn the_noindex_folders_change_at_once_from_the_command_line() {
     \"80 Templates\",
     \"90 Locked Shed\"
   ],
-  \"noindexFolders\": [],
-  \"version\": 2
+  \"fingerprintIgnoredProperties\": [
+    \"updated\"
+  ],
+  \"noindexFolders\": []
 }
 "
     );
@@ -1017,7 +1029,11 @@ fn the_noindex_folders_change_at_once_from_the_command_line() {
         let before = setup.state();
         let path = if action == "noindex" { FOLDER } else { "Kept" };
 
-        assert_refused(&setup.edit(action, path), "is not a whole number");
+        // The key stops it before the number (issue 162).
+        assert_refused(
+            &setup.edit(action, path),
+            "is not a key of this version of the tool",
+        );
         assert_eq!(setup.state(), before);
     }
 }

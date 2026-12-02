@@ -653,7 +653,7 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
         })
     }, 300_000)
 
-    test('an inexact number stops an index that writes the file, not a proposal', async () => {
+    test('a key that the tool does not know stops every edit, also a proposal (issue 162)', async () => {
         const outcome = await compare(async (side, vault, copy) => {
             await writeConfiguration(
                 copy,
@@ -664,7 +664,7 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
                 'index',
                 '10 Garden',
                 '2031-04-02T08:00:00Z',
-                'is not a whole number'
+                'is not a key of this version of the tool'
             )
             const agent = await agentEdit(
                 side,
@@ -672,13 +672,19 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
                 copy,
                 'index',
                 '10 Garden',
-                '2031-04-02T08:01:00Z'
+                '2031-04-02T08:01:00Z',
+                'is not a key of this version of the tool'
+            )
+            // The author corrects the key, so the guards command reads the file.
+            await writeConfiguration(
+                copy,
+                JSON.stringify({ ...BASE, noindexFolders: ['10 Garden'] })
             )
             return [program, agent]
         })
         expect(outcome.slice(0, 2).map(stateOf)).toEqual([
-            'refused: is not a whole number',
-            'proposed'
+            'refused: is not a key of this version of the tool',
+            'refused: is not a key of this version of the tool'
         ])
     }, 300_000)
 

@@ -532,7 +532,11 @@ describe('the noindex folders of a content store', () => {
             ],
             [
                 { denyList: [], ignored_paths: [secret] },
-                'configuration.json: a key is close to a key of the configuration'
+                'configuration.json: a key is not a key of this version of the tool'
+            ],
+            [
+                { 'denyList': [], 'Private diary': [] },
+                'configuration.json: a key is not a key of this version of the tool'
             ],
             [
                 { denyList: [`../${secret}`] },
@@ -544,6 +548,8 @@ describe('the noindex folders of a content store', () => {
             const message = await rejectionOf(readNoindexFolders())
             expect(message).toBe(kind)
             expect(message).not.toContain('Shed secret')
+            expect(message).not.toContain('Private diary')
+            expect(message).not.toContain('ignored_paths')
         }
     })
 })

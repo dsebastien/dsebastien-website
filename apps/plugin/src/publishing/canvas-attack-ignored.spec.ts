@@ -281,10 +281,13 @@ describe('the near keys, second look', () => {
                 key
             ).toThrow()
         }
-        expect(() => parseConfiguration('{"denyList":[],"version":1}')).not.toThrow()
+        // Decision of the main session (issue 162): every key that the tool
+        // does not know stops the run, also `version`.
+        expect(() => parseConfiguration('{"denyList":[],"version":1}')).toThrow()
         expect(() => parseConfiguration('{"denyList":[],"ignoredPaths​":[]}')).toThrow()
+        // The key `x` is not a key of the tool: it stops the run too.
         expect(() =>
             parseConfiguration('{"denyList":[],"ignoredPaths":[],"x":{"IgnoredPath":1}}')
-        ).not.toThrow()
+        ).toThrow()
     })
 })
