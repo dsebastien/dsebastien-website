@@ -36,7 +36,7 @@ A `.canvas` file of the vault (JSON Canvas): cards, groups and the edges between
 _Avoid_: whiteboard, map
 
 **Card**:
-One node of a canvas that holds a text (a text card), a note or a file of the vault (a file card), or an address (a link card). A group is no card: it is a frame with a label around cards.
+One node of a canvas that holds a text (a text card), a note or a file of the vault (a file card), or an address (a link card). A group is no card: it is a frame with a label around cards, with an image behind it when its image can leave the vault as an attachment of the canvas (issue 179).
 _Avoid_: node (the word of the file format), tile
 
 **Cleaned canvas**:

@@ -37,9 +37,15 @@ export interface LinkNode extends NodeBase {
     readonly url: string
 }
 
+/** The styles of the image behind a group (issue 179). */
+export type BackgroundStyle = 'cover' | 'ratio' | 'repeat'
+
 export interface GroupNode extends NodeBase {
     readonly type: 'group'
     readonly label?: string
+    /** The vault path of the image behind the group: an attachment of the canvas (issue 179). */
+    readonly background?: string
+    readonly backgroundStyle?: BackgroundStyle
 }
 
 /** A card whose note or address is not shown: its box alone (business rule 5). */
@@ -72,13 +78,14 @@ export interface Canvas {
 
 const SIDES: readonly string[] = ['top', 'right', 'bottom', 'left']
 const ENDS: readonly string[] = ['none', 'arrow']
+const BACKGROUND_STYLES: readonly string[] = ['cover', 'ratio', 'repeat']
 
 /** The keys of each kind of node beside `id`, `type`, the box and `color`. */
 const KIND_KEYS: Readonly<Record<string, { required: string[]; optional: string[] }>> = {
     text: { required: ['text'], optional: [] },
     file: { required: ['file'], optional: ['subpath'] },
     link: { required: ['url'], optional: [] },
-    group: { required: [], optional: ['label'] },
+    group: { required: [], optional: ['label', 'background', 'backgroundStyle'] },
     withheld: { required: [], optional: [] }
 }
 
@@ -127,6 +134,14 @@ function nodeOf(value: unknown, what: string): CanvasNode {
     for (const key of ['color', ...kind.optional]) {
         if (Object.hasOwn(value, key) && typeof value[key] !== 'string')
             throw new NotACleanedCanvas(what)
+    }
+    // The style of the image of a group: one of three, and never with no image.
+    if (
+        Object.hasOwn(value, 'backgroundStyle') &&
+        (!BACKGROUND_STYLES.includes(value['backgroundStyle'] as string) ||
+            !Object.hasOwn(value, 'background'))
+    ) {
+        throw new NotACleanedCanvas(what)
     }
     return value as unknown as CanvasNode
 }
@@ -217,13 +232,28 @@ export function withheld(node: CanvasNode): WithheldNode {
  * says that the manifest of this build has its file (a published note or
  * canvas, or an attachment of the canvas), and a link card only when its
  * address is one that the tool shows; every other one becomes a withheld
- * card. The edges stay: they are text of the canvas itself.
+ * card. A group keeps its image only when `isShownImage` says that it is an
+ * image that the canvas has as an attachment (issue 179); with no such
+ * answer, no group has an image. The edges stay: they are text of the canvas
+ * itself.
  */
-export function shownCanvas(canvas: Canvas, isShown: (file: string) => boolean): Canvas {
+export function shownCanvas(
+    canvas: Canvas,
+    isShown: (file: string) => boolean,
+    isShownImage: (file: string) => boolean = () => false
+): Canvas {
     return {
         nodes: canvas.nodes.map((node) => {
             if (node.type === 'file' && !isShown(node.file)) return withheld(node)
             if (node.type === 'link' && !isWebAddress(node.url)) return withheld(node)
+            if (
+                node.type === 'group' &&
+                node.background !== undefined &&
+                !isShownImage(node.background)
+            ) {
+                const { background: _background, backgroundStyle: _style, ...group } = node
+                return group
+            }
             return node
         }),
         edges: canvas.edges

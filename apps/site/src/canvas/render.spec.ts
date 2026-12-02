@@ -433,3 +433,150 @@ describe('a card of a published note on the board, where nothing has a layer (is
         expect(selectAll('.isolate', list)).toHaveLength(1)
     })
 })
+
+describe('the image behind a group (issue 179, D10)', () => {
+    const URL_OF_IMAGE = `/-/attachments/${'a'.repeat(64)}/meadow.png`
+    const groupWith = (extra: Partial<Canvas['nodes'][number]>): Canvas => ({
+        nodes: [
+            {
+                id: 'g',
+                type: 'group',
+                label: 'Meadow',
+                x: 100,
+                y: 50,
+                width: 700,
+                height: 300,
+                background: 'Attachments/meadow.png',
+                ...extra
+            } as Canvas['nodes'][number],
+            { id: 't', type: 'text', text: 'Sow beans', x: 120, y: 80, width: 200, height: 60 }
+        ],
+        edges: []
+    })
+    const image = { url: URL_OF_IMAGE, name: 'meadow.png', width: 1200, height: 800 }
+    const boardOf = (canvas: Canvas, imageOf = (): typeof image | undefined => image): Element => {
+        const root = fromHtml(renderCanvas(canvas, { title: 'Meadow board', cardOf, imageOf }), {
+            fragment: true
+        })
+        const [board] = selectAll('[data-cv-picture]', {
+            type: 'element',
+            tagName: 'div',
+            properties: {},
+            children: root.children as Element['children']
+        })
+        if (board === undefined) throw new Error('no board')
+        return board
+    }
+
+    test.each([
+        // The variant of the first width at or above the width that the board gives the image.
+        ['cover', 'xMidYMid slice', `/-/attachments/${'a'.repeat(64)}/w800-1/meadow.png.webp`],
+        ['ratio', 'xMidYMid meet', `/-/attachments/${'a'.repeat(64)}/w480-1/meadow.png.webp`],
+        [undefined, 'xMidYMid slice', `/-/attachments/${'a'.repeat(64)}/w800-1/meadow.png.webp`]
+    ])(
+        'with the style %p, it fills the box of the group as %s, under the frame and every card',
+        (style, fit, href) => {
+            const board = boardOf(
+                groupWith(style === undefined ? {} : { backgroundStyle: style as 'cover' })
+            )
+            const [pattern] = selectAll('pattern', board)
+            const [picture] = selectAll('pattern > image', board)
+
+            expect(pattern?.properties).toMatchObject({
+                id: 'cv-bg-1',
+                patternUnits: 'userSpaceOnUse',
+                x: '100',
+                y: '50',
+                width: '700',
+                height: '300'
+            })
+            expect(picture?.properties).toEqual({
+                href,
+                width: '700',
+                height: '300',
+                preserveAspectRatio: fit
+            })
+            const children = board.children.filter(
+                (child): child is Element => child.type === 'element'
+            )
+            const fill = children.findIndex((child) => child.properties['fill'] === 'url(#cv-bg-1)')
+            const frame = children.findIndex(
+                (child) => child.tagName === 'rect' && child.properties['fill'] === 'none'
+            )
+            const card = children.findIndex((child) => child.tagName === 'foreignObject')
+            expect(fill).toBeGreaterThan(-1)
+            expect(fill).toBeLessThan(frame)
+            expect(frame).toBeLessThan(card)
+            expect(children[fill]?.properties).toMatchObject({
+                x: '100',
+                y: '50',
+                width: '700',
+                height: '300'
+            })
+            // Outside every card: the fault of WebKit is a fault of HTML in a foreignObject.
+            expect(selectAll('foreignObject image, foreignObject pattern', board)).toHaveLength(0)
+            expect(selectAll('image[class], pattern[class], image[style]', board)).toHaveLength(0)
+        }
+    )
+
+    test('with the style repeat, it is drawn at its size again and again from the corner of the group', () => {
+        const board = boardOf(groupWith({ backgroundStyle: 'repeat' }))
+        const [pattern] = selectAll('pattern', board)
+
+        expect(pattern?.properties).toMatchObject({
+            x: '100',
+            y: '50',
+            width: '1200',
+            height: '800'
+        })
+        expect(selectAll('pattern > image', board)[0]?.properties).toEqual({
+            href: `/-/attachments/${'a'.repeat(64)}/w1200-1/meadow.png.webp`,
+            width: '1200',
+            height: '800'
+        })
+    })
+
+    test('a repeat of an image with no size is drawn as a cover, with the file itself', () => {
+        const board = boardOf(
+            groupWith({ backgroundStyle: 'repeat' }),
+            () =>
+                ({
+                    url: URL_OF_IMAGE.replace('.png', '.svg'),
+                    name: 'meadow.svg'
+                }) as typeof image
+        )
+
+        expect(selectAll('pattern > image', board)[0]?.properties).toEqual({
+            href: URL_OF_IMAGE.replace('.png', '.svg'),
+            width: '700',
+            height: '300',
+            preserveAspectRatio: 'xMidYMid slice'
+        })
+    })
+
+    test('a group whose image the build does not have shows its frame and its label alone', () => {
+        const board = boardOf(groupWith({ backgroundStyle: 'cover' }), () => undefined)
+
+        expect(selectAll('pattern, image', board)).toHaveLength(0)
+        expect(toText(board)).toContain('Meadow')
+    })
+
+    test('each group has a pattern of its own; the list holds nothing of an image', () => {
+        const canvas: Canvas = {
+            nodes: [
+                ...groupWith({ backgroundStyle: 'cover' }).nodes,
+                { ...(groupWith({}).nodes[0] as Canvas['nodes'][number]), id: 'h', y: 400 }
+            ],
+            edges: []
+        }
+        const html = renderCanvas(canvas, { title: 'Meadow board', cardOf, imageOf: () => image })
+
+        expect(html.match(/<pattern id="cv-bg-\d"/gu)).toEqual([
+            '<pattern id="cv-bg-1"',
+            '<pattern id="cv-bg-2"'
+        ])
+        const list = html.slice(html.indexOf('data-cv-list'), html.indexOf('data-cv-board'))
+        expect(list).not.toContain('meadow')
+        expect(list).not.toContain('attachments')
+    })
+})

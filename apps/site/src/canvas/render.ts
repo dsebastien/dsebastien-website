@@ -1,7 +1,16 @@
 import type { Element, ElementContent } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { toHtml } from 'hast-util-to-html'
-import type { Canvas, CanvasEdge, CanvasNode, FileNode, LinkNode, TextNode } from './cleaned.ts'
+import { imageVariants, variantPath } from '@dsebastien-website/resolver'
+import type {
+    Canvas,
+    CanvasEdge,
+    CanvasNode,
+    FileNode,
+    GroupNode,
+    LinkNode,
+    TextNode
+} from './cleaned.ts'
 import { arrowHead, chipBox, drawingOrder, edgePath, frameOf, readingOrder } from './layout.ts'
 
 // The HTML of the page of a canvas, with no script (issue 165, D11): one
@@ -41,10 +50,22 @@ export interface ShownCard {
 /** The card of a text, file or link node. */
 export type CardOf = (node: TextNode | FileNode | LinkNode) => ShownCard
 
+/** The image behind a group, as the manifest of this build has it (issue 179). */
+export interface GroupImage {
+    /** The hashed URL of the file. */
+    readonly url: string
+    /** The name of the file, which gives its kind. */
+    readonly name: string
+    readonly width?: number
+    readonly height?: number
+}
+
 export interface CanvasPage {
     /** The name of the canvas. */
     readonly title: string
     readonly cardOf: CardOf
+    /** The image behind a group, by its vault path; none draws no image. */
+    readonly imageOf?: (file: string) => GroupImage | undefined
 }
 
 /** A text as the content of an element or the value of an attribute. */
@@ -299,13 +320,53 @@ function colorClass(color: string | undefined): string {
     return color !== undefined && /^[1-6]$/u.test(color) ? ` class="cv-c${color}"` : ''
 }
 
+/**
+ * The image behind a group (issue 179, D10): a pattern of the box of the
+ * group, with the image in it, and a rectangle that it fills, under the frame
+ * of the group. No class and no `foreignObject`: the fault of WebKit with a
+ * layer of its own is a fault of HTML in a card. `cover` (also with no style)
+ * fills the box and the box cuts the rest, `ratio` shows the whole image,
+ * `repeat` draws it at its size again and again from the corner of the box;
+ * with no size, a repeat is a cover. The address is the variant whose width
+ * is the first at or above the width that the board draws, else the file.
+ */
+function groupImage(node: GroupNode, image: GroupImage, number: number): string {
+    const { width, height } = image
+    const sized = width !== undefined && height !== undefined && width > 0 && height > 0
+    const style = node.backgroundStyle === 'repeat' && !sized ? 'cover' : node.backgroundStyle
+    const scaled = sized ? (node.height * width) / height : node.width
+    const drawn =
+        style === 'repeat'
+            ? (width ?? node.width)
+            : style === 'ratio'
+              ? Math.min(node.width, scaled)
+              : Math.max(node.width, scaled)
+    const variant = sized
+        ? imageVariants(image.name, width, height).find((one) => one.width >= drawn)
+        : undefined
+    const href = variant === undefined ? image.url : variantPath(image.url, variant.step)
+    const id = `cv-bg-${String(number)}`
+    const tile =
+        style === 'repeat'
+            ? { width: String(width), height: String(height), fit: '' }
+            : {
+                  width: String(node.width),
+                  height: String(node.height),
+                  fit: ` preserveAspectRatio="xMidYMid ${style === 'ratio' ? 'meet' : 'slice'}"`
+              }
+    const place = `x="${String(node.x)}" y="${String(node.y)}"`
+    return `<pattern id="${id}" patternUnits="userSpaceOnUse" ${place} width="${tile.width}" height="${tile.height}"><image href="${escaped(href)}" width="${tile.width}" height="${tile.height}"${tile.fit}/></pattern><rect ${place} width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="url(#${id})"/>`
+}
+
 /** The board: groups, then edges, then cards in the drawing order (D26). */
 function board(
     canvas: Canvas,
     reading: readonly CanvasNode[],
     shown: ReadonlyMap<string, ShownCard>,
-    title: string
+    page: CanvasPage
 ): string {
+    const title = page.title
+    let images = 0
     const frame = frameOf(canvas.nodes)
     const byId = new Map(canvas.nodes.map((node) => [node.id, node]))
     // An edge of a withheld card ends on its chip (D6).
@@ -314,6 +375,11 @@ function board(
     const parts: string[] = []
     for (const node of canvas.nodes) {
         if (node.type !== 'group') continue
+        const image = node.background === undefined ? undefined : page.imageOf?.(node.background)
+        if (image !== undefined) {
+            images += 1
+            parts.push(groupImage(node, image, images))
+        }
         parts.push(
             `<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
         )
@@ -475,5 +541,5 @@ export function renderCanvas(canvas: Canvas, page: CanvasPage): string {
     // The radio buttons come before both forms: CSS reads them with `~`.
     const choice = (id: string, label: string): string =>
         `<input type="radio" name="canvas-form" id="${id}" class="sr-only"><label for="${id}" class="chip">${label}</label>`
-    return `<div class="cv-view mt-6">${choice('cv-board', 'Board')} ${choice('cv-list', 'List')}${first}${board(canvas, reading, shown, page.title)}</div>`
+    return `<div class="cv-view mt-6">${choice('cv-board', 'Board')} ${choice('cv-list', 'List')}${first}${board(canvas, reading, shown, page)}</div>`
 }

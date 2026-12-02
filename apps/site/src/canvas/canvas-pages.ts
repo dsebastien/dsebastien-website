@@ -5,7 +5,7 @@ import { toHtml } from 'hast-util-to-html'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { link, plainText } from '../llms.ts'
 import { decode, encode, MARK } from '../rendering/mark.ts'
-import { SitePages, type SiteNote, type SitePagesOptions } from '../rendering/page.ts'
+import { SitePages, isImageName, type SiteNote, type SitePagesOptions } from '../rendering/page.ts'
 import {
     readCleanedCanvas,
     shownCanvas,
@@ -343,14 +343,19 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
     for (const canvas of build.canvases) {
         // The second guard (D5): a file card shows only when this build
         // publishes its note or canvas, or has its file as an attachment of
-        // the canvas.
+        // the canvas; the image behind a group only when it is an image that
+        // the canvas has as an attachment (issue 179).
         const attached = new Set(canvas.attachments.map((file) => file.link))
+        const files = new Map(canvas.attachments.map((file) => [file.link, file]))
         const read = shownCanvas(
             readCleanedCanvas(await build.readStored(canvas.vaultPath), `the canvas ${canvas.id}`),
-            (file) => notes.has(file) || boards.has(file) || attached.has(file)
+            (file) => notes.has(file) || boards.has(file) || attached.has(file),
+            (file) => {
+                const image = files.get(file)
+                return image !== undefined && isImageName(image.name) && isImageName(file)
+            }
         )
         shown.set(canvas.vaultPath, read)
-        const files = new Map(canvas.attachments.map((file) => [file.link, file]))
         for (const node of read.nodes) {
             const key = keyOf(canvas, node)
             if (node.type === 'text') {
@@ -489,7 +494,11 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
             return card
         }
         result.set(canvas.vaultPath, {
-            html: renderCanvas(read, { title: canvas.title, cardOf }),
+            html: renderCanvas(read, {
+                title: canvas.title,
+                cardOf,
+                imageOf: (file) => canvas.attachments.find((item) => item.link === file)
+            }),
             markdown: canvasMarkdown(read, {
                 title: canvas.title,
                 url: siteUrl(canvas.path),

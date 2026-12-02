@@ -103,6 +103,11 @@ function endOf(name: string): string {
     return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
 }
 
+/** True when a file of this name is an image of an embed: also the image behind a group of a canvas (issue 179). */
+export function isImageName(name: string): boolean {
+    return IMAGES.has(endOf(name))
+}
+
 function make(
     tagName: string,
     properties: Element['properties'],

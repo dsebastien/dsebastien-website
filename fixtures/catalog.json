@@ -218,6 +218,11 @@
             "files": ["50 Field guide/Garden board.canvas"]
         },
         {
+            "id": "canvas-group-images",
+            "covers": "Issue 179: an invented canvas with an image behind a group in the three styles (cover and ratio on a wide image, repeat on a small one), a group whose image is in a deny list folder (it shows with no image), and a card of a wide image that offers its variants.",
+            "files": ["50 Field guide/Shade map.canvas"]
+        },
+        {
             "id": "markdown-forms",
             "covers": "The corpus of the Markdown forms of issue 12 (issue 26): one note per form, the notes and the files that they link to or embed. fixtures/markdown-forms.json gives the checks of each form.",
             "files": [

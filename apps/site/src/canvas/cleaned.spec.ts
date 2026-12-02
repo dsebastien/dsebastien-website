@@ -72,6 +72,22 @@ describe('the cleaned canvas of the content store', () => {
             '{"edges":[{"id":"e","fromNode":"a","toNode":"b"}],"nodes":[{"id":"a","type":"text","text":"","x":0,"y":0,"width":1,"height":1}]}'
         ],
         [
+            'an image behind a group that is not a text',
+            '{"edges":[],"nodes":[{"id":"g","type":"group","background":1,"x":0,"y":0,"width":1,"height":1}]}'
+        ],
+        [
+            'a style of the image of a group of no form',
+            '{"edges":[],"nodes":[{"id":"g","type":"group","background":"a.png","backgroundStyle":"tile","x":0,"y":0,"width":1,"height":1}]}'
+        ],
+        [
+            'a style of the image of a group with no image',
+            '{"edges":[],"nodes":[{"id":"g","type":"group","backgroundStyle":"cover","x":0,"y":0,"width":1,"height":1}]}'
+        ],
+        [
+            'an image behind a card that is not a group',
+            '{"edges":[],"nodes":[{"id":"a","type":"withheld","background":"a.png","x":0,"y":0,"width":1,"height":1}]}'
+        ],
+        [
             'an edge with a side of no form',
             '{"edges":[{"id":"e","fromNode":"a","toNode":"a","fromSide":"up"}],"nodes":[{"id":"a","type":"text","text":"","x":0,"y":0,"width":1,"height":1}]}'
         ]
@@ -130,5 +146,66 @@ describe('the filter of the build', () => {
             x: 0,
             y: 200
         })
+    })
+
+    // Issue 179: the image behind a group is drawn only when this build has
+    // it as an attachment of the canvas and it is an image.
+    const GROUPS = JSON.stringify({
+        edges: [],
+        nodes: [
+            {
+                background: 'Attachments/meadow.png',
+                backgroundStyle: 'ratio',
+                height: 300,
+                id: 'a',
+                label: 'North',
+                type: 'group',
+                width: 600,
+                x: 0,
+                y: 0
+            },
+            {
+                background: 'Private/key.png',
+                height: 300,
+                id: 'b',
+                type: 'group',
+                width: 600,
+                x: 0,
+                y: 400
+            }
+        ]
+    })
+
+    test('a group keeps its image and its style only when the build shows the image', () => {
+        const asked: string[] = []
+        const shown = shownCanvas(
+            readCleanedCanvas(GROUPS),
+            () => true,
+            (file) => {
+                asked.push(file)
+                return file === 'Attachments/meadow.png'
+            }
+        )
+
+        expect(asked).toEqual(['Attachments/meadow.png', 'Private/key.png'])
+        expect(shown.nodes[0]).toMatchObject({
+            background: 'Attachments/meadow.png',
+            backgroundStyle: 'ratio'
+        })
+        expect(shown.nodes[1]).toEqual({
+            height: 300,
+            id: 'b',
+            type: 'group',
+            width: 600,
+            x: 0,
+            y: 400
+        })
+    })
+
+    test('a group has no image when the build is not asked about images', () => {
+        const shown = shownCanvas(readCleanedCanvas(GROUPS), () => true)
+
+        expect(JSON.stringify(shown)).not.toContain('background')
+        expect(shown.nodes[0]).toMatchObject({ label: 'North', type: 'group' })
     })
 })
