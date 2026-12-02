@@ -44,7 +44,15 @@ let stores: TestStores | undefined
 let outDir = ''
 let exitCode = -1
 
-async function outputFiles(): Promise<{ name: string; text: string }[]> {
+// The output is read one time: each test searches every file of it.
+let read: Promise<{ name: string; text: string }[]> | undefined
+
+function outputFiles(): Promise<{ name: string; text: string }[]> {
+    read ??= readOutput()
+    return read
+}
+
+async function readOutput(): Promise<{ name: string; text: string }[]> {
     const files = (await readdir(outDir, { recursive: true, withFileTypes: true })).filter(
         (entry) => entry.isFile()
     )
@@ -118,7 +126,9 @@ describe('a built site with one published canvas', () => {
         expect(exitCode).toBe(0)
     })
 
-    test('the canvas is named only by its page and the resolver map', async () => {
+    // Issue 172 changed this test: the Markdown form and `llms.txt` name the
+    // canvas too (D17, D20); before it, the page alone.
+    test('the canvas is named only by its page, its Markdown form, llms.txt and the resolver map', async () => {
         const naming = (await outputFiles())
             .filter((file) =>
                 ['Bed layout', 'Bed+layout', 'Bed%20layout', CANVAS_ID, 'bed layout'].some((mark) =>
@@ -126,9 +136,44 @@ describe('a built site with one published canvas', () => {
                 )
             )
             .map((file) => file.name)
-        expect(naming.filter((name) => !name.startsWith('-/resolver-map'))).toEqual([
-            `-/canvas/${CANVAS_ID}.html`
+        expect(naming.filter((name) => !name.startsWith('-/resolver-map')).sort()).toEqual([
+            `-/canvas/${CANVAS_ID}.html`,
+            `-/md/${CANVAS_ID}.md`,
+            'llms.txt'
         ])
+    })
+
+    test('llms.txt names the canvas in its one line, by its Markdown form', async () => {
+        const llms = (await outputFiles()).find((file) => file.name === 'llms.txt')?.text ?? ''
+        const lines = llms.split('\n').filter((line) => line.includes('Bed'))
+        expect(lines).toEqual([
+            '- [Bed layout](https://notes.dsebastien.net/-/md/50+Field+guide/Bed+layout.canvas.md): The canvas Bed layout: its cards, groups and edges, as a board and as a list. (updated 2031-04-01)'
+        ])
+        expect(llms).not.toContain('Old')
+        expect(llms).not.toContain(OLD_ID)
+    })
+
+    test('the Markdown form of the stale canvas shows what the page shows, and nothing of a withheld card', async () => {
+        const markdown =
+            (await outputFiles()).find((file) => file.name === `-/md/${CANVAS_ID}.md`)?.text ?? ''
+        expect(markdown).toStartWith('# Bed layout\n')
+        expect(markdown).toContain(`\n${TEXT}\n`)
+        expect(markdown).toContain(
+            '[Garden plan](https://notes.dsebastien.net/10+Garden/Garden+plan)'
+        )
+        for (const mark of [
+            'Compost',
+            'compost',
+            'Old layout',
+            'garden plan.md',
+            '10 garden',
+            'garden-plan.png',
+            PLAN_IMAGE_KEY
+        ]) {
+            expect(markdown).not.toContain(mark)
+        }
+        expect(markdown.match(/^Not published$/gmu)).toHaveLength(4)
+        expect(markdown).toEndWith(`## Edges\n\n- ${TEXT} -> Not published: EDGELABEL\n`)
     })
 
     test('the unpublished canvas and the notes of the hostile cards are named by no output', async () => {
@@ -154,20 +199,41 @@ describe('a built site with one published canvas', () => {
         expect(html.match(/data-canvas-chip/gu)).toHaveLength(4)
     })
 
-    test('no sitemap, list, llms.txt or search file names a canvas', async () => {
+    // Issue 172 changed this test: the Markdown form and the line of
+    // `llms.txt` name the canvas; every other output still names none.
+    test('no sitemap, list, index for agents or search file names a canvas', async () => {
         for (const file of await outputFiles()) {
             if (file.name.startsWith('-/resolver-map') || file.name.startsWith('_astro/')) continue
             if (file.name.endsWith('.js') || file.name.endsWith('.css')) continue
             if (file.name === `-/canvas/${CANVAS_ID}.html`) continue
-            expect(file.text, file.name).not.toContain('.canvas')
+            if (file.name === `-/md/${CANVAS_ID}.md`) continue
+            const text =
+                file.name === 'llms.txt'
+                    ? file.text
+                          .split('\n')
+                          .filter((line) => !line.startsWith('- [Bed layout]('))
+                          .join('\n')
+                          .replace(
+                              /Each canvas has a Markdown form too: [^\n]*the page shows\./u,
+                              ''
+                          )
+                    : file.text
+            expect(text, file.name).not.toContain('.canvas')
         }
     })
 })
 
 describe('the Worker on the address of a canvas', () => {
     async function ask(
-        path: string
-    ): Promise<{ status: number; location: string | null; body: string }> {
+        path: string,
+        accept?: string
+    ): Promise<{
+        status: number
+        location: string | null
+        type: string | null
+        vary: string | null
+        body: string
+    }> {
         const files: StaticFiles = {
             async fetch(request) {
                 const name = new URL(request.url).pathname
@@ -181,15 +247,50 @@ describe('the Worker on the address of a canvas', () => {
             }
         }
         const host = createWorker({ report: () => undefined })
-        const response = await host.fetch(new Request(`https://notes.example.org${path}`), {
-            ASSETS: files
-        })
+        const response = await host.fetch(
+            new Request(`https://notes.example.org${path}`, {
+                headers: accept === undefined ? {} : { accept }
+            }),
+            { ASSETS: files }
+        )
         return {
             status: response.status,
             location: response.headers.get('location'),
+            type: response.headers.get('content-type'),
+            vary: response.headers.get('vary'),
             body: await response.text()
         }
     }
+
+    test('the Markdown form answers at its path and at the page for a request that prefers it', async () => {
+        const markdown = await ask('/-/md/50+Field+guide/Bed+layout.canvas.md')
+        expect(markdown.status).toBe(200)
+        expect(markdown.type).toBe('text/markdown; charset=utf-8')
+        expect(markdown.vary).toBeNull()
+        expect(markdown.body).toContain(TEXT)
+        const onRequest = await ask('/50+Field+guide/Bed+layout.canvas', 'text/markdown')
+        expect(onRequest.status).toBe(200)
+        expect(onRequest.type).toBe('text/markdown; charset=utf-8')
+        expect(onRequest.vary).toBe('Accept')
+        expect(onRequest.body).toBe(markdown.body)
+        const page = await ask('/50+Field+guide/Bed+layout.canvas', 'text/html')
+        expect(page.type).toBe('text/html; charset=utf-8')
+        expect(page.vary).toBe('Accept')
+    })
+
+    test('the unpublished canvas has no Markdown form, in either form', async () => {
+        for (const [path, accept] of [
+            ['/-/md/50+Field+guide/Old+layout.canvas.md', 'text/markdown'],
+            ['/50+Field+guide/Old+layout.canvas', 'text/markdown'],
+            ['/-/md/50+Field+guide/Never+was.canvas.md', 'text/markdown']
+        ] as const) {
+            const answer = await ask(path, accept)
+            expect([404, 410], path).toContain(answer.status)
+            expect(answer.body, path).not.toContain('Old layout')
+            expect(answer.body, path).not.toContain('Compost')
+        }
+        expect((await ask('/-/md/50+Field+guide/Old+layout.canvas.md')).status).toBe(410)
+    })
 
     test('the page answers 200 with the headers of a page, no store file answers', async () => {
         const page = await ask('/50+Field+guide/Bed+layout.canvas')

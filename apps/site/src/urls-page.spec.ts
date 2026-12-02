@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalPath, folderPath } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
@@ -119,7 +119,8 @@ describe('site of the URL table', () => {
     })
 
     // The aliases of the table are the ones that the tool reads from the
-    // fixture vault: the table cannot drift from the notes.
+    // fixture vault: the table cannot drift from the notes. A canvas of the
+    // table (issue 172) has no aliases.
     test('has the aliases of the table in its manifest', async () => {
         const folder = join(store(), 'manifest')
         const entries = await Promise.all(
@@ -135,7 +136,7 @@ describe('site of the URL table', () => {
         const aliasesOf = (state: string): Record<string, string[]> =>
             Object.fromEntries(
                 entries
-                    .filter((entry) => entry.state === state)
+                    .filter((entry) => entry.state === state && entry.path.endsWith('.md'))
                     .map((entry) => [entry.path, entry.aliases])
             )
         expect(aliasesOf('published')).toEqual(
@@ -387,23 +388,39 @@ describe.each(HOSTS)('the files for agents on %s', (host: Host) => {
 // table. Here the host is the plain local server.
 describe('the command that checks a host', () => {
     test('finds nothing on the plain local server', async () => {
-        const child = Bun.spawn(
-            [
-                'bun',
-                'scripts/url-table.ts',
-                'check',
-                '--base',
-                `${serverUrl()}/`,
-                '--notes',
-                join(store(), 'notes')
-            ],
-            { cwd: join(SITE, '..', '..'), stdout: 'ignore', stderr: 'pipe' }
-        )
-        const [code, output] = await Promise.all([child.exited, new Response(child.stderr).text()])
-        expect(output).toEndWith(
-            `${String(table.cases.length)} cases and 2 files that did not change, 0 with a finding\n`
-        )
-        expect(code).toBe(0)
+        // The folder of the Markdown that the check expects, as the command
+        // `build` writes it: the cleaned notes, and the Markdown form of each
+        // canvas of the table (issue 172).
+        const notes = await mkdtemp(join(SITE, '.cache', 'urls-check-notes-'))
+        try {
+            await cp(join(store(), 'notes'), notes, { recursive: true })
+            for (const path of table.canvases ?? []) {
+                await mkdir(dirname(join(notes, path)), { recursive: true })
+                await writeFile(join(notes, path), await built().markdownOf(path))
+            }
+            const child = Bun.spawn(
+                [
+                    'bun',
+                    'scripts/url-table.ts',
+                    'check',
+                    '--base',
+                    `${serverUrl()}/`,
+                    '--notes',
+                    notes
+                ],
+                { cwd: join(SITE, '..', '..'), stdout: 'ignore', stderr: 'pipe' }
+            )
+            const [code, output] = await Promise.all([
+                child.exited,
+                new Response(child.stderr).text()
+            ])
+            expect(output).toEndWith(
+                `${String(table.cases.length)} cases and 2 files that did not change, 0 with a finding\n`
+            )
+            expect(code).toBe(0)
+        } finally {
+            await rm(notes, { recursive: true, force: true })
+        }
     })
 
     test('ends with the code 1 and names the cases when the host answers nothing', async () => {

@@ -25,6 +25,8 @@ interface Case {
 interface Table {
     notes: { path: string; aliases: string[]; formerPaths?: string[] }[]
     removed: { path: string; aliases: string[]; formerPaths?: string[] }[]
+    /** The published canvases, by their vault paths (issue 172). */
+    canvases?: string[]
     redirects: unknown
     cases: Case[]
 }
@@ -55,10 +57,23 @@ const FILES: SiteFiles = {
 // The generated pages that a row of the redirect list of the table leads to.
 const GENERATED = { '/-/recent/added': '-/recent/added.html' }
 
+// A canvas is read as the note of its address, `<path>.canvas.md` (D21).
 const map = applyRedirectList(
-    resolverMapOf(table.notes, FILES, {}, GENERATED, table.removed),
+    resolverMapOf(
+        table.notes,
+        FILES,
+        {},
+        GENERATED,
+        table.removed,
+        (table.canvases ?? []).map((path) => ({ path: `${path}.md`, aliases: [] }))
+    ),
     redirectListFrom(table.redirects)
 ).map
+
+/** The vault path that the resolver reads: a canvas with `.md`. */
+function resolverPathOf(path: string): string {
+    return path.endsWith('.canvas') ? `${path}.md` : path
+}
 
 /** The answer that a case states, as the resolver gives it. */
 function expected(entry: Case): Resolution {
@@ -86,7 +101,7 @@ function expected(entry: Case): Resolution {
         // The Markdown form of a note at its canonical URL (URL-11): the page
         // of the note, which names its Markdown; the handler chooses the form.
         if (kind === 'markdown' && !entry.request.startsWith('/-/md/')) {
-            return { kind: 'page', file: FILES.page(path), note: true }
+            return { kind: 'page', file: FILES.page(resolverPathOf(path)), note: true }
         }
         if (kind === 'icon') {
             return { kind: 'file', file: FILES.icon, type: 'icon' }
@@ -95,13 +110,13 @@ function expected(entry: Case): Resolution {
             return { kind: 'file', file: entry.request.slice(1), type: kind }
         }
         return kind === 'markdown'
-            ? { kind: 'file', file: FILES.markdown(path), type: 'markdown' }
+            ? { kind: 'file', file: FILES.markdown(resolverPathOf(path)), type: 'markdown' }
             : { kind: 'file', file: FILES.robots, type: 'text' }
     }
     const [kind = '', path = ''] = (entry.page ?? '').split(/:(.*)/su)
     // A page at a path that a note can have: the page of a note or a folder list.
-    if (kind === 'note') {
-        return { kind: 'page', file: FILES.page(path), note: true }
+    if (kind === 'note' || kind === 'canvas') {
+        return { kind: 'page', file: FILES.page(resolverPathOf(path)), note: true }
     }
     return kind === 'folder'
         ? { kind: 'page', file: FILES.folder(path), note: true }

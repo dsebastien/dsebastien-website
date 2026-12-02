@@ -33,6 +33,7 @@ function canvas(vaultPath: string, id: string, formerPaths: string[] = []): Publ
         resolverPath: `${vaultPath}.md`,
         path: `/${vaultPath.replaceAll(' ', '+')}`,
         file: `-/canvas/${id}.html`,
+        markdownFile: `-/md/${id}.md`,
         formerPaths: formerPaths.map((path) => `${path}.md`),
         title: 'T',
         firstPublished: '2031-01-01T00:00:00Z',
