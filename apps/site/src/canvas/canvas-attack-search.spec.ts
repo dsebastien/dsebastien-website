@@ -221,6 +221,41 @@ describe('the title index and the recent lists', () => {
         }
     })
 
+    test('the count word follows the canvases that the list shows, not those it cuts', () => {
+        const dated = (day: number): string => `2031-02-${String(day).padStart(2, '0')}T00:00:00Z`
+        const notes = Array.from({ length: 1001 }, (_, at) => ({
+            note: {
+                vaultPath: `N${String(at)}.md`,
+                path: `/N${String(at)}`,
+                title: `N${String(at)}`
+            },
+            firstPublished: dated(1 + (at % 20)),
+            lastPublished: dated(1 + (at % 20)),
+            created: undefined,
+            updated: undefined
+        }))
+        const canvas = {
+            note: {
+                vaultPath: 'Old.canvas',
+                path: '/Old.canvas',
+                title: 'Old',
+                canvas: true as const
+            },
+            firstPublished: '2031-01-01T00:00:00Z',
+            lastPublished: '2031-01-01T00:00:00Z',
+            created: undefined,
+            updated: undefined
+        }
+        const added = recentListsOf([...notes, canvas], {
+            importRun: undefined,
+            labels: new Map()
+        }).find((list) => list.key === 'added')
+        const titles = added?.pages.flatMap((page) => page.notes.map((note) => note.title))
+        expect(titles).not.toContain('Old')
+        expect(added?.countedAs).toBeUndefined()
+        expect(added?.pages[0]?.description).toContain('notes of')
+    })
+
     test('a canvas in a recent list has the dates of its runs and the canvas flag', () => {
         const lists = recentListsOf(
             [
