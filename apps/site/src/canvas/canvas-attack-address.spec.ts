@@ -23,7 +23,7 @@ function note(vaultPath: string, id: string, more: Partial<PublishedNote> = {}):
         links: [],
         attachments: [],
         ...more
-    } as unknown as PublishedNote
+    }
 }
 
 function canvas(vaultPath: string, id: string, formerPaths: string[] = []): PublishedCanvas {
@@ -49,7 +49,7 @@ function mapOf(
 ): ResolverMap {
     return JSON.parse(
         JSON.stringify(
-            resolverMapFor(notes, [], [], (options.removed ?? []) as never, [], {
+            resolverMapFor(notes, [], [], options.removed ?? [], [], {
                 published,
                 removed: options.removedCanvases ?? []
             })
