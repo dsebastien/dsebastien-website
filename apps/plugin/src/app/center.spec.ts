@@ -30,7 +30,9 @@ import {
     setTicks,
     summaryOf,
     toggleRow,
-    markUnpublish
+    toggleTechnical,
+    markUnpublish,
+    withheldCardsText
 } from '../publishing/center.ts'
 import type { Row } from '../publishing/center.ts'
 import { plan as planOf, publish as publishOf } from '../publishing/tool.ts'
@@ -1300,7 +1302,7 @@ describe('the settings of the content store in the publication center (R114)', (
     const LOCKED = '90 Locked Shed'
     const GARDEN = '10 Garden'
 
-    test('a check shows the deny list and the noindex folders', async () => {
+    test('a check shows the deny list, the noindex folders and the ignored paths', async () => {
         await using stores = await makeTestStores()
         const { center } = await setUp(stores)
 
@@ -1308,7 +1310,8 @@ describe('the settings of the content store in the publication center (R114)', (
 
         expect(center.state.settings).toEqual({
             denyList: ['80 Templates', LOCKED],
-            noindexFolders: []
+            noindexFolders: [],
+            ignoredPaths: []
         })
     }, 120_000)
 
@@ -1409,7 +1412,8 @@ describe('the settings of the content store in the publication center (R114)', (
         expect(center.state.error).toContain('stopped halfway')
         expect(center.state.settings).toEqual({
             denyList: ['80 Templates', LOCKED],
-            noindexFolders: []
+            noindexFolders: [],
+            ignoredPaths: []
         })
     }, 120_000)
 
@@ -3416,10 +3420,14 @@ describe('the findings of the first real pass in the publication center (issue 1
     }, 60_000)
 })
 
-describe('the canvases in the publication center until issue 164 (issue 163)', () => {
+describe('the canvases in the publication center (issues 163 and 164)', () => {
     const BOARD = 'Boards/One.canvas'
     const MOVED_BOARD = 'Boards/Two.canvas'
     const OTHER = 'Boards/Three.canvas'
+    const NEW_BOARD = 'Boards/Four.canvas'
+    const LOCKED_BOARD = '90 Locked Shed/Hidden.canvas'
+    /** A text of a card of a canvas that a guard excludes: it never shows in the center. */
+    const SECRET = 'A card text that stays in the vault'
     const box = { x: 0, y: 0, width: 100, height: 100 }
     const board = (nodes: Record<string, unknown>[]): string => JSON.stringify({ nodes, edges: [] })
 
@@ -3492,31 +3500,270 @@ describe('the canvases in the publication center until issue 164 (issue 163)', (
         return found
     }
 
-    test('a publication from the center writes no change of an edited canvas or of a technical update', async () => {
+    /** The state of the center as text, with its maps, to search for a text that must not be there. */
+    const stateText = (center: PublicationCenter): string =>
+        JSON.stringify(center.state, (_key, value: unknown) =>
+            value instanceof Map ? [...value] : value instanceof Set ? [...value] : value
+        )
+
+    /** The published canvases, and a new canvas, a canvas in a folder of the deny list. */
+    async function withNewCanvas(stores: TestStores): Promise<Setup> {
+        const setup = await withCanvases(stores, false)
+        await writeFile(
+            join(setup.vault, NEW_BOARD),
+            board([
+                { id: 't', type: 'text', text: 'four', ...box },
+                { id: 'f', type: 'file', file: NOTE, ...box, y: 200 },
+                { id: 'l', type: 'link', url: 'obsidian://open?vault=x', ...box, y: 400 }
+            ])
+        )
+        await writeFile(
+            join(setup.vault, LOCKED_BOARD),
+            board([{ id: 't', type: 'text', text: SECRET, ...box }])
+        )
+        return setup
+    }
+
+    test('a check lists the canvases in the lists of their state, with the defaults of a note', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await withNewCanvas(stores)
+
+        await center.check()
+
+        const { queue, choices } = center.state
+        expect(queue?.new).toContain(NEW_BOARD)
+        expect(queue?.new).not.toContain(LOCKED_BOARD)
+        expect(queue?.changed).toEqual([BOARD, OTHER])
+        expect(queue?.technicalUpdates).toEqual([OTHER])
+        if (queue === undefined) throw new Error('no queue')
+        const rows = rowsOf(queue, choices)
+        // A new canvas is not ticked; an edited canvas and a technical update are.
+        expect(rows.new.find((one) => one.path === NEW_BOARD)?.ticked).toBe(false)
+        expect(rows.changed.map((one) => [one.path, one.group, one.ticked])).toEqual([
+            [BOARD, 'changed', true],
+            [OTHER, 'technical', true]
+        ])
+        expect(center.label()).toBe('Publish: 2 updates')
+        expect(stateText(center)).not.toContain(SECRET)
+        expect(stateText(center)).not.toContain(LOCKED_BOARD)
+    }, 120_000)
+
+    test('publishes a ticked canvas and the changed ones, and reports their addresses', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await withNewCanvas(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
+        expect(center.label()).toBe('Publish: 1 new, 2 updates')
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report.report : undefined
+        expect(report?.published).toEqual([NEW_BOARD])
+        expect(report?.updated).toEqual([BOARD, OTHER])
+        expect(state.report?.addresses.map((one) => one.url)).toEqual([
+            'https://notes.dsebastien.net/Boards/Four.canvas',
+            'https://notes.dsebastien.net/Boards/One.canvas',
+            'https://notes.dsebastien.net/Boards/Three.canvas'
+        ])
+        const stored = await canvasesOf(copy)
+        expect(stored.get(`canvases/${NEW_BOARD}`)).toContain('"text": "four"')
+        expect(stored.get(`canvases/${BOARD}`)).toContain('"text": "edited"')
+        for (const path of [NEW_BOARD, BOARD, OTHER]) {
+            expect(state.queue?.unchanged).toContain(path)
+        }
+        expect(center.label()).toBe('Nothing to publish')
+        expect([...stored.keys()].join()).not.toContain('Hidden')
+    }, 120_000)
+
+    test('an unticked edited canvas and an unticked technical update stay as they are live', async () => {
         await using stores = await makeTestStores()
         const { copy, center } = await withCanvases(stores, false)
         const before = await canvasesOf(copy)
         await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        center.choose((queue, choices) =>
+            toggleTechnical(toggleRow(queue, toggleRow(queue, choices, NOTE), BOARD))
+        )
+        expect(center.label()).toBe('Publish: 1 new')
 
-        await center.dryRun()
-        const preview = center.state.dryRun?.plan
-        expect(preview?.update).toEqual([])
-        expect(preview?.move).toEqual([])
-        expect(preview?.publish).toEqual([NOTE])
         await center.publish()
 
         expect(center.state.error).toBeUndefined()
         const after = await canvasesOf(copy)
-        // Only the entry of the new note is new: no canvas and no entry of a canvas changed.
         for (const [name, text] of before) {
             expect(after.get(name), name).toBe(text)
         }
-        expect(after.size).toBe(before.size + 1)
-        const stored = after.get(`canvases/${BOARD}`) ?? ''
-        expect(stored).toContain('"text": "one"')
-        expect(after.get(`canvases/${OTHER}`)).toContain('"type": "withheld"')
+        expect(after.get(`canvases/${BOARD}`)).toContain('"text": "one"')
     }, 120_000)
+
+    test('unpublishes a marked canvas with the next publication, and takes a canvas down at once', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await withCanvases(stores, false)
+        await center.check()
+        center.choose((queue, choices) => markUnpublish(queue, choices, BOARD))
+        expect(center.label()).toBe('Publish: 1 update, 1 removal')
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        let stored = await canvasesOf(copy)
+        expect(stored.has(`canvases/${BOARD}`)).toBe(false)
+        const entry = [...stored.values()].find((text) => text.includes(`"path": "${BOARD}"`))
+        expect(entry).toContain('"state": "unpublished"')
+        expect(center.state.queue?.unpublished).toContain(BOARD)
+
+        await center.takedown([OTHER])
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.report?.kind).toBe('takedown')
+        stored = await canvasesOf(copy)
+        expect([...stored.keys()].filter((name) => name.includes('Three'))).toEqual([])
+        expect([...stored.values()].join()).not.toContain(OTHER)
+    }, 120_000)
+
+    test('a dry run and a publication give one line per canvas with withheld cards, in the view only', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await withNewCanvas(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
+
+        await center.dryRun()
+
+        const withheld = center.state.dryRun?.withheldCards ?? []
+        expect(withheld).toEqual([
+            {
+                path: NEW_BOARD,
+                cards: 2,
+                files: [NOTE],
+                addresses: ['obsidian://open?vault=x']
+            }
+        ])
+        expect(withheld.map(withheldCardsText)).toEqual([
+            `"${NEW_BOARD}": 2 cards will show "Not published": "${NOTE}"; addresses that cannot show: "obsidian://open?vault=x"`
+        ])
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        const report = center.state.report
+        expect(report?.kind === 'publication' ? report.withheldCards : undefined).toEqual(withheld)
+        // The run log never names the notes of a withheld card.
+        const log = center.state.log.map((line) => line.text).join('\n')
+        expect(log).not.toContain(NOTE)
+        expect(log).not.toContain('obsidian://')
+    }, 120_000)
+
+    test('a canvas on the ignored paths or in a folder of the deny list is never selectable, and shows no card', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await withNewCanvas(stores)
+        await writeFile(
+            join(vault, NEW_BOARD),
+            board([{ id: 't', type: 'text', text: SECRET, ...box }])
+        )
+        await center.check()
+        const review = await center.reviewSetting({ action: 'ignore', path: NEW_BOARD })
+        expect(review).toMatchObject({ removes: [], affects: [] })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+        expect(center.state.error).toBeUndefined()
+
+        const { queue } = center.state
+        if (queue === undefined) throw new Error('no queue')
+        expect(center.state.settings?.ignoredPaths).toEqual([NEW_BOARD])
+        expect(queue.new).not.toContain(NEW_BOARD)
+        // No tick and no select button reaches a guarded canvas.
+        for (const path of [NEW_BOARD, LOCKED_BOARD]) {
+            center.choose((one, choices) => toggleRow(one, choices, path))
+        }
+        center.choose((one, choices) =>
+            setTicks(one, choices, [...one.new, NEW_BOARD, LOCKED_BOARD], true)
+        )
+        expect(center.state.choices.include).not.toContain(NEW_BOARD)
+        expect(center.state.choices.include).not.toContain(LOCKED_BOARD)
+        await center.dryRun()
+        const planned = center.state.dryRun?.plan
+        expect([...(planned?.publish ?? []), ...(planned?.update ?? [])]).not.toContain(NEW_BOARD)
+        expect([...(planned?.publish ?? []), ...(planned?.update ?? [])]).not.toContain(
+            LOCKED_BOARD
+        )
+        expect(stateText(center)).not.toContain(SECRET)
+        expect(stateText(center)).not.toContain(LOCKED_BOARD)
+    }, 120_000)
+
+    test('an unignore of a canvas is refused without its confirmation, and applied with it', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await withNewCanvas(stores)
+        await center.check()
+        const ignore = await center.reviewSetting({ action: 'ignore', path: NEW_BOARD })
+        if (ignore === undefined) throw new Error(center.state.error)
+        await center.changeSetting(ignore)
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain(
+            'Edit: ignore (applied)'
+        )
+
+        // An agent asks: a proposal, which applies nothing.
+        const asked = await center.serve({ tool: 'unignore', path: NEW_BOARD })
+        expect((JSON.parse(asked.output) as { edit: { state: string } }).edit.state).toBe(
+            'proposed'
+        )
+        expect(center.state.settings?.ignoredPaths).toEqual([NEW_BOARD])
+        // A change from the settings while that proposal is open is refused.
+        expect(await center.reviewSetting({ action: 'unignore', path: NEW_BOARD })).toBeUndefined()
+        expect(center.state.error).toContain('proposal')
+        const proposal = center.state.queue?.proposals[0]
+        if (proposal === undefined) throw new Error('no proposal')
+        await center.rejectProposal(proposal)
+        expect(center.state.settings?.ignoredPaths).toEqual([NEW_BOARD])
+
+        // A dialog that showed another review applies nothing.
+        const review = await center.reviewSetting({ action: 'unignore', path: NEW_BOARD })
+        expect(review).toMatchObject({ removes: [], affects: [], candidates: 1, inside: [] })
+        if (review === undefined) throw new Error(center.state.error)
+        const rejected = await git('-C', copy, 'rev-parse', 'HEAD')
+        await center.changeSetting({ ...review, candidates: 0, inside: [BOARD] })
+        expect(center.state.error).toContain('nothing is applied')
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(rejected)
+        expect(center.state.settings?.ignoredPaths).toEqual([NEW_BOARD])
+
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain(
+            'Edit: unignore (confirmed)\n\nDevice: garden-shed\nFace: plugin\n'
+        )
+        expect(center.state.settings?.ignoredPaths).toEqual([])
+        // The canvas is listed again, and never selected by itself.
+        expect(center.state.queue?.new).toContain(NEW_BOARD)
+        expect(center.state.choices.include).not.toContain(NEW_BOARD)
+        expect(center.plan()?.publish).not.toContain(NEW_BOARD)
+    }, 180_000)
+
+    test('an unignore of a canvas that is still published holds its edit until the author ticks it', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await withCanvases(stores, false)
+        await center.check()
+        const ignore = await center.reviewSetting({ action: 'ignore', path: BOARD })
+        expect(ignore).toMatchObject({ removes: [BOARD] })
+        if (ignore === undefined) throw new Error(center.state.error)
+        await center.changeSetting(ignore)
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.queue?.toRemove).toEqual([BOARD])
+
+        const review = await center.reviewSetting({ action: 'unignore', path: BOARD })
+        expect(review).toMatchObject({ candidates: 0, inside: [BOARD] })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        const { queue, choices } = center.state
+        if (queue === undefined) throw new Error('no queue')
+        expect(queue.changed).toContain(BOARD)
+        const row = rowsOf(queue, choices).changed.find((one) => one.path === BOARD)
+        expect(row?.ticked).toBe(false)
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        expect((await canvasesOf(copy)).get(`canvases/${BOARD}`)).toContain('"text": "one"')
+    }, 180_000)
 
     test('a moved canvas and a new note go out in one publication from the center', async () => {
         await using stores = await makeTestStores()
@@ -3526,7 +3773,11 @@ describe('the canvases in the publication center until issue 164 (issue 163)', (
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
 
         await center.dryRun()
-        expect(center.state.dryRun?.plan.update).toEqual([])
+        // The moved canvas is no update: only the edited one and the technical update are.
+        expect(center.state.dryRun?.plan.update).toEqual([BOARD, OTHER])
+        expect(center.state.dryRun?.plan.move).toEqual([
+            { from: MOVED_BOARD, to: 'Elsewhere/Two.canvas' }
+        ])
         await center.publish()
 
         expect(center.state.error).toBeUndefined()

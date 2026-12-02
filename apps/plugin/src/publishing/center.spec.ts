@@ -21,7 +21,8 @@ import {
     progressMeter,
     progressStepText,
     progressText,
-    lastKnownText
+    lastKnownText,
+    withheldCardsText
 } from './center.ts'
 import type { Choices, Row } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
@@ -885,6 +886,39 @@ describe('the progress of a check', () => {
         )
         expect(progressText({ step: 'reading the copy' }, START, after(-3))).toBe(
             'Reading the copy · 0 s'
+        )
+    })
+})
+
+describe('the withheld cards of a canvas of a plan (issue 164, D27)', () => {
+    test('one line per canvas: the count of its cards, the files and the addresses', () => {
+        expect(
+            withheldCardsText({
+                path: 'Boards/Beds.canvas',
+                cards: 3,
+                files: ['Private/Plans.md', 'Sheds/Old.md'],
+                addresses: ['obsidian://open']
+            })
+        ).toBe(
+            '"Boards/Beds.canvas": 3 cards will show "Not published": "Private/Plans.md", "Sheds/Old.md"; addresses that cannot show: "obsidian://open"'
+        )
+        expect(
+            withheldCardsText({
+                path: 'Beds.canvas',
+                cards: 1,
+                files: ['Gone.md'],
+                addresses: []
+            })
+        ).toBe('"Beds.canvas": 1 card will show "Not published": "Gone.md"')
+        expect(
+            withheldCardsText({
+                path: 'Beds.canvas',
+                cards: 2,
+                files: [],
+                addresses: ['file:///a', 'HTTP://b']
+            })
+        ).toBe(
+            '"Beds.canvas": 2 cards will show "Not published"; addresses that cannot show: "file:///a", "HTTP://b"'
         )
     })
 })

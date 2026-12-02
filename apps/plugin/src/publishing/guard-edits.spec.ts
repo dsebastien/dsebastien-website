@@ -1505,3 +1505,64 @@ describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
         expect(await rejectionOf(guards(device))).toContain('the key "extra"')
     }, 60_000)
 })
+
+describe('the ignored paths in the settings of the publication center (issue 164)', () => {
+    const BOARD = 'Boards/Shed plan.canvas'
+    const CANVAS =
+        '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
+
+    test('an ignore of a new canvas applies alone, and its unignore is a proposal and its confirmation in one commit', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
+        await writeFiles(vault, { [BOARD]: CANVAS })
+
+        const ignore = await reviewStoreSetting(device, { action: 'ignore', path: BOARD })
+        expect(ignore).toMatchObject({ removes: [], affects: [], candidates: 0, inside: [] })
+        const ignored = await changeStoreSetting(device, ignore, AUTHOR)
+
+        expect(ignored.map((event) => event.state)).toEqual(['applied'])
+        expect((await guards(device)).ignoredPaths).toEqual([BOARD])
+        const unignore = await reviewStoreSetting(device, { action: 'unignore', path: BOARD })
+        expect(unignore).toMatchObject({ removes: [], affects: [], candidates: 1, inside: [] })
+        // A dialog that showed another review applies nothing.
+        expect(
+            await rejectionOf(changeStoreSetting(device, { ...unignore, candidates: 0 }, AUTHOR))
+        ).toContain('nothing is applied')
+        expect((await guards(device)).ignoredPaths).toEqual([BOARD])
+        const unignored = await changeStoreSetting(device, unignore, AUTHOR)
+
+        expect(unignored.map((event) => event.state)).toEqual(['proposed', 'confirmed'])
+        expect(await inStore(stores, 'configuration.json')).toBe(
+            '{\n  "denyList": [\n    "Locked"\n  ],\n  "ignoredPaths": []\n}\n'
+        )
+        // Only the author changes a setting.
+        const again = await reviewStoreSetting(device, { action: 'ignore', path: BOARD })
+        for (const run of [AGENT, PROGRAM]) {
+            expect(await rejectionOf(changeStoreSetting(device, again, run))).toContain(
+                'only the author'
+            )
+        }
+    }, 60_000)
+
+    test('an unignore of a canvas that is still published names it, and a note is no setting', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
+        await writeFiles(vault, { [BOARD]: CANVAS })
+        await publishNotes(device, [BOARD], '2031-06-01T08:00:00Z')
+        const ignore = await reviewStoreSetting(device, { action: 'ignore', path: BOARD })
+        expect(ignore).toMatchObject({ removes: [BOARD] })
+        expect((await changeStoreSetting(device, ignore, AUTHOR)).map((one) => one.state)).toEqual([
+            'proposed',
+            'confirmed'
+        ])
+
+        expect(await reviewStoreSetting(device, { action: 'unignore', path: BOARD })).toMatchObject(
+            { candidates: 0, inside: [BOARD] }
+        )
+        expect(
+            await rejectionOf(
+                reviewStoreSetting(device, { action: 'unignore', path: 'Notes/Draft.md' })
+            )
+        ).toContain('is not a setting of the content store')
+    }, 60_000)
+})

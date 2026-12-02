@@ -16,12 +16,14 @@ import {
     progressMeter,
     progressStepText,
     progressText,
-    lastKnownText
+    lastKnownText,
+    withheldCardsText
 } from '../publishing/center.ts'
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import type { PublicationPlan } from '../publishing/plan.ts'
-import type { ProposalReview, StoreSettingReview } from '../publishing/tool.ts'
+import { isCanvasFile } from '../publishing/canvas.ts'
+import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
 import { destinationText } from './destination.ts'
@@ -91,6 +93,17 @@ const PUBLISHED_GROUPS = new Set<RowGroup>([
     'unchanged'
 ])
 
+/** The rows of a canvas of the vault that the author can add to the ignored paths (issue 164). */
+const IGNORABLE_GROUPS: ReadonlySet<RowGroup> = new Set<RowGroup>([
+    'candidate',
+    'changed',
+    'technical',
+    'movedEdited',
+    'older',
+    'unpublish',
+    'unchanged'
+])
+
 /** What the view says of the action of an edit of the guards (R69). */
 const ACTION_TEXT: Record<EditAction, string> = {
     deny: 'Deny the folder',
@@ -99,6 +112,17 @@ const ACTION_TEXT: Record<EditAction, string> = {
     unignore: 'Stop ignoring the note',
     noindex: 'Mark the folder noindex',
     index: 'Let the folder be indexed'
+}
+
+/** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */
+function actionText(action: EditAction, path: string): string {
+    if (isCanvasFile(path) && action === 'ignore') {
+        return 'Ignore the canvas'
+    }
+    if (isCanvasFile(path) && action === 'unignore') {
+        return 'Stop ignoring the canvas'
+    }
+    return ACTION_TEXT[action]
 }
 
 /**
@@ -110,7 +134,7 @@ function eventLine(parent: HTMLElement, event: EditEvent): void {
     const name = (text: string): void => {
         parent.createSpan({ cls: 'vault-publish-name', text, attr: { dir: 'auto' } })
     }
-    parent.appendText(`${ACTION_TEXT[event.action]} `)
+    parent.appendText(`${actionText(event.action, event.path)} `)
     name(event.path)
     const removes = event.removes?.length ?? 0
     const affects = event.affects?.length ?? 0
@@ -789,7 +813,7 @@ export class PublicationCenterView extends ItemView {
         if (row.group !== 'missing' && row.group !== 'unpublishedUnderGuard') {
             menu.addItem((item) =>
                 item
-                    .setTitle('Open the note')
+                    .setTitle(isCanvasFile(row.path) ? 'Open the canvas' : 'Open the note')
                     .setIcon('file-text')
                     .onClick(() => {
                         this.#openNote(row.path, false)
@@ -832,6 +856,17 @@ export class PublicationCenterView extends ItemView {
                     .onClick(() => {
                         this.#changed()
                         center.choose((queue, choices) => toggleRow(queue, choices, row.path))
+                    })
+            )
+        }
+        // The guard of one canvas, with the dialog of the settings (issue 164).
+        if (isCanvasFile(row.path) && IGNORABLE_GROUPS.has(row.group)) {
+            menu.addItem((item) =>
+                item
+                    .setTitle('Add to the ignored paths…')
+                    .setIcon('shield')
+                    .onClick(() => {
+                        this.#changeSetting('ignore', row.path)
                     })
             )
         }
@@ -1005,7 +1040,7 @@ export class PublicationCenterView extends ItemView {
             const confirm = actions.createEl('button', {
                 text: 'Confirm',
                 attr: {
-                    'aria-label': `Confirm: ${ACTION_TEXT[proposal.action]} ${isolated(proposal.path)}`,
+                    'aria-label': `Confirm: ${actionText(proposal.action, proposal.path)} ${isolated(proposal.path)}`,
                     'data-focus': `confirm\n${proposal.id}`
                 }
             })
@@ -1025,7 +1060,7 @@ export class PublicationCenterView extends ItemView {
             const reject = actions.createEl('button', {
                 text: 'Reject',
                 attr: {
-                    'aria-label': `Reject: ${ACTION_TEXT[proposal.action]} ${isolated(proposal.path)}`,
+                    'aria-label': `Reject: ${actionText(proposal.action, proposal.path)} ${isolated(proposal.path)}`,
                     'data-focus': `reject\n${proposal.id}`
                 }
             })
@@ -1060,16 +1095,21 @@ export class PublicationCenterView extends ItemView {
             'Settings of the content store',
             'vault-publish-moves vault-publish-settings'
         )
+        const folderPaths = (): string[] =>
+            this.app.vault.getAllFolders(false).map((folder) => folder.path)
         const list = (
             title: string,
             folders: readonly string[],
             remove: StoreSettingAction,
             add: StoreSettingAction,
-            addText: string
+            addText: string,
+            /** The paths of the vault that the picker offers: folders, or canvases (issue 164). */
+            paths: () => string[] = folderPaths,
+            none = 'No folder.'
         ): void => {
             box.createEl('p', { cls: 'vault-publish-settings-title', text: title })
             if (folders.length === 0) {
-                box.createDiv({ cls: 'vault-publish-busy', text: 'No folder.' })
+                box.createDiv({ cls: 'vault-publish-busy', text: none })
             }
             for (const folder of folders) {
                 const line = box.createDiv({ cls: 'vault-publish-proposal' })
@@ -1083,7 +1123,7 @@ export class PublicationCenterView extends ItemView {
                     .createEl('button', {
                         text: 'Remove',
                         attr: {
-                            'aria-label': `${ACTION_TEXT[remove]} ${isolated(folder)}`,
+                            'aria-label': `${actionText(remove, folder)} ${isolated(folder)}`,
                             'data-focus': `${remove}\n${folder}`
                         }
                     })
@@ -1098,9 +1138,7 @@ export class PublicationCenterView extends ItemView {
             adding.disabled = busy
             adding.addEventListener('click', () => {
                 const listed = new Set(folders)
-                const candidates = this.app.vault
-                    .getAllFolders(false)
-                    .map((folder) => folder.path)
+                const candidates = paths()
                     .filter((path) => !listed.has(path))
                     .sort((one, two) => one.localeCompare(two))
                 new FolderModal(this.app, addText, candidates, (folder) => {
@@ -1121,6 +1159,25 @@ export class PublicationCenterView extends ItemView {
             'index',
             'noindex',
             'Add a folder to the noindex folders…'
+        )
+        // The guard of one canvas (R129, issue 164): a canvas of a folder of
+        // the deny list is guarded already, so the picker leaves it out.
+        const denied = settings.denyList.map((folder) => `${folder}/`)
+        list(
+            'Never published (the ignored paths): these canvases are never published, and a published one leaves the site at the next publication.',
+            settings.ignoredPaths,
+            'unignore',
+            'ignore',
+            'Add a canvas to the ignored paths…',
+            () =>
+                this.app.vault
+                    .getFiles()
+                    .map((file) => file.path)
+                    .filter(
+                        (path) =>
+                            isCanvasFile(path) && !denied.some((folder) => path.startsWith(folder))
+                    ),
+            'No canvas.'
         )
     }
 
@@ -1228,6 +1285,38 @@ export class PublicationCenterView extends ItemView {
         }
     }
 
+    /**
+     * The canvases of a plan (R129, D27): one line per canvas with withheld
+     * cards, which names the notes of those cards, and one per canvas that
+     * the plan holds, with its reason. In the view only: never in the run log.
+     */
+    #renderCanvases(
+        parent: HTMLElement,
+        withheld: readonly WithheldCards[],
+        held: readonly { readonly path: string; readonly reason: string }[]
+    ): void {
+        const parts: [string, string[]][] = [
+            [
+                'Canvases with cards that will show "Not published" (publish their notes first, or accept it)',
+                withheld.map(withheldCardsText)
+            ],
+            ['Canvases held, not published', held.map((one) => `"${one.path}": ${one.reason}`)]
+        ]
+        for (const [title, lines] of parts) {
+            if (lines.length === 0) {
+                continue
+            }
+            const part = parent.createEl('details', { attr: { open: '' } })
+            part.createEl('summary', { text: `${title}: ${lines.length.toLocaleString()}` })
+            for (const line of lines.slice(0, 500)) {
+                part.createDiv({ cls: 'vault-publish-name', text: isolateNames(line) })
+            }
+            if (lines.length > 500) {
+                part.createDiv({ text: `and ${String(lines.length - 500)} more` })
+            }
+        }
+    }
+
     #renderPanels(): void {
         this.#panels.empty()
         const { center } = this.host
@@ -1247,6 +1336,7 @@ export class PublicationCenterView extends ItemView {
                 })
             }
             this.#renderPlan(panel, dryRun.plan)
+            this.#renderCanvases(panel, dryRun.withheldCards, dryRun.heldCanvases)
             // The frozen lists of the plan (R71, REN-14).
             const reasons = new Map(dryRun.refreshProblems.map((one) => [one.path, one.message]))
             const lists: [string, readonly string[]][] = [
@@ -1304,6 +1394,9 @@ export class PublicationCenterView extends ItemView {
                 cls: 'vault-publish-destination',
                 text: isolateNames(destinationText(report.destination))
             })
+        }
+        if (report.kind === 'publication') {
+            this.#renderCanvases(panel, report.withheldCards ?? [], report.heldCanvases ?? [])
         }
         const lines: [string, readonly string[]][] =
             report.kind === 'publication'
@@ -1603,7 +1696,9 @@ export class ConfirmProposalModal extends Modal {
             eventLine(contentEl.createEl('p'), this.review.proposal)
         } else {
             this.setTitle('Change this setting of the content store?')
-            const line = contentEl.createEl('p', { text: `${ACTION_TEXT[action]} ` })
+            const line = contentEl.createEl('p', {
+                text: `${actionText(action, this.review.path)} `
+            })
             line.createSpan({
                 cls: 'vault-publish-name',
                 text: this.review.path,
@@ -1644,9 +1739,22 @@ export class ConfirmProposalModal extends Modal {
                 })
                 this.#paths(linkingCandidates)
             }
-        } else if (action === 'unignore') {
+        } else if (action === 'unignore' && 'proposal' in this.review) {
             contentEl.createEl('p', {
-                text: 'The note becomes a candidate: it shows in the list New. Nothing is published until a plan includes it.'
+                text: isCanvasFile(this.review.proposal.path)
+                    ? 'The canvas is listed again, unticked: nothing of it is published until you tick it.'
+                    : 'The note becomes a candidate: it shows in the list New. Nothing is published until a plan includes it.'
+            })
+        } else if (action === 'unignore') {
+            // An unignore of a canvas from the settings (issue 164).
+            const { candidates, inside } = this.review
+            contentEl.createEl('p', {
+                text:
+                    inside.length > 0
+                        ? 'The canvas is still published (an ignore that no publication applied yet): it stays published, and its edit waits in the list Changed, unticked, until you tick it.'
+                        : candidates > 0
+                          ? 'The canvas becomes a candidate: it shows in the list New, unticked. Nothing of it is published until you tick it.'
+                          : 'The canvas is not in the vault, or a guard still excludes it: it is taken off the list only.'
             })
         } else if (removes.length === 0 && affects.length === 0) {
             contentEl.createEl('p', {
