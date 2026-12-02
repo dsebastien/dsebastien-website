@@ -240,6 +240,48 @@ describe('the Markdown form of a canvas is made from the shown canvas only', () 
     })
 })
 
+const BACKSLASH = String.fromCharCode(92)
+
+describe('the address of a link card stays one address', () => {
+    test.each([
+        'https://x:99999/a)](https://e.example)',
+        'https://a:b:c/x>y<z',
+        'https://example.org/a%3Eb%20c',
+        `https://example.org/a${BACKSLASH})b${String.fromCodePoint(0xa0)}c${String.fromCodePoint(0x2028)}d`,
+        'https://example.org/`x`[y](z)'
+    ])(
+        '%j makes one link, whose address a reader gets back, and no link in an edge line',
+        async (url) => {
+            const { markdown } = await build(
+                [
+                    { ...NODE, id: 'l', type: 'link', url },
+                    { ...NODE, id: 't', type: 'text', text: 'T', x: 400 }
+                ],
+                { edges: [{ id: 'e', fromNode: 'l', toNode: 't' }] }
+            )
+            const lines = markdown.split(String.fromCharCode(10))
+            const card = lines.find((one) => one.startsWith('[')) ?? ''
+            expect(card).toMatch(/\]\(<[^<>]*>\)$/u)
+            const destination = /\]\(<(.*)>\)$/u.exec(card)?.[1] ?? ''
+            // A reader unescapes the backslashes and decodes nothing: the same address, with the signs
+            // that are not legal in a destination written as percent-escapes.
+            const back = destination.replaceAll(`${BACKSLASH}${BACKSLASH}`, BACKSLASH)
+            expect(back).toBe(
+                url
+                    .replaceAll('<', '%3C')
+                    .replaceAll('>', '%3E')
+                    .replace(/\s/gu, (sign) => encodeURIComponent(sign))
+            )
+            const edge = lines.find((one) => one.startsWith('- ')) ?? ''
+            // One line, with each bracket and angle sign escaped: it makes no link of its own.
+            expect(
+                edge.replaceAll(BACKSLASH + '[', '').replaceAll(BACKSLASH + ']', '')
+            ).not.toContain('](')
+            expect(edge.replace(/\\</gu, '')).not.toContain('<')
+        }
+    )
+})
+
 describe('a text card is as it is written, as in the Markdown form of a note', () => {
     test.each([
         '[[Plan]]',
