@@ -200,6 +200,14 @@ function isFormerPathText(value: string): boolean {
     )
 }
 
+/**
+ * True when the value is the path of the entry of a canvas: a text whose name
+ * ends in `.canvas`, in small letters, as the tool writes it (R129).
+ */
+function isCanvasEntryPath(value: unknown): boolean {
+    return typeof value === 'string' && value.endsWith('.canvas')
+}
+
 /** The form of the identity of a note. It becomes the name of a file of the site. */
 const NOTE_ID = /^[0-9a-f]{16}$/
 
@@ -312,6 +320,16 @@ function manifestOf(files: readonly { readonly file: string; readonly text: stri
         .sort((one, two) => (one.file < two.file ? -1 : one.file > two.file ? 1 : 0))
     for (const { file, text } of ordered) {
         const entry: unknown = JSON.parse(text)
+        // The entry of a canvas (R129, issue 161): its path ends in
+        // `.canvas`. The build has no page for a canvas yet (issue 165), so
+        // such an entry is left out of every output, published or not: no
+        // page, no gone address, no attachment, no import run. It is read
+        // before the keys of a note, so a tool that writes an entry of
+        // another form for a canvas never stops the build (forward only, as
+        // R82 was).
+        if (isRecord(entry) && isCanvasEntryPath(entry['path'])) {
+            continue
+        }
         if (
             !isRecord(entry) ||
             typeof entry['id'] !== 'string' ||

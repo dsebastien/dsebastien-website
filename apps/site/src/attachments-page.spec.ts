@@ -52,6 +52,26 @@ const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
 const EMBED_FILE = '-/note/f3d234b38903bb02.html'
 const CANVAS = '50 Field guide/Bed layout.canvas'
 const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
+/**
+ * The entries of two canvases that a later tool writes (issue 161): one
+ * published, with its cleaned canvas and an attachment, one unpublished. The
+ * build has no page for a canvas yet, so no output names them.
+ */
+const CANVAS_ID = 'c0ffee00c0ffee00'
+const OLD_CANVAS_ID = 'c0ffee00c0ffee01'
+const CANVAS_TEXT = 'A text card of the cleaned canvas, invented'
+const CANVAS_IMAGE_KEY = 'e'.repeat(64)
+/** The marks of the canvases that no output may hold. */
+const CANVAS_MARKS = [
+    CANVAS_KEY,
+    'North bed',
+    '10 Garden/Compost basics',
+    CANVAS_ID,
+    OLD_CANVAS_ID,
+    CANVAS_TEXT,
+    CANVAS_IMAGE_KEY,
+    'plot-of-the-board.png'
+]
 
 let stores: TestStores | undefined
 let vault = ''
@@ -114,6 +134,43 @@ beforeAll(async () => {
         join(stores.attachmentStorage, CANVAS_KEY),
         await Bun.file(join(vault, CANVAS)).bytes()
     )
+    const canvasEntry = {
+        attachments: [
+            {
+                hash: `sha256:${CANVAS_IMAGE_KEY}`,
+                link: 'Attachments/plot-of-the-board.png',
+                path: 'Attachments/plot-of-the-board.png',
+                size: 4
+            }
+        ],
+        cleanedHash: `sha256:${'1'.repeat(64)}`,
+        cleaningVersion: 1,
+        firstPublished: TIME,
+        formerPaths: [],
+        id: CANVAS_ID,
+        lastPublished: TIME,
+        links: [{ link: 'Attachments/plot-of-the-board.png', path: PLAN }],
+        path: CANVAS,
+        sourceHash: `sha256:${'2'.repeat(64)}`,
+        state: 'published'
+    }
+    await writeFile(
+        join(manifest, `${CANVAS_ID}.json`),
+        `${JSON.stringify(canvasEntry)}
+`
+    )
+    await writeFile(
+        join(manifest, `${OLD_CANVAS_ID}.json`),
+        `${JSON.stringify({ ...canvasEntry, id: OLD_CANVAS_ID, path: '50 Field guide/Old layout.canvas', state: 'unpublished', formerPaths: ['Old layout.canvas'] })}
+`
+    )
+    await mkdir(join(contentStore, 'canvases', '50 Field guide'), { recursive: true })
+    await writeFile(
+        join(contentStore, 'canvases', CANVAS),
+        `${JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: CANVAS_TEXT, x: 0, y: 0, width: 1, height: 1 }] })}
+`
+    )
+    await writeFile(join(stores.attachmentStorage, CANVAS_IMAGE_KEY), 'plot')
 
     // The output folder is inside the site, in a folder that git ignores.
     const cache = join(SITE, '.cache')
@@ -200,7 +257,7 @@ describe('build of notes with attachments', () => {
             // The key of the canvas, the text of its text card and the vault
             // path of the note on its file card: only the bytes of the canvas
             // hold them.
-            for (const mark of [CANVAS_KEY, 'North bed', '10 Garden/Compost basics']) {
+            for (const mark of CANVAS_MARKS) {
                 if (text.includes(mark)) {
                     naming.push(`${file}: ${mark}`)
                 }
@@ -243,7 +300,7 @@ describe('build of notes with attachments', () => {
             }
             for (const form of forms) {
                 const text = new TextDecoder('utf-8', { fatal: false }).decode(form)
-                for (const mark of [CANVAS_KEY, 'North bed', '10 Garden/Compost basics']) {
+                for (const mark of CANVAS_MARKS) {
                     if (text.includes(mark)) {
                         naming.push(`${file}: ${mark}`)
                     }

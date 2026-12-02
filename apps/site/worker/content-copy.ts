@@ -190,9 +190,10 @@ export async function sealOfCopy(
 
 /**
  * Writes into `folder` (emptied first) the files of the trusted sealed
- * commit of the copy without the files of `manifest/` and `notes/` that the
- * last commit lacks (R104, rule 11): the content store of a takedown on a
- * state that is not sealed. It reads with a temporary index, so the copy
+ * commit of the copy without the files of `manifest/`, `notes/` and
+ * `canvases/` that the last commit lacks (R104, rule 11): the content store
+ * of a takedown on a state that is not sealed. A takedown of a canvas removes
+ * its cleaned canvas (R129, issue 161). It reads with a temporary index, so the copy
  * stays as it is. It gives the paths that it left out, sorted.
  */
 export async function takedownStore(
@@ -211,7 +212,8 @@ export async function takedownStore(
                 revision,
                 '--',
                 'manifest',
-                'notes'
+                'notes',
+                'canvases'
             )
         )
             .split('\0')
