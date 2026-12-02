@@ -379,6 +379,76 @@ describe('the keys and the buttons', () => {
     })
 })
 
+describe('the full screen and the keyboard', () => {
+    test('Escape leaves the cover of the window, and the focus goes back to its button', () => {
+        const { figure, picture } = started()
+        const full = figure.querySelector('[data-cv-full]')
+        const button = figure.querySelector<HTMLElement>('[data-cv-fullscreen]')
+        Object.defineProperty(full, 'requestFullscreen', { value: undefined })
+        if (button === null) throw new Error('no button')
+        click(button)
+        picture.focus()
+        key(picture, 'Escape')
+
+        expect(full?.hasAttribute('data-graph-maximized')).toBe(false)
+        expect(document.activeElement).toBe(button as unknown as Element)
+    })
+
+    test('the views change at once: no motion for any reader', () => {
+        const { board, picture } = started()
+        const whole = picture.getAttribute('viewBox')
+        board.act('in')
+
+        // In the same task: nothing waits for a frame.
+        expect(picture.getAttribute('viewBox')).not.toBe(whole)
+    })
+})
+
+describe('a large canvas', () => {
+    test('30,000 units and 2,000 cards: the first use and a drag stay fast', () => {
+        const nodes: Canvas['nodes'] = Array.from({ length: 2000 }, (_, index) => ({
+            id: `n${String(index)}`,
+            type: 'text' as const,
+            text: `Card ${String(index)}`,
+            x: (index % 50) * 610,
+            y: Math.floor(index / 50) * 750,
+            width: 400,
+            height: 200
+        }))
+        document.body.innerHTML = renderCanvas(
+            { nodes, edges: [] },
+            { title: 'Large', cardOf: (node) => ({ title: node.id, html: '<p>Card</p>' }) }
+        )
+        const figure = document.querySelector<HTMLElement>('[data-cv-board]')
+        const picture = document.querySelector<SVGSVGElement>('[data-cv-picture]')
+        if (figure === null || picture === null) throw new Error('no board')
+        expect(picture.viewBox.baseVal.width).toBeGreaterThan(30_000)
+        Object.defineProperty(picture, 'getBoundingClientRect', {
+            value: () => ({
+                left: 0,
+                top: 0,
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 900,
+                right: 1200,
+                bottom: 900
+            })
+        })
+        const begin = performance.now()
+        startBoard(figure)
+        wheel(picture, -400)
+        pointer(picture, 'pointerdown', 100, 100)
+        for (let step = 1; step <= 200; step += 1)
+            pointer(picture, 'pointermove', 100 + step, 100 + step)
+        pointer(picture, 'pointerup', 300, 300, 0)
+        const spent = performance.now() - begin
+
+        // The module touches one attribute per event, never the cards: a generous bound.
+        expect(spent).toBeLessThan(1_000)
+    })
+})
+
 test('the module writes the viewBox only: no style attribute', () => {
     const { board, picture } = started()
     wheel(picture, -200)

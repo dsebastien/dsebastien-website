@@ -1312,16 +1312,24 @@
     outline: 2px solid var(--color-focus);
 }
 
-/* WebKit draws the HTML of a foreignObject that has a layer of its own (the
-   paint containment of the text of a note) at a wrong place, at the size of
-   the page (risk of D11, issue 167): on the board the picture contains the
-   paint of its cards instead, so the raw HTML of a card still stays in it. */
-.cv-board svg {
-    contain: paint;
+/* The HTML of a card on the board (issue 167, the risk of D11): WebKit draws
+   an element of a foreignObject that has a layer of its own at a wrong place,
+   at the size of the page and outside the card. The text of a card has no
+   paint containment, and nothing in it is positioned or transformed: raw HTML
+   cannot leave its card (the foreignObject clips the rest); an SVG in a card
+   keeps its transforms. Two rules: in one, the minifier makes the four
+   properties one transform that is not `none`. WebKit still draws a filter,
+   an isolation, a blend or a will-change outside the card. */
+.cv-board foreignObject * {
+    contain: none;
+    position: static !important;
+    translate: none !important;
+    rotate: none !important;
+    scale: none !important;
 }
 
-.cv-board .note-text {
-    contain: none;
+.cv-board foreignObject :not(svg *) {
+    transform: none !important;
 }
 
 /* The quiet chip of a card that is not published (D6). */

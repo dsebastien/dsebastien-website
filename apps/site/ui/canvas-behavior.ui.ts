@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import sharp from 'sharp'
 
 // The gestures of the board of a canvas page (issue 167, D28), with real
 // events in Chromium, WebKit and Firefox, at the phone and the desktop size of
@@ -482,4 +483,110 @@ test.describe('the board on a touch screen (issue 167)', () => {
         await page.touchscreen.tap(link.x, link.y)
         await expect.poll(() => page.url()).not.toBe(before)
     })
+})
+
+test.describe('the cards and the keyboard of the board (issue 167, after the attack review)', () => {
+    test('the HTML of a card is drawn at its place and its size (WebKit too)', async ({
+        page
+    }, info) => {
+        await openBoard(page, info)
+        await page.evaluate(() => {
+            window.scrollTo(0, 0)
+        })
+        // A block of a known color in the first card, where the page says it is.
+        const expected = await page.evaluate(() => {
+            const card = document.querySelector('[data-cv-picture] foreignObject > div')
+            if (card === null) throw new Error('no card')
+            const probe = document.createElement('div')
+            probe.style.cssText = 'background:#f0f;width:50%;height:30px'
+            card.prepend(probe)
+            const { left, top, right, bottom } = probe.getBoundingClientRect()
+            return { left, top, right, bottom, width: innerWidth, height: innerHeight }
+        })
+        const { data, info: size } = await sharp(await page.screenshot())
+            .raw()
+            .toBuffer({ resolveWithObject: true })
+        const scale = size.width / expected.width
+        const painted = [Infinity, Infinity, -Infinity, -Infinity]
+        for (let y = 0; y < expected.height; y += 1) {
+            for (let x = 0; x < expected.width; x += 1) {
+                const at =
+                    (Math.round(y * scale) * size.width + Math.round(x * scale)) * size.channels
+                if (data[at] !== 255 || data[at + 1] !== 0 || data[at + 2] !== 255) continue
+                painted[0] = Math.min(painted[0] ?? 0, x)
+                painted[1] = Math.min(painted[1] ?? 0, y)
+                painted[2] = Math.max(painted[2] ?? 0, x)
+                painted[3] = Math.max(painted[3] ?? 0, y)
+            }
+        }
+        expect(Math.abs((painted[0] ?? 0) - expected.left)).toBeLessThanOrEqual(3)
+        expect(Math.abs((painted[1] ?? 0) - expected.top)).toBeLessThanOrEqual(3)
+        expect(Math.abs((painted[2] ?? 0) - expected.right)).toBeLessThanOrEqual(3)
+        expect(Math.abs((painted[3] ?? 0) - expected.bottom)).toBeLessThanOrEqual(3)
+    })
+
+    test('Escape leaves the full screen and gives the focus back to its button; Tab is never caught', async ({
+        page
+    }, info) => {
+        test.skip(!isDesktop(info), 'a keyboard: the desktop size')
+        await page.addInitScript(() => {
+            Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+        })
+        await openBoard(page, info)
+        const inBoard = (): Promise<string> =>
+            page.evaluate(() => {
+                const active = document.activeElement
+                if (active?.closest('[data-cv-controls]')) return 'bar'
+                if (active?.closest('[data-cv-picture]')) return 'picture'
+                return 'out'
+            })
+        // On the page, Tab goes from the picture through its links and its bar, then out.
+        await page.locator(PICTURE).focus()
+        const seen: string[] = []
+        for (let press = 0; press < 60 && (seen.at(-1) ?? '') !== 'out'; press += 1) {
+            await page.keyboard.press('Tab')
+            seen.push(await inBoard())
+        }
+        expect(seen).toContain('bar')
+        expect(seen.at(-1)).toBe('out')
+        // In the full screen, Tab reaches the bar from the picture, and Escape leaves it.
+        const button = page.getByRole('button', { name: 'Full screen', exact: true })
+        await button.focus()
+        await page.keyboard.press('Enter')
+        await expect(page.locator('[data-cv-full]')).toHaveAttribute('data-graph-maximized', '')
+        await page.locator(PICTURE).focus()
+        const full: string[] = []
+        for (let press = 0; press < 60 && (full.at(-1) ?? '') !== 'bar'; press += 1) {
+            await page.keyboard.press('Tab')
+            full.push(await inBoard())
+        }
+        expect(full.at(-1)).toBe('bar')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-cv-full]')).not.toHaveAttribute('data-graph-maximized')
+        await expect(button).toBeFocused()
+    })
+
+    for (const motion of ['reduce', 'no-preference'] as const) {
+        test(`a reader who asks for ${motion} motion: the view changes at once, with no animation`, async ({
+            page
+        }, info) => {
+            await openBoard(page, info)
+            await page.emulateMedia({ reducedMotion: motion })
+            await page.locator(PICTURE).focus()
+            await live(page)
+            // One click, one task: the new view is there at once, and nothing of the board animates.
+            const result = await page.evaluate(() => {
+                const picture = document.querySelector('[data-cv-picture]')
+                const before = picture?.getAttribute('viewBox')
+                document.querySelector<HTMLElement>('[data-cv-zoom="in"]')?.click()
+                const moving = document.getAnimations().filter((animation) => {
+                    const target = (animation.effect as KeyframeEffect | null)?.target
+                    return target?.closest('[data-cv-board]') != null
+                }).length
+                return { before, after: picture?.getAttribute('viewBox'), moving }
+            })
+            expect(result.after).not.toBe(result.before)
+            expect(result.moving).toBe(0)
+        })
+    }
 })
