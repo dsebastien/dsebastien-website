@@ -805,6 +805,32 @@ describe('the content store of a takedown on a state that is not sealed', () => 
         ])
     })
 
+    // Issue 161: a takedown of a canvas removes its entry and its cleaned
+    // canvas, so the build of a state that is not sealed holds neither.
+    test('holds no cleaned canvas that the last commit removed', async () => {
+        await using stores = await makeTestStores()
+        const copy = await makeContentStoreCopy(stores)
+        await mkdir(join(copy, 'manifest'))
+        await mkdir(join(copy, 'canvases', '10 Garden'), { recursive: true })
+        await writeFile(join(copy, 'manifest', 'A.json'), '{"entry": "A"}\n')
+        await writeFile(join(copy, 'canvases', '10 Garden', 'Beds.canvas'), '{}\n')
+        await writeFile(join(copy, 'canvases', 'Kept.canvas'), '{}\n')
+        await git(copy, 'add', '--all')
+        await git(copy, 'commit', '--quiet', '--message', 'Publish: 2 canvases')
+        await sealHead(copy)
+        const sealed = await git(copy, 'rev-parse', 'HEAD')
+        await git(copy, 'rm', '--quiet', 'manifest/A.json', 'canvases/10 Garden/Beds.canvas')
+        await git(copy, 'commit', '--quiet', '--message', 'Takedown: 1 note')
+        const folder = join(stores.root, 'takedown-store')
+        expect(await takedownStore(copy, sealed, folder)).toEqual({
+            removed: ['canvases/10 Garden/Beds.canvas', 'manifest/A.json']
+        })
+        expect(Object.keys(await filesOf(folder)).sort()).toEqual([
+            'canvases/Kept.canvas',
+            'configuration.json'
+        ])
+    })
+
     // Review of R104: a command line of Windows holds 32,767 characters at
     // most, so the paths go to git through its standard input.
     test('leaves out about 1,000 removed paths, more than one command line holds', async () => {

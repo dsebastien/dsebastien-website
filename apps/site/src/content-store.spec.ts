@@ -194,6 +194,45 @@ describe('published notes of a content store', () => {
         ])
     })
 
+    // Issue 161: the tool writes the entry of a canvas into the one manifest.
+    // The build has no page for it yet, so it leaves the entry out of every
+    // output, in any form of the entry (forward only): no note, no gone
+    // address, no attachment, no import run.
+    test('leave out the entry of a canvas, published or not, in any form (issue 161)', async () => {
+        await contentStore({
+            'a.json': { ...ENTRY, id: 'aaaaaaaaaaaaaaaa', path: 'Welcome.md' },
+            'b.json': {
+                ...ENTRY,
+                id: 'bbbbbbbbbbbbbbbb',
+                path: '10 Garden/Bed layout.canvas',
+                firstPublished: '2030-01-01T08:00:00Z',
+                attachments: [
+                    {
+                        hash: `sha256:${'b'.repeat(64)}`,
+                        link: 'Attachments/plot.png',
+                        path: 'Attachments/plot.png',
+                        size: 4
+                    }
+                ]
+            },
+            'c.json': {
+                id: 'cccccccccccccccc',
+                path: 'Old boards/Shed.canvas',
+                state: 'unpublished',
+                formerPaths: ['Shed.canvas'],
+                somethingNew: true
+            },
+            'd.json': { path: 'Welcome.canvas' }
+        })
+
+        const { notes, removed, importRun } = await readPublication()
+
+        expect(notes.map((note) => note.vaultPath)).toEqual(['Welcome.md'])
+        expect(notes.flatMap((note) => note.attachments)).toEqual([])
+        expect(removed).toEqual([])
+        expect(importRun).toBe('2031-04-01T08:00:00Z')
+    })
+
     test('read an entry with the fingerprints of its published texts as any other entry (issue 74)', async () => {
         const fingerprints = {
             hashes: [`sha256:${'a'.repeat(64)}`],
