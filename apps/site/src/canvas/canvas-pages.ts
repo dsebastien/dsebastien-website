@@ -1,4 +1,6 @@
+import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
+import { link, plainText } from '../llms.ts'
 import { encode } from '../rendering/mark.ts'
 import { SitePages, type SiteNote, type SitePagesOptions } from '../rendering/page.ts'
 import {
@@ -6,8 +8,11 @@ import {
     shownCanvas,
     type Canvas,
     type CanvasNode,
-    type FileNode
+    type FileNode,
+    type LinkNode,
+    type TextNode
 } from './cleaned.ts'
+import { addressLink, canvasMarkdown } from './markdown.ts'
 import { escaped, renderCanvas, type ShownCard } from './render.ts'
 
 // The pages of the canvases of a build (issue 165). The build reads each
@@ -19,6 +24,8 @@ import { escaped, renderCanvas, type ShownCard } from './render.ts'
 // an embed of its file (a heading or a block of a note, an image, a player,
 // a link: D8, D23); a link card is a plain link (D9). Nothing here reads the
 // vault, and a card of a note that this build does not publish is a chip.
+// The same step makes the Markdown form of each canvas (issue 172, D17) from
+// the same shown canvas and the same cards, so it shows what the page shows.
 
 /** The fewest characters of the start of a note on its card (D7). */
 export const CARD_TEXT_LIMIT = 500
@@ -114,11 +121,38 @@ function firstLine(text: string): string {
         .trim()
 }
 
+/** The two forms of a published canvas. */
+export interface CanvasForms {
+    /** The HTML of its page: the board and the list. */
+    readonly html: string
+    /** Its Markdown form (issue 172). */
+    readonly markdown: string
+}
+
+/** A card as the page and the Markdown form show it. */
+interface Card extends ShownCard {
+    /** Its block in the Markdown form. */
+    readonly markdown: string
+}
+
+/** An absolute URL of the site. */
+function siteUrl(path: string): string {
+    return new URL(path, SITE_ORIGIN).href
+}
+
 /**
  * The HTML of the page of each published canvas of a build (the board and
  * the list), by its vault path.
  */
 export async function canvasPagesOf(build: CanvasBuild): Promise<Map<string, string>> {
+    return new Map([...(await canvasFormsOf(build))].map(([path, forms]) => [path, forms.html]))
+}
+
+/**
+ * The page and the Markdown form of each published canvas of a build, by its
+ * vault path: both from one shown canvas, with the same cards.
+ */
+export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, CanvasForms>> {
     const notes = new Map(build.notes.map((note) => [note.vaultPath, note]))
     const boards = new Map(build.canvases.map((canvas) => [canvas.vaultPath, canvas]))
     const sources = new Map<string, string>()
@@ -189,14 +223,15 @@ export async function canvasPagesOf(build: CanvasBuild): Promise<Map<string, str
         }
     }
     const pages = new SitePages([...build.siteNotes, ...cardNotes], build.options)
-    const fileCard = (canvas: PublishedCanvas, node: FileNode): ShownCard => {
+    const fileCard = (canvas: PublishedCanvas, node: FileNode): Card => {
         const key = keyOf(canvas, node)
         const board = boards.get(node.file)
         if (board !== undefined) {
             // A board never holds a board (D8): a link to its page.
             return {
                 title: board.title,
-                html: `<p><a href="${escaped(board.path)}">${escaped(board.title)}</a></p>`
+                html: `<p><a href="${escaped(board.path)}">${escaped(board.title)}</a></p>`,
+                markdown: link(board.title, siteUrl(board.path))
             }
         }
         const note = notes.get(node.file)
@@ -206,39 +241,66 @@ export async function canvasPagesOf(build: CanvasBuild): Promise<Map<string, str
             const title =
                 whole || fragment === undefined ? note.title : `${note.title} > ${fragment}`
             const href = whole ? note.path : pages.linkOf(key, node.file, fragment ?? '')
-            const link =
+            const anchor =
                 href === undefined
                     ? escaped(title)
                     : `<a href="${escaped(href)}">${escaped(title)}</a>`
-            return { title, html: `<p class="font-semibold">${link}</p>${pages.render(key)}` }
+            return {
+                title,
+                html: `<p class="font-semibold">${anchor}</p>${pages.render(key)}`,
+                markdown: href === undefined ? plainText(title) : link(title, siteUrl(href))
+            }
         }
-        return { title: nameOf(node.file), html: pages.render(key) }
+        // An attachment of the canvas: the second guard showed it.
+        const file = canvas.attachments.find((item) => item.link === node.file)
+        const name = nameOf(node.file)
+        return {
+            title: name,
+            html: pages.render(key),
+            markdown: file === undefined ? plainText(name) : link(name, siteUrl(file.url))
+        }
     }
-    const result = new Map<string, string>()
+    const result = new Map<string, CanvasForms>()
     for (const canvas of build.canvases) {
         const read = shown.get(canvas.vaultPath)
         if (read === undefined) continue
-        result.set(
-            canvas.vaultPath,
-            renderCanvas(read, {
-                title: canvas.title,
-                cardOf: (node) => {
-                    if (node.type === 'text') {
-                        return {
-                            title: firstLine(node.text),
-                            html: pages.render(keyOf(canvas, node))
-                        }
-                    }
-                    if (node.type === 'link') {
-                        return {
-                            title: hostOf(node.url),
-                            html: `<p><a href="${escaped(node.url)}" rel="noopener">${escaped(hostOf(node.url))}</a></p><p class="text-xs text-muted break-words">${escaped(node.url)}</p>`
-                        }
-                    }
-                    return fileCard(canvas, node)
+        // Each card is made one time, for the page and for the Markdown form.
+        const cards = new Map<CanvasNode, Card>()
+        const cardOf = (node: TextNode | FileNode | LinkNode): Card => {
+            const known = cards.get(node)
+            if (known !== undefined) return known
+            let card: Card
+            if (node.type === 'text') {
+                card = {
+                    title: firstLine(node.text),
+                    html: pages.render(keyOf(canvas, node)),
+                    markdown: node.text
                 }
+            } else if (node.type === 'link') {
+                card = {
+                    title: hostOf(node.url),
+                    html: `<p><a href="${escaped(node.url)}" rel="noopener">${escaped(hostOf(node.url))}</a></p><p class="text-xs text-muted break-words">${escaped(node.url)}</p>`,
+                    markdown: addressLink(hostOf(node.url), node.url)
+                }
+            } else {
+                card = fileCard(canvas, node)
+            }
+            cards.set(node, card)
+            return card
+        }
+        result.set(canvas.vaultPath, {
+            html: renderCanvas(read, { title: canvas.title, cardOf }),
+            markdown: canvasMarkdown(read, {
+                title: canvas.title,
+                url: siteUrl(canvas.path),
+                cardOf
             })
-        )
+        })
     }
     return result
+}
+
+/** The description of the page of a canvas: its page and its line in `llms.txt` (issue 172). */
+export function canvasDescription(title: string): string {
+    return `The canvas ${title}: its cards, groups and edges, as a board and as a list.`
 }

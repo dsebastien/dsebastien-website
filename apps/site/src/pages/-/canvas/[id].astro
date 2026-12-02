@@ -2,6 +2,7 @@
 import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
+import { canvasDescription } from '../../../canvas/canvas-pages.ts'
 import { fullTitle } from '../../../page-titles.ts'
 import { publishedSite } from '../../../published-site.ts'
 
@@ -23,7 +24,7 @@ const html = await site.canvasPageOf(canvas.vaultPath)
 
 <Page
     title={fullTitle(canvas.title, 'Canvas')}
-    description={`The canvas ${canvas.title}: its cards, groups and edges, as a board and as a list.`}
+    description={canvasDescription(canvas.title)}
     path={canvas.path}
     noindex
 >

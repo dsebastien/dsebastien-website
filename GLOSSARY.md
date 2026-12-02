@@ -202,7 +202,7 @@ The check of the parity rule on cases that a seed makes: a small vault, a deny l
 The one URL under which a note is served. Every other form redirects to it.
 
 **Markdown form**:
-The cleaned note of a published note as the site gives it as Markdown: at its Markdown path, and at its canonical URL for a request whose `Accept` header prefers Markdown (Markdown on request). A generated page has no Markdown form.
+The cleaned note of a published note, or the text that the build makes of a shown canvas (its cards, groups and edges), as the site gives it as Markdown: at its Markdown path, and at its canonical URL for a request whose `Accept` header prefers Markdown (Markdown on request). A generated page has no Markdown form.
 _Avoid_: raw view, source view
 
 **Original**:

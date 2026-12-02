@@ -75,6 +75,18 @@ export interface LlmsLink {
     readonly description: string
 }
 
+/** A canvas of `/llms.txt` (issue 172, D20): it has no note type, so no index. */
+export interface LlmsCanvas {
+    /** The name of the canvas. */
+    readonly title: string
+    /** The vault path that the resolver reads: the vault path of the canvas with `.md`. */
+    readonly vaultPath: string
+    /** The description of its page. */
+    readonly description: string
+    /** The day of its last publication: `2031-03-05`. */
+    readonly updated: string
+}
+
 /** What `/llms.txt` names. */
 export interface LlmsSite {
     /** What the site is, in one sentence. */
@@ -84,6 +96,8 @@ export interface LlmsSite {
     /** The type hubs that search engines index. */
     readonly typeHubs: readonly LlmsLink[]
     readonly indexes: readonly LlmsIndex[]
+    /** The canvases with a page (issue 172). */
+    readonly canvases?: readonly LlmsCanvas[]
 }
 
 function partSuffix(part: number): string {
@@ -162,9 +176,10 @@ function oneLine(text: string): string {
 /**
  * A text of the vault on one line, as plain Markdown: a backslash, a
  * bracket, `<` and a backtick are escaped, so a title, a description, a
- * label or the summary never makes a link, an autolink or a code span.
+ * label or the summary never makes a link, an autolink or a code span. The
+ * Markdown form of a canvas writes its names so too (issue 172).
  */
-function plainText(text: string): string {
+export function plainText(text: string): string {
     return oneLine(text).replace(/[\\[\]<`]/gu, (sign) => `\\${sign}`)
 }
 
@@ -187,7 +202,7 @@ function balanced(url: string): boolean {
 }
 
 /** A Markdown link. A URL with a parenthesis that is not closed is written between `<` and `>`. */
-function link(title: string, url: string): string {
+export function link(title: string, url: string): string {
     return `[${linkText(title)}](${balanced(url) ? url : `<${url}>`})`
 }
 
@@ -242,6 +257,16 @@ export function llmsText(site: LlmsSite, origin: string): string {
                 : `notes ${count(index.start)} to ${count(index.start + index.entries.length - 1)} of ${count(index.total)}`
         return `- ${link(nameOf(index), new URL(index.path, origin).href)}: ${what}`
     })
+    const canvases = [...(site.canvases ?? [])]
+        .sort((one, two) => compareCodePoints(one.vaultPath, two.vaultPath))
+        .map(
+            (canvas) =>
+                `- ${link(canvas.title, new URL(markdownPath(canvas.vaultPath), origin).href)}: ${plainText(canvas.description)} (updated ${canvas.updated})`
+        )
+    const canvasForms =
+        canvases.length === 0
+            ? ''
+            : ` Each canvas has a Markdown form too: \`${origin}/-/md/<path>.canvas.md\`, where \`${origin}/<path>.canvas\` is the address of its page; it says what the page shows.`
     const section = (title: string, lines: readonly string[]): string[] =>
         lines.length === 0 ? [] : [`## ${title}`, '', ...lines, '']
     return [
@@ -249,7 +274,7 @@ export function llmsText(site: LlmsSite, origin: string): string {
         '',
         `> ${plainText(site.summary)}`,
         '',
-        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.`,
+        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.${canvasForms}`,
         '',
         ...section(
             'Entry points',
@@ -259,7 +284,8 @@ export function llmsText(site: LlmsSite, origin: string): string {
             'Note types',
             site.typeHubs.map((item) => linkLine(item, origin))
         ),
-        ...section('Indexes by note type', indexes)
+        ...section('Indexes by note type', indexes),
+        ...section('Canvases', canvases)
     ].join('\n')
 }
 

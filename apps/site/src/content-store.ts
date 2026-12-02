@@ -81,7 +81,8 @@ export interface PublishedNote {
  * A published canvas, as the manifest names it (R129, issue 165). Its page
  * has the address of its vault path with `.canvas` (D21): the address that a
  * note `<vault path>.md` would have, so the resolver reads it as that note
- * (`resolverPath`). It has no aliases, no note type and no Markdown form yet.
+ * (`resolverPath`), and its Markdown form the Markdown path of that note
+ * (issue 172). It has no aliases and no note type.
  */
 export interface PublishedCanvas {
     /** The identity of the canvas in the manifest. */
@@ -94,6 +95,8 @@ export interface PublishedCanvas {
     path: string
     /** The file of its page, relative to the output of the build. */
     file: string
+    /** The file of its Markdown form, relative to the output of the build (issue 172). */
+    markdownFile: string
     /** The vault paths that the canvas had before it moved, with `.md`, for the resolver. */
     formerPaths: FormerPath[]
     /** The name of the canvas: its file name without `.canvas`. */
@@ -451,6 +454,7 @@ function canvasOf(entry: Record<string, unknown>, file: string): PublishedCanvas
         resolverPath,
         path: canonicalPath(resolverPath),
         file: `-/canvas/${entry['id']}.html`,
+        markdownFile: `-/md/${entry['id']}.md`,
         formerPaths: formers,
         title: (vaultPath.split('/').at(-1) ?? vaultPath).slice(0, -'.canvas'.length),
         firstPublished: entry['firstPublished'],

@@ -50,7 +50,7 @@ import { RelatedNotes, STUB_WORDS, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
 import type { LinkPreview, PreviewTarget } from './link-previews/previews.ts'
-import { canvasPagesOf } from './canvas/canvas-pages.ts'
+import { canvasDescription, canvasFormsOf, type CanvasForms } from './canvas/canvas-pages.ts'
 import { markdownProcessor } from './rendering/markup.ts'
 import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
@@ -99,6 +99,8 @@ export interface PublishedSite {
     readonly removedCanvases: readonly RemovedCanvas[]
     /** The HTML of the board and the list of a published canvas (issue 165). */
     canvasPageOf(vaultPath: string): Promise<string>
+    /** The Markdown form of a published canvas (issue 172), made in the same step as its page. */
+    canvasMarkdownOf(vaultPath: string): Promise<string>
     /** The pages of the notes, and the link index of the build. */
     readonly pages: SitePages
     /** The properties of a published note. */
@@ -450,7 +452,15 @@ async function read(): Promise<PublishedSite> {
             )
         ],
         typeHubs: lists.typeHubs.filter((hub) => hub.indexed).flatMap(firstPageOf),
-        indexes: llmsIndexes
+        indexes: llmsIndexes,
+        // Each canvas with a page, by its Markdown form (issue 172, D20): a
+        // noindex page too, as for a note.
+        canvases: canvases.map((canvas) => ({
+            title: canvas.title,
+            vaultPath: canvas.resolverPath,
+            description: canvasDescription(canvas.title),
+            updated: canvas.lastPublished.slice(0, 'YYYY-MM-DD'.length)
+        }))
     }
     const headerOf = (vaultPath: string): NoteHeader => {
         noteOf(vaultPath)
@@ -549,33 +559,36 @@ async function read(): Promise<PublishedSite> {
                 why: item.why
             }
         })
-    // The pages of the canvases (issue 165), made at the first question.
-    let canvasPages: Promise<Map<string, string>> | undefined
+    // The pages and the Markdown forms of the canvases (issues 165 and 172),
+    // made in one step at the first question.
+    let canvasForms: Promise<Map<string, CanvasForms>> | undefined
+    const formsOf = async (vaultPath: string): Promise<CanvasForms> => {
+        canvasForms ??= markdownProcessor()
+            .createRenderer({ syntaxHighlight: false })
+            .then((renderer) =>
+                canvasFormsOf({
+                    canvases,
+                    notes,
+                    siteNotes,
+                    options: pageOptions,
+                    readStored: readStoredCanvas,
+                    readNote: readCleanedNote,
+                    markup: async (text) => (await renderer.render(text)).code
+                })
+            )
+        const forms = (await canvasForms).get(vaultPath)
+        if (forms === undefined) {
+            throw new Error(`"${vaultPath}" is not a published canvas`)
+        }
+        return forms
+    }
     return {
         notes,
         removed,
         canvases,
         removedCanvases,
-        canvasPageOf: async (vaultPath) => {
-            canvasPages ??= markdownProcessor()
-                .createRenderer({ syntaxHighlight: false })
-                .then((renderer) =>
-                    canvasPagesOf({
-                        canvases,
-                        notes,
-                        siteNotes,
-                        options: pageOptions,
-                        readStored: readStoredCanvas,
-                        readNote: readCleanedNote,
-                        markup: async (text) => (await renderer.render(text)).code
-                    })
-                )
-            const html = (await canvasPages).get(vaultPath)
-            if (html === undefined) {
-                throw new Error(`"${vaultPath}" is not a published canvas`)
-            }
-            return html
-        },
+        canvasPageOf: async (vaultPath) => (await formsOf(vaultPath)).html,
+        canvasMarkdownOf: async (vaultPath) => (await formsOf(vaultPath)).markdown,
         pages,
         propertiesOf: (vaultPath) => {
             noteOf(vaultPath)

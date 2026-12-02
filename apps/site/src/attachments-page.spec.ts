@@ -489,9 +489,15 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
         return (request) => host.fetch(request, { ASSETS: files })
     }
 
-    async function answers(
-        path: string
-    ): Promise<{ accept: string; status: number; type: string | null; body: string }[]> {
+    async function answers(path: string): Promise<
+        {
+            accept: string
+            status: number
+            type: string | null
+            vary: string | null
+            body: string
+        }[]
+    > {
         const ask = worker()
         const result = []
         for (const accept of ['text/html', 'text/markdown', '*/*']) {
@@ -502,6 +508,7 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
                 accept,
                 status: response.status,
                 type: response.headers.get('content-type'),
+                vary: response.headers.get('vary'),
                 body: await response.text()
             })
         }
@@ -514,12 +521,42 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
         }
     }
 
-    test('the address of the canvas gives its page, in HTML for every Accept header', async () => {
+    // Issue 172 changed this test: a request that prefers Markdown gets the
+    // Markdown form of the canvas (URL-11, D17); before it, HTML for every header.
+    test('the address of the canvas gives its page, and its Markdown form to a request that prefers it', async () => {
         for (const answer of await answers(CANVAS_PAGE)) {
             expect(answer.status, answer.accept).toBe(200)
-            expect(answer.type, answer.accept).toStartWith('text/html')
+            expect(answer.type, answer.accept).toStartWith(
+                answer.accept === 'text/markdown' ? 'text/markdown' : 'text/html'
+            )
+            expect(answer.vary, answer.accept).toBe('Accept')
             expect(answer.body).toContain(CANVAS_TEXT)
             expectNoMark(answer.body, answer.accept)
+        }
+    })
+
+    test('the Markdown path gives the Markdown form of the shown canvas, with nothing of a withheld card', async () => {
+        for (const answer of await answers('/-/md/50+Field+guide/Bed+layout.canvas.md')) {
+            expect(answer.status, answer.accept).toBe(200)
+            expect(answer.type, answer.accept).toBe('text/markdown; charset=utf-8')
+            expect(answer.vary, answer.accept).toBeNull()
+            expectNoMark(answer.body, answer.accept)
+            expect(answer.body).toStartWith('# Bed layout\n')
+            expect(answer.body).toContain('\n## North of the plot\n')
+            expect(answer.body).toContain(`\n${CANVAS_TEXT}\n`)
+            expect(answer.body).toContain(`](https://notes.dsebastien.net${CANVAS_IMAGE_URL})`)
+            expect(answer.body).toContain(
+                `- ${CANVAS_TEXT} -> Not published: feeds the beds\n- Garden plan -> Not published\n`
+            )
+        }
+        for (const path of [
+            '/-/md/50+Field+guide/Old+layout.canvas.md',
+            '/-/md/Old+layout.canvas.md'
+        ]) {
+            for (const answer of await answers(path)) {
+                expect(answer.status, `${path} ${answer.accept}`).toBe(410)
+                expectNoMark(answer.body, path)
+            }
         }
     })
 
@@ -540,9 +577,8 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
         }
     })
 
-    test('no other address gives canvas data: no Markdown form, no file of the store, no file of a note', async () => {
+    test('no other address gives canvas data: no file of the store, no file of a note', async () => {
         for (const path of [
-            '/-/md/50+Field+guide/Bed+layout.canvas.md',
             `/-/note/${CANVAS_ID}.html`,
             `/-/md/${CANVAS_ID}.md`,
             `/-/canvas/${CANVAS_ID}.json`,

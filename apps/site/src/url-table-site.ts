@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -27,7 +27,10 @@ export interface BuiltUrlTableSite {
     readonly exitCode: number
     /** The copy of the content store. */
     readonly contentStore: string
-    /** The cleaned note of the content store, by its vault path. */
+    /**
+     * The cleaned note of the content store by its vault path, or the
+     * Markdown form of a canvas of the table as the build wrote it (issue 172).
+     */
     readonly markdownOf: (path: string) => Promise<string>
     /** Removes the stores and the vault of the build. The output stays: the caller made its folder. */
     readonly remove: () => Promise<void>
@@ -81,7 +84,11 @@ export async function buildUrlTableSite(
         }
         const first = (note: UrlTableNote): string => note.formerPaths?.[0] ?? note.path
         const planned = await plan(device, {
-            include: [...table.notes.map(first), ...table.removed.map(first)]
+            include: [
+                ...table.notes.map(first),
+                ...table.removed.map(first),
+                ...(table.canvases ?? [])
+            ]
         })
         await publish(device, planned.id, {
             time: '2031-04-01T08:00:00Z',
@@ -127,7 +134,23 @@ export async function buildUrlTableSite(
         return {
             exitCode: await child.exited,
             contentStore,
-            markdownOf: (path) => readFile(join(contentStore, 'notes', path), 'utf8'),
+            markdownOf: async (path) => {
+                if (!path.endsWith('.canvas')) {
+                    return await readFile(join(contentStore, 'notes', path), 'utf8')
+                }
+                // The Markdown form of a canvas is made by the build: its file `-/md/<id>.md`.
+                const manifest = join(contentStore, 'manifest')
+                for (const file of await readdir(manifest)) {
+                    const entry = JSON.parse(await readFile(join(manifest, file), 'utf8')) as {
+                        id: string
+                        path: string
+                    }
+                    if (entry.path === path) {
+                        return await readFile(join(outDir, '-', 'md', `${entry.id}.md`), 'utf8')
+                    }
+                }
+                throw new Error(`the canvas "${path}" is not in the manifest`)
+            },
             remove: () => stores.remove()
         }
     } catch (error) {

@@ -56,6 +56,9 @@ export function siteFilesOf(
     const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
     // A canvas is read as the note of its address (`<path>.canvas.md`, D21).
     const canvasFiles = new Map(canvases.map((canvas) => [canvas.resolverPath, canvas.file]))
+    const canvasMarkdownFiles = new Map(
+        canvases.map((canvas) => [canvas.resolverPath, canvas.markdownFile])
+    )
     const noteOf = (path: string): PublishedNote => {
         const note = byPath.get(path)
         if (note === undefined) {
@@ -80,7 +83,10 @@ export function siteFilesOf(
         },
         // A note keeps its address before a canvas (D21).
         page: (path) => byPath.get(path)?.file ?? canvasFiles.get(path) ?? noteOf(path).file,
-        markdown: (path) => noteOf(path).markdownFile,
+        markdown: (path) =>
+            byPath.get(path)?.markdownFile ??
+            canvasMarkdownFiles.get(path) ??
+            noteOf(path).markdownFile,
         folder: (path) => `-/folder/${folderId(path)}.html`,
         choice: (paths) => `-/choice/${choiceId(paths)}.html`
     }

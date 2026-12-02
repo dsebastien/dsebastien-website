@@ -64,6 +64,8 @@ export interface UrlTableNote {
 export interface UrlTable {
     notes: UrlTableNote[]
     removed: UrlTableNote[]
+    /** The canvases of the fixture vault that the table site publishes, by their vault paths (issue 172). */
+    canvases?: string[]
     /** The redirect list of the content store of the table site, as `redirects.json` holds it (issue 44). */
     redirects?: unknown
     cases: UrlCase[]
@@ -98,7 +100,10 @@ export type Ask = (path: string, headers?: Record<string, string>) => Promise<Re
 /** What a check knows about the site that the host serves. */
 export interface UrlTableSite {
     readonly table: UrlTable
-    /** The cleaned note of the content store, by its vault path: the Markdown that the site gives. */
+    /**
+     * The Markdown that the site gives, by a vault path: the cleaned note of
+     * the content store, or the Markdown form that the build made of a canvas.
+     */
     readonly markdownOf: (path: string) => Promise<string>
 }
 
