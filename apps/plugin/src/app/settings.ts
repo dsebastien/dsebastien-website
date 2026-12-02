@@ -231,3 +231,21 @@ export function keyOf(secrets: Secrets, random: (size: number) => Uint8Array): s
 export function claudeCommandOf(port: number, key: string): string {
     return `claude mcp add --scope local --transport http vault-publish http://127.0.0.1:${String(port)}/mcp --header "Authorization: Bearer ${key}"`
 }
+
+/**
+ * The key of the mark of an owed refresh of the lists after a run (R131), in
+ * the local storage of Obsidian: no setting of the author, no row in the
+ * settings tab. It is set before a run writes `public_note`, and cleared when
+ * a refresh after a run ends whole. It is of this device only.
+ */
+export const REFRESH_OWED_KEY = 'dsebastien-vault-publish-refresh-owed'
+
+/** The mark of an owed refresh (R131): true when the device keeps it set. */
+export function loadRefreshOwed(storage: DeviceStorage): boolean {
+    return storage.loadLocalStorage(REFRESH_OWED_KEY) === true
+}
+
+/** Sets or clears the mark of an owed refresh (R131). */
+export function saveRefreshOwed(storage: DeviceStorage, owed: boolean): void {
+    storage.saveLocalStorage(REFRESH_OWED_KEY, owed)
+}

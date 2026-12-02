@@ -64,6 +64,7 @@ import {
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
+import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import { REFRESH_LIMIT } from './serializer.ts'
@@ -2211,6 +2212,8 @@ describe('the size limit of an attachment in the publication center (issue 72)',
 describe('the refresh of the frozen lists after a run in the publication center (R84)', () => {
     const PUBLIC_LIST = '50 Field guide/Queries/Public notes.md'
     const QUERY = '<!-- QueryToSerialize: LIST FROM "10 Garden" WHERE public_note -->'
+    const TIME_LIMIT =
+        'the Dataview Serializer did not answer within 600 s: the lists stay as they are'
 
     interface AfterSetup {
         center: PublicationCenter
@@ -2235,6 +2238,12 @@ describe('the refresh of the frozen lists after a run in the publication center 
             indexThrows?: boolean
             /** The links of Obsidian, for the rule of the changed lists (R131). */
             links?: NoteLinks
+            /** The mark of an owed refresh in the local storage (R131). */
+            owed?: { value: boolean }
+            /** While true, the serializer reaches its time limit after a run. */
+            timesOut?: { value: boolean }
+            /** The device has no serializer. */
+            noSerializer?: boolean
         } = {}
     ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string }> {
         const deploys: DeployKind[] = []
@@ -2247,6 +2256,42 @@ describe('the refresh of the frozen lists after a run in the publication center 
         const asked: string[][] = []
         const events: string[] = []
         let minute = 0
+        const serializer: ListRefresh = {
+            async refresh(paths: readonly string[], moment: RefreshMoment) {
+                if (moment !== 'after-run') {
+                    return {
+                        refreshed: new Set(paths),
+                        written: new Map(),
+                        wrote: false,
+                        problems: []
+                    }
+                }
+                asked.push([...paths])
+                await options.hold
+                if (options.timesOut?.value === true) {
+                    return {
+                        refreshed: new Set(),
+                        written: new Map(),
+                        wrote: false,
+                        problems: paths.map((path) => ({ path, message: TIME_LIMIT }))
+                    }
+                }
+                events.push(
+                    `refresh: report ${center.state.report?.kind ?? 'none'}, ${center.state.log.at(-1)?.text ?? ''}`
+                )
+                for (const path of paths) {
+                    const file = join(vault, path)
+                    await writeFile(file, `${await Bun.file(file).text()}- refreshed\n`)
+                    center.noteChanged(path, await statOf(vault, path))
+                }
+                return {
+                    refreshed: new Set(paths),
+                    written: new Map(paths.map((path) => [path, 1])),
+                    wrote: paths.length > 0,
+                    problems: []
+                }
+            }
+        }
         const center: PublicationCenter = new PublicationCenter({
             device: () => ({
                 ...nodeDevice({
@@ -2255,37 +2300,22 @@ describe('the refresh of the frozen lists after a run in the publication center 
                     attachmentStorage: stores.attachmentStorage,
                     noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
                 }),
-                lists: {
-                    async refresh(paths, moment) {
-                        if (moment !== 'after-run') {
-                            return {
-                                refreshed: new Set(paths),
-                                written: new Map(),
-                                wrote: false,
-                                problems: []
-                            }
-                        }
-                        asked.push([...paths])
-                        await options.hold
-                        events.push(
-                            `refresh: report ${center.state.report?.kind ?? 'none'}, ${center.state.log.at(-1)?.text ?? ''}`
-                        )
-                        for (const path of paths) {
-                            const file = join(vault, path)
-                            await writeFile(file, `${await Bun.file(file).text()}- refreshed\n`)
-                            center.noteChanged(path, await statOf(vault, path))
-                        }
-                        return {
-                            refreshed: new Set(paths),
-                            written: new Map(paths.map((path) => [path, 1])),
-                            wrote: paths.length > 0,
-                            problems: []
-                        }
-                    }
-                }
+                ...(options.noSerializer === true ? {} : { lists: serializer })
             }),
             pull: () => pullContentStore({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
+            ...(options.owed === undefined
+                ? {}
+                : {
+                      owedRefresh: {
+                          load: () => options.owed?.value === true,
+                          save: (owed: boolean) => {
+                              if (options.owed !== undefined) {
+                                  options.owed.value = owed
+                              }
+                          }
+                      }
+                  }),
             deviceName: 'garden-shed',
             stat: (path) => statOf(vault, path),
             deploy: (kind) => {
@@ -2565,6 +2595,92 @@ describe('the refresh of the frozen lists after a run in the publication center 
             'Lists after the run: 2 notes asked, 1 note left out (no note whose public_note the run wrote links to the note that their query names)'
         )
     }, 60_000)
+
+    describe('the mark of an owed refresh (R131)', () => {
+        const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
+        // No written note links to the note that the query of SEED_LIST names.
+        const links: NoteLinks = { resolve: () => '10 Garden/Other.md', linksOf: () => new Set() }
+        const OWED_TEXT =
+            'An earlier refresh after a run did not end whole, so every note was asked.'
+
+        async function setUpOwed(
+            stores: TestStores,
+            owed: { value: boolean },
+            extra: { timesOut?: { value: boolean }; noSerializer?: boolean } = {}
+        ): Promise<Awaited<ReturnType<typeof setUpAfter>>> {
+            const setup = await setUpAfter(stores, [], { links, owed, ...extra })
+            await writeFile(
+                join(setup.vault, SEED_LIST),
+                '<!-- QueryToSerialize: LIST FROM #garden AND [[Other]] WHERE public_note -->\n'
+            )
+            await setup.center.check()
+            setup.center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            return setup
+        }
+
+        test('a whole refresh clears the mark and asks only the notes whose list can change', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: false }
+            const { center, asked } = await setUpOwed(stores, owed)
+
+            await center.publish()
+            await idle(center)
+
+            expect(asked).toEqual([[PUBLIC_LIST]])
+            expect(owed.value).toBe(false)
+            expect(center.state.report?.lists?.owed).toBeUndefined()
+        }, 60_000)
+
+        test('a refresh that the time limit ended leaves the mark, and the next one asks every note', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: false }
+            const timesOut = { value: true }
+            const { center, asked } = await setUpOwed(stores, owed, { timesOut })
+
+            await center.publish()
+            await idle(center)
+            expect(owed.value).toBe(true)
+            asked.length = 0
+            timesOut.value = false
+
+            await center.serve({ tool: 'unpublish', paths: [NOTE] })
+            await idle(center)
+
+            expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+            expect(owed.value).toBe(false)
+            const lists = center.state.report?.lists
+            expect(lists?.owed).toBe(true)
+            expect(lists === undefined ? '' : listsAfterRunText(lists)).toStartWith(OWED_TEXT)
+            expect(center.state.log.map((line) => line.text)).toContain(
+                `Lists after the run: 2 notes asked, 0 notes left out: ${OWED_TEXT}`
+            )
+        }, 60_000)
+
+        test('a mark set at the start (a restart in between) makes the refresh ask every note', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: true }
+            const { center, asked } = await setUpOwed(stores, owed)
+
+            await center.publish()
+            await idle(center)
+
+            expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+            expect(center.state.report?.lists?.owed).toBe(true)
+            expect(owed.value).toBe(false)
+        }, 60_000)
+
+        test('a run with no serializer leaves the mark', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: false }
+            const { center } = await setUpOwed(stores, owed, { noSerializer: true })
+
+            await center.publish()
+            await idle(center)
+
+            expect(center.state.error).toBeUndefined()
+            expect(owed.value).toBe(true)
+        }, 60_000)
+    })
 
     test('when Obsidian does not know the links of a written note, every note is asked, and the log says why (R131)', async () => {
         await using stores = await makeTestStores()

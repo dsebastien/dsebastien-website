@@ -31,6 +31,8 @@ export interface ListsAfterRun {
     readonly leftOut?: number
     /** A note that the run wrote and whose links Obsidian does not know for sure: every note was asked (R131). */
     readonly linksUnknown?: string
+    /** True when an earlier refresh after a run did not end whole: every note was asked (R131). */
+    readonly owed?: true
 }
 
 /**
@@ -40,6 +42,11 @@ export interface ListsAfterRun {
 export interface RunChanges {
     readonly written: readonly string[]
     readonly links: NoteLinks
+    /**
+     * The mark of an owed refresh as it was before this run set it: an
+     * earlier refresh did not end whole, so every note is asked (R131).
+     */
+    readonly owed: boolean
 }
 
 function messageOf(error: unknown): string {
@@ -164,6 +171,8 @@ export async function notesToRefreshAfter(
     readonly leftOut: string[]
     /** A written note whose links Obsidian does not know for sure: every note is asked. */
     readonly linksUnknown?: string
+    /** True when every note is asked because a refresh is owed (R131). */
+    readonly owed?: true
 }> {
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
@@ -222,7 +231,7 @@ export async function notesToRefreshAfter(
     // The rule of the changed lists comes first: a note that it leaves out is
     // not reported as older (R131).
     const selected: ReturnType<typeof changedLists> =
-        changes === undefined
+        changes === undefined || changes.owed
             ? { asked: kept.map((one) => one.path), leftOut: [] }
             : changedLists(kept, changes.written, changes.links)
     const { asked, leftOut, linksUnknown } = selected
@@ -240,7 +249,8 @@ export async function notesToRefreshAfter(
         paths: sortByCodePoint(paths),
         problems,
         leftOut: sortByCodePoint(leftOut),
-        ...(linksUnknown === undefined ? {} : { linksUnknown })
+        ...(linksUnknown === undefined ? {} : { linksUnknown }),
+        ...(changes?.owed === true ? { owed: true as const } : {})
     }
 }
 
@@ -283,7 +293,8 @@ export async function refreshAfterRun(
     const counts = {
         asked: paths.length,
         leftOut: found.leftOut.length,
-        ...(found.linksUnknown === undefined ? {} : { linksUnknown: found.linksUnknown })
+        ...(found.linksUnknown === undefined ? {} : { linksUnknown: found.linksUnknown }),
+        ...(found.owed === true ? { owed: true as const } : {})
     }
     if (paths.length === 0) {
         return { listsRefreshed: [], refreshProblems: problems, ...counts }

@@ -12,6 +12,9 @@ import {
     MCP_SETTINGS_KEY,
     newKey,
     pullOptionsOf,
+    loadRefreshOwed,
+    REFRESH_OWED_KEY,
+    saveRefreshOwed,
     saveMcpEnabled,
     saveMcpSettings,
     saveSettings,
@@ -327,5 +330,19 @@ describe('the key of the MCP server', () => {
         expect(claudeCommandOf(27126, 'k3y')).toBe(
             'claude mcp add --scope local --transport http vault-publish http://127.0.0.1:27126/mcp --header "Authorization: Bearer k3y"'
         )
+    })
+})
+
+describe('the mark of an owed refresh of the lists (R131)', () => {
+    test('is one key of the local storage, unset by default, and no setting of the device', () => {
+        const kept = storage()
+        expect(loadRefreshOwed(kept)).toBe(false)
+        saveRefreshOwed(kept, true)
+        expect(kept.values.get(REFRESH_OWED_KEY)).toBe(true)
+        expect(loadRefreshOwed(kept)).toBe(true)
+        expect(kept.values.has(SETTINGS_KEY)).toBe(false)
+        saveRefreshOwed(kept, false)
+        expect(loadRefreshOwed(kept)).toBe(false)
+        expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: 'yes' }))).toBe(false)
     })
 })

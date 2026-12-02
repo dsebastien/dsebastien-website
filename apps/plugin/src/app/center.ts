@@ -15,6 +15,7 @@ import type { PublicationPlan } from '../publishing/plan.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
+import { OLDER_NOT_REFRESHED } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { Device, RefreshResult } from '../publishing/ports.ts'
@@ -141,6 +142,17 @@ export interface CenterHost {
      */
     links?(): NoteLinks
     /**
+     * The mark of an owed refresh of the lists after a run (R131), kept by
+     * the device across a restart: set before a publication or a takedown
+     * writes `public_note`, cleared when a refresh after a run ends whole.
+     * While it is set, the refresh asks every note whose query names
+     * public_note. Without it, nothing is kept.
+     */
+    readonly owedRefresh?: {
+        load(): boolean
+        save(owed: boolean): void
+    }
+    /**
      * Where a publication of this device goes (issue 154): the copy of the
      * content store, its origin with no secret, and the deployment that
      * follows. Read at each check. Without it, the view does not say it.
@@ -153,6 +165,10 @@ export interface PropertyWrite {
     readonly path: string
     readonly published: boolean
 }
+
+/** Why a refresh after a run asked every note: an earlier one did not end whole (R131). */
+export const OWED_REFRESH_TEXT =
+    'An earlier refresh after a run did not end whole, so every note was asked.'
 
 /** The longest wait for Obsidian to read the property that a run wrote, before the refresh after the run. */
 export const INDEX_LIMIT = 30 * 1000
@@ -323,11 +339,12 @@ export function listsAfterRunText(lists: ListsAfterRun): string {
     const count = (value: number): string =>
         `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
     // The counts of the rule of the changed lists, when the refresh found its notes (R131).
+    const owed = lists.owed === true ? `${OWED_REFRESH_TEXT} ` : ''
     const asked =
         lists.asked === undefined || lists.leftOut === undefined
             ? ''
             : `Asked the Dataview Serializer about ${count(lists.asked)}; left out ${count(lists.leftOut)} whose lists cannot change. `
-    return `${asked}${refreshedText(lists, count)}`
+    return `${owed}${asked}${refreshedText(lists, count)}`
 }
 
 function refreshedText(lists: ListsAfterRun, count: (value: number) => string): string {
@@ -598,6 +615,8 @@ export class PublicationCenter {
     #owed: readonly PropertyWrite[] | undefined
     /** What the check after a run read, while a refresh after the run is owed. */
     #seen: SeenNotes | undefined
+    /** True when the current run wrote the state property of a note (R131). */
+    #propertyWritten = false
     /** The edits that Obsidian reports while a run that writes into the notes runs: judged after the run recorded its writes. */
     #duringRun: NoteEvent[] | undefined
     /** The activity that runs now, so that a takedown can wait for its end. */
@@ -878,8 +897,34 @@ export class PublicationCenter {
         }
     }
 
+    /**
+     * Reads the mark of an owed refresh and sets it, before a publication or
+     * a takedown (R131). A mark that cannot be read counts as set: the rule
+     * fails to the side of a refresh.
+     */
+    #markRefreshOwed(): boolean {
+        const mark = this.host.owedRefresh
+        if (mark === undefined) {
+            return false
+        }
+        let before = true
+        try {
+            before = mark.load()
+            mark.save(true)
+        } catch (error) {
+            this.#log(
+                `The mark of an owed refresh of the lists could not be kept: ${messageOf(error)}`
+            )
+        }
+        return before
+    }
+
     /** Records that the run wrote the state property of these notes: the refresh after the run is owed (R84). */
     #oweRefresh(device: Device, set: readonly string[], removed: readonly string[]): void {
+        // The mark of an owed refresh stays set when the run wrote the property (R131).
+        if (set.length > 0 || removed.length > 0) {
+            this.#propertyWritten = true
+        }
         // Without a serializer, no refresh is owed.
         if (device.lists === undefined) {
             return
@@ -894,7 +939,8 @@ export class PublicationCenter {
      * Refreshes the frozen lists that read the state property, after a
      * publication, an unpublish or a takedown and the check after it (R84).
      * The report and the log of the run are already there: a restart during
-     * the refresh loses only the refresh. It first waits until Obsidian read
+     * the refresh leaves the mark of an owed refresh set (R131), so the next
+     * refresh asks every note again. It first waits until Obsidian read
      * the new property of each note that the run wrote, at most
      * `INDEX_LIMIT`. The run is done: a refresh that fails is logged and
      * reported, and fails nothing. The device is the one of `#device`, so
@@ -902,7 +948,8 @@ export class PublicationCenter {
      */
     async #refreshAfter(
         written: readonly PropertyWrite[],
-        seen: SeenNotes | undefined
+        seen: SeenNotes | undefined,
+        owed: boolean
     ): Promise<void> {
         // The view shows the refresh while it runs, with its time limit (issue 154).
         this.#set({
@@ -910,7 +957,7 @@ export class PublicationCenter {
         })
         let lists: ListsAfterRun
         try {
-            lists = await this.#refreshOnce(written, seen)
+            lists = await this.#refreshOnce(written, seen, owed)
         } catch (error) {
             // Nothing of the refresh fails the run, which is done.
             const message = `the refresh after the run failed: ${messageOf(error)}`
@@ -926,7 +973,8 @@ export class PublicationCenter {
 
     async #refreshOnce(
         written: readonly PropertyWrite[],
-        seen: SeenNotes | undefined
+        seen: SeenNotes | undefined,
+        owed: boolean
     ): Promise<ListsAfterRun> {
         let device: Device
         try {
@@ -958,18 +1006,22 @@ export class PublicationCenter {
                     this.#set({ refreshing: { ...refreshing, notes } })
                 }
             },
-            links === undefined ? undefined : { written: written.map((one) => one.path), links }
+            links === undefined
+                ? undefined
+                : { written: written.map((one) => one.path), links, owed }
         )
         if (found.asked !== undefined && found.leftOut !== undefined) {
             const count = (value: number): string =>
                 `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
             // The true reason of the count (R131).
             const why =
-                links === undefined
-                    ? ': the links of Obsidian are not given, so every note was asked'
-                    : found.linksUnknown === undefined
-                      ? ' (no note whose public_note the run wrote links to the note that their query names)'
-                      : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose public_note the run wrote, so every note was asked`
+                found.owed === true
+                    ? `: ${OWED_REFRESH_TEXT}`
+                    : links === undefined
+                      ? ': the links of Obsidian are not given, so every note was asked'
+                      : found.linksUnknown === undefined
+                        ? ' (no note whose public_note the run wrote links to the note that their query names)'
+                        : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose public_note the run wrote, so every note was asked`
             this.#log(
                 `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out${why}`
             )
@@ -984,6 +1036,15 @@ export class PublicationCenter {
                 })),
                 ...found.refreshProblems
             ]
+        }
+        // A refresh that ended whole clears the mark of an owed refresh (R131):
+        // every asked note answered, every note read by Obsidian in time, no
+        // error. A note older than the published version is left on purpose.
+        if (
+            found.asked !== undefined &&
+            lists.refreshProblems.every((one) => one.message === OLDER_NOT_REFRESHED)
+        ) {
+            this.host.owedRefresh?.save(false)
         }
         if (lists.refreshProblems.length > 0) {
             this.#log(
@@ -1262,11 +1323,20 @@ export class PublicationCenter {
         // that read it (R84), after the check, which reads the notes.
         let owed: readonly PropertyWrite[] | undefined
         let seen: SeenNotes | undefined
+        // The mark of an owed refresh (R131), as it was before this run: it is
+        // set before the run can write public_note, so a crash or a restart
+        // between the write and the end of the refresh leaves it set.
+        const owedBefore = pushes ? this.#markRefreshOwed() : false
+        this.#propertyWritten = false
         this.#duringRun = waiting
         const running = (async () => {
             try {
                 try {
                     await work()
+                    // A run that wrote no public_note owes nothing more than before.
+                    if (pushes && !owedBefore && !this.#propertyWritten) {
+                        this.host.owedRefresh?.save(false)
+                    }
                 } catch (error) {
                     failure = messageOf(error)
                     this.#log(`${name} failed: ${failure}`)
@@ -1314,7 +1384,7 @@ export class PublicationCenter {
             const written = owed
             if (written !== undefined) {
                 void this.#run('refreshing the lists', 'Refresh of the lists after the run', () =>
-                    this.#refreshAfter(written, seen)
+                    this.#refreshAfter(written, seen, owedBefore)
                 )
             }
         })()

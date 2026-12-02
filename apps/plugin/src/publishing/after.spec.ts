@@ -357,7 +357,8 @@ describe('the refresh after a run asks only the notes whose list can change (R13
 
         const after = await refreshAfterRun(device, undefined, () => {}, {
             written: [PLAIN],
-            links: linksTo()
+            links: linksTo(),
+            owed: false
         })
 
         // The list whose query names a folder is always asked.
@@ -370,6 +371,23 @@ describe('the refresh after a run asks only the notes whose list can change (R13
         })
     }, 60_000)
 
+    test('while a refresh is owed, every note is asked, and the result says so', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, {
+            written: [PLAIN],
+            links: linksTo(),
+            owed: true
+        })
+
+        expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        expect(after.asked).toBe(2)
+        expect(after.leftOut).toBe(0)
+        expect(after.owed).toBe(true)
+    }, 60_000)
+
     test('a note whose named note a written note links to is asked', async () => {
         await using stores = await makeTestStores()
         const { vault, device, calls } = await setUp(stores)
@@ -377,7 +395,8 @@ describe('the refresh after a run asks only the notes whose list can change (R13
 
         const after = await refreshAfterRun(device, undefined, () => {}, {
             written: [PLAIN],
-            links: linksTo(SEEDS)
+            links: linksTo(SEEDS),
+            owed: false
         })
 
         expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
@@ -395,7 +414,8 @@ describe('the refresh after a run asks only the notes whose list can change (R13
 
         const after = await refreshAfterRun(device, check, () => {}, {
             written: [PLAIN],
-            links: linksTo()
+            links: linksTo(),
+            owed: false
         })
 
         expect(calls).toEqual([])

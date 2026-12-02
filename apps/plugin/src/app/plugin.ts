@@ -43,6 +43,7 @@ import {
     keyOf,
     DEFAULT_MCP_PORT,
     loadMcpSettings,
+    loadRefreshOwed,
     loadSettings,
     MCP_KEY_SECRET,
     mcpPortOfVault,
@@ -50,6 +51,7 @@ import {
     pullOptionsOf,
     saveMcpEnabled,
     saveMcpSettings,
+    saveRefreshOwed,
     saveSettings
 } from './settings.ts'
 import type { DeviceSettings } from './settings.ts'
@@ -168,6 +170,13 @@ export class VaultPublishPlugin extends Plugin {
                     const target = noteTarget(path, this.center.state.obsidianNames)
                     return target.kind === 'open' ? target.path : undefined
                 }),
+            // The mark of an owed refresh of the lists, kept across a restart (R131).
+            owedRefresh: {
+                load: () => loadRefreshOwed(this.app),
+                save: (owed) => {
+                    saveRefreshOwed(this.app, owed)
+                }
+            },
             // Where a publication goes, for the view (issue 154).
             destination: () => destinationOf(loadSettings(this.app)),
             pull: () => pullContentStore(pullOptionsOf(loadSettings(this.app))),
