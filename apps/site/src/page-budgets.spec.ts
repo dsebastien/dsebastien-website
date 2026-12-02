@@ -232,6 +232,40 @@ describe('budgets of the page of a canvas (issue 165)', () => {
             Object.fromEntries([...canvasChecks].map(([name, check]) => [name, check.failures]))
         ).toEqual(Object.fromEntries([...canvasChecks].map(([name]) => [name, []])))
     })
+
+    // Issue 167 (R57, D28): the page loads a small script that shows the bar
+    // of the board; the zoom and the pan load at the first use of the board,
+    // after the page shows. Their size is printed: their budget is the author's.
+    test('the zoom and the pan of a board load after the page shows', async () => {
+        const dist = outDir ?? ''
+        const read = async (address: string): Promise<Uint8Array> =>
+            new Uint8Array(await readFile(join(dist, decodeURIComponent(address))))
+        const chunk = (await readdir(join(dist, '_astro'))).find((name) =>
+            /^board\.[\w-]+\.js$/u.test(name)
+        )
+        expect(chunk).toBeDefined()
+        const check = await checkNotePage(
+            `<script type="module" src="/_astro/${chunk ?? ''}"></script>`,
+            read
+        )
+        console.warn(
+            `the zoom and the pan of a board, at its first use: ${String(check.measure.script)} B of script with Brotli`
+        )
+        expect(check.measure.script).toBeGreaterThan(0)
+        for (const [name, page] of canvasChecks) {
+            expect(
+                page.measure.scriptFiles.filter((file) => file.includes(chunk ?? '-')),
+                name
+            ).toEqual([])
+        }
+        // The page loads it with one dynamic import.
+        const pageScripts = await Promise.all(
+            (canvasChecks.values().next().value?.measure.scriptFiles ?? []).map((file) =>
+                readFile(join(dist, decodeURIComponent(file)), 'utf8')
+            )
+        )
+        expect(pageScripts.some((text) => text.includes(`./${chunk ?? '-'}`))).toBe(true)
+    })
 })
 
 describe('budgets of the note page', () => {
