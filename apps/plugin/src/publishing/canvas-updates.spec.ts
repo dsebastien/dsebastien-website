@@ -224,6 +224,28 @@ describe('technical updates of a canvas', () => {
     })
 })
 
+describe('an unpublished canvas', () => {
+    test('keeps no item of links and attachments in its entry', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores, {
+            [BOARD]: board([
+                card('a', COMPOST, `#${HEAD}`),
+                card('b', 'Attachments/garden-plan.png'),
+                text('t', `[[${TRELLIS}]]`)
+            ])
+        })
+        await run(device, { include: [BOARD, COMPOST] }, 1)
+        expect((await entryOf(copy, BOARD))?.['attachments']).not.toEqual([])
+
+        await unpublish(device, [BOARD], at(2))
+
+        const entry = await entryOf(copy, BOARD)
+        expect(entry?.['state']).toBe('unpublished')
+        expect(entry?.['links']).toEqual([])
+        expect(entry?.['attachments']).toEqual([])
+    })
+})
+
 describe('the fingerprints of a canvas', () => {
     test('an older canvas is not taken by a plan without paths, only by its path', async () => {
         await using stores = await makeTestStores()

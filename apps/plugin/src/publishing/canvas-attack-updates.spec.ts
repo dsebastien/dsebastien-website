@@ -92,10 +92,10 @@ const board = (nodes: Record<string, unknown>[]): string => JSON.stringify({ nod
 
 async function run(
     device: Device,
-    selection: Parameters<typeof plan>[1],
+    selection: Partial<Parameters<typeof plan>[1]>,
     day: number
 ): Promise<Awaited<ReturnType<typeof plan>>> {
-    const planned = await plan(device, selection)
+    const planned = await plan(device, { include: [], ...selection })
     await publish(device, planned.id, at(day))
     return planned
 }
@@ -277,7 +277,7 @@ describe('attack 4: the fingerprint', () => {
         await run(device, { include: [BOARD] }, 1)
         expect((await filesOf(copy)).has(`canvases/${BOARD}`)).toBe(true)
 
-        const next = await plan(device, {})
+        const next = await plan(device, { include: [] })
 
         expect(next.plan.update).toEqual([])
     })
@@ -306,7 +306,7 @@ describe('attack 4: the fingerprint', () => {
             { unknownKey: 1 }
         ]) {
             await writeFile(join(vault, BOARD), base(change))
-            expect((await plan(device, {})).plan.update).toEqual([BOARD])
+            expect((await plan(device, { include: [] })).plan.update).toEqual([BOARD])
             await writeFile(join(vault, BOARD), base({}))
         }
     })
@@ -322,9 +322,9 @@ describe('attack 6: canvases that name each other', () => {
         await run(device, { include: [BOARD, SECOND] }, 1)
         await run(device, {}, 2)
         await run(device, {}, 3)
-        expect((await plan(device, {})).plan.update).toEqual([])
+        expect((await plan(device, { include: [] })).plan.update).toEqual([])
         await unpublish(device, [BOARD], at(4))
-        expect((await plan(device, {})).plan.update).toEqual([])
+        expect((await plan(device, { include: [] })).plan.update).toEqual([])
         const second = (await filesOf(copy)).get(`canvases/${SECOND}`) ?? ''
         expect(second).not.toContain('One.canvas')
         expect(second).toContain('withheld')
@@ -343,7 +343,7 @@ describe('attack 7: what a face shows', () => {
         await moveFile(vault, SECOND, 'Elsewhere/Two.canvas', 3)
 
         const queue = await status(device)
-        const planned = await plan(device, {})
+        const planned = await plan(device, { include: [] })
 
         const lists = JSON.stringify([
             queue.changed,
@@ -410,6 +410,6 @@ describe('a canvas that the author did not select', () => {
             name.startsWith('canvases/')
         )
         expect(stored).toEqual([])
-        expect((await plan(device, {})).plan.update).toEqual([])
+        expect((await plan(device, { include: [] })).plan.update).toEqual([])
     })
 })
