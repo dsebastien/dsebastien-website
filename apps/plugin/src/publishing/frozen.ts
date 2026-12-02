@@ -100,6 +100,19 @@ export function hasListToRefresh(source: string): boolean {
     )
 }
 
+/**
+ * The lines of rule 4: the lines outside the fences that hold a marker of a
+ * query that the serializer runs again, in the order of the source. The
+ * lines that the refresh after a run reads (R131). Plugin only.
+ */
+export function refreshLinesOf(source: string): string[] {
+    return linesOf(source)
+        .filter(
+            (line) => !line.fenced && REFRESH_MARKERS.some((marker) => line.text.includes(marker))
+        )
+        .map((line) => line.text)
+}
+
 /** The text of a name as a pattern: every character that a pattern reads in another way is escaped. */
 function patternOf(name: string): string {
     return name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -114,17 +127,8 @@ function patternOf(name: string): string {
  * is not seen.
  */
 export function queryNamesProperty(source: string, names: readonly string[]): boolean {
-    return linesNamingProperty(source, names).length > 0
-}
-
-/**
- * The lines of rule 4 that name one of these properties after their marker,
- * as `queryNamesProperty` reads them, in the order of the source: the lines
- * of the queries that the refresh after a run reads (R131). Plugin only.
- */
-export function linesNamingProperty(source: string, names: readonly string[]): string[] {
     if (names.length === 0) {
-        return []
+        return false
     }
     const pattern = new RegExp(
         `(?<![\\p{L}\\p{N}_-])(?:${names.map(patternOf).join('|')})(?![\\p{L}\\p{N}_-])`,
@@ -132,19 +136,17 @@ export function linesNamingProperty(source: string, names: readonly string[]): s
     )
     // Most notes name no such property: they are not read line by line.
     if (!pattern.test(source)) {
-        return []
+        return false
     }
-    return linesOf(source)
-        .filter((line) => {
-            if (line.fenced) {
-                return false
-            }
-            return REFRESH_MARKERS.some((marker) => {
-                const at = line.text.indexOf(marker)
-                return at !== -1 && pattern.test(line.text.slice(at + marker.length))
-            })
+    return linesOf(source).some((line) => {
+        if (line.fenced) {
+            return false
+        }
+        return REFRESH_MARKERS.some((marker) => {
+            const at = line.text.indexOf(marker)
+            return at !== -1 && pattern.test(line.text.slice(at + marker.length))
         })
-        .map((line) => line.text)
+    })
 }
 
 /** `liveQueries` (rule 5): the paths of the notes with a live query, sorted by path. */

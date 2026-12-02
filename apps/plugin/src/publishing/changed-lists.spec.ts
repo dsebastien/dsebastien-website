@@ -157,6 +157,19 @@ describe('the safe shape of a query (R131)', () => {
         }
     })
 
+    test('a dot only inside a plain number', () => {
+        expect(
+            queryShape(
+                block('LIST FROM #a AND [[Seed library]] WHERE rating >= 10.25 SORT file.name')
+            )
+        ).toEqual(linked('Seed library'))
+        for (const where of ['p1.2k > 0', 'x > 1.2k', 'p1.2 > 0', 'x_1.2 > 0', 'x > 1.2.3']) {
+            expect(queryShape(block(`LIST FROM #a AND [[Seed library]] WHERE ${where}`))).toEqual(
+                ASK
+            )
+        }
+    })
+
     test('a cut or odd line is asked', () => {
         for (const line of [
             '<!-- QueryToSerialize: LIST FROM #a AND [[Seed library]] WHERE public_note',
@@ -249,18 +262,79 @@ describe('the notes whose list can change (R131)', () => {
                 'LIST FROM #b OR #c WHERE public_note'
             )
         }
-        const quiet = {
-            path: 'Lists/Quiet.md',
-            // A query that does not name public_note cannot change (R84).
+        // Every marker line counts, also one that does not name public_note.
+        const other = {
+            path: 'Lists/Other.md',
             text: noteWith(
                 'LIST FROM #a AND [[Frost dates]] WHERE public_note',
                 'LIST FROM #b OR #c'
             )
         }
+        const inline = {
+            path: 'Lists/Inline.md',
+            text: `${noteWith('LIST FROM #a AND [[Frost dates]] WHERE public_note')}<!-- IQ: =this.rating -->\n`
+        }
+        const quiet = {
+            path: 'Lists/Quiet.md',
+            text: noteWith(
+                'LIST FROM #a AND [[Frost dates]] WHERE public_note',
+                'TABLE rating FROM [[Frost dates]] AND #b SORT rating DESC'
+            )
+        }
         const links = linksOf({ [WRITTEN]: [SEEDS] }, FILES)
-        expect(changedLists([both, mixed, quiet], [WRITTEN], links)).toEqual({
-            asked: [both.path, mixed.path],
+        expect(changedLists([both, mixed, other, inline, quiet], [WRITTEN], links)).toEqual({
+            asked: [both.path, mixed.path, other.path, inline.path],
             leftOut: [quiet.path]
+        })
+    })
+
+    // Cases of the review of issue 186: the serializer reads a query over
+    // several lines (`QueryToSerialize...:[\s\S]*?-->`).
+    test('a holder with a safe line and a query cut over two lines is asked', () => {
+        const text = [
+            '<!-- QueryToSerialize: LIST FROM [[Seed library]] WHERE public_note -->',
+            '<!-- QueryToSerialize: LIST FROM #topic',
+            'WHERE public_note -->'
+        ].join('\n')
+        const links = linksOf({ [WRITTEN]: [OTHER] }, FILES)
+        expect(changedLists([{ path: 'Holder.md', text }], [WRITTEN], links).asked).toEqual([
+            'Holder.md'
+        ])
+    })
+
+    test('a holder whose second query names public_note on a later line only is asked', () => {
+        const text = [
+            '<!-- QueryToSerialize: LIST FROM [[Seed library]] AND #a WHERE public_note -->',
+            '<!-- dataview-serializer-query: TABLE file.link',
+            'FROM "Journal"',
+            'WHERE public_note = true',
+            '-->'
+        ].join('\n')
+        const links = linksOf({ [WRITTEN]: [OTHER] }, FILES)
+        expect(changedLists([{ path: 'Holder.md', text }], [WRITTEN], links).asked).toEqual([
+            'Holder.md'
+        ])
+    })
+
+    test('a target in two folders counts by the file that Obsidian resolves from the holder', () => {
+        const NEAR = 'Lists/Seed library.md'
+        const holder = {
+            path: 'Lists/Seed notes.md',
+            text: noteWith('LIST FROM #a AND [[Seed library]] WHERE public_note')
+        }
+        // Obsidian takes the file beside the holder first.
+        const links = (target: string): NoteLinks => ({
+            resolve: (link, from) =>
+                link === 'Seed library' && from.startsWith('Lists/') ? NEAR : undefined,
+            linksOf: () => new Set([target])
+        })
+        expect(changedLists([holder], [WRITTEN], links(SEEDS))).toEqual({
+            asked: [],
+            leftOut: [holder.path]
+        })
+        expect(changedLists([holder], [WRITTEN], links(NEAR))).toEqual({
+            asked: [holder.path],
+            leftOut: []
         })
     })
 
@@ -276,11 +350,12 @@ describe('the notes whose list can change (R131)', () => {
         })
     })
 
-    test('a written note whose links Obsidian does not know asks every note', () => {
+    test('a written note whose links Obsidian does not know asks every note, and says so', () => {
         const links = linksOf({ [WRITTEN]: [] }, FILES)
         expect(changedLists([SEED_LIST, FROST_LIST], [WRITTEN, OTHER], links)).toEqual({
             asked: [SEED_LIST.path, FROST_LIST.path],
-            leftOut: []
+            leftOut: [],
+            linksUnknown: OTHER
         })
     })
 

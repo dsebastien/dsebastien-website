@@ -29,6 +29,8 @@ export interface ListsAfterRun {
     readonly asked?: number
     /** The count of the notes that the rule of the changed lists left out (R131). */
     readonly leftOut?: number
+    /** A note that the run wrote and whose links Obsidian does not know for sure: every note was asked (R131). */
+    readonly linksUnknown?: string
 }
 
 /**
@@ -160,6 +162,8 @@ export async function notesToRefreshAfter(
     readonly problems: { readonly path: string; readonly message: string }[]
     /** The notes that the rule of the changed lists left out, sorted by path. */
     readonly leftOut: string[]
+    /** A written note whose links Obsidian does not know for sure: every note is asked. */
+    readonly linksUnknown?: string
 }> {
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
@@ -217,10 +221,11 @@ export async function notesToRefreshAfter(
     }
     // The rule of the changed lists comes first: a note that it leaves out is
     // not reported as older (R131).
-    const { asked, leftOut } =
+    const selected: ReturnType<typeof changedLists> =
         changes === undefined
             ? { asked: kept.map((one) => one.path), leftOut: [] }
             : changedLists(kept, changes.written, changes.links)
+    const { asked, leftOut, linksUnknown } = selected
     const texts = new Map(kept.map((one) => [one.path, one.text]))
     const paths: string[] = []
     for (const path of asked) {
@@ -231,7 +236,12 @@ export async function notesToRefreshAfter(
             paths.push(path)
         }
     }
-    return { paths: sortByCodePoint(paths), problems, leftOut: sortByCodePoint(leftOut) }
+    return {
+        paths: sortByCodePoint(paths),
+        problems,
+        leftOut: sortByCodePoint(leftOut),
+        ...(linksUnknown === undefined ? {} : { linksUnknown })
+    }
 }
 
 /**
@@ -270,7 +280,11 @@ export async function refreshAfterRun(
         }
     }
     const { paths, problems } = found
-    const counts = { asked: paths.length, leftOut: found.leftOut.length }
+    const counts = {
+        asked: paths.length,
+        leftOut: found.leftOut.length,
+        ...(found.linksUnknown === undefined ? {} : { linksUnknown: found.linksUnknown })
+    }
     if (paths.length === 0) {
         return { listsRefreshed: [], refreshProblems: problems, ...counts }
     }

@@ -963,8 +963,15 @@ export class PublicationCenter {
         if (found.asked !== undefined && found.leftOut !== undefined) {
             const count = (value: number): string =>
                 `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
+            // The true reason of the count (R131).
+            const why =
+                links === undefined
+                    ? ': the links of Obsidian are not given, so every note was asked'
+                    : found.linksUnknown === undefined
+                      ? ' (no note whose public_note the run wrote links to the note that their query names)'
+                      : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose public_note the run wrote, so every note was asked`
             this.#log(
-                `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out (no note whose public_note the run wrote links to the note that their query names)`
+                `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out${why}`
             )
         }
         const lists: ListsAfterRun = {

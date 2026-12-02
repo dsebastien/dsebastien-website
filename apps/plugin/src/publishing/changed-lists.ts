@@ -1,4 +1,4 @@
-import { linesNamingProperty, PUBLICATION_PROPERTIES } from './frozen.ts'
+import { refreshLinesOf } from './frozen.ts'
 
 // The notes whose list can change after a run (decision R131, issue 186):
 // rule 11 of "The frozen lists of a note". The refresh after a run (R84) asks
@@ -40,7 +40,8 @@ const UNSAFE_CALLS = new RegExp(`(?<!${WORD})(?:link|elink|embed|meta|outgoing)\
 /**
  * True when the part of a query outside its `FROM` reads no other note and
  * adds no clause that changes its rows: no `[` or `]`, no unsafe word or
- * call, and no dot but a dot between two digits or the dot of `file.<name>`.
+ * call, and no dot but the dot of a plain number (digits on both sides, and
+ * no letter, `_` or dot glued to it) or the dot of `file.<name>`.
  */
 function readsOnlyItsRows(text: string): boolean {
     if (/[[\]]/u.test(text) || UNSAFE_WORDS.test(text) || UNSAFE_CALLS.test(text)) {
@@ -48,7 +49,7 @@ function readsOnlyItsRows(text: string): boolean {
     }
     const rest = text
         .replace(/(?<![\p{L}\p{N}_.])file\.[\p{L}\p{N}_]+/giu, '')
-        .replace(/\p{N}\.\p{N}/gu, '')
+        .replace(/(?<![\p{L}\p{N}_.])\p{N}+\.\p{N}+(?![\p{L}\p{N}_.])/gu, '')
     return !rest.includes('.')
 }
 
@@ -140,20 +141,28 @@ export interface ListNote {
 /**
  * The notes to ask and the notes that the rule leaves out (rule 11), in the
  * order of `candidates`. `written` are the notes whose state property the run
- * set or removed. A note is left out only when every line of rule 4 that
- * names `public_note` is of the safe shape, its own state property was not
- * written, and no written note links to a target of these lines.
+ * set or removed. A note is left out only when every line of rule 4 that it
+ * holds (every marker, whatever the line names) is a closed query of the safe
+ * shape on one line, its own state property was not written, and no written
+ * note links to a target of these lines.
  */
 export function changedLists(
     candidates: readonly ListNote[],
     written: readonly string[],
     links: NoteLinks
-): { readonly asked: string[]; readonly leftOut: string[] } {
+): {
+    readonly asked: string[]
+    readonly leftOut: string[]
+    /** A written note whose links Obsidian does not know for sure: every note is asked. */
+    readonly linksUnknown?: string
+} {
     let reached: Set<string> | undefined = new Set()
+    let linksUnknown: string | undefined
     for (const path of written) {
         const targets = links.linksOf(path)
         if (targets === undefined) {
             reached = undefined
+            linksUnknown = path
             break
         }
         for (const target of targets) {
@@ -170,7 +179,7 @@ export function changedLists(
             leftOut.push(note.path)
         }
     }
-    return { asked, leftOut }
+    return linksUnknown === undefined ? { asked, leftOut } : { asked, leftOut, linksUnknown }
 }
 
 function canChange(
@@ -182,7 +191,9 @@ function canChange(
     if (reached === undefined || written.has(note.path)) {
         return true
     }
-    const lines = linesNamingProperty(note.text, PUBLICATION_PROPERTIES)
+    // Every line of rule 4, whatever it names: a query over several lines
+    // opens on a line that is not closed, so it is asked.
+    const lines = refreshLinesOf(note.text)
     if (lines.length === 0) {
         return true
     }

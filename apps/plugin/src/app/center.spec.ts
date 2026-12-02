@@ -2566,6 +2566,32 @@ describe('the refresh of the frozen lists after a run in the publication center 
         )
     }, 60_000)
 
+    test('when Obsidian does not know the links of a written note, every note is asked, and the log says why (R131)', async () => {
+        await using stores = await makeTestStores()
+        const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
+        const links: NoteLinks = {
+            resolve: () => '10 Garden/Other.md',
+            linksOf: (path) => (path === NOTE ? undefined : new Set())
+        }
+        const { center, asked, vault } = await setUpAfter(stores, [], { links })
+        await writeFile(
+            join(vault, SEED_LIST),
+            '<!-- QueryToSerialize: LIST FROM #garden AND [[Other]] WHERE public_note -->\n'
+        )
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await idle(center)
+
+        expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        const log = center.state.log.map((line) => line.text)
+        expect(log).toContain(
+            `Lists after the run: 2 notes asked, 0 notes left out: Obsidian does not know for sure the links of "${NOTE}", whose public_note the run wrote, so every note was asked`
+        )
+        expect(log.some((text) => text.includes('no note whose public_note'))).toBe(false)
+    }, 60_000)
+
     test('a refresh that throws is reported, and the deploy starts', async () => {
         await using stores = await makeTestStores()
         const { center, deploys } = await setUpAfter(stores, [], { indexThrows: true })
