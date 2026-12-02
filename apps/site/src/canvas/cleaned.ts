@@ -102,7 +102,8 @@ function nodeOf(value: unknown, what: string): CanvasNode {
     if (!isRecord(value) || typeof value['type'] !== 'string' || typeof value['id'] !== 'string') {
         throw new NotACleanedCanvas(what)
     }
-    const kind = KIND_KEYS[value['type']]
+    // An own key only: a `type` such as `constructor` or `__proto__` is no kind.
+    const kind = Object.hasOwn(KIND_KEYS, value['type']) ? KIND_KEYS[value['type']] : undefined
     if (kind === undefined) {
         throw new NotACleanedCanvas(what)
     }
@@ -124,7 +125,8 @@ function nodeOf(value: unknown, what: string): CanvasNode {
         if (typeof value[key] !== 'string') throw new NotACleanedCanvas(what)
     }
     for (const key of ['color', ...kind.optional]) {
-        if (key in value && typeof value[key] !== 'string') throw new NotACleanedCanvas(what)
+        if (Object.hasOwn(value, key) && typeof value[key] !== 'string')
+            throw new NotACleanedCanvas(what)
     }
     return value as unknown as CanvasNode
 }
@@ -153,8 +155,10 @@ function edgeOf(value: unknown, ids: ReadonlySet<string>, what: string): CanvasE
         throw new NotACleanedCanvas(what)
     }
     const isOneOf = (key: string, values: readonly string[]): boolean =>
-        !(key in value) || (typeof value[key] === 'string' && values.includes(value[key]))
-    const isText = (key: string): boolean => !(key in value) || typeof value[key] === 'string'
+        !Object.hasOwn(value, key) ||
+        (typeof value[key] === 'string' && values.includes(value[key]))
+    const isText = (key: string): boolean =>
+        !Object.hasOwn(value, key) || typeof value[key] === 'string'
     if (
         !isOneOf('fromSide', SIDES) ||
         !isOneOf('toSide', SIDES) ||
