@@ -1063,9 +1063,7 @@ fn queue_of(
         moved_under: &moves.under_guard,
         moved_elsewhere: &moves.moved_elsewhere,
     };
-    queue.missing = missing_of(&queue.to_remove, &guards);
-    queue.unpublished_under_guard = unpublished_under_guard(&manifest, &notes, &guards);
-    queue.unpublished = unpublished_of(entries);
+    fill_guarded_lists(&mut queue, &manifest, &notes, &guards, entries);
     let waiting = waiting_for_moves(&queue.missing, &moves.applied);
     queue.pairings = pairings_of(&waiting, &pairable(&queue.new, &twins), &manifest, &notes);
     queue.moved_edited = hold_moved_edited(&moves.applied, &queue.changed, &notes, &mut manifest);
@@ -1092,6 +1090,21 @@ fn queue_of(
         edits: EditLog::default(),
         note_types,
     })
+}
+
+/// Fills the lists of the queue that the guards decide: the notes only
+/// missing from this vault, the unpublished notes under a guard, and the
+/// unpublished notes.
+fn fill_guarded_lists(
+    queue: &mut PublicationQueue,
+    manifest: &BTreeMap<String, ManifestEntry>,
+    notes: &BTreeMap<String, ScannedNote>,
+    guards: &Guards,
+    entries: &BTreeMap<String, ManifestEntry>,
+) {
+    queue.missing = missing_of(&queue.to_remove, guards);
+    queue.unpublished_under_guard = unpublished_under_guard(manifest, notes, guards);
+    queue.unpublished = unpublished_of(entries);
 }
 
 /// The candidates: the notes of the scan that are not published and that
