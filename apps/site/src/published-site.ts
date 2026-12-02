@@ -50,7 +50,12 @@ import { RelatedNotes, STUB_WORDS, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
 import type { LinkPreview, PreviewTarget } from './link-previews/previews.ts'
-import { canvasDescription, canvasFormsOf, type CanvasForms } from './canvas/canvas-pages.ts'
+import {
+    CANVAS_LABEL,
+    canvasDescription,
+    canvasFormsOf,
+    type CanvasForms
+} from './canvas/canvas-pages.ts'
 import { markdownProcessor } from './rendering/markup.ts'
 import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
@@ -101,6 +106,12 @@ export interface PublishedSite {
     canvasPageOf(vaultPath: string): Promise<string>
     /** The Markdown form of a published canvas (issue 172), made in the same step as its page. */
     canvasMarkdownOf(vaultPath: string): Promise<string>
+    /**
+     * True when the page of a published canvas says noindex: a canvas in a
+     * noindex folder (R103, issue 173). It has no properties and no
+     * original, so nothing else makes it noindex.
+     */
+    canvasNoindex(vaultPath: string): boolean
     /** The pages of the notes, and the link index of the build. */
     readonly pages: SitePages
     /** The properties of a published note. */
@@ -187,10 +198,10 @@ async function read(): Promise<PublishedSite> {
     // The noindex folders of the configuration (R103). A folder that covers no
     // published note does nothing: a typo would else go unseen.
     const noindexFolders = await readNoindexFolders()
-    for (const { folder, near } of unusedNoindexFolders(
-        noindexFolders,
-        notes.map((note) => note.vaultPath)
-    )) {
+    for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
+        ...notes.map((note) => note.vaultPath),
+        ...canvases.map((canvas) => canvas.vaultPath)
+    ])) {
         if (!warnedFolders.has(folder)) {
             warnedFolders.add(folder)
             const hint = near === undefined ? '' : `: did you mean "${near}"?`
@@ -304,6 +315,12 @@ async function read(): Promise<PublishedSite> {
             })
         )
     }
+    // A canvas in a noindex folder says noindex (R103, issue 173).
+    const noindexCanvases = new Set(
+        canvases
+            .filter((canvas) => isInNoindexFolder(canvas.vaultPath, noindexFolders))
+            .map((canvas) => canvas.vaultPath)
+    )
     const listed = (note: PublishedNote, title: string): ListedNote => {
         const header = raw.get(note.vaultPath)
         return { vaultPath: note.vaultPath, path: note.path, title, type: header?.type }
@@ -321,17 +338,34 @@ async function read(): Promise<PublishedSite> {
             otherNotes: otherNotesOf(tagged.map((item) => item.note)),
             tagLists: tagListsOf(tagged),
             recentLists: recentListsOf(
-                tagged.map(({ note }, index) => {
-                    const published = notes[index]
-                    const noteProperties = properties.get(note.vaultPath) ?? {}
-                    return {
-                        note,
-                        firstPublished: published?.firstPublished ?? '',
-                        lastPublished: published?.lastPublished ?? '',
-                        created: noteProperties['created'],
-                        updated: noteProperties['updated']
-                    }
-                }),
+                [
+                    ...tagged.map(({ note }, index) => {
+                        const published = notes[index]
+                        const noteProperties = properties.get(note.vaultPath) ?? {}
+                        return {
+                            note,
+                            firstPublished: published?.firstPublished ?? '',
+                            lastPublished: published?.lastPublished ?? '',
+                            created: noteProperties['created'],
+                            updated: noteProperties['updated']
+                        }
+                    }),
+                    // The canvases with a page (issue 173, D20): in the recent
+                    // lists with a badge, in no type hub, tag page or list of
+                    // the notes with no type.
+                    ...canvases.map((canvas) => ({
+                        note: {
+                            vaultPath: canvas.vaultPath,
+                            path: canvas.path,
+                            title: canvas.title,
+                            canvas: true as const
+                        },
+                        firstPublished: canvas.firstPublished,
+                        lastPublished: canvas.lastPublished,
+                        created: undefined,
+                        updated: undefined
+                    }))
+                ],
                 { importRun, labels: new Map(typeHubs.map((hub) => [hub.key, hub.label])) }
             )
         }
@@ -589,6 +623,7 @@ async function read(): Promise<PublishedSite> {
         removedCanvases,
         canvasPageOf: async (vaultPath) => (await formsOf(vaultPath)).html,
         canvasMarkdownOf: async (vaultPath) => (await formsOf(vaultPath)).markdown,
+        canvasNoindex: (vaultPath) => noindexCanvases.has(vaultPath),
         pages,
         propertiesOf: (vaultPath) => {
             noteOf(vaultPath)
@@ -620,14 +655,19 @@ async function read(): Promise<PublishedSite> {
             types: lists.typeHubs.length,
             tags: lists.tagLists.filter((list) => !isSystemTag(list.key)).length,
             // The newest day of "added" and "updated": a run that only adds notes is an update too.
+            // The line counts notes: a canvas (issue 173) does not move it.
             lastUpdate: newestDay(
                 lists.recentLists
                     .filter((list) => list.key === 'added' || list.key === 'updated')
-                    .map((list) => list.pages[0]?.notes[0]?.date?.datetime)
+                    .map(
+                        (list) =>
+                            list.pages[0]?.notes.find((note) => note.canvas !== true)?.date
+                                ?.datetime
+                    )
             )
         },
-        titleIndex: titleIndexOf(
-            notes.map((note) => {
+        titleIndex: titleIndexOf([
+            ...notes.map((note) => {
                 const header = headers.get(note.vaultPath)
                 return {
                     path: note.path,
@@ -635,12 +675,22 @@ async function read(): Promise<PublishedSite> {
                     aliases: note.aliases,
                     type: header?.type?.one ?? ''
                 }
-            })
-        ),
-        noindexPaths: notes
-            .filter((note) => signalsOfNote(note).noindex)
-            .map((note) => note.path)
-            .sort(compareCodePoints),
+            }),
+            // A canvas with a page by its file name, with the label "Canvas"
+            // in place of a note type (issue 173, D18).
+            ...canvases.map((canvas) => ({
+                path: canvas.path,
+                title: canvas.title,
+                aliases: [],
+                type: CANVAS_LABEL
+            }))
+        ]),
+        noindexPaths: [
+            ...notes.filter((note) => signalsOfNote(note).noindex).map((note) => note.path),
+            ...canvases
+                .filter((canvas) => noindexCanvases.has(canvas.vaultPath))
+                .map((canvas) => canvas.path)
+        ].sort(compareCodePoints),
         backlinksOf,
         relatedOf,
         notesWithBacklinksPage: () =>
@@ -660,12 +710,25 @@ async function read(): Promise<PublishedSite> {
             )
         },
         sitemaps: sitemapEntriesOf({
-            notes: notes.map((note) => ({
-                path: note.path,
-                noteType: note.noteType?.name,
-                indexable: signalsOfNote(note).inSitemaps,
-                lastmod: lastmodOf(note)
-            })),
+            notes: [
+                ...notes.map((note) => ({
+                    path: note.path,
+                    noteType: note.noteType?.name,
+                    indexable: signalsOfNote(note).inSitemaps,
+                    lastmod: lastmodOf(note)
+                })),
+                // A canvas with a page, in the group of the notes with no type
+                // (issue 173, D20), unless it is in a noindex folder (R103).
+                ...canvases.map((canvas) => ({
+                    path: canvas.path,
+                    noteType: undefined,
+                    indexable: !noindexCanvases.has(canvas.vaultPath),
+                    lastmod: lastUpdateOf({
+                        lastPublished: canvas.lastPublished,
+                        updated: undefined
+                    })
+                }))
+            ],
             lists: [
                 ...lists.typeHubs,
                 ...(lists.otherNotes === undefined ? [] : [lists.otherNotes]),

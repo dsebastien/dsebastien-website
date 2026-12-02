@@ -310,8 +310,12 @@ export function siteChecks(): AstroIntegration {
                         readBuiltPage(await readFile(join(output, map.notFound), 'utf8'))
                     )
                 }
+                // The pages of the notes and of the canvases (issue 173): each
+                // indexable one is within reach of the home page (NAV-07).
                 const notes = new Set(
-                    [...pages.keys()].filter((file) => file.startsWith('-/note/'))
+                    [...pages.keys()].filter(
+                        (file) => file.startsWith('-/note/') || file.startsWith('-/canvas/')
+                    )
                 )
                 const found = siteFindings(pages, map.pages['/'] ?? 'index.html', notes, (link) =>
                     fileOfLink(link, map)

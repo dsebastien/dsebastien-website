@@ -466,8 +466,11 @@ describe('the later pages of a recent list', () => {
         expect(list).toContain('role="list"')
         const start = page.indexOf(list)
         const rows = page.slice(start, page.indexOf('</ol>', start)).match(/<li\b[^>]*>/gu) ?? []
-        // The notes only: a canvas is in no list until issue 173.
-        const total = Object.keys(sampleFiles).filter((path) => path.endsWith('.md')).length
+        // Issue 173 changed this count: the notes and the canvases with a page
+        // (D20); before it, the notes only.
+        const total = Object.keys(sampleFiles).filter(
+            (path) => path.endsWith('.md') || path.endsWith('.canvas')
+        ).length
         expect(rows).toHaveLength(100)
         expect(rows[0]).toContain('aria-posinset="101"')
         expect(rows[0]).toContain(`aria-setsize="${String(total)}"`)

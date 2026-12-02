@@ -161,13 +161,17 @@ export function recentListsOf(
     sources: readonly RecentSource[],
     { importRun, labels }: RecentOptions
 ): NoteList[] {
+    // A canvas (issue 173) has no properties: its dates are its runs, also
+    // when it was published in the run of the import.
+    const ofImport = (source: RecentSource, time: string): boolean =>
+        importRun !== undefined && time === importRun && source.note.canvas !== true
     const datesOf: Record<RecentKind, (source: RecentSource) => Dated> = {
         added: (source) =>
-            importRun !== undefined && source.firstPublished === importRun
+            importRun !== undefined && ofImport(source, source.firstPublished)
                 ? importDate([source.created], importRun)
                 : runDate(source.firstPublished),
         updated: (source) =>
-            importRun !== undefined && source.lastPublished === importRun
+            importRun !== undefined && ofImport(source, source.lastPublished)
                 ? importDate([source.updated, source.created], importRun)
                 : runDate(source.lastPublished)
     }
@@ -192,7 +196,7 @@ export function recentListsOf(
                 : sources.filter(
                       (source) =>
                           source.lastPublished !== source.firstPublished ||
-                          source.firstPublished === importRun
+                          ofImport(source, source.firstPublished)
                   )
         const ordered = newestFirst(
             listed.map((source) => ({ note: source.note, dated: datesOf[kind](source) }))

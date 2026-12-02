@@ -464,6 +464,17 @@ describe('the mobile rules (issue 91)', () => {
             { name: 'tag page', path: () => tagPagePath('garden', 1), titles: listed },
             { name: 'other', path: () => otherNotesPath(1), titles: listed },
             { name: 'recent', path: () => recentPath('updated', 1), titles: listed },
+            // Issue 173: a canvas in a list, beside its badge.
+            {
+                name: 'recent canvas',
+                path: () => recentPath('added', 1),
+                titles: '[data-listed-note]:has([data-canvas-badge]) > span:first-child'
+            },
+            {
+                name: 'folder canvas row',
+                path: () => folderPath('50 Field guide'),
+                titles: 'main section ul.card > li > a:has([data-canvas-badge]) > span:first-child'
+            },
             {
                 name: 'backlinks',
                 path: (page) =>

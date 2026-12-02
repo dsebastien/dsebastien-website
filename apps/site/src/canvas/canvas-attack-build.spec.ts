@@ -28,6 +28,21 @@ const TEXT = 'A text card of the cleaned canvas, invented'
 /** The line of the published canvas in `llms.txt`, and the sentence that says that a canvas has a Markdown form (issue 172). */
 const LLMS_CANVAS_LINE =
     '\n- [Bed layout](https://notes.dsebastien.net/-/md/50+Field+guide/Bed+layout.canvas.md): The canvas Bed layout: its cards, groups and edges, as a board and as a list. (updated 2031-04-01)\n'
+/** The row of the published canvas in a part of the title index (issue 173, D18). */
+const TITLE_ROW = '["Bed layout","/50+Field+guide/Bed+layout.canvas","Canvas"]'
+/** The line of the published canvas in the sitemap of the notes with no type (issue 173, D20). */
+const SITEMAP_LINE =
+    '  <url><loc>https://notes.dsebastien.net/50+Field+guide/Bed+layout.canvas</loc><lastmod>2031-04-01T08:00:00Z</lastmod></url>\n'
+/** The row of the published canvas in the recent list of the added pages, with its badge (issue 173, D20). */
+const RECENT_ROW =
+    '<li class="min-w-0" aria-posinset="1" aria-setsize="2"><a class="card-link h-full" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span><span class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></a></li>'
+/**
+ * What the full-text index reads of the page of the stale canvas (issue 173,
+ * D18): its title and its list, the text card, the label of its edge and the
+ * name of the published note of a card; not the start of that note, not the
+ * board, and nothing of the withheld cards ("Not published" neither).
+ */
+const INDEXED_TEXT = `Bed layout. ${TEXT}. (EDGELABEL). Garden plan.`
 const LLMS_CANVAS_SENTENCE =
     ' Each canvas has a Markdown form too: `https://notes.dsebastien.net/-/md/<path>.canvas.md`, where `https://notes.dsebastien.net/<path>.canvas` is the address of its page; it says what the page shows.'
 
@@ -132,19 +147,34 @@ describe('a built site with one published canvas', () => {
     })
 
     // Issue 172 changed this test: the Markdown form and `llms.txt` name the
-    // canvas too (D17, D20); before it, the page alone.
-    test('the canvas is named only by its page, its Markdown form, llms.txt and the resolver map', async () => {
+    // canvas too (D17, D20); before it, the page alone. Issue 173 changed it
+    // again: the search, the sitemap and the recent list name it too (D18,
+    // D20); its folder has no published note, so no list.
+    test('the canvas is named only by its page, its Markdown form, llms.txt, the search, the sitemap, the recent list and the resolver map', async () => {
         const naming = (await outputFiles())
             .filter((file) =>
                 ['Bed layout', 'Bed+layout', 'Bed%20layout', CANVAS_ID, 'bed layout'].some((mark) =>
                     file.text.includes(mark)
                 )
             )
-            .map((file) => file.name)
+            .map((file) =>
+                file.name
+                    .replace(/\/fragment\/[^/ ]+\.pf_fragment /u, '/fragment/<page>.pf_fragment ')
+                    .replace(
+                        /^(-\/search\/titles\/[0-9a-f]+)\.[0-9a-f]{8}\.json$/u,
+                        '$1.<hash>.json'
+                    )
+            )
         expect(naming.filter((name) => !name.startsWith('-/resolver-map')).sort()).toEqual([
             `-/canvas/${CANVAS_ID}.html`,
             `-/md/${CANVAS_ID}.md`,
-            'llms.txt'
+            '-/recent/added.html',
+            '-/search/pagefind/fragment/<page>.pf_fragment (gunzip)',
+            // The parts of the title index of "be" and "la".
+            '-/search/titles/6265.<hash>.json',
+            '-/search/titles/6c61.<hash>.json',
+            'llms.txt',
+            'sitemap-notes.xml'
         ])
     })
 
@@ -189,12 +219,17 @@ describe('a built site with one published canvas', () => {
         expect(naming).toEqual([])
     })
 
-    test('the page of the canvas is noindex, outside the search body, with no script', async () => {
+    // Issue 173 changed this test: the page is indexed, and its title and its
+    // list are the search body (D18, D20); before it, noindex and outside it.
+    test('the page of the canvas is indexed, with its title and its list as the search body, with no script', async () => {
         const html =
             (await outputFiles()).find((file) => file.name === `-/canvas/${CANVAS_ID}.html`)
                 ?.text ?? ''
-        expect(html).toContain('noindex')
-        expect(html).not.toContain('data-pagefind-body')
+        expect(html).not.toContain('noindex')
+        expect(
+            html.match(/<[a-z0-9]+\b[^>]*\sdata-pagefind-body\b/gu)?.map((tag) => tag.split(' ')[0])
+        ).toEqual(['<h1', '<ol'])
+        expect(html).toContain('<figure class="cv-board mt-6" data-cv-board data-pagefind-ignore>')
         expect(html).not.toMatch(/\son[a-z]+=/u)
         expect(html).not.toContain('Compost basics')
         // The image of the card of the note is the note's own; the card that names
@@ -205,21 +240,50 @@ describe('a built site with one published canvas', () => {
     })
 
     // Issue 172 changed this test: the Markdown form and the line of
-    // `llms.txt` name the canvas; every other output still names none.
-    test('no sitemap, list, index for agents or search file names a canvas', async () => {
+    // `llms.txt` name the canvas. Issue 173 changed it again: the sitemap,
+    // the recent list and the search name the published canvas, each in its
+    // one expected line, row or record (D18, D20); every other output, and
+    // every other line of those, still names no canvas.
+    test('every other output, and every other line, names no canvas', async () => {
+        let fragments = 0
         for (const file of await outputFiles()) {
             if (file.name.startsWith('-/resolver-map') || file.name.startsWith('_astro/')) continue
             if (file.name.endsWith('.js') || file.name.endsWith('.css')) continue
             if (file.name === `-/canvas/${CANVAS_ID}.html`) continue
             if (file.name === `-/md/${CANVAS_ID}.md`) continue
             let text = file.text
-            if (file.name === 'llms.txt') {
-                // Exactly one line of the published canvas and one sentence
-                // are taken out, each one time; nothing else may name a canvas.
-                for (const part of [LLMS_CANVAS_LINE, LLMS_CANVAS_SENTENCE]) {
-                    expect(text.split(part)).toHaveLength(2)
+            // Exactly the expected parts are taken out, each one time; nothing
+            // else may name a canvas.
+            const takeOut = (parts: readonly string[]): void => {
+                for (const part of parts) {
+                    expect(text.split(part), file.name).toHaveLength(2)
                     text = text.replace(part, '')
                 }
+            }
+            if (file.name === 'llms.txt') takeOut([LLMS_CANVAS_LINE, LLMS_CANVAS_SENTENCE])
+            if (file.name === 'sitemap-notes.xml') takeOut([SITEMAP_LINE])
+            if (file.name === '-/recent/added.html') takeOut([RECENT_ROW])
+            if (/^-\/search\/titles\/(?:6265|6c61)\./u.test(file.name)) takeOut([TITLE_ROW])
+            if (/\.pf_fragment \(gunzip\)$/u.test(file.name) && text.includes('Bed+layout')) {
+                // The one record of the page of the canvas in the full-text index.
+                fragments += 1
+                // A gzip fragment of Pagefind is its signature, then JSON.
+                expect(text.startsWith('pagefind_dcd{')).toBe(true)
+                const record = JSON.parse(text.slice('pagefind_dcd'.length)) as Record<
+                    string,
+                    unknown
+                >
+                expect(record['url']).toBe('/50+Field+guide/Bed+layout.canvas')
+                expect(record['content']).toBe(INDEXED_TEXT)
+                // Pagefind takes the first image of the page: the image of the
+                // published note on a card, which the page shows.
+                expect(record['meta']).toEqual({
+                    image: `/-/attachments/${PLAN_IMAGE_KEY}/garden-plan.png`,
+                    image_alt: 'garden-plan.png',
+                    title: 'Bed layout',
+                    type: 'Canvas'
+                })
+                continue
             }
             for (const mark of [
                 '.canvas',
@@ -233,6 +297,7 @@ describe('a built site with one published canvas', () => {
                 expect(text, file.name).not.toContain(mark)
             }
         }
+        expect(fragments).toBe(1)
     })
 })
 

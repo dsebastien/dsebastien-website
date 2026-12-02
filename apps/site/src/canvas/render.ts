@@ -155,7 +155,14 @@ function titleOf(node: CanvasNode, shown: ReadonlyMap<string, ShownCard>): strin
     return shown.get(node.id)?.title ?? ''
 }
 
-/** The list: the cards in the reading order, each with the cards that its edges lead to (D11). */
+/**
+ * The list: the cards in the reading order, each with the cards that its
+ * edges lead to (D11). It is the one part of the page that the full-text
+ * index reads (issue 173, D18: the board is the same cards again): the text
+ * of the cards and the labels, not the words of the page ("Not published",
+ * "An empty card", "Leads to" and the name of the card that an edge leads
+ * to, which the list holds already).
+ */
 function list(
     canvas: Canvas,
     reading: readonly CanvasNode[],
@@ -178,7 +185,7 @@ function list(
                 const label =
                     edge.label === undefined || edge.label === '' ? '' : ` (${escaped(edge.label)})`
                 return [
-                    `<p class="mt-1 text-xs text-muted">Leads to <a href="#canvas-card-${String(at)}">${escaped(titleOf(to, shown))}</a>${label}</p>`
+                    `<p class="mt-1 text-xs text-muted"><span data-pagefind-ignore>Leads to <a href="#canvas-card-${String(at)}">${escaped(titleOf(to, shown))}</a></span>${label}</p>`
                 ]
             })
     const items = listed.map((node) => {
@@ -187,9 +194,9 @@ function list(
         if (node.type === 'group') {
             body = `<p class="font-semibold">${escaped(node.label ?? '')}</p>`
         } else if (node.type === 'withheld') {
-            body = `<span class="chip">${NOT_PUBLISHED}</span>`
+            body = `<span class="chip" data-pagefind-ignore>${NOT_PUBLISHED}</span>`
         } else if (isEmptyText(node)) {
-            body = `<p class="text-muted">${EMPTY_CARD}</p>`
+            body = `<p class="text-muted" data-pagefind-ignore>${EMPTY_CARD}</p>`
         } else {
             // The text of a card, as the text of a note: a link in it is a
             // link of the text for the mobile rules (`data-note-body`, R95).
@@ -197,7 +204,7 @@ function list(
         }
         return `<li id="${id}" class="mt-4">${body}${leadsOf(node).join('')}</li>`
     })
-    return `<ol class="cv-list mt-6" data-cv-list>${items.join('')}</ol>`
+    return `<ol class="cv-list mt-6" data-cv-list data-pagefind-body>${items.join('')}</ol>`
 }
 
 /** The HTML of the board and the list of a canvas that the build shows. */

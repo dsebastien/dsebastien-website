@@ -597,14 +597,16 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
         }
     })
 
-    test('the search index holds no path, no id and no card text of the canvas', async () => {
-        // The title index and the full-text index of Pagefind (gzip): the
-        // page of a canvas is not in the search until issue 173.
+    // Issue 173 changed this test: the published canvas is in the search (D18),
+    // by its name and the text of its shown cards; before it, by nothing.
+    test('the search index holds the shown cards of the canvas, and no path, no id and nothing of a withheld card', async () => {
+        // The title index and the full-text index of Pagefind (gzip).
         const search = join(outputPath(), ...SEARCH_PATH.split('/').filter((part) => part !== ''))
         const index = (await readdir(search, { recursive: true, withFileTypes: true }))
             .filter((entry) => entry.isFile() && !/\.(?:js|css)$/u.test(entry.name))
             .map((entry) => join(entry.parentPath, entry.name))
         let read = 0
+        const withText: string[] = []
         for (const file of index) {
             const bytes = await Bun.file(file).bytes()
             const text = new TextDecoder('utf-8', { fatal: false }).decode(
@@ -614,14 +616,25 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
             for (const mark of [
                 ...CANVAS_MARKS,
                 CANVAS_ID,
-                CANVAS_TEXT,
-                'Old layout.canvas',
+                'Old layout',
+                'Old+layout',
                 '50 Field guide/Bed layout'
             ]) {
                 expect(text, file).not.toContain(mark)
             }
+            if (text.includes(CANVAS_TEXT)) {
+                withText.push(file)
+                // The fragment of the page of the canvas: its list, with the
+                // label of its group and its edge, not the words of its chips.
+                expect(text).toContain('North of the plot')
+                expect(text).toContain('feeds the beds')
+                expect(text).not.toContain('Not published')
+                expect(text.split(CANVAS_TEXT)).toHaveLength(2)
+            }
         }
         expect(read).toBeGreaterThan(1)
+        expect(withText).toHaveLength(1)
+        expect(withText[0]?.replaceAll('\\', '/')).toContain('/pagefind/fragment/')
     })
 })
 
