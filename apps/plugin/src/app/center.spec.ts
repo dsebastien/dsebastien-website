@@ -3518,21 +3518,76 @@ describe('the canvases in the publication center until issue 164 (issue 163)', (
         expect(after.get(`canvases/${OTHER}`)).toContain('"type": "withheld"')
     }, 120_000)
 
-    test('a plan of the center that moves a canvas is refused, and writes nothing', async () => {
+    test('a moved canvas and a new note go out in one publication from the center', async () => {
         await using stores = await makeTestStores()
         const { copy, center } = await withCanvases(stores, true)
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        const before = (await canvasesOf(copy)).get(`canvases/${MOVED_BOARD}`)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
 
         await center.dryRun()
-        expect(center.state.dryRun).toBeUndefined()
-        expect(center.state.error).toContain('A canvas moved')
+        expect(center.state.dryRun?.plan.update).toEqual([])
         await center.publish()
 
-        expect(center.state.error).toContain('A canvas moved')
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.published : []
+        ).toEqual([NOTE])
+        const after = await canvasesOf(copy)
+        // The stored cleaned canvas moves as it is: no new text of the vault.
+        expect(after.has(`canvases/${MOVED_BOARD}`)).toBe(false)
+        expect(before).toBeDefined()
+        expect(after.get('canvases/Elsewhere/Two.canvas')).toBe(before)
+        const entry = [...after.values()].find((text) =>
+            text.includes('"path": "Elsewhere/Two.canvas"')
+        )
+        expect(entry).toContain(`"path": "${MOVED_BOARD}"`)
     }, 120_000)
+
+    test('a moved and edited canvas moves, and its edit stays out of the store', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withCanvases(stores, true)
+        await writeFile(
+            join(vault, 'Elsewhere/Two.canvas'),
+            board([{ id: 't', type: 'text', text: 'edited after the move', ...box }])
+        )
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        const after = await canvasesOf(copy)
+        expect(after.get('canvases/Elsewhere/Two.canvas')).toContain('"text": "two"')
+        expect([...after.values()].join()).not.toContain('edited after the move')
+        // Its update waits for a tick, as for a moved note whose text changed (R67).
+        const entry = [...after.values()].find((text) =>
+            text.includes('"path": "Elsewhere/Two.canvas"')
+        )
+        expect(entry).toContain('"updateHeld": true')
+    }, 120_000)
+
+    test('a canvas moved into a folder of the deny list goes out from the center', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withCanvases(stores, true)
+        const locked = '90 Locked Shed/Two.canvas'
+        await rename(join(vault, 'Elsewhere/Two.canvas'), join(vault, locked))
+        const file = join(vault, JOURNAL)
+        await writeFile(
+            file,
+            (await readFile(file, 'utf8')) +
+                `{"from":"Elsewhere/Two.canvas","kind":"note","time":"2031-03-04T08:00:00Z","to":"${locked}"}\n`
+        )
+        await center.check()
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        const after = await canvasesOf(copy)
+        expect([...after.keys()].filter((name) => name.includes('Two.canvas'))).toEqual([])
+        expect([...after.values()].join()).not.toContain('Two.canvas')
+    }, 120_000)
+
     test('a canvas that moved does not stop the forced removal of a note under a guard', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await withCanvases(stores, true)
