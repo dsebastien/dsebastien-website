@@ -367,7 +367,8 @@ describe('the refresh after a run asks only the notes whose list can change (R13
             listsRefreshed: [PUBLIC_LIST],
             refreshProblems: [],
             asked: 1,
-            leftOut: 1
+            leftOut: 1,
+            ranToEnd: true
         })
     }, 60_000)
 
@@ -423,7 +424,8 @@ describe('the refresh after a run asks only the notes whose list can change (R13
             listsRefreshed: [],
             refreshProblems: [{ path: PUBLIC_LIST, message: OLDER_NOT_REFRESHED }],
             asked: 0,
-            leftOut: 1
+            leftOut: 1,
+            ranToEnd: true
         })
     }, 60_000)
 })

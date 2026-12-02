@@ -236,7 +236,7 @@ export function claudeCommandOf(port: number, key: string): string {
  * The key of the mark of an owed refresh of the lists after a run (R131), in
  * the local storage of Obsidian: no setting of the author, no row in the
  * settings tab. It is set before a run writes `public_note`, and cleared when
- * a refresh after a run ends whole. It is of this device only.
+ * a refresh after a run runs to its end. It is of this device only.
  */
 export const REFRESH_OWED_KEY = 'dsebastien-vault-publish-refresh-owed'
 

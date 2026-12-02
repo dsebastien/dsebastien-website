@@ -15,7 +15,6 @@ import type { PublicationPlan } from '../publishing/plan.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
-import { OLDER_NOT_REFRESHED } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { Device, RefreshResult } from '../publishing/ports.ts'
@@ -144,7 +143,7 @@ export interface CenterHost {
     /**
      * The mark of an owed refresh of the lists after a run (R131), kept by
      * the device across a restart: set before a publication or a takedown
-     * writes `public_note`, cleared when a refresh after a run ends whole.
+     * writes `public_note`, cleared when a refresh after a run runs to its end.
      * While it is set, the refresh asks every note whose query names
      * public_note. Without it, nothing is kept.
      */
@@ -166,9 +165,9 @@ export interface PropertyWrite {
     readonly published: boolean
 }
 
-/** Why a refresh after a run asked every note: an earlier one did not end whole (R131). */
+/** Why a refresh after a run asked every note: an earlier one did not run to its end (R131). */
 export const OWED_REFRESH_TEXT =
-    'An earlier refresh after a run did not end whole, so every note was asked.'
+    'An earlier refresh after a run did not run to its end, so every note was asked.'
 
 /** The longest wait for Obsidian to read the property that a run wrote, before the refresh after the run. */
 export const INDEX_LIMIT = 30 * 1000
@@ -1037,13 +1036,12 @@ export class PublicationCenter {
                 ...found.refreshProblems
             ]
         }
-        // A refresh that ended whole clears the mark of an owed refresh (R131):
-        // every asked note answered, every note read by Obsidian in time, no
-        // error. A note older than the published version is left on purpose.
-        if (
-            found.asked !== undefined &&
-            lists.refreshProblems.every((one) => one.message === OLDER_NOT_REFRESHED)
-        ) {
+        // A refresh that ran to its end clears the mark of an owed refresh
+        // (R131): the serializer is there (above), Obsidian read every written
+        // note in time, and the serializer answered for every asked note,
+        // whatever its answer. A query that always fails does not keep the
+        // mark: asking it again would not repair it.
+        if (late.length === 0 && found.ranToEnd === true) {
             this.host.owedRefresh?.save(false)
         }
         if (lists.refreshProblems.length > 0) {

@@ -2244,6 +2244,8 @@ describe('the refresh of the frozen lists after a run in the publication center 
             timesOut?: { value: boolean }
             /** The device has no serializer. */
             noSerializer?: boolean
+            /** The query of this note always fails, and the serializer says so (R131). */
+            broken?: string
         } = {}
     ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string }> {
         const deploys: DeployKind[] = []
@@ -2268,6 +2270,19 @@ describe('the refresh of the frozen lists after a run in the publication center 
                 }
                 asked.push([...paths])
                 await options.hold
+                const { broken } = options
+                if (broken !== undefined && paths.includes(broken)) {
+                    // The serializer answers for every note: one query failed.
+                    return {
+                        refreshed: new Set(paths.filter((one) => one !== broken)),
+                        written: new Map(),
+                        wrote: false,
+                        problems: [
+                            { path: broken, message: 'a query failed: LIST FROM: syntax error' }
+                        ],
+                        answered: new Set(paths)
+                    }
+                }
                 if (options.timesOut?.value === true) {
                     return {
                         refreshed: new Set(),
@@ -2601,12 +2616,12 @@ describe('the refresh of the frozen lists after a run in the publication center 
         // No written note links to the note that the query of SEED_LIST names.
         const links: NoteLinks = { resolve: () => '10 Garden/Other.md', linksOf: () => new Set() }
         const OWED_TEXT =
-            'An earlier refresh after a run did not end whole, so every note was asked.'
+            'An earlier refresh after a run did not run to its end, so every note was asked.'
 
         async function setUpOwed(
             stores: TestStores,
             owed: { value: boolean },
-            extra: { timesOut?: { value: boolean }; noSerializer?: boolean } = {}
+            extra: { timesOut?: { value: boolean }; noSerializer?: boolean; broken?: string } = {}
         ): Promise<Awaited<ReturnType<typeof setUpAfter>>> {
             const setup = await setUpAfter(stores, [], { links, owed, ...extra })
             await writeFile(
@@ -2667,6 +2682,57 @@ describe('the refresh of the frozen lists after a run in the publication center 
             expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
             expect(center.state.report?.lists?.owed).toBe(true)
             expect(owed.value).toBe(false)
+        }, 60_000)
+
+        // Review of issue 186: the mark says that a refresh did not run to its
+        // end, not that a note had a problem.
+        test('a note whose query always fails clears the mark, and the next refresh asks only the notes of the rule', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: true }
+            const { center, asked } = await setUpOwed(stores, owed, { broken: SEED_LIST })
+
+            await center.publish()
+            await idle(center)
+            expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+            expect(center.state.report?.lists?.refreshProblems).toContainEqual({
+                path: SEED_LIST,
+                message: 'a query failed: LIST FROM: syntax error'
+            })
+            expect(owed.value).toBe(false)
+            asked.length = 0
+
+            await center.serve({ tool: 'unpublish', paths: [NOTE] })
+            await idle(center)
+
+            expect(asked).toEqual([[PUBLIC_LIST]])
+            expect(center.state.report?.lists?.owed).toBeUndefined()
+            expect(owed.value).toBe(false)
+        }, 60_000)
+
+        test('a refresh that throws leaves the mark', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: false }
+            const setup = await setUpAfter(stores, [], { links, owed, indexThrows: true })
+            await setup.center.check()
+            setup.center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+            await setup.center.publish()
+            await idle(setup.center)
+
+            expect(owed.value).toBe(true)
+        }, 60_000)
+
+        test('a written note that Obsidian has not read in time leaves the mark', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: false }
+            const setup = await setUpAfter(stores, [NOTE], { links, owed })
+            await setup.center.check()
+            setup.center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+            await setup.center.publish()
+            await idle(setup.center)
+
+            expect(owed.value).toBe(true)
         }, 60_000)
 
         test('a run with no serializer leaves the mark', async () => {

@@ -31,8 +31,13 @@ export interface ListsAfterRun {
     readonly leftOut?: number
     /** A note that the run wrote and whose links Obsidian does not know for sure: every note was asked (R131). */
     readonly linksUnknown?: string
-    /** True when an earlier refresh after a run did not end whole: every note was asked (R131). */
+    /** True when an earlier refresh after a run did not run to its end: every note was asked (R131). */
     readonly owed?: true
+    /**
+     * True when the refresh ran to its end: the serializer answered for every
+     * asked note, whatever its answer (R131). Absent when it did not.
+     */
+    readonly ranToEnd?: true
 }
 
 /**
@@ -44,7 +49,7 @@ export interface RunChanges {
     readonly links: NoteLinks
     /**
      * The mark of an owed refresh as it was before this run set it: an
-     * earlier refresh did not end whole, so every note is asked (R131).
+     * earlier refresh did not run to its end, so every note is asked (R131).
      */
     readonly owed: boolean
 }
@@ -297,15 +302,18 @@ export async function refreshAfterRun(
         ...(found.owed === true ? { owed: true as const } : {})
     }
     if (paths.length === 0) {
-        return { listsRefreshed: [], refreshProblems: problems, ...counts }
+        return { listsRefreshed: [], refreshProblems: problems, ...counts, ranToEnd: true }
     }
     asking(paths.length)
     try {
         const result = await lists.refresh(paths, 'after-run')
+        // Every asked note answered, whatever the answer (R131).
+        const answered = result.answered ?? result.refreshed
         return {
             listsRefreshed: sortByCodePoint([...result.written.keys()]),
             refreshProblems: [...problems, ...result.problems],
-            ...counts
+            ...counts,
+            ...(paths.every((path) => answered.has(path)) ? { ranToEnd: true as const } : {})
         }
     } catch (error) {
         return {

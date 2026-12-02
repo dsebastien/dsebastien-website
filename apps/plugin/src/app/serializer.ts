@@ -113,6 +113,9 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
     const written = new Map<string, number>()
     const textHashes = new Map<string, string>()
     const problems: { path: string; message: string }[] = []
+    // A note of a ready answer was reached, whatever its outcome, but a note
+    // whose refresh did not run (R131).
+    const answered = new Set<string>()
     let wrote = false
     for (const [index, path] of paths.entries()) {
         const entry = notes[index]
@@ -149,6 +152,9 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
                 textHashes.set(entry['resolvedPath'], entry['textHash'])
             }
         }
+        if (state === 'ready' && outcome !== 'not-run') {
+            answered.add(path)
+        }
         if (state !== 'ready') {
             problems.push({ path, message: `${STATES.get(state) ?? state}${staleOf(answer)}` })
         } else if (REFRESHED.has(outcome) && entry['resolvedPath'] !== path) {
@@ -174,7 +180,7 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
             problems.push({ path, message: NOT_REFRESHED.get(outcome) ?? outcome })
         }
     }
-    return { refreshed, written, textHashes, wrote, problems }
+    return { refreshed, written, textHashes, wrote, problems, answered }
 }
 
 /**
@@ -243,6 +249,8 @@ export function serializerLists(
         running = call
         return {
             ...result,
+            // A path that is never asked: asking it again changes nothing (R131).
+            answered: new Set([...(result.answered ?? []), ...changed]),
             problems: [
                 ...result.problems,
                 ...changed.map((path) => ({

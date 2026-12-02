@@ -540,6 +540,57 @@ describe('the Dataview Serializer in Obsidian', () => {
     })
 })
 
+describe('the notes for which the serializer answered (R131)', () => {
+    test('a ready answer counts every note, whatever its outcome, and a path that is not asked', async () => {
+        const lists = serializerLists(
+            host(
+                serializer(() => ({
+                    state: 'ready',
+                    notes: [
+                        note('A.md', 'updated'),
+                        note('B.md', 'failed', {
+                            errors: [{ query: 'LIST FROM', message: 'syntax error' }]
+                        }),
+                        note('C.md', 'unchanged', {
+                            skipped: [{ query: 'LIST', reason: 'a stale result block follows' }]
+                        }),
+                        note('D.md', 'ignored')
+                    ]
+                }))
+            ),
+            (path) => path
+        )
+
+        const result = await lists.refresh(['A.md', 'B.md', 'C.md', 'D.md', 'E F.md'], 'after-run')
+
+        expect([...(result.answered ?? [])].sort()).toEqual([
+            'A.md',
+            'B.md',
+            'C.md',
+            'D.md',
+            'E F.md'
+        ])
+    })
+
+    test('no note is answered when the index is busy, the call is late, throws or is not there', async () => {
+        const answers: (() => unknown)[] = [
+            () => ({ state: 'dataview-index-busy', notes: [note('A.md', 'not-run')] }),
+            () => new Promise(() => undefined),
+            () => Promise.reject(new Error('it broke')),
+            () => ({ state: 'ready', notes: [] })
+        ]
+        for (const answer of answers) {
+            const result = await listsOf(host(serializer(answer)), 20).refresh(
+                ['A.md'],
+                'after-run'
+            )
+            expect(result.answered?.size ?? 0).toBe(0)
+        }
+        const missing = await listsOf(host(undefined)).refresh(['A.md'], 'after-run')
+        expect(missing.answered?.size ?? 0).toBe(0)
+    })
+})
+
 describe('the words of the refresh after a run (R84)', () => {
     test('a problem after a run says that the lists stay as they are, not that they are published', async () => {
         const lists = listsOf(

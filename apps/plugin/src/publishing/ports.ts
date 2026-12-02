@@ -378,6 +378,15 @@ export interface RefreshResult {
     readonly wrote: boolean
     /** Why the other notes are not refreshed, for the author. Outside the parity rule. */
     readonly problems: readonly { readonly path: string; readonly message: string }[]
+    /**
+     * The paths for which the refresh ran to its end, whatever its answer (a
+     * failed or skipped query, an ignored note), and the paths that it never
+     * asks (issue 110): asking them again changes nothing (R131). A path that
+     * the refresh did not reach (no serializer, a busy index, a call that
+     * failed or did not answer in time) is not in it. Without it, only the
+     * paths of `refreshed` count.
+     */
+    readonly answered?: ReadonlySet<string>
 }
 
 /** The answer of the main site to one request, after its redirects. */
