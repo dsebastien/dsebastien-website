@@ -1,0 +1,94 @@
+import { describe, expect, test } from 'bun:test'
+import { changedLists } from '../publishing/changed-lists.ts'
+import { obsidianLinks } from './note-links.ts'
+import type { LinkCache } from './note-links.ts'
+
+// The links of Obsidian for the refresh after a run (decision R131, issue
+// 186): a stand-in of the metadata cache, which resolves a link by the base
+// name of a file.
+
+const SEEDS = 'Beds/Seed library.md'
+const WRITTEN = 'Notes/Tomato sowing.md'
+const LIST = {
+    path: 'Lists/Seed notes.md',
+    text: '<!-- QueryToSerialize: LIST FROM #garden AND [[Seed library]] WHERE public_note -->\n'
+}
+const FILES = [SEEDS, WRITTEN, LIST.path]
+
+type Metadata = NonNullable<ReturnType<LinkCache['getCache']>>
+
+/** A metadata cache in which the written note has these links, and no resolved link. */
+function cacheWith(metadata: Metadata, resolved: Record<string, number> = {}): LinkCache {
+    return {
+        resolvedLinks: { [WRITTEN]: resolved },
+        getFirstLinkpathDest: (linkpath) => {
+            const path = FILES.find((file) => file.endsWith(`/${linkpath}.md`))
+            return path === undefined ? null : { path }
+        },
+        getCache: (path) => (FILES.includes(path) ? (path === WRITTEN ? metadata : {}) : null)
+    }
+}
+
+const same = (path: string): string => path
+
+describe('the links of Obsidian for the refresh after a run (R131)', () => {
+    test('a note is asked when a written note links to the named note through a property', () => {
+        const links = obsidianLinks(
+            cacheWith({ frontmatterLinks: [{ link: 'Seed library' }] }),
+            same
+        )
+        expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
+    })
+
+    test('a note is asked when a written note embeds the named note', () => {
+        const links = obsidianLinks(cacheWith({ embeds: [{ link: 'Seed library#Sowing' }] }), same)
+        expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
+    })
+
+    test('a note is asked when a written note links to the named note with an alias', () => {
+        // The cache holds the link text without its alias (`[[Seed library|seeds]]`).
+        const links = obsidianLinks(cacheWith({ links: [{ link: 'Seed library' }] }), same)
+        expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
+    })
+
+    test('the resolved links of Obsidian count too', () => {
+        const links = obsidianLinks(cacheWith({}, { [SEEDS]: 1 }), same)
+        expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
+    })
+
+    test('a written note that links elsewhere leaves the note out', () => {
+        const links = obsidianLinks(cacheWith({ links: [{ link: 'Tomato sowing' }] }), same)
+        expect(changedLists([LIST], [WRITTEN], links)).toEqual({ asked: [], leftOut: [LIST.path] })
+    })
+
+    test('a note that Obsidian does not know, or a twin, asks the note', () => {
+        expect(
+            changedLists([LIST], ['Notes/Gone.md'], obsidianLinks(cacheWith({}), same)).asked
+        ).toEqual([LIST.path])
+        const twin = (path: string): string | undefined => (path === WRITTEN ? undefined : path)
+        expect(changedLists([LIST], [WRITTEN], obsidianLinks(cacheWith({}), twin)).asked).toEqual([
+            LIST.path
+        ])
+        const holder = (path: string): string | undefined => (path === LIST.path ? undefined : path)
+        expect(changedLists([LIST], [WRITTEN], obsidianLinks(cacheWith({}), holder)).asked).toEqual(
+            [LIST.path]
+        )
+    })
+
+    test('the paths go to Obsidian by their Obsidian path', () => {
+        const asked: string[] = []
+        const cache = cacheWith({})
+        const links = obsidianLinks(
+            {
+                ...cache,
+                getCache: (path) => {
+                    asked.push(path)
+                    return cache.getCache(path)
+                }
+            },
+            (path) => (path === 'Notes/Tomato sowing.md' ? WRITTEN : path)
+        )
+        expect(links.linksOf('Notes/Tomato sowing.md')).toEqual(new Set())
+        expect(asked).toEqual([WRITTEN])
+    })
+})

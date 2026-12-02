@@ -63,6 +63,7 @@ import {
     STALE_LISTS
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
+import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { Destination } from './destination.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import { REFRESH_LIMIT } from './serializer.ts'
@@ -2232,8 +2233,10 @@ describe('the refresh of the frozen lists after a run in the publication center 
             hold?: Promise<void>
             /** The metadata cache throws at once. */
             indexThrows?: boolean
+            /** The links of Obsidian, for the rule of the changed lists (R131). */
+            links?: NoteLinks
         } = {}
-    ): Promise<AfterSetup & { deploys: DeployKind[] }> {
+    ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string }> {
         const deploys: DeployKind[] = []
         const vault = await copyFixtureVault(stores)
         const copy = await makeContentStoreCopy(stores)
@@ -2302,9 +2305,10 @@ describe('the refresh of the frozen lists after a run in the publication center 
                 return Promise.resolve(
                     written.map((one) => one.path).filter((path) => late.includes(path))
                 )
-            }
+            },
+            ...(options.links === undefined ? {} : { links: () => options.links as NoteLinks })
         })
-        return { center, asked, events, deploys }
+        return { center, asked, events, deploys, vault }
     }
 
     /** Waits for the end of the refresh after a run, its own activity. */
@@ -2421,7 +2425,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         expect(center.state.refreshing).toBeUndefined()
         const lists = center.state.report?.lists
         expect(lists === undefined ? undefined : listsAfterRunText(lists)).toBe(
-            'Lists refreshed: 1 note written by the Dataview Serializer.'
+            'Asked the Dataview Serializer about 1 note; left out 0 notes whose lists cannot change. Lists refreshed: 1 note written by the Dataview Serializer.'
         )
     }, 60_000)
 
@@ -2521,6 +2525,45 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }
         expect(asked).toEqual([[PUBLIC_LIST]])
         expect(center.state.report?.lists?.listsRefreshed).toEqual([PUBLIC_LIST])
+    }, 60_000)
+
+    test('only the notes whose list can change are asked, and the report and the log count them (R131)', async () => {
+        await using stores = await makeTestStores()
+        const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
+        const FROST_LIST = '50 Field guide/Queries/Frost notes.md'
+        const SEEDS = '10 Garden/Seed library.md'
+        const OTHER = '10 Garden/Other.md'
+        const query = (target: string): string =>
+            `# A list
+
+<!-- QueryToSerialize: LIST FROM #garden AND [[${target}]] WHERE public_note = true SORT file.name ASC -->
+<!-- SerializedQuery END -->
+`
+        // The note that the run publishes links to the seed library only.
+        const links: NoteLinks = {
+            resolve: (link) => (link === 'Seed library' ? SEEDS : OTHER),
+            linksOf: (path) => new Set(path === NOTE ? [SEEDS] : [])
+        }
+        const { center, asked, vault } = await setUpAfter(stores, [], { links })
+        await writeFile(join(vault, SEED_LIST), query('Seed library'))
+        await writeFile(join(vault, FROST_LIST), query('Other'))
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await idle(center)
+
+        // The list whose query names a folder is always asked.
+        expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        const lists = center.state.report?.lists
+        expect(lists?.asked).toBe(2)
+        expect(lists?.leftOut).toBe(1)
+        expect(lists === undefined ? undefined : listsAfterRunText(lists)).toBe(
+            'Asked the Dataview Serializer about 2 notes; left out 1 note whose lists cannot change. Lists refreshed: 2 notes written by the Dataview Serializer.'
+        )
+        expect(center.state.log.map((line) => line.text)).toContain(
+            'Lists after the run: 2 notes asked, 1 note left out (no note whose public_note the run wrote links to the note that their query names)'
+        )
     }, 60_000)
 
     test('a refresh that throws is reported, and the deploy starts', async () => {

@@ -1,3 +1,5 @@
+import { changedLists } from './changed-lists.ts'
+import type { ListNote, NoteLinks } from './changed-lists.ts'
 import { fingerprintOf, sourceOf } from './clean.ts'
 import { configurationText, parseConfiguration } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
@@ -23,6 +25,19 @@ export interface ListsAfterRun {
     readonly listsRefreshed: readonly string[]
     /** Why a note was not refreshed, in the form of the refresh before a plan. */
     readonly refreshProblems: readonly { readonly path: string; readonly message: string }[]
+    /** The count of the notes that the refresh asked the serializer about, once it found them (R131). */
+    readonly asked?: number
+    /** The count of the notes that the rule of the changed lists left out (R131). */
+    readonly leftOut?: number
+}
+
+/**
+ * What the run changed, for the rule of the changed lists (R131): the notes
+ * whose state property it set or removed, and the links of Obsidian.
+ */
+export interface RunChanges {
+    readonly written: readonly string[]
+    readonly links: NoteLinks
 }
 
 function messageOf(error: unknown): string {
@@ -132,14 +147,19 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
  * the notes that it read and its list `olderThanPublished`. Without it, a
  * note is older when a published entry with another source keeps its
  * fingerprint, at any path (a move of a journal is not applied): it fails
- * closed.
+ * closed. With `changes`, a note whose list cannot change is left out
+ * (R131, rule 11 of "The frozen lists of a note"), before the test of an
+ * older note; without it, none is.
  */
 export async function notesToRefreshAfter(
     device: Device,
-    check?: CheckAfterRun
+    check?: CheckAfterRun,
+    changes?: RunChanges
 ): Promise<{
     readonly paths: string[]
     readonly problems: { readonly path: string; readonly message: string }[]
+    /** The notes that the rule of the changed lists left out, sorted by path. */
+    readonly leftOut: string[]
 }> {
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
@@ -171,7 +191,7 @@ export async function notesToRefreshAfter(
     }
     const { files: denied } = await scanDenied(vault, configuration)
     const twins = obsidianTwins([...notes, ...others, ...denied])
-    const paths: string[] = []
+    const kept: ListNote[] = []
     for (const path of candidates) {
         if (twins.has(path)) {
             continue
@@ -192,15 +212,26 @@ export async function notesToRefreshAfter(
             readsPublication(text) &&
             guardOf(path, text, configuration) === undefined
         ) {
-            if (isOlder(path, text)) {
-                // Named in the report, with its reason (rule 10 of the frozen lists).
-                problems.push({ path, message: OLDER_NOT_REFRESHED })
-            } else {
-                paths.push(path)
-            }
+            kept.push({ path, text })
         }
     }
-    return { paths: sortByCodePoint(paths), problems }
+    // The rule of the changed lists comes first: a note that it leaves out is
+    // not reported as older (R131).
+    const { asked, leftOut } =
+        changes === undefined
+            ? { asked: kept.map((one) => one.path), leftOut: [] }
+            : changedLists(kept, changes.written, changes.links)
+    const texts = new Map(kept.map((one) => [one.path, one.text]))
+    const paths: string[] = []
+    for (const path of asked) {
+        if (isOlder(path, texts.get(path) ?? '')) {
+            // Named in the report, with its reason (rule 10 of the frozen lists).
+            problems.push({ path, message: OLDER_NOT_REFRESHED })
+        } else {
+            paths.push(path)
+        }
+    }
+    return { paths: sortByCodePoint(paths), problems, leftOut: sortByCodePoint(leftOut) }
 }
 
 /**
@@ -210,12 +241,15 @@ export async function notesToRefreshAfter(
  * a refresh after a run is not owed. A note that the refresh writes and that
  * is published is a changed note for the next plan. `asking` gets the
  * count of the notes that it asks the serializer to refresh, just before the
- * call (issue 154): the view shows it while the serializer works.
+ * call (issue 154): the view shows it while the serializer works. With
+ * `changes`, it asks only the notes whose list can change (R131), and the
+ * result gives the count of the notes asked and left out.
  */
 export async function refreshAfterRun(
     device: Device,
     check?: CheckAfterRun,
-    asking: (notes: number) => void = () => {}
+    asking: (notes: number) => void = () => {},
+    changes?: RunChanges
 ): Promise<ListsAfterRun> {
     const { lists } = device
     if (lists === undefined) {
@@ -223,7 +257,7 @@ export async function refreshAfterRun(
     }
     let found: Awaited<ReturnType<typeof notesToRefreshAfter>>
     try {
-        found = await notesToRefreshAfter(device, check)
+        found = await notesToRefreshAfter(device, check, changes)
     } catch (error) {
         return {
             listsRefreshed: [],
@@ -236,15 +270,17 @@ export async function refreshAfterRun(
         }
     }
     const { paths, problems } = found
+    const counts = { asked: paths.length, leftOut: found.leftOut.length }
     if (paths.length === 0) {
-        return { listsRefreshed: [], refreshProblems: problems }
+        return { listsRefreshed: [], refreshProblems: problems, ...counts }
     }
     asking(paths.length)
     try {
         const result = await lists.refresh(paths, 'after-run')
         return {
             listsRefreshed: sortByCodePoint([...result.written.keys()]),
-            refreshProblems: [...problems, ...result.problems]
+            refreshProblems: [...problems, ...result.problems],
+            ...counts
         }
     } catch (error) {
         return {
@@ -255,7 +291,8 @@ export async function refreshAfterRun(
                     path,
                     message: `the refresh of the Dataview Serializer failed: ${messageOf(error)}`
                 }))
-            ]
+            ],
+            ...counts
         }
     }
 }

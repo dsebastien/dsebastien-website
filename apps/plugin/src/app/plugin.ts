@@ -29,7 +29,8 @@ import { addressOf, PublicationCenter } from './center.ts'
 import type { FileStat, PropertyWrite } from './center.ts'
 import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
 import { isolateNames, lockState } from './messages.ts'
-import { vaultPathOf, writePathOf } from './note-paths.ts'
+import { obsidianLinks } from './note-links.ts'
+import { noteTarget, vaultPathOf, writePathOf } from './note-paths.ts'
 import { childProcess, deploySettingsOf, deployFiles } from './deploy.ts'
 import { destinationOf } from './destination.ts'
 import { Measures } from './measures.ts'
@@ -159,6 +160,14 @@ export class VaultPublishPlugin extends Plugin {
             stat: (path) => this.#statOf(path),
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
+            // The links of the metadata cache: the refresh after a run asks
+            // only the notes whose list can change (R131).
+            links: () =>
+                obsidianLinks(this.app.metadataCache, (path) => {
+                    // A twin has no links that Obsidian knows for sure (issue 114).
+                    const target = noteTarget(path, this.center.state.obsidianNames)
+                    return target.kind === 'open' ? target.path : undefined
+                }),
             // Where a publication goes, for the view (issue 154).
             destination: () => destinationOf(loadSettings(this.app)),
             pull: () => pullContentStore(pullOptionsOf(loadSettings(this.app))),

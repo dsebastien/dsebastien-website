@@ -114,8 +114,17 @@ function patternOf(name: string): string {
  * is not seen.
  */
 export function queryNamesProperty(source: string, names: readonly string[]): boolean {
+    return linesNamingProperty(source, names).length > 0
+}
+
+/**
+ * The lines of rule 4 that name one of these properties after their marker,
+ * as `queryNamesProperty` reads them, in the order of the source: the lines
+ * of the queries that the refresh after a run reads (R131). Plugin only.
+ */
+export function linesNamingProperty(source: string, names: readonly string[]): string[] {
     if (names.length === 0) {
-        return false
+        return []
     }
     const pattern = new RegExp(
         `(?<![\\p{L}\\p{N}_-])(?:${names.map(patternOf).join('|')})(?![\\p{L}\\p{N}_-])`,
@@ -123,17 +132,19 @@ export function queryNamesProperty(source: string, names: readonly string[]): bo
     )
     // Most notes name no such property: they are not read line by line.
     if (!pattern.test(source)) {
-        return false
+        return []
     }
-    return linesOf(source).some((line) => {
-        if (line.fenced) {
-            return false
-        }
-        return REFRESH_MARKERS.some((marker) => {
-            const at = line.text.indexOf(marker)
-            return at !== -1 && pattern.test(line.text.slice(at + marker.length))
+    return linesOf(source)
+        .filter((line) => {
+            if (line.fenced) {
+                return false
+            }
+            return REFRESH_MARKERS.some((marker) => {
+                const at = line.text.indexOf(marker)
+                return at !== -1 && pattern.test(line.text.slice(at + marker.length))
+            })
         })
-    })
+        .map((line) => line.text)
 }
 
 /** `liveQueries` (rule 5): the paths of the notes with a live query, sorted by path. */

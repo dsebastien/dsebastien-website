@@ -12,6 +12,7 @@ import {
 import { OLDER_NOT_REFRESHED, refreshAfterRun, SeenNotes, seeingVault } from './after.ts'
 import { queryNamesProperty } from './frozen.ts'
 import { nodeDevice } from './node/device.ts'
+import type { NoteLinks } from './changed-lists.ts'
 import type { Device, ListRefresh, RefreshResult, Vault } from './ports.ts'
 import { plan, publish, status, takedown, unpublish } from './tool.ts'
 
@@ -326,6 +327,83 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         expect(await refreshAfterRun(withoutLists)).toEqual({
             listsRefreshed: [],
             refreshProblems: []
+        })
+    }, 60_000)
+})
+
+describe('the refresh after a run asks only the notes whose list can change (R131)', () => {
+    const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
+    const SEEDS = '10 Garden/Seed library.md'
+    const SAFE_QUERY = [
+        '# Seed notes',
+        '',
+        '<!-- QueryToSerialize: LIST FROM #garden AND [[Seed library]] WHERE public_note -->',
+        '<!-- SerializedQuery: LIST FROM #garden AND [[Seed library]] WHERE public_note -->',
+        '',
+        '<!-- SerializedQuery END -->',
+        ''
+    ].join('\n')
+
+    /** Links in which `PLAIN` links to these files, and every target resolves to the seed library. */
+    const linksTo = (...targets: string[]): NoteLinks => ({
+        resolve: () => SEEDS,
+        linksOf: (path) => new Set(path === PLAIN ? targets : [])
+    })
+
+    test('a note whose list cannot change is left out, and counted', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, {
+            written: [PLAIN],
+            links: linksTo()
+        })
+
+        // The list whose query names a folder is always asked.
+        expect(calls).toEqual([[PUBLIC_LIST]])
+        expect(after).toEqual({
+            listsRefreshed: [PUBLIC_LIST],
+            refreshProblems: [],
+            asked: 1,
+            leftOut: 1
+        })
+    }, 60_000)
+
+    test('a note whose named note a written note links to is asked', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, {
+            written: [PLAIN],
+            links: linksTo(SEEDS)
+        })
+
+        expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        expect(after.asked).toBe(2)
+        expect(after.leftOut).toBe(0)
+    }, 60_000)
+
+    test('a note that the rule leaves out is not reported as older than the published version', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const check = { seen: new SeenNotes(), older: [SEED_LIST, PUBLIC_LIST] }
+        check.seen.reader(SEED_LIST)
+        check.seen.reader(PUBLIC_LIST)
+
+        const after = await refreshAfterRun(device, check, () => {}, {
+            written: [PLAIN],
+            links: linksTo()
+        })
+
+        expect(calls).toEqual([])
+        expect(after).toEqual({
+            listsRefreshed: [],
+            refreshProblems: [{ path: PUBLIC_LIST, message: OLDER_NOT_REFRESHED }],
+            asked: 0,
+            leftOut: 1
         })
     }, 60_000)
 })

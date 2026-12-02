@@ -16,6 +16,7 @@ import { isNoteEdit } from '../publishing/edits.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
+import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { Device, RefreshResult } from '../publishing/ports.ts'
 import {
     lastText,
@@ -133,6 +134,12 @@ export interface CenterHost {
      * read. Without it, the refresh does not wait.
      */
     indexed?(written: readonly PropertyWrite[], limit: number): Promise<readonly string[]>
+    /**
+     * The links of the notes as Obsidian resolves them, for the refresh after
+     * a run (R131): it asks only the notes whose list can change. Without it,
+     * every note whose query names public_note is asked.
+     */
+    links?(): NoteLinks
     /**
      * Where a publication of this device goes (issue 154): the copy of the
      * content store, its origin with no secret, and the deployment that
@@ -315,6 +322,15 @@ function minutesText(milliseconds: number): string {
 export function listsAfterRunText(lists: ListsAfterRun): string {
     const count = (value: number): string =>
         `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
+    // The counts of the rule of the changed lists, when the refresh found its notes (R131).
+    const asked =
+        lists.asked === undefined || lists.leftOut === undefined
+            ? ''
+            : `Asked the Dataview Serializer about ${count(lists.asked)}; left out ${count(lists.leftOut)} whose lists cannot change. `
+    return `${asked}${refreshedText(lists, count)}`
+}
+
+function refreshedText(lists: ListsAfterRun, count: (value: number) => string): string {
     const reasons = new Map<string, number>()
     for (const problem of lists.refreshProblems) {
         reasons.set(problem.message, (reasons.get(problem.message) ?? 0) + 1)
@@ -931,6 +947,8 @@ export class PublicationCenter {
         // The notes that are older than the published version, of the same
         // check as `seen`; without that check, the refresh computes them (R108).
         const older = this.#state.queue?.olderThanPublished
+        // Only the notes whose list can change are asked (R131).
+        const links = this.host.links?.()
         const found = await refreshAfterRun(
             device,
             seen === undefined || older === undefined ? undefined : { seen, older },
@@ -939,9 +957,18 @@ export class PublicationCenter {
                 if (refreshing !== undefined) {
                     this.#set({ refreshing: { ...refreshing, notes } })
                 }
-            }
+            },
+            links === undefined ? undefined : { written: written.map((one) => one.path), links }
         )
+        if (found.asked !== undefined && found.leftOut !== undefined) {
+            const count = (value: number): string =>
+                `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
+            this.#log(
+                `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out (no note whose public_note the run wrote links to the note that their query names)`
+            )
+        }
         const lists: ListsAfterRun = {
+            ...found,
             listsRefreshed: found.listsRefreshed,
             refreshProblems: [
                 ...late.map((path) => ({
