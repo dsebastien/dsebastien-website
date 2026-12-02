@@ -334,10 +334,11 @@ export function toggleRow(queue: QueueLists, choices: Choices, path: string): Ch
 
 /**
  * The choices with every row of these paths ticked or unticked: "select
- * shown" and "unselect shown" (R132). They act on everything: in "Changed",
- * "unselect shown" also unticks a ticked moved note whose text changed (R67)
- * and holds the technical updates (their one line, PUB-24) when one of them is
- * shown; "select shown" ticks that line only when every technical update of
+ * shown" and "unselect shown" (R132). They act on everything: "unselect
+ * shown" unticks every shown row but a locked one, a ticked moved note whose
+ * text changed (R67) and a ticked note missing from this vault (PUB-95)
+ * included, and holds the technical updates (their one line, PUB-24) when one
+ * of them is shown; "select shown" ticks that line only when every technical update of
  * the list is shown, so it never selects a note that a filter hides. "Select
  * shown" never ticks a note that is missing from this vault (PUB-95), a moved
  * note whose text is not the published text (R67) or a note that is older
@@ -374,6 +375,8 @@ export function setTicks(
         } else if (found.group === 'movedEdited' && !ticked) {
             // To untick is always safe.
             include.delete(path)
+        } else if (found.group === 'missing' && !ticked) {
+            unpublish.delete(path)
         }
     }
     const shown = new Set(paths)
@@ -421,8 +424,7 @@ function needsOwnTick(one: Row): boolean {
  * after "select shown", or ticked after "unselect shown". "Select shown"
  * leaves an unticked row that needs a tick of its own, and the unticked
  * technical updates when the filter hides one of them; "unselect shown"
- * leaves a ticked locked row and a ticked note that is missing from this vault
- * or older than the published version. It says the same as `setTicks`.
+ * leaves only a ticked locked row. It says the same as `setTicks`.
  */
 export function bulkScope(rows: readonly Row[], shown: readonly Row[]): BulkScope {
     const visible = new Set(shown.map((one) => one.path))
@@ -438,7 +440,6 @@ export function bulkScope(rows: readonly Row[], shown: readonly Row[]): BulkScop
             if (!one.ticked && technicalHidden > 0) select.technical += 1
         } else if (needsOwnTick(one)) {
             if (!one.ticked) select.own += 1
-            else if (one.group !== 'movedEdited') unselect.own += 1
         } else if (one.locked) {
             if (one.ticked) unselect.locked += 1
             else select.locked += 1
