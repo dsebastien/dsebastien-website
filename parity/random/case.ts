@@ -412,8 +412,14 @@ class Model {
     }
 
     /** Adds a line to the rename journal of a device, as the plugin writes it, and gives the journal file. */
-    journal(from: string, to: string, time: string, kind: 'note' | 'folder'): [string, string] {
-        const file = `${JOURNALS}/${this.random.pick(DEVICES)}.jsonl`
+    journal(
+        from: string,
+        to: string,
+        time: string,
+        kind: 'note' | 'folder',
+        random: Random = this.random
+    ): [string, string] {
+        const file = `${JOURNALS}/${random.pick(DEVICES)}.jsonl`
         const text = `${this.journals.get(file) ?? ''}${JSON.stringify({ from, kind, time, to })}\n`
         this.journals.set(file, text)
         return [file, text]
@@ -516,6 +522,28 @@ function selectionOf(random: Random, model: Model): Selection {
     if (gone.length > 0 && fresh.length > 0 && random.chance(0.5)) {
         selection.pair = [{ from: random.pick(gone), to: random.pick(fresh) }]
     }
+    // A pairing of two canvases (issue 163), drawn from the stream of the
+    // canvases; sometimes of a canvas and a note, which the plan refuses.
+    const goneCanvases = [...model.published]
+        .filter(
+            (path) =>
+                !model.files.has(path) && !model.intoGuard.has(path) && path.endsWith('.canvas')
+        )
+        .sort()
+    if (selection.pair === undefined && goneCanvases.length > 0) {
+        const canvasRandom = model.canvasRandom
+        const freshCanvases = model
+            .canvases()
+            .filter((path) => !model.published.has(path) && !model.guarded(path))
+        const to = canvasRandom.chance(0.1)
+            ? canvasRandom.pick([...fresh, ...freshCanvases, 'Garden/Gone.md'].sort())
+            : freshCanvases.length > 0
+              ? canvasRandom.pick(freshCanvases)
+              : undefined
+        if (to !== undefined && canvasRandom.chance(0.6)) {
+            selection.pair = [{ from: canvasRandom.pick(goneCanvases), to }]
+        }
+    }
     // The command line names the forced removals that the author accepts (rule 10 of the edits of the guards).
     const lost = model.lost()
     if (lost.length > 0 && random.chance(0.8)) {
@@ -601,7 +629,7 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
     }
     if (roll < 0.49) {
         // A canvas (R129, issue 161): a new one, an edit, or a deletion.
-        if (model.canvasRandom.chance(0.3)) {
+        if (model.canvasRandom.chance(0.45)) {
             const canvases = model.canvases()
             if (canvases.length > 0 && model.canvasRandom.chance(0.2)) {
                 const path = model.canvasRandom.pick(canvases)
@@ -612,6 +640,28 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
                 }
                 model.files.delete(path)
                 return { do: 'delete', why: `the author deletes ${path}`, paths: [path] }
+            }
+            // A move of a canvas (issue 163), with a line of the journal or
+            // without one, sometimes into the folder of the deny list.
+            if (canvases.length > 0 && model.canvasRandom.chance(0.5)) {
+                const from = model.canvasRandom.pick(canvases)
+                const to = model.canvasRandom.chance(0.15)
+                    ? `${SHED}/${from.split('/').pop() ?? 'Board.canvas'}`
+                    : model.freeCanvasPath()
+                if (to === undefined || model.files.has(to)) {
+                    return undefined
+                }
+                const journaled = model.canvasRandom.chance(0.7)
+                const content = model.move(from, to, journaled)
+                if (content === undefined) {
+                    return undefined
+                }
+                const files: Record<string, FileContent> = { [to]: content }
+                if (journaled) {
+                    const [file, text] = model.journal(from, to, time, 'note', model.canvasRandom)
+                    files[file] = text
+                }
+                return { do: 'move', why: `a move of ${from} to ${to}`, from: [from], files }
             }
             const path =
                 canvases.length > 0 && model.canvasRandom.chance(0.4)
