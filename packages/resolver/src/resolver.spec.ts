@@ -731,3 +731,105 @@ describe('the address of a canvas', () => {
         expect(resolve('/Old/Shed.canvas', map).kind).toBe('gone')
     })
 })
+
+// Issue 165, review: a note and a canvas with one address, and the former
+// paths and aliases that meet the address of the other. A note keeps its own
+// address (D21); an address of a page wins over a former path or an alias.
+describe('a canvas and a note with one address', () => {
+    const files: SiteFiles = {
+        home: 'index.html',
+        notFound: '404.html',
+        gone: '410.html',
+        robots: 'robots.txt',
+        icon: 'favicon.ico',
+        page: (path) => `page:${path}`,
+        markdown: (path) => `markdown:${path}`,
+        folder: (path) => `folder:${path}`,
+        choice: (paths) => `choice:${paths.join('|')}`
+    }
+    const mapOf = (
+        notes: { path: string; aliases: string[]; formerPaths?: FormerPath[] }[],
+        canvases: { path: string; aliases: string[]; formerPaths?: FormerPath[] }[]
+    ): ResolverMap =>
+        JSON.parse(JSON.stringify(resolverMapOf(notes, files, {}, {}, [], canvases))) as ResolverMap
+
+    test('the note named X.canvas.md keeps its address, and the canvas X.canvas has no page', () => {
+        const map = mapOf(
+            [{ path: 'A/Plan.canvas.md', aliases: [] }],
+            [{ path: 'A/Plan.canvas.md', aliases: [] }]
+        )
+
+        expect(resolve('/A/Plan.canvas', map)).toEqual({
+            kind: 'page',
+            file: 'page:A/Plan.canvas.md',
+            note: true
+        })
+        expect(Object.keys(map.pages).filter((path) => path.includes('Plan'))).toEqual([
+            '/A/Plan.canvas'
+        ])
+    })
+
+    test('a former path of a renamed note that is the address of a canvas leads to the canvas', () => {
+        const map = mapOf(
+            [{ path: 'B/Plan.md', aliases: [], formerPaths: ['A/Plan.canvas.md'] }],
+            [{ path: 'A/Plan.canvas.md', aliases: [] }]
+        )
+
+        expect(resolve('/A/Plan.canvas', map)).toEqual({
+            kind: 'page',
+            file: 'page:A/Plan.canvas.md',
+            note: true
+        })
+        expect(resolve('/B/Plan', map)).toMatchObject({ kind: 'page', file: 'page:B/Plan.md' })
+    })
+
+    test('a former path of a moved canvas that is the address of a note leads to the note', () => {
+        const map = mapOf(
+            [{ path: 'A/Plan.canvas.md', aliases: [] }],
+            [{ path: 'B/Plan.canvas.md', aliases: [], formerPaths: ['A/Plan.canvas.md'] }]
+        )
+
+        expect(resolve('/A/Plan.canvas', map)).toEqual({
+            kind: 'page',
+            file: 'page:A/Plan.canvas.md',
+            note: true
+        })
+        expect(resolve('/B/Plan.canvas', map)).toMatchObject({
+            kind: 'page',
+            file: 'page:B/Plan.canvas.md'
+        })
+    })
+
+    test('an alias of a note that is the address or the name of a canvas: the canvas keeps its page', () => {
+        const map = mapOf(
+            [{ path: 'Notes/Seeds.md', aliases: ['Plan.canvas', 'A/Plan.canvas'] }],
+            [{ path: 'A/Plan.canvas.md', aliases: [] }]
+        )
+
+        expect(resolve('/A/Plan.canvas', map)).toEqual({
+            kind: 'page',
+            file: 'page:A/Plan.canvas.md',
+            note: true
+        })
+        expect(resolve('/Notes/Seeds', map)).toMatchObject({
+            kind: 'page',
+            file: 'page:Notes/Seeds.md'
+        })
+    })
+
+    test('a canvas whose address is an alias of a note leaves the alias to the note when no page has it', () => {
+        const map = mapOf(
+            [{ path: 'Notes/Seeds.md', aliases: ['Seed board.canvas'] }],
+            [{ path: 'A/Plan.canvas.md', aliases: [] }]
+        )
+
+        expect(resolve('/Seed+board.canvas', map)).toMatchObject({
+            kind: 'redirect',
+            location: '/Notes/Seeds'
+        })
+        expect(resolve('/Plan.canvas', map)).toMatchObject({
+            kind: 'redirect',
+            location: '/A/Plan.canvas'
+        })
+    })
+})

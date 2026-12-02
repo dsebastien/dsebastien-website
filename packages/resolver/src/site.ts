@@ -339,7 +339,12 @@ export function resolverMapOf(
         siteFiles[markdownPath(note.path)] = { file: files.markdown(note.path), type: 'markdown' }
         fold(note.path.slice(0, -'.md'.length), path)
     }
-    const boards = [...canvases].sort((one, two) => compareCodePoints(one.path, two.path))
+    // A note keeps its address: a canvas with the address of a note has no
+    // page and no other entry of the map (D21).
+    const notePaths = new Set(ordered.map((note) => note.path))
+    const boards = canvases
+        .filter((canvas) => !notePaths.has(canvas.path))
+        .sort((one, two) => compareCodePoints(one.path, two.path))
     for (const canvas of boards) {
         const path = canonicalPath(canvas.path)
         pages[path] = files.page(canvas.path)

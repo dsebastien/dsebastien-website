@@ -460,6 +460,31 @@ function canvasOf(entry: Record<string, unknown>, file: string): PublishedCanvas
     }
 }
 
+/** The identities of the canvases whose address a note keeps, already said in the output of this build. */
+const saidCanvases = new Set<string>()
+
+/**
+ * A published canvas keeps its page only when no published note has its
+ * address (issue 165, D21): a note `X.canvas.md` keeps the address of the
+ * canvas `X.canvas`, and the canvas has no page while the note exists. The
+ * tool holds such a canvas; a store of another state can still hold both.
+ * The build says so in one line, with the identity of the canvas only.
+ */
+function withoutNoteAddress(
+    notes: ReadonlyMap<string, PublishedNote>
+): (canvas: PublishedCanvas) => boolean {
+    return (canvas) => {
+        if (!notes.has(canvas.resolverPath)) return true
+        if (!saidCanvases.has(canvas.id)) {
+            saidCanvases.add(canvas.id)
+            console.warn(
+                `[canvas] the canvas ${canvas.id} has the address of a published note: the note keeps it, and the canvas has no page`
+            )
+        }
+        return false
+    }
+}
+
 /** The entries of the manifest files with these names (`<id>.json`) and texts. */
 function manifestOf(files: readonly { readonly file: string; readonly text: string }[]): Manifest {
     const firstRuns = new Set<string>()
@@ -548,7 +573,7 @@ function manifestOf(files: readonly { readonly file: string; readonly text: stri
     return {
         notes: [...notes.values()].sort(byPath),
         removed: [...removed.values()].sort(byPath),
-        canvases: [...canvases.values()].sort(byPath),
+        canvases: [...canvases.values()].filter(withoutNoteAddress(notes)).sort(byPath),
         removedCanvases: [...removedCanvases.values()].sort((one, two) =>
             one.resolverPath < two.resolverPath ? -1 : one.resolverPath > two.resolverPath ? 1 : 0
         ),

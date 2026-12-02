@@ -259,6 +259,24 @@ describe('published notes of a content store', () => {
         expect(importRun).toBe('2031-04-01T08:00:00Z')
     })
 
+    // Issue 165, review: a note `X.canvas.md` keeps the address of the canvas `X.canvas` (D21).
+    test('gives no page to a canvas whose address a published note has', async () => {
+        await contentStore({
+            'a.json': { ...ENTRY, id: 'aaaaaaaaaaaaaaaa', path: 'A/Plan.canvas.md' },
+            'b.json': {
+                ...ENTRY,
+                aliases: undefined,
+                id: 'bbbbbbbbbbbbbbbb',
+                path: 'A/Plan.canvas'
+            }
+        })
+
+        const { notes, canvases } = await readPublication()
+
+        expect(notes.map((note) => note.vaultPath)).toEqual(['A/Plan.canvas.md'])
+        expect(canvases).toEqual([])
+    })
+
     test.each([
         ['no state', { path: 'Welcome.canvas' }],
         ['no identity', { ...ENTRY, path: 'Welcome.canvas', id: 'x' }],

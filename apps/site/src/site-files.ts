@@ -78,7 +78,8 @@ export function siteFilesOf(
             [SERVICE_WORKER_PATH]: { file: SERVICE_WORKER_PATH.slice(1), type: 'worker' },
             [MANIFEST_PATH]: { file: MANIFEST_PATH.slice(1), type: 'manifest' }
         },
-        page: (path) => canvasFiles.get(path) ?? noteOf(path).file,
+        // A note keeps its address before a canvas (D21).
+        page: (path) => byPath.get(path)?.file ?? canvasFiles.get(path) ?? noteOf(path).file,
         markdown: (path) => noteOf(path).markdownFile,
         folder: (path) => `-/folder/${folderId(path)}.html`,
         choice: (paths) => `-/choice/${choiceId(paths)}.html`
