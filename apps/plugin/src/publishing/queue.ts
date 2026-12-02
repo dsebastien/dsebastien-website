@@ -6,6 +6,9 @@ import {
     tooLargeOf
 } from './attachments.ts'
 import type { TooLarge } from './attachments.ts'
+import { bytesHash } from './hash.ts'
+import { CANVAS_CLEANING_VERSION, canvasTargets, isCanvasFile, readCanvas } from './canvas.ts'
+import type { ReadCanvas } from './canvas.ts'
 import { CLEANING_VERSION, sourceOf } from './clean.ts'
 import type { Configuration } from './configuration.ts'
 import { openProposals } from './edits.ts'
@@ -342,7 +345,7 @@ const REPLACEMENT = String.fromCharCode(0xfffd)
 
 /** The files of the scan of the vault: its notes and its other files. */
 export interface ScannedFiles {
-    /** The vault paths of the notes, in the order of the canonical form. */
+    /** The vault paths of the notes and of the canvases, in the order of the canonical form. */
     readonly notes: string[]
     /** The vault paths of the other files, which a note can link to. */
     readonly others: string[]
@@ -365,7 +368,8 @@ export async function scanVault(vault: Vault, configuration: Configuration): Pro
                 if (!denied.has(path)) {
                     folders.push(path)
                 }
-            } else if (path.endsWith('.md')) {
+            } else if (path.endsWith('.md') || isCanvasFile(path)) {
+                // A canvas is published as a note (R129, issue 161).
                 notes.push(path)
             } else {
                 others.push(path)
@@ -465,6 +469,8 @@ export async function computeQueue(input: {
     await noteTypesReady(input.noteTypes)
     const notes = new Map<string, ScannedNote>()
     const ignored = new Set<string>()
+    // The published canvases as the scan read them: their links are computed again at each scan.
+    const canvases = new Map<string, ReadCanvas>()
     // The paths that a published entry can have after the moves.
     const folded = foldMoves(
         input.manifest.keys(),
@@ -504,6 +510,9 @@ export async function computeQueue(input: {
         async (path) => {
             let facts: NoteFacts | undefined
             try {
+                if (isCanvasFile(path)) {
+                    return await canvasScanned(input.vault, path, publishedPaths.has(path), records)
+                }
                 facts = await noteFactsAt(
                     input.vault,
                     path,
@@ -546,6 +555,9 @@ export async function computeQueue(input: {
             }
             if (read.ignored) {
                 ignored.add(path)
+            }
+            if ('canvas' in read && read.canvas !== undefined) {
+                canvases.set(path, read.canvas)
             }
             if (read.linkPaths !== undefined) {
                 linkPaths.set(path, read.linkPaths)
@@ -599,7 +611,10 @@ export async function computeQueue(input: {
         input.noteTypes,
         [...notes.keys()].filter(
             (path) =>
-                manifest.get(path)?.state === 'published' && !ignored.has(path) && !twins.has(path)
+                manifest.get(path)?.state === 'published' &&
+                !ignored.has(path) &&
+                !twins.has(path) &&
+                !isCanvasFile(path)
         )
     )
     const lists = {
@@ -618,6 +633,10 @@ export async function computeQueue(input: {
     // that cannot be read stops it with the error of a loop of one read at a
     // time, and a file above the size limit is still never read.
     const targetsOf = new Map<string, Targets>()
+    // A card of a canvas is shown for a note or a canvas that is published
+    // now, under no guard and in the scan (rule 7 of "The selection and the
+    // guards of a canvas").
+    const shownNow = new Set<string>()
     for (const [path, entry] of manifest) {
         if (
             entry.state === 'published' &&
@@ -625,8 +644,26 @@ export async function computeQueue(input: {
             !ignored.has(path) &&
             !moves.underGuard.has(path)
         ) {
-            targetsOf.set(path, linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded))
+            shownNow.add(path)
         }
+    }
+    const canvasContext = {
+        files: new Set([...notes.keys(), ...scanned.others]),
+        guarded,
+        published: shownNow,
+        index
+    }
+    const targetsAt = (path: string): Targets => {
+        if (isCanvasFile(path)) {
+            const read = canvases.get(path)
+            return read === undefined
+                ? { links: [], files: [] }
+                : canvasTargets(read, path, canvasContext)
+        }
+        return linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
+    }
+    for (const path of shownNow) {
+        targetsOf.set(path, targetsAt(path))
     }
     try {
         await mapInPool(
@@ -645,7 +682,7 @@ export async function computeQueue(input: {
             if (
                 entry !== undefined &&
                 notes.get(path)?.sourceHash === entry.sourceHash &&
-                entry.cleaningVersion === CLEANING_VERSION &&
+                entry.cleaningVersion === cleaningVersionOf(path) &&
                 (await tooLargeOf(path, targets.files, files)).length === 0 &&
                 sameLinks(targets.links, entry.links)
             ) {
@@ -688,8 +725,7 @@ export async function computeQueue(input: {
             lists.toRemove.push(path)
             continue
         }
-        const targets =
-            targetsOf.get(path) ?? linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
+        const targets = targetsOf.get(path) ?? targetsAt(path)
         // Only the sizes: a file above the limit is never read (issue 72).
         const tooLarge = await tooLargeOf(path, targets.files, files)
         lists.tooLarge.push(...tooLarge)
@@ -710,7 +746,7 @@ export async function computeQueue(input: {
         } else if (
             // The attachments cannot be compared without a read of the file.
             tooLarge.length > 0 ||
-            entry.cleaningVersion !== CLEANING_VERSION ||
+            entry.cleaningVersion !== cleaningVersionOf(path) ||
             // A target was made, moved or removed, or a guard now excludes it.
             !sameLinks(targets.links, entry.links) ||
             // A file was added, changed, moved or removed, or a guard now excludes it.
@@ -741,7 +777,9 @@ export async function computeQueue(input: {
     }
     // The notes of the folders of the deny list, by their names: a published
     // note that is missing may have moved there.
-    const deniedNames = new Set([...deniedFileNames].filter((name) => name.endsWith('.md')))
+    const deniedNames = new Set(
+        [...deniedFileNames].filter((name) => name.endsWith('.md') || name.endsWith('.canvas'))
+    )
     // A published note waits for its removal under a guard when its path is in
     // a folder of the deny list, it has the ignore property, or its file is
     // missing and a note of its name is in a folder of the deny list (it moved
@@ -866,10 +904,15 @@ export async function computeQueue(input: {
         new: sortByCodePoint(lists.new),
         olderThanPublished: sortByCodePoint(lists.olderThanPublished),
         // A note at the new path of a move waits for the publication of the move.
+        // A pairing names notes only: the renames of a canvas are issue 163.
         pairings: pairingsOf(
-            missing.filter((path) => !moves.moves.some((move) => move.to === path)),
+            missing.filter(
+                (path) => !moves.moves.some((move) => move.to === path) && !isCanvasFile(path)
+            ),
             // Never to a path that the plan refuses (rule 4 of "Paths", issue 115).
-            lists.new.filter((path) => !isChangedByObsidian(path) && !twins.has(path)),
+            lists.new.filter(
+                (path) => !isChangedByObsidian(path) && !twins.has(path) && !isCanvasFile(path)
+            ),
             manifest,
             notes
         ),
@@ -898,6 +941,20 @@ export async function computeQueue(input: {
         tooLargeOf: async (paths) => {
             const found: TooLarge[] = []
             for (const path of paths) {
+                if (isCanvasFile(path)) {
+                    const bytes = await input.vault.readBytes(path)
+                    const read = bytes === undefined ? undefined : readCanvas(bytes)
+                    if (read !== undefined && !('held' in read)) {
+                        // The files of the cards and of the text cards: the
+                        // notes of the cards do not count here.
+                        const targets = canvasTargets(read, path, {
+                            ...canvasContext,
+                            published: new Set()
+                        })
+                        found.push(...(await tooLargeOf(path, targets.files, files)))
+                    }
+                    continue
+                }
                 const text = await input.vault.read(path)
                 if (text !== undefined) {
                     const source = sourceOf(text)
@@ -919,6 +976,51 @@ export async function computeQueue(input: {
         noteTypes,
         publicationReaders,
         others: scanned.others
+    }
+}
+
+/** The version of the cleaning step of a note or of a canvas (R129, issue 161). */
+function cleaningVersionOf(path: string): number {
+    return isCanvasFile(path) ? CANVAS_CLEANING_VERSION : CLEANING_VERSION
+}
+
+/**
+ * What the scan reads of a canvas (section "The source of a canvas"): the
+ * hash of its bytes, and for a published canvas what its links need. It has
+ * no properties, so no guard of a property, no state property and no list to
+ * refresh. A plan holds a canvas that is not JSON; the scan never stops on it.
+ */
+async function canvasScanned(
+    vault: Vault,
+    path: string,
+    published: boolean,
+    records: CheckRecords | undefined
+): Promise<
+    | {
+          ignored: false
+          readsPublication: false
+          canvas: ReadCanvas | undefined
+          note: ScannedNote
+          linkPaths?: undefined
+          post?: undefined
+      }
+    | undefined
+> {
+    const bytes = await vault.readBytes(path)
+    if (bytes === undefined) {
+        return undefined
+    }
+    // A canvas is read at each check: no file record keeps it.
+    if (records !== undefined) {
+        records.counts.read += 1
+    }
+    const hash = bytesHash(bytes)
+    const read = published ? readCanvas(bytes) : undefined
+    return {
+        ignored: false,
+        readsPublication: false,
+        canvas: read === undefined || 'held' in read ? undefined : read,
+        note: { textHash: hash, sourceHash: hash, stateIsSet: false, namesState: false }
     }
 }
 
@@ -961,9 +1063,12 @@ function pairingsOf(
     return pairings.sort((one, two) => compareCodePoints(one.from, two.from))
 }
 
-/** The vault path of a note without `.md`: the text of its URL. */
+/**
+ * The vault path of a note without `.md`: the text of its URL. The URL of a
+ * canvas keeps its ending `.canvas` (D21, issue 161).
+ */
 function withoutSuffix(path: string): string {
-    return path.slice(0, -'.md'.length)
+    return isCanvasFile(path) ? path : path.slice(0, -'.md'.length)
 }
 
 /**

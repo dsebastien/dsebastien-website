@@ -7,6 +7,7 @@
 
 mod attachments;
 mod canonical;
+mod canvas;
 mod clean;
 mod configuration;
 mod deploy;
@@ -863,6 +864,43 @@ fn warn_about_lists(plan: &str) {
             "warning: \"{}\" is held: it links \"{}\" ({size} bytes), above the size limit of an attachment (tooLarge)",
             text("path"),
             text("file")
+        );
+    }
+    // One line per held canvas, and one per canvas with withheld cards (issue 161).
+    for item in plan
+        .get("heldCanvases")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let text = |key: &str| {
+            item.get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+        };
+        eprintln!(
+            "warning: \"{}\" is held: {} (heldCanvases)",
+            text("path"),
+            text("reason")
+        );
+    }
+    for item in plan
+        .get("withheldCards")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let path = item
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let cards = item
+            .get("cards")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let plural = if cards == 1 { "" } else { "s" };
+        eprintln!(
+            "warning: \"{path}\" has {cards} withheld card{plural}: the cleaned canvas shows a placeholder for each (withheldCards)"
         );
     }
 }

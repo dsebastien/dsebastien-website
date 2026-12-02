@@ -1,0 +1,307 @@
+import { toCanonicalJson } from './canonical.ts'
+import type { CanonicalValue } from './canonical.ts'
+import { bytesHash } from './hash.ts'
+import { parseJson } from './json.ts'
+import { isCanvasPath, linkPathsOf, linksOfPaths } from './links.ts'
+import type { LinkIndex, NoteLink, Targets } from './links.ts'
+import { smallLetters } from '@dsebastien-website/resolver'
+import { compareCodePoints, sortByCodePoint } from './order.ts'
+
+// A canvas of the vault (R129, issue 161): a file in the form of JSON Canvas
+// 1.0 that the author selects as a note. Only its cleaned canvas leaves the
+// vault: an allow list of the four kinds of node, their keys and the edges,
+// and a withheld card for each file card whose file is not shown. The rules
+// are the section "Canvases" of `documentation/Canonical Form.md`. The Rust
+// twin is `cli/src/canvas.rs`; the shared cases are
+// `fixtures/canonical/canvas.json`.
+
+/** The version of the cleaning step of a canvas, apart from the version of a note. */
+export const CANVAS_CLEANING_VERSION = 1
+
+/** The folder of the cleaned canvases in the content store. */
+export const CANVASES_FOLDER = 'canvases'
+
+/** The `type` of a withheld card: JSON Canvas has no such kind. */
+export const WITHHELD = 'withheld'
+
+/**
+ * True when the vault path is a canvas of the scan: its name ends in
+ * `.canvas`, in small letters, as a note ends in `.md`. A name that ends in
+ * `.canvas` in another letter case is no canvas and no attachment.
+ */
+export function isCanvasFile(path: string): boolean {
+    return path.endsWith('.canvas')
+}
+
+/** The file of a published note or canvas in the content store: `notes/<path>` or `canvases/<path>`. */
+export function contentFileOf(path: string): string {
+    return isCanvasFile(path) ? `${CANVASES_FOLDER}/${path}` : `notes/${path}`
+}
+
+/** The sides of a card that an end of an edge can take. */
+const SIDES: ReadonlySet<string> = new Set(['top', 'right', 'bottom', 'left'])
+
+/** The ends of an edge. */
+const ENDS: ReadonlySet<string> = new Set(['none', 'arrow'])
+
+/** A kept node of a canvas, before the cards are shown or withheld. */
+type ReadNode =
+    | { readonly kind: 'node'; readonly data: Record<string, CanonicalValue> }
+    | {
+          readonly kind: 'file'
+          readonly data: Record<string, CanonicalValue>
+          /** The box and the color, which a withheld card keeps. */
+          readonly box: Record<string, CanonicalValue>
+          readonly file: string
+      }
+
+/** A canvas as the cleaning step reads it, before the cards are shown or withheld. */
+export interface ReadCanvas {
+    readonly nodes: readonly ReadNode[]
+    readonly edges: readonly Record<string, CanonicalValue>[]
+    /** The link paths of the text of the text cards, each one time, sorted. */
+    readonly linkPaths: readonly string[]
+    /** The `file` of each file card, in the order of the nodes. */
+    readonly cards: readonly string[]
+}
+
+/** A canvas that the tool holds (rule 9 of "The cleaned canvas"), with the reason. */
+export type HeldCanvas = { readonly held: string }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The refusal of a canvas that is not in the form of JSON Canvas 1.0. */
+class NotCanvas extends Error {}
+
+/** A required text. */
+function text(object: Record<string, unknown>, key: string, where: string): string {
+    const value = object[key]
+    if (typeof value !== 'string') {
+        throw new NotCanvas(`${where} has no text "${key}"`)
+    }
+    return value
+}
+
+/** Copies a key that is a text when it is there. */
+function optionalText(
+    object: Record<string, unknown>,
+    key: string,
+    where: string,
+    into: Record<string, CanonicalValue>,
+    allowed?: ReadonlySet<string>
+): void {
+    if (!(key in object)) {
+        return
+    }
+    const value = object[key]
+    if (typeof value !== 'string' || (allowed !== undefined && !allowed.has(value))) {
+        throw new NotCanvas(`${where} has a key "${key}" of another form`)
+    }
+    into[key] = value
+}
+
+/** A required whole number of the canonical data. */
+function whole(object: Record<string, unknown>, key: string, where: string): number {
+    const value = object[key]
+    if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+        throw new NotCanvas(`${where} has no whole number "${key}"`)
+    }
+    // A negative zero is the whole number 0.
+    return value === 0 ? 0 : value
+}
+
+/** Each pair of a carriage return and a line feed becomes a line feed; a carriage return alone stays. */
+function withLineFeeds(value: string): string {
+    return value.replaceAll('\r\n', '\n')
+}
+
+/**
+ * Reads the bytes of a canvas (rules 1 to 4 and 6 of "The cleaned canvas"):
+ * the kept nodes and edges, the link paths of its text cards and the files of
+ * its file cards. A canvas that is not valid UTF-8, not JSON, or not in the
+ * form of JSON Canvas 1.0 is held, with the reason.
+ */
+export function readCanvas(bytes: Uint8Array): ReadCanvas | HeldCanvas {
+    let value: unknown
+    try {
+        // The byte order mark stays: it is not JSON.
+        value = parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
+    } catch {
+        return { held: 'the canvas is not JSON' }
+    }
+    try {
+        return readCanvasValue(value)
+    } catch (error) {
+        if (error instanceof NotCanvas) {
+            return { held: `the canvas is not in the form of JSON Canvas 1.0: ${error.message}` }
+        }
+        throw error
+    }
+}
+
+function readCanvasValue(value: unknown): ReadCanvas {
+    if (!isRecord(value)) {
+        throw new NotCanvas('it is not an object')
+    }
+    // A `null` is there: it is no list.
+    const nodesValue = 'nodes' in value ? value['nodes'] : []
+    const edgesValue = 'edges' in value ? value['edges'] : []
+    if (!Array.isArray(nodesValue) || !Array.isArray(edgesValue)) {
+        throw new NotCanvas('its nodes or its edges are not a list')
+    }
+    const nodes: ReadNode[] = []
+    const cards: string[] = []
+    const linkPaths = new Set<string>()
+    for (const [index, node] of (nodesValue as unknown[]).entries()) {
+        const where = `the node ${String(index + 1)}`
+        if (!isRecord(node)) {
+            throw new NotCanvas(`${where} is not an object`)
+        }
+        const type = node['type']
+        if (typeof type !== 'string') {
+            throw new NotCanvas(`${where} has no text "type"`)
+        }
+        if (type !== 'text' && type !== 'file' && type !== 'link' && type !== 'group') {
+            // A node of a plugin is left out whole.
+            continue
+        }
+        const box: Record<string, CanonicalValue> = {
+            height: whole(node, 'height', where),
+            id: text(node, 'id', where),
+            width: whole(node, 'width', where),
+            x: whole(node, 'x', where),
+            y: whole(node, 'y', where)
+        }
+        optionalText(node, 'color', where, box)
+        const data: Record<string, CanonicalValue> = { ...box, type }
+        if (type === 'text') {
+            const cardText = withLineFeeds(text(node, 'text', where))
+            data['text'] = cardText
+            for (const linkPath of linkPathsOf(cardText)) {
+                linkPaths.add(linkPath)
+            }
+            nodes.push({ kind: 'node', data })
+        } else if (type === 'file') {
+            const file = text(node, 'file', where)
+            data['file'] = file
+            optionalText(node, 'subpath', where, data)
+            cards.push(file)
+            nodes.push({ kind: 'file', data, box, file })
+        } else if (type === 'link') {
+            data['url'] = text(node, 'url', where)
+            nodes.push({ kind: 'node', data })
+        } else {
+            optionalText(node, 'label', where, data)
+            nodes.push({ kind: 'node', data })
+        }
+    }
+    const ids = new Set(nodes.map((node) => node.data['id']))
+    const edges: Record<string, CanonicalValue>[] = []
+    for (const [index, edge] of (edgesValue as unknown[]).entries()) {
+        const where = `the edge ${String(index + 1)}`
+        if (!isRecord(edge)) {
+            throw new NotCanvas(`${where} is not an object`)
+        }
+        const kept: Record<string, CanonicalValue> = {
+            fromNode: text(edge, 'fromNode', where),
+            id: text(edge, 'id', where),
+            toNode: text(edge, 'toNode', where)
+        }
+        optionalText(edge, 'fromSide', where, kept, SIDES)
+        optionalText(edge, 'toSide', where, kept, SIDES)
+        optionalText(edge, 'fromEnd', where, kept, ENDS)
+        optionalText(edge, 'toEnd', where, kept, ENDS)
+        optionalText(edge, 'label', where, kept)
+        optionalText(edge, 'color', where, kept)
+        // An edge to no node of the cleaned canvas cannot be drawn.
+        if (ids.has(kept['fromNode']) && ids.has(kept['toNode'])) {
+            edges.push(kept)
+        }
+    }
+    return { nodes, edges, linkPaths: sortByCodePoint([...linkPaths]), cards }
+}
+
+/** What the cleaning step needs to know of the vault and of the plan. */
+export interface CanvasContext {
+    /** The files of the scan, notes, canvases and other files: what a file card can show. */
+    readonly files: ReadonlySet<string>
+    /** The files that a guard excludes (a folder of the deny list, the ignore property, an Obsidian twin). */
+    readonly guarded: ReadonlySet<string>
+    /** The notes and the canvases that are published after the plan. */
+    readonly published: ReadonlySet<string>
+    /** The files of the scan and of the folders of the deny list, by their names. */
+    readonly index: LinkIndex
+}
+
+/**
+ * True when a file card of this file is shown (rule 5 of "The cleaned
+ * canvas"): a note or a canvas that is published after the plan, or a file
+ * that a note could have as an attachment. Every other card is withheld.
+ */
+export function isShownCard(file: string, context: CanvasContext): boolean {
+    if (!context.files.has(file) || context.guarded.has(file)) {
+        return false
+    }
+    if (file.endsWith('.md') || isCanvasFile(file)) {
+        return context.published.has(file)
+    }
+    return !isCanvasPath(file) && !smallLetters(file).endsWith('.md')
+}
+
+/** The cleaned canvas, with its targets and its withheld cards. */
+export interface CleanedCanvas {
+    /** The cleaned canvas, in the canonical form. */
+    readonly cleaned: string
+    /** The links of the entry and the files of its attachments, each sorted by its link. */
+    readonly targets: Targets
+    /** The `file` of each withheld card, in the order of the nodes. */
+    readonly withheld: readonly string[]
+}
+
+/**
+ * The targets of a canvas (rule 4 of "The entry of a canvas in the
+ * manifest"): the links of its text cards by the rules of a note, then one
+ * item for each file card that is shown, with its file as the link, when
+ * neither list has that link yet.
+ */
+export function canvasTargets(read: ReadCanvas, path: string, context: CanvasContext): Targets {
+    const { links, files } = linksOfPaths(read.linkPaths, path, context.index, context.guarded)
+    const taken = new Set([...links, ...files].map((item) => item.link))
+    for (const file of read.cards) {
+        if (taken.has(file) || !isShownCard(file, context)) {
+            continue
+        }
+        taken.add(file)
+        if (file.endsWith('.md')) {
+            links.push({ link: file, path: file })
+        } else if (!isCanvasFile(file)) {
+            files.push({ link: file, path: file })
+        }
+    }
+    const byLink = (one: NoteLink, two: NoteLink): number => compareCodePoints(one.link, two.link)
+    return { links: links.sort(byLink), files: files.sort(byLink) }
+}
+
+/** Cleans a canvas that `readCanvas` read: its shown cards and its withheld cards (rule 5). */
+export function cleanCanvas(read: ReadCanvas, path: string, context: CanvasContext): CleanedCanvas {
+    const withheld: string[] = []
+    const nodes = read.nodes.map((node) => {
+        if (node.kind === 'node' || isShownCard(node.file, context)) {
+            return node.data
+        }
+        withheld.push(node.file)
+        return { ...node.box, type: WITHHELD }
+    })
+    return {
+        cleaned: toCanonicalJson({ edges: [...read.edges], nodes }),
+        targets: canvasTargets(read, path, context),
+        withheld
+    }
+}
+
+/** The hash of the bytes of a canvas: its `sourceHash` (section "The source of a canvas"). */
+export function canvasSourceHash(bytes: Uint8Array): string {
+    return bytesHash(bytes)
+}

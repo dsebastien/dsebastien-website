@@ -187,13 +187,15 @@ describe('the refresh of the frozen lists before a plan', () => {
         expect(Object.keys(output)).toEqual([
             'attachmentsRemoved',
             'configurationChanged',
+            'heldCanvases',
             'id',
             'listsNotRefreshed',
             'listsNotRefreshedReasons',
             'liveQueries',
             'offline',
             'plan',
-            'tooLarge'
+            'tooLarge',
+            'withheldCards'
         ])
     })
 

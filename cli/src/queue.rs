@@ -8,14 +8,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::attachments::{FileReader, TooLarge, attachments_of, sort_too_large, too_large_of};
+use crate::canvas::{
+    CANVAS_CLEANING_VERSION, CanvasContext, ReadCanvas, canvas_targets, is_canvas_file, read_canvas,
+};
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, fingerprint_of, source_of};
 use crate::configuration::Configuration;
 use crate::device::{Entry, Vault};
 use crate::edits::{EditLog, Event};
 use crate::frontmatter::{remove_property, set_property};
 use crate::guards::{guard_of, in_deny_list};
-use crate::hash::content_hash;
-use crate::links::{LinkIndex, is_canvas, link_paths_of, resolve_links, same_links};
+use crate::hash::{bytes_hash, content_hash};
+use crate::links::{LinkIndex, Targets, is_canvas, link_paths_of, resolve_links, same_links};
 use crate::manifest::{ManifestEntry, State, keeps_fingerprint};
 use crate::names::{
     first_part, folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
@@ -265,6 +268,31 @@ impl Scan {
     pub fn too_large_of(&self, vault: &Vault, paths: &[String]) -> Result<Vec<TooLarge>, String> {
         let mut found = Vec::new();
         for path in paths {
+            if is_canvas_file(path) {
+                let bytes = vault
+                    .read_bytes(path)
+                    .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
+                if let Some(Ok(read)) = bytes.as_deref().map(read_canvas) {
+                    // The files of the cards and of the text cards: the notes
+                    // of the cards do not count here.
+                    let files: BTreeSet<String> = self
+                        .notes
+                        .keys()
+                        .chain(self.others.iter())
+                        .cloned()
+                        .collect();
+                    let published = BTreeSet::new();
+                    let context = CanvasContext {
+                        files: &files,
+                        guarded: &self.guarded,
+                        published: &published,
+                        index: &self.index,
+                    };
+                    let targets = canvas_targets(&read, path, &context);
+                    found.extend(too_large_of(path, &targets.files, vault, &self.files)?);
+                }
+                continue;
+            }
             let text = vault
                 .read(path)
                 .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
@@ -320,7 +348,8 @@ fn scan_vault(
                 // Letter case is never ignored in the logic.
                 #[allow(clippy::case_sensitive_file_extension_comparisons)]
                 let is_note = path.ends_with(".md");
-                if is_note {
+                // A canvas is published as a note (R129, issue 161).
+                if is_note || is_canvas_file(&path) {
                     notes.push(path);
                 } else {
                     others.push(path);
@@ -392,6 +421,7 @@ fn published_question(
                 .is_some_and(|entry| entry.state == State::Published)
                 && !ignored.contains(*path)
                 && !twins.contains_key(*path)
+                && !is_canvas_file(path)
         })
         .cloned()
         .collect()
@@ -443,7 +473,7 @@ fn missing_of(to_remove: &[String], guards: &Guards) -> Vec<String> {
 fn moved_under_guard(path: &str, denied_file_names: &BTreeSet<String>) -> bool {
     let name = guard_name(path.rsplit('/').next().unwrap_or(path));
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
-    let is_note = name.ends_with(".md");
+    let is_note = name.ends_with(".md") || name.ends_with(".canvas");
     is_note && denied_file_names.contains(&name)
 }
 
@@ -514,6 +544,7 @@ pub struct VaultRead {
     notes: BTreeMap<String, ScannedNote>,
     ignored: BTreeSet<String>,
     link_paths: BTreeMap<String, Vec<String>>,
+    canvases: BTreeMap<String, ReadCanvas>,
     others: Vec<String>,
     denied: Vec<String>,
     denied_file_names: BTreeSet<String>,
@@ -537,6 +568,7 @@ fn read_vault(
         notes,
         ignored,
         link_paths,
+        canvases,
     } = read_notes(vault, scanned, configuration, &published_paths)?;
     // A link that Obsidian leads to a file under a guard must not lead to
     // another file of the same name. So the files of the deny list folders
@@ -547,6 +579,7 @@ fn read_vault(
         notes,
         ignored,
         link_paths,
+        canvases,
         others,
         denied,
         denied_file_names,
@@ -606,6 +639,7 @@ impl VaultRead {
                 read.notes.retain(|path, _| !path.starts_with(&below));
                 read.ignored.retain(|path| !path.starts_with(&below));
                 read.link_paths.retain(|path, _| !path.starts_with(&below));
+                read.canvases.retain(|path, _| !path.starts_with(&below));
                 read.others.retain(|path| !path.starts_with(&below));
             }
         }
@@ -728,7 +762,9 @@ fn guarded_of(
 fn pairable(candidates: &[String], twins: &BTreeMap<String, String>) -> Vec<String> {
     candidates
         .iter()
-        .filter(|path| !is_changed_by_obsidian(path) && !twins.contains_key(*path))
+        .filter(|path| {
+            !is_changed_by_obsidian(path) && !twins.contains_key(*path) && !is_canvas_file(path)
+        })
         .cloned()
         .collect()
 }
@@ -775,6 +811,82 @@ fn is_older_than_published(
     })
 }
 
+/// The notes and the canvases that a card of a canvas shows: published now,
+/// under no guard and in the scan (rule 7 of "The selection and the guards of
+/// a canvas").
+fn shown_now_of(
+    manifest: &BTreeMap<String, ManifestEntry>,
+    notes: &BTreeMap<String, ScannedNote>,
+    ignored: &BTreeSet<String>,
+    under_guard: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    manifest
+        .iter()
+        .filter(|(path, entry)| {
+            entry.state == State::Published
+                && notes.contains_key(*path)
+                && !ignored.contains(*path)
+                && !under_guard.contains(*path)
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
+/// What the scan reads of the links of a published note or canvas.
+struct Targeting<'a> {
+    link_paths: &'a BTreeMap<String, Vec<String>>,
+    canvases: &'a BTreeMap<String, ReadCanvas>,
+    /// The files of the scan: what a file card can show.
+    files: BTreeSet<String>,
+    /// The notes and the canvases that a card shows.
+    published: BTreeSet<String>,
+    index: &'a LinkIndex,
+    guarded: &'a BTreeSet<String>,
+}
+
+impl<'a> Targeting<'a> {
+    fn new(
+        read: (
+            &'a BTreeMap<String, Vec<String>>,
+            &'a BTreeMap<String, ReadCanvas>,
+        ),
+        files: BTreeSet<String>,
+        published: BTreeSet<String>,
+        guards: (&'a LinkIndex, &'a BTreeSet<String>),
+    ) -> Self {
+        Self {
+            link_paths: read.0,
+            canvases: read.1,
+            files,
+            published,
+            index: guards.0,
+            guarded: guards.1,
+        }
+    }
+
+    /// The links and the files of a published note or canvas. A canvas that
+    /// was not read, as it is held, has none.
+    fn of(&self, path: &String) -> Targets {
+        if is_canvas_file(path) {
+            let context = CanvasContext {
+                files: &self.files,
+                guarded: self.guarded,
+                published: &self.published,
+                index: self.index,
+            };
+            return self.canvases.get(path).map_or_else(
+                || Targets {
+                    links: Vec::new(),
+                    files: Vec::new(),
+                },
+                |read| canvas_targets(read, path, &context),
+            );
+        }
+        let link_paths = self.link_paths.get(path).map_or(&[][..], Vec::as_slice);
+        resolve_links(link_paths, path, self.index, self.guarded)
+    }
+}
+
 /// Computes the queue from one read of the vault.
 fn queue_of(
     vault: &Vault,
@@ -789,6 +901,7 @@ fn queue_of(
         notes,
         ignored,
         link_paths,
+        canvases,
         others,
         denied,
         denied_file_names,
@@ -808,15 +921,18 @@ fn queue_of(
     // file was added, changed, moved or removed, or a guard now excludes one.
     // The files above the size limit that a published note links to: only
     // their sizes are read (issue 72).
-    let targets_of = |path: &String| {
-        let link_paths = link_paths.get(path).map_or(&[][..], Vec::as_slice);
-        resolve_links(link_paths, path, &index, &guarded)
-    };
+    let shown_now = shown_now_of(&manifest, &notes, &ignored, &moves.under_guard);
+    let targeting = Targeting::new(
+        (&link_paths, &canvases),
+        notes.keys().chain(others.iter()).cloned().collect(),
+        shown_now,
+        (&index, &guarded),
+    );
     let is_technical_update = |path: &String, entry: &ManifestEntry| -> Result<bool, String> {
-        if entry.cleaning_version != CLEANING_VERSION {
+        if entry.cleaning_version != cleaning_version_of(path) {
             return Ok(true);
         }
-        let targets = targets_of(path);
+        let targets = targeting.of(path);
         Ok(!same_links(&targets.links, &entry.links)
             || attachments_of(&targets.files, vault, &files)? != entry.attachments
             // The Starter Kit gives the note another type, or the type
@@ -842,7 +958,7 @@ fn queue_of(
                 queue.to_remove.push(path.clone());
             }
             Some(note) => {
-                let too_large = too_large_of(path, &targets_of(path).files, vault, &files)?;
+                let too_large = too_large_of(path, &targeting.of(path).files, vault, &files)?;
                 // The attachments cannot be compared without a read of the
                 // file.
                 let held = !too_large.is_empty();
@@ -930,6 +1046,18 @@ struct ScannedNotes {
     /// The link paths of the published notes: their links are computed again
     /// at each scan.
     link_paths: BTreeMap<String, Vec<String>>,
+    /// The published canvases that the scan read: their links are computed
+    /// again at each scan.
+    canvases: BTreeMap<String, ReadCanvas>,
+}
+
+/// The version of the cleaning step of a note or of a canvas (R129, issue 161).
+fn cleaning_version_of(path: &str) -> u64 {
+    if is_canvas_file(path) {
+        CANVAS_CLEANING_VERSION
+    } else {
+        CLEANING_VERSION
+    }
 }
 
 /// Reads every note of the scan. A note that cannot be read stops the run.
@@ -942,7 +1070,36 @@ fn read_notes(
     let mut notes = BTreeMap::new();
     let mut ignored = BTreeSet::new();
     let mut link_paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut canvases = BTreeMap::new();
     for path in scanned {
+        if is_canvas_file(&path) {
+            // A canvas is read as bytes (section "The source of a canvas"): it
+            // has no properties, so no guard of a property, no state property
+            // and no list to refresh. The scan never stops on a canvas that is
+            // not JSON.
+            let bytes = vault
+                .read_bytes(&path)
+                .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
+            let Some(bytes) = bytes else { continue };
+            let hash = bytes_hash(&bytes);
+            if published_paths.contains(&path)
+                && let Ok(read) = read_canvas(&bytes)
+            {
+                canvases.insert(path.clone(), read);
+            }
+            notes.insert(
+                path,
+                ScannedNote {
+                    text_hash: hash.clone(),
+                    source_hash: hash,
+                    state_is_set: false,
+                    names_state: false,
+                    post: None,
+                    fingerprint: None,
+                },
+            );
+            continue;
+        }
         let text = vault
             .read(&path)
             .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
@@ -975,6 +1132,7 @@ fn read_notes(
         notes,
         ignored,
         link_paths,
+        canvases,
     })
 }
 
@@ -1037,6 +1195,9 @@ fn pairings_of(
 
 /// The vault path of a note without `.md`: the text of its URL.
 fn without_suffix(path: &str) -> &str {
+    if is_canvas_file(path) {
+        return path;
+    }
     path.strip_suffix(".md").unwrap_or(path)
 }
 
@@ -1045,7 +1206,8 @@ fn without_suffix(path: &str) -> &str {
 fn waiting_for_moves(missing: &[String], applied: &[Move]) -> Vec<String> {
     missing
         .iter()
-        .filter(|path| !applied.iter().any(|one| &one.to == *path))
+        // A pairing names notes only: the renames of a canvas are issue 163.
+        .filter(|path| !applied.iter().any(|one| &one.to == *path) && !is_canvas_file(path))
         .cloned()
         .collect()
 }

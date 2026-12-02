@@ -1,0 +1,401 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+    copyFixtureVault,
+    makeContentStoreCopy,
+    makeTestStores,
+    rejectionOf,
+    type TestStores
+} from '@dsebastien-website/testing'
+import { nodeDevice } from './node/device.ts'
+import { plan, publish, status, takedown, unpublish } from './tool.ts'
+import type { Device } from './ports.ts'
+
+// The publication of a canvas (R129, issue 161), through the operations of
+// the tool on a copy of the fixture vault: the cleaned canvas and its entry,
+// the withheld cards in the plan, a canvas that is not JSON, the unpublish,
+// the takedown and the forced removal. The Rust program runs the same
+// scenarios (`cli/tests/canvas.rs`), and `parity/publication.spec.ts`
+// compares the two.
+
+const RUN = { time: '2031-04-01T08:00:00Z', device: 'garden-shed', face: 'plugin' } as const
+const LATER = { ...RUN, time: '2031-04-02T08:00:00Z' } as const
+const BOARD = 'Boards/Beds board.canvas'
+const COMPOST = '10 Garden/Compost basics.md'
+const DRAFT = '10 Garden/Winter plan (draft).md'
+const ALARM = '90 Locked Shed/Greenhouse alarm code.md'
+const DISPUTE = '10 Garden/Neighbour dispute.md'
+const MISSING = '10 Garden/A note that does not exist.md'
+const IMAGE = 'Attachments/garden-plan.png'
+const LOCKED_IMAGE = '90 Locked Shed/Attachments/shed-key.png'
+/** The words of the board that only a note that is not published, a guard or a plugin hold. */
+const SECRETS = [
+    'Winter plan',
+    'A heading of the draft',
+    'Greenhouse alarm',
+    'Neighbour dispute',
+    'does not exist',
+    'Locked Shed',
+    'shed-key',
+    'mindmap',
+    'pluginData'
+]
+
+/** An invented board with a card of each kind and a card of each kind of note that is not published. */
+const BOARD_TEXT = `${JSON.stringify({
+    nodes: [
+        {
+            id: 'g1',
+            type: 'group',
+            label: 'North bed',
+            background: LOCKED_IMAGE,
+            x: -40,
+            y: -40,
+            width: 900,
+            height: 700
+        },
+        {
+            id: 't1',
+            type: 'text',
+            text: 'Sow the beans after the [[Compost basics]].\r\nWater twice a week.',
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 120
+        },
+        {
+            id: 'f1',
+            type: 'file',
+            file: COMPOST,
+            subpath: '#Compost basics',
+            x: 400,
+            y: 0,
+            width: 300,
+            height: 200
+        },
+        {
+            id: 'f2',
+            type: 'file',
+            file: DRAFT,
+            subpath: '#A heading of the draft',
+            x: 0,
+            y: 200,
+            width: 300,
+            height: 200,
+            color: '3'
+        },
+        { id: 'f3', type: 'file', file: ALARM, x: 400, y: 250, width: 200, height: 100 },
+        { id: 'f4', type: 'file', file: DISPUTE, x: 0, y: 450, width: 200, height: 100 },
+        { id: 'f5', type: 'file', file: MISSING, x: 250, y: 450, width: 200, height: 100 },
+        { id: 'f6', type: 'file', file: IMAGE, x: 500, y: 450, width: 200, height: 150 },
+        { id: 'f7', type: 'file', file: LOCKED_IMAGE, x: 700, y: 450, width: 100, height: 100 },
+        { id: 'p1', type: 'mindmap', file: DRAFT, x: 0, y: 0, width: 10, height: 10 },
+        {
+            id: 'l1',
+            type: 'link',
+            url: 'https://example.org/seed-swap',
+            x: 800,
+            y: 0,
+            width: 200,
+            height: 100,
+            pluginData: DRAFT
+        }
+    ],
+    edges: [
+        { id: 'e1', fromNode: 't1', toNode: 'f2', label: 'the plan of the winter', toEnd: 'arrow' },
+        { id: 'e2', fromNode: 'f1', fromSide: 'bottom', toNode: 'f6', toSide: 'top' },
+        { id: 'e3', fromNode: 't1', toNode: 'p1' }
+    ],
+    pluginData: { lastOpened: DRAFT }
+})}\n`
+
+interface Setup {
+    stores: TestStores
+    vault: string
+    copy: string
+    device: Device
+}
+
+async function setUp(stores: TestStores): Promise<Setup> {
+    const vault = await copyFixtureVault(stores)
+    await mkdir(join(vault, 'Boards'), { recursive: true })
+    await writeFile(join(vault, BOARD), BOARD_TEXT)
+    const copy = await makeContentStoreCopy(stores)
+    return {
+        stores,
+        vault,
+        copy,
+        device: nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+    }
+}
+
+/** Every file of a folder, by its path with slashes, with its text, the git folder aside. */
+async function filesOf(folder: string): Promise<Map<string, string>> {
+    const found = new Map<string, string>()
+    for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+        const path = join(entry.parentPath, entry.name)
+        const name = path.slice(folder.length + 1).replaceAll('\\', '/')
+        if (entry.isFile() && !name.startsWith('.git/')) {
+            found.set(name, await readFile(path, 'utf8'))
+        }
+    }
+    return found
+}
+
+/** The manifest entry of a path in the copy, as data. */
+async function entryOf(copy: string, path: string): Promise<Record<string, unknown> | undefined> {
+    for (const [name, text] of await filesOf(copy)) {
+        if (name.startsWith('manifest/')) {
+            const entry = JSON.parse(text) as Record<string, unknown>
+            if (entry['path'] === path) {
+                return entry
+            }
+        }
+    }
+    return undefined
+}
+
+describe('the publication of a canvas', () => {
+    test('writes the cleaned canvas and an entry with no aliases, and leaves the canvas as it is in the vault', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores)
+
+        expect((await status(device)).new).toContain(BOARD)
+        const planned = await plan(device, { include: [BOARD, COMPOST] })
+        expect(planned.plan.publish).toEqual([COMPOST, BOARD])
+        const report = await publish(device, planned.id, RUN)
+        expect(report.published).toEqual([COMPOST, BOARD])
+
+        const cleaned = await readFile(join(copy, 'canvases', BOARD), 'utf8')
+        const board = JSON.parse(cleaned) as { nodes: Record<string, unknown>[]; edges: unknown[] }
+        expect(board.nodes.map((node) => [node['id'], node['type']])).toEqual([
+            ['g1', 'group'],
+            ['t1', 'text'],
+            ['f1', 'file'],
+            ['f2', 'withheld'],
+            ['f3', 'withheld'],
+            ['f4', 'withheld'],
+            ['f5', 'withheld'],
+            ['f6', 'file'],
+            ['f7', 'withheld'],
+            ['l1', 'link']
+        ])
+        expect(board.nodes[3]).toEqual({
+            color: '3',
+            height: 200,
+            id: 'f2',
+            type: 'withheld',
+            width: 300,
+            x: 0,
+            y: 200
+        })
+        expect(board.nodes[1]?.['text']).toBe(
+            'Sow the beans after the [[Compost basics]].\nWater twice a week.'
+        )
+        expect(board.edges).toEqual([
+            {
+                fromNode: 't1',
+                id: 'e1',
+                label: 'the plan of the winter',
+                toEnd: 'arrow',
+                toNode: 'f2'
+            },
+            { fromNode: 'f1', fromSide: 'bottom', id: 'e2', toNode: 'f6', toSide: 'top' }
+        ])
+
+        const entry = await entryOf(copy, BOARD)
+        expect(entry).toBeDefined()
+        expect(Object.keys(entry ?? {}).sort()).toEqual([
+            'attachments',
+            'cleanedHash',
+            'cleaningVersion',
+            'firstPublished',
+            'formerPaths',
+            'id',
+            'lastPublished',
+            'links',
+            'path',
+            'sourceHash',
+            'state'
+        ])
+        expect(entry?.['cleaningVersion']).toBe(1)
+        expect(entry?.['links']).toEqual([
+            { link: '10 Garden/Compost basics.md', path: COMPOST },
+            { link: 'Compost basics', path: COMPOST }
+        ])
+        expect((entry?.['attachments'] as { link: string }[]).map((item) => item.link)).toEqual([
+            IMAGE
+        ])
+        expect(entry?.['sourceHash']).toBe(
+            `sha256:${new Bun.CryptoHasher('sha256').update(BOARD_TEXT).digest('hex')}`
+        )
+        // The tool never writes into a canvas: no state property.
+        expect(await readFile(join(vault, BOARD), 'utf8')).toBe(BOARD_TEXT)
+    })
+
+    // The heart of issue 161: no path, no heading, no title and no text of a
+    // note that is not published, under a guard or missing, and no key or
+    // node kind of a plugin, reaches the content store through a canvas.
+    test('puts nothing of a withheld card, of a group image or of a plugin into the content store', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+
+        const planned = await plan(device, { include: [BOARD] })
+        await publish(device, planned.id, RUN)
+
+        const files = await filesOf(copy)
+        const ofBoard = [
+            files.get(`canvases/${BOARD}`) ?? '',
+            JSON.stringify(await entryOf(copy, BOARD))
+        ]
+        expect(ofBoard[0]).not.toBe('')
+        for (const text of ofBoard) {
+            for (const secret of SECRETS) {
+                expect(text).not.toContain(secret)
+            }
+            expect(text).not.toContain('background')
+        }
+    })
+
+    test('lists the withheld cards of each canvas in the plan, and never in the stored plan', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+
+        const planned = await plan(device, { include: [BOARD] })
+
+        expect(planned.withheldCards).toEqual([
+            {
+                path: BOARD,
+                cards: 6,
+                files: [MISSING, DISPUTE, DRAFT, ALARM, LOCKED_IMAGE, COMPOST].sort((one, two) =>
+                    one < two ? -1 : one > two ? 1 : 0
+                )
+            }
+        ])
+        expect(planned.heldCanvases).toEqual([])
+        const stored = await readFile(
+            join(copy, '.git', 'vault-publish', 'plans', `${planned.id}.json`),
+            'utf8'
+        )
+        expect(stored).toContain(BOARD)
+        for (const secret of SECRETS) {
+            expect(stored).not.toContain(secret)
+        }
+        expect(stored).not.toContain('withheld')
+    })
+
+    test('withholds no card of a note that the same plan publishes', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(stores)
+
+        const planned = await plan(device, { include: [BOARD, COMPOST] })
+
+        expect(planned.withheldCards[0]?.files).not.toContain(COMPOST)
+        expect(planned.withheldCards[0]?.cards).toBe(5)
+    })
+
+    test('holds a canvas that is not JSON with a reason, and publishes the other notes', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores)
+        await writeFile(join(vault, 'Boards', 'Broken.canvas'), '{"nodes": [')
+        await writeFile(
+            join(vault, 'Boards', 'Odd.canvas'),
+            '{"nodes": [{"id": "a", "type": "text", "text": "", "x": 0.5, "y": 0, "width": 1, "height": 1}]}'
+        )
+
+        const planned = await plan(device, {
+            include: ['Boards/Broken.canvas', 'Boards/Odd.canvas', COMPOST]
+        })
+
+        expect(planned.heldCanvases.map((held) => held.path)).toEqual([
+            'Boards/Broken.canvas',
+            'Boards/Odd.canvas'
+        ])
+        expect(planned.heldCanvases[0]?.reason).toContain('not JSON')
+        expect(planned.plan.publish).toEqual([COMPOST])
+        const report = await publish(device, planned.id, RUN)
+        expect(report.published).toEqual([COMPOST])
+        expect([...(await filesOf(copy)).keys()].some((name) => name.startsWith('canvases/'))).toBe(
+            false
+        )
+    })
+
+    test('holds a canvas whose address a note keeps', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores)
+        await writeFile(join(vault, `${BOARD}.md`), '# Beds board\n')
+
+        const planned = await plan(device, { include: [BOARD] })
+
+        expect(planned.heldCanvases.map((held) => held.path)).toEqual([BOARD])
+        expect(planned.plan.publish).toEqual([])
+    })
+
+    test('refuses a name that ends in .canvas in another letter case', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores)
+        await writeFile(join(vault, 'Boards', 'Wall.CANVAS'), BOARD_TEXT)
+
+        expect((await status(device)).new).not.toContain('Boards/Wall.CANVAS')
+        expect(await rejectionOf(plan(device, { include: ['Boards/Wall.CANVAS'] }))).toContain(
+            'is not a note or a canvas'
+        )
+    })
+})
+
+describe('the removal of a canvas', () => {
+    test('an unpublish removes the cleaned canvas and keeps the entry as unpublished', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
+
+        const report = await unpublish(device, [BOARD], LATER)
+
+        expect(report.removed).toEqual([BOARD])
+        expect((await filesOf(copy)).has(`canvases/${BOARD}`)).toBe(false)
+        expect((await entryOf(copy, BOARD))?.['state']).toBe('unpublished')
+    })
+
+    test('a takedown removes the cleaned canvas and its entry', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores)
+        await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
+
+        const report = await takedown(device, [BOARD], LATER)
+
+        expect(report.takenDown).toEqual([BOARD])
+        expect((await filesOf(copy)).has(`canvases/${BOARD}`)).toBe(false)
+        expect(await entryOf(copy, BOARD)).toBeUndefined()
+    })
+
+    test('a canvas moved into a folder of the deny list is a forced removal', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores)
+        await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
+        await rename(join(vault, BOARD), join(vault, '90 Locked Shed', 'Beds board.canvas'))
+
+        const planned = await plan(device, { include: [] })
+        expect(planned.plan.forcedRemove).toEqual([BOARD])
+        const report = await publish(device, planned.id, LATER)
+
+        expect(report.forcedRemoved).toEqual([BOARD])
+        expect((await filesOf(copy)).has(`canvases/${BOARD}`)).toBe(false)
+        expect(await entryOf(copy, BOARD)).toBeUndefined()
+    })
+
+    test('a published note that is unpublished becomes a technical update of the canvas', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(stores)
+        await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
+        expect((await status(device)).unchanged).toContain(BOARD)
+
+        await unpublish(device, [COMPOST], LATER)
+
+        expect((await status(device)).technicalUpdates).toEqual([BOARD])
+    })
+})

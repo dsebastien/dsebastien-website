@@ -100,6 +100,9 @@ const FOLDER_MOVES: readonly (readonly [string, string])[] = [
     ['Écrits', 'Writing']
 ]
 /** An image that notes can use, and an image in the folder of the deny list. */
+/** The names of the canvases (R129, issue 161). */
+const CANVAS_NAMES = ['Board', 'Bed plan']
+
 const IMAGE = 'Attachments/pic.png'
 const LOCKED_IMAGE = `${SHED}/key.png`
 /** The folder of the rename journals, and the journals of two devices. */
@@ -152,13 +155,111 @@ class Model {
     readonly older = new Set<string>()
     private version = 0
 
+    /**
+     * The draws of the canvases (issue 161): a stream of their own, so the
+     * cases of the notes stay close to the cases before the canvases.
+     */
+    readonly canvasRandom: Random
+
     constructor(
         private readonly random: Random,
-        public denyList: string[]
-    ) {}
+        public denyList: string[],
+        seed = 0
+    ) {
+        this.canvasRandom = new Random((seed * 7919 + 161) >>> 0)
+    }
 
     notes(): string[] {
         return [...this.files.keys()].filter((path) => path.endsWith('.md')).sort()
+    }
+
+    /** The canvases of the vault (R129, issue 161): selected as notes, never moved by a line `note`. */
+    canvases(): string[] {
+        return [...this.files.keys()].filter((path) => path.endsWith('.canvas')).sort()
+    }
+
+    /**
+     * A new canvas: file cards of notes and files of the vault (published or
+     * not, under a guard, gone), a text card with links, a group with an
+     * image, sometimes a node and a key of a plugin, and edges, one of them
+     * sometimes to no node. Sometimes it is not JSON, or not JSON Canvas.
+     */
+    canvas(): string {
+        const random = this.canvasRandom
+        this.version += 1
+        if (random.chance(0.08)) {
+            return random.pick([
+                '{"nodes": [',
+                '{"nodes": [{"id": "a", "type": "text", "text": "", "x": 0.5, "y": 0, "width": 1, "height": 1}]}'
+            ])
+        }
+        const box = (id: string, index: number): Record<string, unknown> => ({
+            id,
+            x: index * 120,
+            y: random.between(-50, 50),
+            width: 100,
+            height: 60
+        })
+        const files = random.some(
+            [...this.seen, ...this.files.keys(), 'Garden/Gone.md', IMAGE, LOCKED_IMAGE].sort(),
+            0.3
+        )
+        const nodes: Record<string, unknown>[] = files.map((file, index) => ({
+            ...box(`f${String(index)}`, index),
+            type: 'file',
+            file,
+            ...(random.chance(0.3) ? { subpath: '#A heading' } : {}),
+            ...(random.chance(0.2) ? { color: random.pick(['1', '#00ff00']) } : {})
+        }))
+        const links = random.some(NAMES, 0.25).map((name) => `[[${name}]]`)
+        if (random.chance(0.3)) {
+            links.push(random.chance(0.7) ? '![[pic.png]]' : '![[key.png]]')
+        }
+        const text = [`Card ${String(this.version)}.`, ...links].join(
+            random.chance(0.2) ? '\r\n' : ' '
+        )
+        nodes.push({
+            ...box('t', nodes.length),
+            type: 'text',
+            text
+        })
+        if (random.chance(0.4)) {
+            nodes.unshift({
+                ...box('g', 0),
+                type: 'group',
+                label: 'Beds',
+                ...(random.chance(0.5) ? { background: LOCKED_IMAGE } : {})
+            })
+        }
+        if (random.chance(0.3)) {
+            nodes.push({
+                ...box('p', nodes.length),
+                type: 'mindmap',
+                file: random.pick([INVENTORY, 'Garden/Gone.md'])
+            })
+        }
+        const ids = nodes.map((node) => node['id'] as string)
+        const edges =
+            ids.length < 2
+                ? []
+                : [{ id: 'e1', fromNode: ids[0], toNode: ids[ids.length - 1], label: 'leads to' }]
+        if (random.chance(0.3)) {
+            edges.push({ id: 'e2', fromNode: 't', toNode: 'nothing', label: 'to no node' })
+        }
+        return `${JSON.stringify({ nodes, edges, ...(random.chance(0.2) ? { plugin: { path: INVENTORY } } : {}) })}\n`
+    }
+
+    /** A free canvas path, or undefined when the tries all hit a used path. */
+    freeCanvasPath(): string | undefined {
+        for (let attempt = 0; attempt < 4; attempt++) {
+            const folder = this.canvasRandom.pick(FOLDERS)
+            const name = `${this.canvasRandom.pick(CANVAS_NAMES)}.canvas`
+            const path = folder === '' ? name : `${folder}/${name}`
+            if (!this.files.has(path)) {
+                return path
+            }
+        }
+        return undefined
     }
 
     /**
@@ -191,6 +292,14 @@ class Model {
     /** The notes that a publication may include. */
     candidates(): string[] {
         return this.notes().filter((path) => !this.guarded(path))
+    }
+
+    /** The canvases that a publication may include, drawn from the stream of the canvases. */
+    someCanvases(share: number): string[] {
+        return this.canvasRandom.some(
+            this.canvases().filter((path) => !this.guarded(path)),
+            share
+        )
     }
 
     /**
@@ -246,7 +355,7 @@ class Model {
 
     write(path: string, content: FileContent): void {
         this.files.set(path, content)
-        if (path.endsWith('.md')) {
+        if (path.endsWith('.md') || path.endsWith('.canvas')) {
             this.seen.add(path)
             this.history.set(path, [...(this.history.get(path) ?? []), content])
             this.older.delete(path)
@@ -339,7 +448,7 @@ function pathsFrom(random: Random, model: Model, good: readonly string[]): strin
 function selectionOf(random: Random, model: Model): Selection {
     const candidates = model.candidates()
     const published = model.live()
-    const include = random.some(candidates, 0.6)
+    const include = [...random.some(candidates, 0.6), ...model.someCanvases(0.6)]
     // Sometimes a note under a guard, or a path that is gone: both refuse the plan.
     if (random.chance(0.06)) {
         include.push(random.pick([...model.seen]))
@@ -373,9 +482,11 @@ function selectionOf(random: Random, model: Model): Selection {
     }
     // A pairing: a published note that is gone, and a note that is there and not on the site.
     const gone = [...model.published]
-        .filter((path) => !model.files.has(path) && !model.intoGuard.has(path))
+        .filter(
+            (path) => !model.files.has(path) && !model.intoGuard.has(path) && path.endsWith('.md')
+        )
         .sort()
-    const fresh = candidates.filter((path) => !model.published.has(path))
+    const fresh = candidates.filter((path) => !model.published.has(path) && path.endsWith('.md'))
     if (gone.length > 0 && fresh.length > 0 && random.chance(0.5)) {
         selection.pair = [{ from: random.pick(gone), to: random.pick(fresh) }]
     }
@@ -463,6 +574,25 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
         return { do: 'write', why: `an edit of ${path}`, files: { [path]: text } }
     }
     if (roll < 0.49) {
+        // A canvas (R129, issue 161): a new one, an edit, or a deletion.
+        if (model.canvasRandom.chance(0.3)) {
+            const canvases = model.canvases()
+            if (canvases.length > 0 && model.canvasRandom.chance(0.2)) {
+                const path = model.canvasRandom.pick(canvases)
+                model.files.delete(path)
+                return { do: 'delete', why: `the author deletes ${path}`, paths: [path] }
+            }
+            const path =
+                canvases.length > 0 && model.canvasRandom.chance(0.4)
+                    ? model.canvasRandom.pick(canvases)
+                    : model.freeCanvasPath()
+            if (path === undefined) {
+                return undefined
+            }
+            const text = model.canvas()
+            model.write(path, text)
+            return { do: 'write', why: `a canvas ${path}`, files: { [path]: text } }
+        }
         const path = model.freePath()
         if (path === undefined) {
             return undefined
@@ -614,7 +744,7 @@ function expand(action: Action | Move): Action[] {
 export function caseOf(seed: number): Case {
     const random = new Random(seed)
     const denyList = [SHED, ...(random.chance(0.2) ? ['Garden/Herbs'] : [])]
-    const model = new Model(random, denyList)
+    const model = new Model(random, denyList, seed)
     model.write(INVENTORY, '---\ntags: a\n---\nA rake and a spade.\n')
     // Each folder of the deny list has a note: a deny list that names no folder refuses every run.
     if (denyList.includes('Garden/Herbs')) {
@@ -633,9 +763,17 @@ export function caseOf(seed: number): Case {
             model.write(path, model.text())
         }
     }
+    // Canvases whose cards name the notes above (R129, issue 161).
+    const canvases = model.canvasRandom.chance(0.5) ? model.canvasRandom.between(1, 2) : 0
+    for (let index = 0; index < canvases; index++) {
+        const path = model.freeCanvasPath()
+        if (path !== undefined) {
+            model.write(path, model.canvas())
+        }
+    }
     const vault = Object.fromEntries(model.files)
     // The first step publishes some notes, so that the later steps have a site to change.
-    const first = { include: random.some(model.candidates(), 0.8) }
+    const first = { include: [...random.some(model.candidates(), 0.8), ...model.someCanvases(0.8)] }
     model.publish(first)
     const steps: Action[] = [
         { do: 'publish', why: 'a first publication', selection: first, time: timeOf(0) }

@@ -31,14 +31,14 @@ fn writes_an_empty_plan_with_its_id_when_no_note_is_included() {
     let text = String::from_utf8(output.stdout).expect("the plan is UTF-8");
     let (id, plan) = text
         .strip_prefix(
-            "{\n  \"attachmentsRemoved\": [],\n  \"configurationChanged\": false,\n  \"id\": \"",
+            "{\n  \"attachmentsRemoved\": [],\n  \"configurationChanged\": false,\n  \"heldCanvases\": [],\n  \"id\": \"",
         )
         .and_then(|rest| rest.split_once("\",\n"))
         .expect("the output starts with the attachments that leave the site, then the id");
     assert_eq!(id.len(), 16);
     assert_eq!(
         plan,
-        "  \"listsNotRefreshed\": [],\n  \"listsNotRefreshedReasons\": [],\n  \"liveQueries\": [],\n  \"offline\": false,\n  \"plan\": {\n    \"edits\": [],\n    \"forcedRemove\": [],\n    \"guardedAttachments\": [],\n    \"move\": [],\n    \"publish\": [],\n    \"remove\": [],\n    \"update\": []\n  },\n  \"tooLarge\": []\n}\n"
+        "  \"listsNotRefreshed\": [],\n  \"listsNotRefreshedReasons\": [],\n  \"liveQueries\": [],\n  \"offline\": false,\n  \"plan\": {\n    \"edits\": [],\n    \"forcedRemove\": [],\n    \"guardedAttachments\": [],\n    \"move\": [],\n    \"publish\": [],\n    \"remove\": [],\n    \"update\": []\n  },\n  \"tooLarge\": [],\n  \"withheldCards\": []\n}\n"
     );
 }
 

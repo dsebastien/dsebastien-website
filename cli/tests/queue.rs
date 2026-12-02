@@ -906,10 +906,14 @@ fn the_status_lists_every_candidate_and_no_note_under_a_guard() {
     assert!(!new.iter().any(|path| path.starts_with("80 Templates/")));
     assert!(!new.iter().any(|path| path.starts_with("90 Locked Shed/")));
     assert!(!new.contains(&"10 Garden/Neighbour dispute.md".to_owned()));
-    // Only notes: no attachment, no canvas. Letter case is never ignored.
+    // Only notes and canvases (issue 161): no attachment. Letter case is
+    // never ignored.
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
-    let only_notes = new.iter().all(|path| path.ends_with(".md"));
+    let only_notes = new
+        .iter()
+        .all(|path| path.ends_with(".md") || path.ends_with(".canvas"));
     assert!(only_notes);
+    assert!(new.contains(&"50 Field guide/Bed layout.canvas".to_owned()));
 }
 
 /// The same text as in `parity/publication.spec.ts` and in the canonical form.

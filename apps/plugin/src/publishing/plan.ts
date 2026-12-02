@@ -1,6 +1,7 @@
 import { sortTooLarge } from './attachments.ts'
 import type { Attachment, TooLarge } from './attachments.ts'
 import { isVaultPath } from './configuration.ts'
+import { isCanvasFile } from './canvas.ts'
 import { eventsSince } from './edits.ts'
 import type { EditEvent } from './edits.ts'
 import { guardOfPath, IGNORE_PROPERTY } from './guards.ts'
@@ -204,12 +205,20 @@ export function computePlan(
         ...pairFrom,
         ...pairTo.filter((path) => !heldTo.has(path))
     ]
+    const paired = new Set([...pairFrom, ...pairTo])
     for (const path of [...all, ...selection.accept]) {
         if (!isVaultPath(path)) {
             refuse(path, 'is not a vault path')
         }
-        if (!path.endsWith('.md')) {
-            refuse(path, 'is not a note: its name does not end in .md')
+        // A canvas is selected as a note (R129, issue 161), but a pairing
+        // names notes only: the renames of a canvas are issue 163.
+        if (!path.endsWith('.md') && (paired.has(path) || !isCanvasFile(path))) {
+            refuse(
+                path,
+                paired.has(path)
+                    ? 'is not a note: its name does not end in .md'
+                    : 'is not a note or a canvas: its name does not end in .md or in .canvas'
+            )
         }
     }
     const twice = sortByCodePoint(all).find((path, index, paths) => paths[index + 1] === path)
@@ -372,9 +381,12 @@ function refuseObsidianPaths(scan: Scan, plan: PublicationPlan, pairs: readonly 
     }
 }
 
-/** The vault path of a note without `.md`: the text of its URL. */
+/**
+ * The vault path of a note without `.md`: the text of its URL. The URL of a
+ * canvas keeps its ending `.canvas` (D21, issue 161).
+ */
 function withoutSuffix(path: string): string {
-    return path.slice(0, -'.md'.length)
+    return isCanvasFile(path) ? path : path.slice(0, -'.md'.length)
 }
 
 /**
