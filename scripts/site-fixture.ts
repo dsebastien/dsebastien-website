@@ -4,6 +4,7 @@ import { BUDGET_SAMPLE, BUDGET_SAMPLE_CANVAS, FIXTURE_CANVASES } from '@dsebasti
 import { canonicalPath } from '@dsebastien-website/resolver'
 import {
     GONE_NOTE,
+    GROUP_IMAGE_CANVAS,
     MOVED_NOTE,
     TAKEN_DOWN_NOTE,
     startFixtureSite,
@@ -61,7 +62,11 @@ try {
     )
     console.error(`  the server error page (500), as a file: ${join(site.outDir, '500.html')}`)
     // The pages of the canvases (issue 165): the address of a canvas is the one of a note `<path>.md`.
-    for (const path of [...FIXTURE_CANVASES, ...(values.sample ? [BUDGET_SAMPLE_CANVAS] : [])]) {
+    for (const path of [
+        ...FIXTURE_CANVASES,
+        GROUP_IMAGE_CANVAS,
+        ...(values.sample ? [BUDGET_SAMPLE_CANVAS] : [])
+    ]) {
         console.error(`  a canvas: ${site.url}${canonicalPath(`${path}.md`)}`)
     }
     if (values.sample) {
