@@ -16741,6 +16741,412 @@
                     "says": "\"Boards/Shed.canvas\" is on the ignored paths of the configuration"
                 }
             ]
+        },
+        {
+            "name": "a note of a card of a canvas shows on the card after the next publication, and leaves the stored canvas with its unpublish (issue 163)",
+            "denyList": [],
+            "vault": {
+                "Note.md": "Note\n",
+                "Board.canvas": "{\"nodes\":[{\"id\":\"a\",\"type\":\"file\",\"file\":\"Note.md\",\"subpath\":\"#Secret\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}],\"edges\":[]}\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "the canvas alone: the note of its card is not published, so the card is withheld",
+                    "time": "2031-06-01T08:00:00Z",
+                    "selection": {
+                        "include": ["Board.canvas"]
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": ["Board.canvas"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "nothing of the note: no path and no heading",
+                    "vault": {},
+                    "store": {
+                        "canvases/Board.canvas": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 10,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 10,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "a run that publishes the note and does not select the canvas",
+                    "time": "2031-06-02T08:00:00Z",
+                    "selection": {
+                        "include": ["Note.md"]
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Note.md"],
+                        "published": ["Note.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the canvas was not updated by that run: its card stays withheld",
+                    "vault": {},
+                    "store": {
+                        "canvases/Board.canvas": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 10,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 10,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the queue lists no canvas, also not its technical update (issue 164 shows them)",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Note.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "the card can show now: a technical update, which a plan without paths takes",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": ["Board.canvas"],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a hold keeps it out",
+                    "selection": {
+                        "include": [],
+                        "hold": ["Board.canvas"]
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "the next publication shows the card",
+                    "time": "2031-06-03T08:00:00Z",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": ["Board.canvas"],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the card shows the published note",
+                    "vault": {},
+                    "store": {
+                        "canvases/Board.canvas": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Note.md\",\n      \"height\": 10,\n      \"id\": \"a\",\n      \"subpath\": \"#Secret\",\n      \"type\": \"file\",\n      \"width\": 10,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "unpublish",
+                    "why": "the note is unpublished: the same run withholds its card",
+                    "paths": ["Note.md"],
+                    "time": "2031-06-04T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": ["Note.md"],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": ["Note.md"],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "no path and no heading of the note stay in the stored canvas",
+                    "vault": {},
+                    "store": {
+                        "canvases/Board.canvas": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 10,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 10,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+                        "notes/Note.md": null
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "the stored canvas is the one that the scan cleans: no technical update",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                }
+            ]
+        },
+        {
+            "name": "a canvas keeps the fingerprints of its sources, moves with a line of a rename journal and pairs only with a canvas (issue 163)",
+            "denyList": [],
+            "vault": {
+                "Note.md": "Note\n",
+                "Board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"one\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "the first text of the canvas",
+                    "time": "2031-06-01T08:00:00Z",
+                    "selection": {
+                        "include": ["Board.canvas"]
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": ["Board.canvas"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "an edit of the canvas",
+                    "files": {
+                        "Board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"two\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}\n"
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "a plan without paths takes the edit",
+                    "time": "2031-06-02T08:00:00Z",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": ["Board.canvas"],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a device that lags behind has the first text again",
+                    "files": {
+                        "Board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"one\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "an older canvas is not taken by a plan without paths (R108)",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "only its path takes it",
+                    "selection": {
+                        "include": ["Board.canvas"]
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": ["Board.canvas"],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "the device catches up, and Obsidian moves the canvas: a line note of two canvases",
+                    "files": {
+                        "Area/Board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"two\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Board.canvas\",\"kind\":\"note\",\"time\":\"2031-06-03T07:00:00Z\",\"to\":\"Area/Board.canvas\"}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the old file is gone",
+                    "paths": ["Board.canvas"]
+                },
+                {
+                    "do": "publish",
+                    "why": "the move needs no selection",
+                    "time": "2031-06-03T08:00:00Z",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": [
+                            {
+                                "from": "Board.canvas",
+                                "to": "Area/Board.canvas"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the entry keeps its id, its first date and its fingerprints, and the old path is a former path",
+                    "vault": {},
+                    "store": {
+                        "canvases/Board.canvas": null,
+                        "canvases/Area/Board.canvas": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 10,\n      \"id\": \"t\",\n      \"text\": \"two\",\n      \"type\": \"text\",\n      \"width\": 10,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+                        "manifest/64501a91cc804e54.json": "{\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:e5526944ef7d8008dae4e310218bcf15b388aeac9ce1da0eacbf5c41f36dc7de\",\n  \"cleaningVersion\": 1,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:5fb7f89fae00ed7f75036a767dfbcfa34d5d7ea8bede2360b29fdefa21b4b8aa\",\n      \"sha256:937debc45068de3781caf033c5143d2e1d3daee759a8e5b50b68f62d28d5ab1f\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [\n    {\n      \"path\": \"Board.canvas\",\n      \"time\": \"2031-06-03T07:00:00Z\"\n    }\n  ],\n  \"id\": \"64501a91cc804e54\",\n  \"lastPublished\": \"2031-06-02T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Area/Board.canvas\",\n  \"sourceHash\": \"sha256:937debc45068de3781caf033c5143d2e1d3daee759a8e5b50b68f62d28d5ab1f\",\n  \"state\": \"published\"\n}\n"
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a script moves the canvas while Obsidian is closed: no line",
+                    "files": {
+                        "Other/Board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"two\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the old file is gone",
+                    "paths": ["Area/Board.canvas"]
+                },
+                {
+                    "do": "plan",
+                    "why": "a canvas is never paired with a note",
+                    "refused": true,
+                    "selection": {
+                        "include": [],
+                        "pair": [
+                            {
+                                "from": "Area/Board.canvas",
+                                "to": "Note.md"
+                            }
+                        ]
+                    },
+                    "says": "a pairing pairs two notes or two canvases"
+                },
+                {
+                    "do": "plan",
+                    "why": "the pairing of two canvases moves the entry and updates the canvas",
+                    "selection": {
+                        "include": [],
+                        "pair": [
+                            {
+                                "from": "Area/Board.canvas",
+                                "to": "Other/Board.canvas"
+                            }
+                        ]
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": ["Other/Board.canvas"],
+                        "move": [
+                            {
+                                "from": "Area/Board.canvas",
+                                "to": "Other/Board.canvas"
+                            }
+                        ],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                }
+            ]
         }
     ]
 }

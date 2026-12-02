@@ -74,7 +74,24 @@ describe('the rename journal of the plugin', () => {
         expect(await recorder.record('file', 'Alpha.md', 'Alpha.txt', MOMENT)).toBe(false)
         expect(await recorder.record('file', 'Alpha.MD', 'Beta.md', MOMENT)).toBe(false)
         expect(await recorder.record('file', 'Alpha.md', 'Alpha.md', MOMENT)).toBe(false)
+        // A file that changes its kind, between a note and a canvas (issue 163).
+        expect(await recorder.record('file', 'Alpha.md', 'Alpha.canvas', MOMENT)).toBe(false)
+        expect(await recorder.record('file', 'Board.canvas', 'Board.md', MOMENT)).toBe(false)
+        expect(await recorder.record('file', 'Board.CANVAS', 'Plan.canvas', MOMENT)).toBe(false)
         expect(files.size).toBe(0)
+    })
+
+    test('records a canvas before and after the rename as a line note (issue 163)', async () => {
+        const files = new Map<string, string>()
+        const recorder = new RenameRecorder(memoryAdapter(files), FOLDER, NAME)
+
+        expect(await recorder.record('file', 'Board.canvas', 'Area/Board.canvas', MOMENT)).toBe(
+            true
+        )
+
+        expect(files.get(`${FOLDER}/${NAME}`)).toBe(
+            '{"from":"Board.canvas","kind":"note","time":"2031-05-02T08:00:00Z","to":"Area/Board.canvas"}\n'
+        )
     })
 
     test('keeps the order of the events, also when many come at once', async () => {

@@ -484,7 +484,7 @@ struct NoteTexts {
     attachments: Vec<Attachment>,
     note_type: Option<NoteType>,
     /// The fingerprint of the text (R108), and the properties that it leaves
-    /// out. A canvas has none (issue 163).
+    /// out. A canvas: its source hash (issue 163).
     fingerprint: Option<String>,
     fingerprint_ignored: Vec<String>,
 }
@@ -594,8 +594,14 @@ fn record_for(
     } in read
     {
         if let Some(canvas) = canvas {
-            let (canvas_texts, withheld) =
+            let (mut canvas_texts, withheld) =
                 canvas_texts_of(&path, source, links, attachments, canvas);
+            // Its fingerprint is its source hash, with the list of the
+            // configuration (issue 163).
+            canvas_texts.fingerprint = Some(content_hash(&canvas_texts.source));
+            canvas_texts
+                .fingerprint_ignored
+                .clone_from(&scan.configuration.fingerprint_ignored_properties);
             withheld_cards.extend(withheld);
             texts.insert(path, canvas_texts);
             continue;
@@ -693,7 +699,7 @@ fn record_notes(texts: &BTreeMap<String, NoteTexts>) -> Result<Vec<Value>, Strin
 }
 
 /// The texts of a canvas of a plan, and its withheld cards when it has some
-/// (R129, D27): no aliases, no type, no fingerprint (issue 163).
+/// (R129, D27): no aliases, no type, and no fingerprint yet.
 fn canvas_texts_of(
     path: &str,
     source: String,
@@ -1357,8 +1363,8 @@ fn entry_of(
     time: &str,
     original: Option<&Original>,
 ) -> ManifestEntry {
-    // The entry of a canvas has no aliases, no type, no original and no
-    // fingerprints until issue 163 (R129, issue 161).
+    // The entry of a canvas has no aliases, no type and no original (R129,
+    // issue 161); its fingerprints are those of its source (issue 163).
     let canvas = is_canvas_file(path);
     let cleaned_hash = content_hash(&texts.cleaned);
     let source_hash = content_hash(&texts.source);
@@ -1634,10 +1640,70 @@ fn canvas_rewrites(
     Ok(rewrites)
 }
 
+/// The rule of a gone card in a publication (rule 2 of "The stored canvases
+/// after a removal"): a note or a canvas that is not published, or a file
+/// that the entry lists as an attachment that is under a guard now.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+fn is_gone_card(
+    device: &Device,
+    scan: &Scan,
+    published: &BTreeSet<String>,
+    file: &str,
+    entry: &ManifestEntry,
+) -> bool {
+    if file.ends_with(".md") || is_canvas_file(file) {
+        return !published.contains(file);
+    }
+    entry.attachments.iter().any(|item| {
+        item.link == file && scan.is_guarded_file(&device.vault, &item.path, &item.hash)
+    })
+}
+
+/// The rewrites of the stored canvases after the units of a publication that
+/// left out a note or a canvas (rule 5 of "The stored canvases after a
+/// removal", issue 163): every published canvas of the manifest as the run
+/// left it, also one that the run wrote, with its published entries.
+fn left_out_rewrites(
+    device: &Device,
+    scan: &Scan,
+    manifest: &BTreeMap<String, ManifestEntry>,
+) -> Result<Vec<CanvasRewrite>, String> {
+    let published: BTreeSet<String> = manifest
+        .iter()
+        .filter(|(_, entry)| entry.state == State::Published)
+        .map(|(path, _)| path.clone())
+        .collect();
+    canvas_rewrites(
+        device,
+        manifest,
+        &BTreeSet::new(),
+        &|path| content_file_of(path),
+        &|file, entry| is_gone_card(device, scan, &published, file, entry),
+    )
+}
+
+/// Rewrites the stored canvases after the units of a publication that left
+/// out a note or a canvas: every stored canvas is read again, also one that
+/// the run wrote (rule 5 of "The stored canvases after a removal", issue 163).
+/// A run that left nothing out makes no such pass.
+fn rewrite_left_out(
+    device: &Device,
+    journal: &mut Backup,
+    scan: &Scan,
+    failed: &[Value],
+    manifest: &mut BTreeMap<String, ManifestEntry>,
+    paths: &mut Vec<String>,
+) -> Result<(), String> {
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let again = left_out_rewrites(device, scan, manifest)?;
+    apply_rewrites(journal, &again, manifest, paths)
+}
+
 /// The rewrites of the stored canvases of a publication: a card is gone when
 /// its note or canvas is not published after the plan, or when the entry
 /// lists its file as an attachment that is under a guard now.
-#[allow(clippy::case_sensitive_file_extension_comparisons)]
 fn publication_rewrites(
     device: &Device,
     computed: &Computed,
@@ -1674,14 +1740,7 @@ fn publication_rewrites(
         &scan.manifest,
         &skip,
         &|path| content_file_of(moved_from.get(path).copied().unwrap_or(path)),
-        &|file, entry| {
-            if file.ends_with(".md") || is_canvas_file(file) {
-                return !published_after.contains(file);
-            }
-            entry.attachments.iter().any(|item| {
-                item.link == file && scan.is_guarded_file(&device.vault, &item.path, &item.hash)
-            })
-        },
+        &|file, entry| is_gone_card(device, scan, &published_after, file, entry),
     )
 }
 
@@ -2664,6 +2723,7 @@ fn write_all(
             done.removed.push(path.clone());
         }
     }
+    rewrite_left_out(device, journal, scan, &failed, &mut manifest, &mut paths)?;
     paths.extend(write_markers(journal, computed, !paths.is_empty(), facts)?);
     paths.extend(write_withdrawn(device, journal, computed, &manifest)?);
     // Each path one time, in the order of the writes.

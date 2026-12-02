@@ -208,20 +208,18 @@ export function computePlan(
         ...pairFrom,
         ...pairTo.filter((path) => !heldTo.has(path))
     ]
-    const paired = new Set([...pairFrom, ...pairTo])
     for (const path of [...all, ...selection.accept]) {
         if (!isVaultPath(path)) {
             refuse(path, 'is not a vault path')
         }
-        // A canvas is selected as a note (R129, issue 161), but a pairing
-        // names notes only: the renames of a canvas are issue 163.
-        if (!path.endsWith('.md') && (paired.has(path) || !isCanvasFile(path))) {
-            refuse(
-                path,
-                paired.has(path)
-                    ? 'is not a note: its name does not end in .md'
-                    : 'is not a note or a canvas: its name does not end in .md or in .canvas'
-            )
+        // A canvas is selected and paired as a note (R129, issues 161 and 163).
+        if (!path.endsWith('.md') && !isCanvasFile(path)) {
+            refuse(path, 'is not a note or a canvas: its name does not end in .md or in .canvas')
+        }
+    }
+    for (const { from, to } of selection.pair) {
+        if (isCanvasFile(from) !== isCanvasFile(to)) {
+            refuse(to, `cannot be paired with "${from}": a pairing pairs two notes or two canvases`)
         }
     }
     const twice = sortByCodePoint(all).find((path, index, paths) => paths[index + 1] === path)

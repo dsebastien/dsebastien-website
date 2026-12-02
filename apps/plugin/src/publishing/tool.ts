@@ -927,7 +927,7 @@ interface NoteTexts {
     readonly links: readonly NoteLink[]
     readonly attachments: readonly Attachment[]
     readonly noteType: NoteType | undefined
-    /** The fingerprint of the text (R108), and the properties that it leaves out. A canvas has none (issue 163). */
+    /** The fingerprint of the text (R108), and the properties that it leaves out. A canvas: its source hash (issue 163). */
     readonly fingerprint: string | undefined
     readonly fingerprintIgnored: readonly string[]
 }
@@ -1244,7 +1244,8 @@ async function recordOf(
     }[] = []
     for (const { path, text, source, links, attachments, canvas } of read) {
         if (canvas !== undefined) {
-            // A canvas: no aliases, no type, no fingerprint (issue 163).
+            // A canvas: no aliases and no type. Its fingerprint is its
+            // source hash, with the list of the configuration (issue 163).
             texts.set(path, {
                 source,
                 textHash: contentHash(text),
@@ -1253,8 +1254,8 @@ async function recordOf(
                 links,
                 attachments,
                 noteType: undefined,
-                fingerprint: undefined,
-                fingerprintIgnored: []
+                fingerprint: contentHash(source),
+                fingerprintIgnored: scan.configuration.fingerprintIgnoredProperties
             })
             notes.push({
                 attachments,
@@ -1652,8 +1653,8 @@ function entryOf(
     time: string,
     original: Original | undefined
 ): ManifestEntry {
-    // The entry of a canvas has no aliases, no type, no original and no
-    // fingerprints until issue 163 (R129, issue 161).
+    // The entry of a canvas has no aliases, no type and no original (R129,
+    // issue 161); its fingerprints are those of its source (issue 163).
     const canvas = isCanvasFile(path)
     const hashes = {
         ...(canvas ? {} : { aliases: texts.aliases.aliases }),
@@ -2238,18 +2239,30 @@ async function publicationRewrites(device: Device, computed: Computed): Promise<
         scan.manifest,
         new Set([...lists.publish, ...lists.update, ...leaving]),
         (path) => contentFileOf(movedFrom.get(path) ?? path),
-        async (file, entry) => {
-            if (file.endsWith('.md') || isCanvasFile(file)) {
-                return !publishedAfter.has(file)
-            }
-            for (const item of entry.attachments) {
-                if (item.link === file && (await scan.isGuardedFile(item.path, item.hash))) {
-                    return true
-                }
-            }
-            return false
-        }
+        goneCard(scan, publishedAfter)
     )
+}
+
+/**
+ * The rule of a gone card in a publication (rule 2 of "The stored canvases
+ * after a removal"): a note or a canvas that is not published, or a file that
+ * the entry lists as an attachment that is under a guard now.
+ */
+function goneCard(
+    scan: Scan,
+    published: ReadonlySet<string>
+): (file: string, entry: ManifestEntry) => Promise<boolean> {
+    return async (file, entry) => {
+        if (file.endsWith('.md') || isCanvasFile(file)) {
+            return !published.has(file)
+        }
+        for (const item of entry.attachments) {
+            if (item.link === file && (await scan.isGuardedFile(item.path, item.hash))) {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 /**
@@ -2503,24 +2516,27 @@ async function writeAll(
     }
     // The stored canvases that showed a note or a file that the run takes
     // away: they fail as a forced removal does (business rule 4).
-    for (const rewrite of run.rewrites) {
-        try {
-            for (const file of [
-                { path: contentFileOf(rewrite.path), text: rewrite.cleaned },
-                { path: manifestFile(rewrite.entry.id), text: toCanonicalJson(rewrite.entry) }
-            ]) {
-                if (await journal.apply(file)) {
-                    written.push(file.path)
+    const rewriteCanvases = async (rewrites: readonly CanvasRewrite[]): Promise<void> => {
+        for (const rewrite of rewrites) {
+            try {
+                for (const file of [
+                    { path: contentFileOf(rewrite.path), text: rewrite.cleaned },
+                    { path: manifestFile(rewrite.entry.id), text: toCanonicalJson(rewrite.entry) }
+                ]) {
+                    if (await journal.apply(file)) {
+                        written.push(file.path)
+                    }
                 }
+                manifest.set(rewrite.path, rewrite.entry)
+            } catch (error) {
+                throw new Stop(
+                    `the canvas "${rewrite.path}" could not withhold a card of a note that leaves: ${messageOf(error)}`,
+                    { cause: error }
+                )
             }
-            manifest.set(rewrite.path, rewrite.entry)
-        } catch (error) {
-            throw new Stop(
-                `the canvas "${rewrite.path}" could not withhold a card of a note that leaves: ${messageOf(error)}`,
-                { cause: error }
-            )
         }
     }
+    await rewriteCanvases(run.rewrites)
     const failed: { path: string; reason: string }[] = []
     const done = { published: [] as string[], updated: [] as string[], removed: [] as string[] }
     const apply = async (path: string, list: string[], unit: () => Unit): Promise<void> => {
@@ -2586,6 +2602,24 @@ async function writeAll(
                 attachments: []
             }
         })
+    }
+
+    // A note or a canvas that the run left out is not published after it:
+    // every stored canvas is read again, also one that the run wrote (rule 5
+    // of "The stored canvases after a removal", issue 163).
+    if (failed.length > 0) {
+        const publishedNow = new Set(
+            [...manifest].filter(([, entry]) => entry.state === 'published').map(([path]) => path)
+        )
+        await rewriteCanvases(
+            await canvasRewrites(
+                device,
+                manifest,
+                new Set(),
+                contentFileOf,
+                goneCard(scan, publishedNow)
+            )
+        )
     }
 
     // The read marker of the journals goes with the same commit (R66).

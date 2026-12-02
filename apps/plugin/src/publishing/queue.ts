@@ -6,8 +6,14 @@ import {
     tooLargeOf
 } from './attachments.ts'
 import type { TooLarge } from './attachments.ts'
-import { bytesHash } from './hash.ts'
-import { CANVAS_CLEANING_VERSION, canvasTargets, isCanvasFile, readCanvas } from './canvas.ts'
+import { bytesHash, contentHash } from './hash.ts'
+import {
+    CANVAS_CLEANING_VERSION,
+    canvasTargets,
+    cleanCanvas,
+    isCanvasFile,
+    readCanvas
+} from './canvas.ts'
 import type { ReadCanvas } from './canvas.ts'
 import { CLEANING_VERSION, sourceOf } from './clean.ts'
 import type { Configuration } from './configuration.ts'
@@ -691,6 +697,15 @@ export async function computeQueue(input: {
         published: shownNow,
         index
     }
+    // The hash of the cleaned canvas that a published canvas has now: a card
+    // whose state changed makes it a technical update, also where `links`
+    // cannot see it (section "Technical updates of a canvas", issue 163).
+    const cleanedNow = (path: string): string | undefined => {
+        const read = canvases.get(path)
+        return read === undefined
+            ? undefined
+            : contentHash(cleanCanvas(read, path, canvasContext).cleaned)
+    }
     const targetsAt = (path: string): Targets => {
         if (isCanvasFile(path)) {
             const read = canvases.get(path)
@@ -722,7 +737,8 @@ export async function computeQueue(input: {
                 notes.get(path)?.sourceHash === entry.sourceHash &&
                 entry.cleaningVersion === cleaningVersionOf(path) &&
                 (await tooLargeOf(path, targets.files, files)).length === 0 &&
-                sameLinks(targets.links, entry.links)
+                sameLinks(targets.links, entry.links) &&
+                (!isCanvasFile(path) || cleanedNow(path) === entry.cleanedHash)
             ) {
                 for (const file of targets.files) {
                     hashed.add(file.path)
@@ -787,6 +803,8 @@ export async function computeQueue(input: {
             entry.cleaningVersion !== cleaningVersionOf(path) ||
             // A target was made, moved or removed, or a guard now excludes it.
             !sameLinks(targets.links, entry.links) ||
+            // A card of a canvas is shown or withheld now and was not (issue 163).
+            (isCanvasFile(path) && cleanedNow(path) !== entry.cleanedHash) ||
             // A file was added, changed, moved or removed, or a guard now excludes it.
             !sameAttachments(await attachmentsOf(targets.files, files), entry.attachments) ||
             // The Starter Kit gives the note another type, or the type changed.
@@ -942,15 +960,10 @@ export async function computeQueue(input: {
         new: sortByCodePoint(lists.new),
         olderThanPublished: sortByCodePoint(lists.olderThanPublished),
         // A note at the new path of a move waits for the publication of the move.
-        // A pairing names notes only: the renames of a canvas are issue 163.
         pairings: pairingsOf(
-            missing.filter(
-                (path) => !moves.moves.some((move) => move.to === path) && !isCanvasFile(path)
-            ),
+            missing.filter((path) => !moves.moves.some((move) => move.to === path)),
             // Never to a path that the plan refuses (rule 4 of "Paths", issue 115).
-            lists.new.filter(
-                (path) => !isChangedByObsidian(path) && !twins.has(path) && !isCanvasFile(path)
-            ),
+            lists.new.filter((path) => !isChangedByObsidian(path) && !twins.has(path)),
             manifest,
             notes
         ),
@@ -1055,13 +1068,22 @@ async function canvasScanned(
         ignored: false,
         readsPublication: false,
         canvas: read === undefined || 'held' in read ? undefined : read,
-        note: { textHash: hash, sourceHash: hash, stateIsSet: false, namesState: false }
+        // Its fingerprint is its source hash: it has no properties (issue 163).
+        note: {
+            textHash: hash,
+            sourceHash: hash,
+            stateIsSet: false,
+            namesState: false,
+            ...(published ? { fingerprint: hash } : {})
+        }
     }
 }
 
 /**
  * The pairings of the queue (PUB-62): a source hash of exactly one published
  * note of `missing` and of exactly one candidate that has no manifest entry.
+ * The notes and the canvases are paired apart, each kind with its own counts
+ * (issue 163).
  */
 function pairingsOf(
     missing: readonly string[],
@@ -1072,7 +1094,8 @@ function pairingsOf(
     const group = (paths: Iterable<[string, string]>): Map<string, string[]> => {
         const groups = new Map<string, string[]>()
         for (const [hash, path] of paths) {
-            groups.set(hash, [...(groups.get(hash) ?? []), path])
+            const key = `${isCanvasFile(path) ? 'canvas' : 'note'} ${hash}`
+            groups.set(key, [...(groups.get(key) ?? []), path])
         }
         return groups
     }

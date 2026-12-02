@@ -637,6 +637,26 @@
             "valid": true
         },
         {
+            "name": "a canvas (issue 163)",
+            "text": "{\"from\":\"A.canvas\",\"kind\":\"note\",\"time\":\"2031-05-01T08:00:00Z\",\"to\":\"B/A.canvas\"}",
+            "valid": true
+        },
+        {
+            "name": "a note that becomes a canvas (issue 163)",
+            "text": "{\"from\":\"A.md\",\"kind\":\"note\",\"time\":\"2031-05-01T08:00:00Z\",\"to\":\"A.canvas\"}",
+            "valid": false
+        },
+        {
+            "name": "a canvas that becomes a note (issue 163)",
+            "text": "{\"from\":\"A.canvas\",\"kind\":\"note\",\"time\":\"2031-05-01T08:00:00Z\",\"to\":\"A.md\"}",
+            "valid": false
+        },
+        {
+            "name": "a canvas in capital letters (issue 163)",
+            "text": "{\"from\":\"A.CANVAS\",\"kind\":\"note\",\"time\":\"2031-05-01T08:00:00Z\",\"to\":\"B.canvas\"}",
+            "valid": false
+        },
+        {
             "name": "a folder",
             "text": "{\"from\":\"Old\",\"kind\":\"folder\",\"time\":\"2031-05-01T08:00:00Z\",\"to\":\"New/Old\"}",
             "valid": true
