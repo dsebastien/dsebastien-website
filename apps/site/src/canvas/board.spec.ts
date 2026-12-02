@@ -491,6 +491,16 @@ describe('titles from far, text from near, a flight to a card (issue 168, D22)',
         expect(picture.querySelector('rect')?.getAttribute('stroke-width')).toBe('2')
     })
 
+    test('a click that a capture of the pointer gives to the picture flies to the card under it', () => {
+        const { picture } = started()
+        const whole = picture.getAttribute('viewBox')
+        const title = cardOf(picture, 1).querySelector('[data-cv-far] rect')
+        Object.defineProperty(document, 'elementFromPoint', { value: () => title })
+
+        click(picture)
+        expect(picture.getAttribute('viewBox')).not.toBe(whole)
+    })
+
     test('a click on a link of a card opens it: no flight', () => {
         const { picture } = started()
         const whole = picture.getAttribute('viewBox')

@@ -134,7 +134,12 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
         })
     }
     picture.addEventListener('click', (event) => {
-        const target = event.target as Element
+        // A click that a capture of the pointer gave to the picture (Firefox,
+        // after a drag that ended outside it) is on what lies under it.
+        const target =
+            event.target === picture
+                ? (document.elementFromPoint(event.clientX, event.clientY) ?? picture)
+                : (event.target as Element)
         const card = target.closest('[data-cv-card]')
         if (card !== null && target.closest('a,button,input,select,audio,video') === null) fly(card)
     })
