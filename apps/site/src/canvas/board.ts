@@ -1,0 +1,302 @@
+import { startFullScreen } from '../graph/full-screen.ts'
+import {
+    PAN_STEP,
+    resized,
+    wheelFactor,
+    wheelZooms,
+    ZOOM_STEP,
+    type Transform
+} from '../graph/transform.ts'
+import {
+    canZoom,
+    DRAG_START,
+    fingersMove,
+    fitOf,
+    keptOf,
+    limitsOf,
+    movedBy,
+    viewBoxOf,
+    zoomedAt,
+    type Box,
+    type CanvasFrame,
+    type Point
+} from './view.ts'
+
+// The zoom and the pan of a board (issue 167, D15, D28), by the rules of the
+// graphs of the site (R115, R122). The script of the page (`board-loader.ts`)
+// imports this module at the first use of a board, and gives it the events
+// that came while it loaded. It changes one attribute, the `viewBox` of the
+// picture: the cards stay sharp at every scale, and no `style` attribute is
+// written (the policy of the pages refuses one).
+//
+// - The wheel zooms at the place of the pointer: always on the page of a
+//   canvas; on a board in a note (an embed, `data-cv-embed`) only when the
+//   board has the focus, the control key is held or the board fills the
+//   screen (`wheelZooms()` of the graphs). At an end of the range the wheel
+//   scrolls the page.
+// - A drag moves the board, also from a card or a link; a press that moves
+//   less than `DRAG_START` stays a click, and the click that ends a drag
+//   opens nothing. The text of a card on the board cannot be selected.
+// - Two fingers move and zoom the board, one finger scrolls the page; in the
+//   full screen one finger moves the board.
+// - With the focus: the arrow keys move, `+` and `-` zoom, `0` shows the
+//   whole canvas. The buttons zoom, show the whole canvas and go full screen
+//   (`graph/full-screen.ts`).
+// The view changes at once, with no motion, for every reader.
+
+/** What the buttons of a board do. */
+export type BoardAction = 'in' | 'out' | 'fit' | 'full'
+
+/** A board that moves. */
+export interface LiveBoard {
+    act(action: BoardAction): void
+    /** Takes an event that came before the module was loaded. */
+    handle(event: Event): void
+}
+
+/** The keys that a board with the focus takes. */
+export const BOARD_KEYS: ReadonlySet<string> = new Set([
+    'ArrowLeft',
+    'ArrowRight',
+    'ArrowUp',
+    'ArrowDown',
+    '+',
+    '=',
+    '-',
+    '0'
+])
+
+/** Makes a board move. `figure` is the element `[data-cv-board]` of the page. */
+export function startBoard(figure: HTMLElement): LiveBoard | undefined {
+    const document = figure.ownerDocument
+    const window = document.defaultView
+    const picture = figure.querySelector<SVGSVGElement>('[data-cv-picture]')
+    const full = figure.querySelector<HTMLElement>('[data-cv-full]')
+    if (window === null || picture === null || full === null) return undefined
+    const always = !figure.hasAttribute('data-cv-embed')
+    const base = picture.viewBox.baseVal
+    const frame: CanvasFrame = { x: base.x, y: base.y, width: base.width, height: base.height }
+    const screen = startFullScreen(full, figure.querySelector('[data-cv-fullscreen]'))
+
+    /**
+     * The size of the picture. Out of the full screen its height follows its
+     * width with the shape of the canvas, as the static board, so a view
+     * never changes the height of the page.
+     */
+    const measure = (): Box => {
+        const { width, height } = picture.getBoundingClientRect()
+        return screen.active
+            ? { width, height }
+            : { width, height: (width * frame.height) / frame.width }
+    }
+    let box = measure()
+    let view: Transform = fitOf(frame, box)
+    const show = (next: Transform): void => {
+        if (box.width <= 0 || box.height <= 0) return
+        view = keptOf(next, frame, box)
+        picture.setAttribute('viewBox', viewBoxOf(view, box))
+    }
+    const limits = () => limitsOf(frame, box)
+    const middle = (): Point => ({ x: box.width / 2, y: box.height / 2 })
+    const pointOf = (place: { clientX: number; clientY: number }): Point => {
+        const rectangle = picture.getBoundingClientRect()
+        return { x: place.clientX - rectangle.left, y: place.clientY - rectangle.top }
+    }
+    const zoom = (factor: number, at: Point = middle()): void => {
+        show(zoomedAt(view, at, factor, frame, box))
+    }
+
+    // A change of the size of the picture (a full screen, a turn of a phone)
+    // keeps the zoom against the whole canvas and the point in the middle (R122).
+    new window.ResizeObserver(() => {
+        const next = measure()
+        if (next.width <= 0 || next.height <= 0) return
+        if (next.width === box.width && next.height === box.height) return
+        const whole = view.scale <= limits().minimum
+        const before = { ...box, fit: fitOf(frame, box).scale }
+        box = next
+        show(
+            whole || before.width <= 0
+                ? fitOf(frame, box)
+                : resized(view, before, { ...box, fit: fitOf(frame, box).scale })
+        )
+    }).observe(picture)
+
+    const onWheel = (event: WheelEvent): void => {
+        const control = event.ctrlKey || event.metaKey
+        const zooms = wheelZooms({
+            always,
+            focused: picture.contains(document.activeElement),
+            ctrl: control,
+            full: screen.active
+        })
+        if (!zooms) return
+        const factor = wheelFactor(event.deltaY, event.deltaMode)
+        if (!canZoom(view, factor, limits())) {
+            // At an end of the range the page scrolls; in the full screen no page is left,
+            // and the control key would zoom the whole page.
+            if (screen.active || control) event.preventDefault()
+            return
+        }
+        event.preventDefault()
+        zoom(factor, pointOf(event))
+    }
+    picture.addEventListener('wheel', onWheel, { passive: false })
+
+    // A mouse or a pen: a press that moves is a drag, wherever it starts.
+    let pressed: { id: number; x: number; y: number; travelled: number } | undefined
+    let dragging = false
+    /** True after a drag, until the next press: the click that ends a drag opens nothing. */
+    let dragged = false
+    const release = (): void => {
+        pressed = undefined
+        if (dragging) {
+            dragging = false
+            dragged = true
+        }
+    }
+    picture.addEventListener(
+        'click',
+        (event) => {
+            if (!dragged) return
+            dragged = false
+            event.preventDefault()
+            event.stopPropagation()
+        },
+        true
+    )
+    const onPointerDown = (event: PointerEvent): void => {
+        dragged = false
+        if (event.pointerType === 'touch' || event.button !== 0) return
+        // The press gives the board the focus, so the keys and the wheel are for it.
+        if (!picture.contains(document.activeElement)) picture.focus({ preventScroll: true })
+        pressed = { id: event.pointerId, x: event.clientX, y: event.clientY, travelled: 0 }
+    }
+    picture.addEventListener('pointerdown', onPointerDown)
+    picture.addEventListener('pointermove', (event) => {
+        if (pressed?.id !== event.pointerId) return
+        if (event.buttons === 0) {
+            // The button went up while the module loaded, or outside the window.
+            release()
+            return
+        }
+        const dx = event.clientX - pressed.x
+        const dy = event.clientY - pressed.y
+        pressed = {
+            id: pressed.id,
+            x: event.clientX,
+            y: event.clientY,
+            travelled: pressed.travelled + Math.hypot(dx, dy)
+        }
+        if (!dragging && pressed.travelled >= DRAG_START) {
+            dragging = true
+            // The board keeps the pointer: the release is then no click on a link of a card.
+            picture.setPointerCapture(event.pointerId)
+        }
+        if (dragging) show(movedBy(view, dx, dy))
+    })
+    picture.addEventListener('pointerup', release)
+    picture.addEventListener('pointercancel', release)
+    // The drag has the mouse: no selection of text, no drag of a link or an image by the browser.
+    picture.addEventListener('selectstart', (event) => {
+        event.preventDefault()
+    })
+    picture.addEventListener('dragstart', (event) => {
+        event.preventDefault()
+    })
+
+    // Fingers: two move and zoom the board, one scrolls the page (in the full screen, the board).
+    let fingers = new Map<number, Point>()
+    let travelled = 0
+    const placesOf = (event: TouchEvent): Map<number, Point> =>
+        new Map([...event.touches].map((touch) => [touch.identifier, pointOf(touch)]))
+    const onTouchStart = (event: TouchEvent): void => {
+        fingers = placesOf(event)
+        travelled = 0
+        // One finger in the full screen keeps its tap: only its move is for the board.
+        if (fingers.size >= 2 && event.cancelable) event.preventDefault()
+    }
+    const onTouchMove = (event: TouchEvent): void => {
+        const now = placesOf(event)
+        if (fingersMove(now.size, screen.active) === 'page') {
+            fingers = now
+            return
+        }
+        if (event.cancelable) event.preventDefault()
+        const moves = [...now].flatMap(([id, place]) => {
+            const before = fingers.get(id)
+            return before === undefined ? [] : [{ before, place }]
+        })
+        const [one, two] = moves
+        if (one !== undefined && two !== undefined) {
+            const before = {
+                x: (one.before.x + two.before.x) / 2,
+                y: (one.before.y + two.before.y) / 2
+            }
+            const after = { x: (one.place.x + two.place.x) / 2, y: (one.place.y + two.place.y) / 2 }
+            const spanBefore = Math.hypot(one.before.x - two.before.x, one.before.y - two.before.y)
+            const span = Math.hypot(one.place.x - two.place.x, one.place.y - two.place.y)
+            const zoomed =
+                spanBefore > 0 ? zoomedAt(view, before, span / spanBefore, frame, box) : view
+            show(movedBy(zoomed, after.x - before.x, after.y - before.y))
+        } else if (one !== undefined) {
+            const dx = one.place.x - one.before.x
+            const dy = one.place.y - one.before.y
+            travelled += Math.hypot(dx, dy)
+            if (travelled >= DRAG_START) dragged = true
+            show(movedBy(view, dx, dy))
+        }
+        fingers = now
+    }
+    const onTouchEnd = (event: TouchEvent): void => {
+        fingers = placesOf(event)
+    }
+    picture.addEventListener('touchstart', onTouchStart, { passive: false })
+    picture.addEventListener('touchmove', onTouchMove, { passive: false })
+    picture.addEventListener('touchend', onTouchEnd)
+    picture.addEventListener('touchcancel', onTouchEnd)
+
+    const onKey = (event: KeyboardEvent): void => {
+        if (event.target !== picture || !BOARD_KEYS.has(event.key)) return
+        if (event.ctrlKey || event.metaKey || event.altKey) return
+        const moves: Partial<Record<string, [number, number]>> = {
+            ArrowLeft: [PAN_STEP, 0],
+            ArrowRight: [-PAN_STEP, 0],
+            ArrowUp: [0, PAN_STEP],
+            ArrowDown: [0, -PAN_STEP]
+        }
+        const move = moves[event.key]
+        if (move !== undefined) show(movedBy(view, move[0], move[1]))
+        else if (event.key === '0') show(fitOf(frame, box))
+        else zoom(event.key === '-' ? 1 / ZOOM_STEP : ZOOM_STEP)
+        event.preventDefault()
+    }
+    picture.addEventListener('keydown', onKey)
+
+    const board: LiveBoard = {
+        act(action) {
+            if (action === 'in') zoom(ZOOM_STEP)
+            else if (action === 'out') zoom(1 / ZOOM_STEP)
+            else if (action === 'fit') show(fitOf(frame, box))
+            else screen.toggle()
+        },
+        handle(event) {
+            if (event.type === 'wheel') onWheel(event as WheelEvent)
+            else if (event.type === 'pointerdown') onPointerDown(event as PointerEvent)
+            else if (event.type === 'keydown') onKey(event as KeyboardEvent)
+            else if (event.type === 'touchstart') onTouchStart(event as TouchEvent)
+            else if (event.type === 'touchmove') onTouchMove(event as TouchEvent)
+        }
+    }
+    for (const [selector, action] of [
+        ['[data-cv-zoom="in"]', 'in'],
+        ['[data-cv-zoom="out"]', 'out'],
+        ['[data-cv-fit]', 'fit']
+    ] as const) {
+        figure.querySelector(selector)?.addEventListener('click', () => {
+            board.act(action)
+        })
+    }
+    figure.setAttribute('data-cv-live', '')
+    return board
+}

@@ -11,6 +11,8 @@ import { publishedSite } from '../../../published-site.ts'
 // address is the vault path with `.canvas` (D21). Until issue 173 puts it
 // into the search, the sitemaps and the lists, it says noindex, and it has
 // no `data-pagefind-body`, so the full-text index does not read it.
+// Its script shows the bar of the board and loads the zoom and the pan at
+// the first use of the board, never with the page (issue 167, R57).
 
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
@@ -32,4 +34,8 @@ const html = await site.canvasPageOf(canvas.vaultPath)
         {canvas.title}
     </h1>
     <div data-canvas set:html={html} />
+    <script>
+        import { startBoards } from '../../../canvas/board-loader.ts'
+        startBoards(document)
+    </script>
 </Page>

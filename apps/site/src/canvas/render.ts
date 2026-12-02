@@ -10,11 +10,17 @@ import { arrowHead, chipBox, drawingOrder, edgePath, frameOf, readingOrder } fro
 // (`components.css`): the list on a narrow screen, the board from the medium
 // one, and two radio buttons before them that choose one with no script; the
 // form that is not shown is `display: none`, so a screen reader meets one.
-// The board is as wide as its column and never wider. Its cards show their
-// links as plain text until the zoom of issue 167: on a phone they would be
-// too small to touch (R95); the list holds every link. A preset color is a
+// The board is as wide as its column and never wider. Its cards hold their
+// links, as the text of a note (`data-note-body`, R95): a drag from a link
+// moves the board and a click opens it (issue 167, D28). A preset color is a
 // class of a token (`cv-c1` to `cv-c6`); a hexadecimal color is an
 // attribute of SVG (point 6 of the issue).
+//
+// The gestures (issue 167): under the picture, a bar of four buttons (zoom
+// out, zoom in, the whole canvas, full screen), hidden until the script of
+// the page shows it (`board-loader.ts`): with no script it could do nothing.
+// The picture and its bar are in one box that goes full screen, with the
+// rules of the full screen of a graph (`local-graph-view`, R122).
 
 /** The words of the chip of a withheld card (D6, business rule 5): they name nothing. */
 export const NOT_PUBLISHED = 'Not published'
@@ -55,15 +61,6 @@ function hexColor(color: string | undefined): string | undefined {
 /** The HTML of a card with no id: the board and the list both hold it. */
 function withoutIds(html: string): string {
     return html.replace(/\sid="[^"]*"/gu, '')
-}
-
-/**
- * The HTML of a card on the board, with its links as plain text: until the
- * zoom of issue 167, a board that fits a phone has links too small to touch
- * (R95), and the list holds every link of the cards.
- */
-function withoutLinks(html: string): string {
-    return html.replace(/<a\b[^>]*>/gu, '<span>').replace(/<\/a>/gu, '</span>')
 }
 
 function isEmptyText(node: CanvasNode): boolean {
@@ -138,13 +135,40 @@ function board(
         }
         const card = shown.get(node.id)
         const place = `x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}"`
+        // The text of a card has no clip of its own: the `foreignObject` clips it,
+        // and WebKit draws a card with a layer of its own at a wrong place (D11).
         parts.push(
-            `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full overflow-hidden rounded-card bg-surface px-4 py-3 text-sm">${withoutLinks(withoutIds(card?.html ?? ''))}</div></foreignObject>`,
+            `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${withoutIds(card?.html ?? '')}</div></foreignObject>`,
             `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`
         )
     }
     const box = `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`
-    return `<figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><svg viewBox="${box}" width="100%" class="block w-full text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}">${parts.join('')}</svg></figure>`
+    return `<figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture>${parts.join('')}</svg>${controls()}</div></figure>`
+}
+
+/** A button of the bar of a board, with its icon (the icons of the graphs). */
+function button(name: string, data: string, icon: string): string {
+    return `<button type="button" class="group button-quiet h-11 w-11 shrink-0 p-0" aria-label="${name}" title="${name}" ${data}><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${icon}</svg></button>`
+}
+
+/** The bar of a board: hidden until the script of the page shows it, as with no script it could do nothing. */
+function controls(): string {
+    const buttons = [
+        button('Zoom out', 'data-cv-zoom="out"', '<path d="M5 12h14"/>'),
+        button('Zoom in', 'data-cv-zoom="in"', '<path d="M12 5v14M5 12h14"/>'),
+        button(
+            'Show the whole canvas',
+            'data-cv-fit',
+            '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"/>'
+        ),
+        // A toggle with one name (R122): its icon follows `aria-pressed`.
+        button(
+            'Full screen',
+            'data-cv-fullscreen aria-pressed="false"',
+            '<path class="group-aria-pressed:hidden" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="hidden group-aria-pressed:inline" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
+        )
+    ]
+    return `<div class="flex justify-end gap-1 border-t border-border px-3 py-1" data-cv-controls hidden>${buttons.join('')}</div>`
 }
 
 /** The title of a node for the list and the edges. */
