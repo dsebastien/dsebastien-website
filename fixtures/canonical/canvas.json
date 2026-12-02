@@ -1,5 +1,5 @@
 {
-    "about": "Shared cases of the cleaned canvas (documentation/Canonical Form.md, section \"Canvases\": the cleaned canvas, rule 4 of the entry of a canvas). One small vault for every case: files, the files of the scan and of the folders of the deny list; guarded, the files that a guard excludes (a folder of the deny list, the ignore property, an Obsidian twin); published, the notes and canvases that are published after the plan. Each case has a canvas at path, as a text or as bytes in hexadecimal (hex), and either held (the canvas is held with a message) or the cleaned canvas in the canonical form, the items of links, the link paths and paths of the attachments, and the file of each withheld card in the order of the nodes. The TypeScript tests and the Rust tests read this file. Every name is invented; each expected text was read and checked by hand against the rules.",
+    "about": "Shared cases of the cleaned canvas (documentation/Canonical Form.md, section \"Canvases\": the cleaned canvas, rule 4 of the entry of a canvas). One small vault for every case: files, the files of the scan and of the folders of the deny list; guarded, the files that a guard excludes (a folder of the deny list, the ignore property, an Obsidian twin); published, the notes and canvases that are published after the plan. Each case has a canvas at path, as a text or as bytes in hexadecimal (hex), and either held (the canvas is held with a message) or the cleaned canvas in the canonical form, the items of links, the link paths and paths of the attachments, the file of each withheld file card and the address of each withheld link card, in the order of the nodes. The TypeScript tests and the Rust tests read this file. Every name is invented; each expected text was read and checked by hand against the rules. The list stored holds stored cleaned canvases, the files that are gone, and the text and the files of the rewrite (section \"The stored canvases after a removal\"), or unchanged.",
     "files": [
         "Boards/Beds.canvas",
         "Boards/Shed.canvas",
@@ -33,7 +33,8 @@
             "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e1\",\n      \"label\": \"costs\",\n      \"toNode\": \"f\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 60,\n      \"id\": \"t\",\n      \"text\": \"Sow\\nbeans\",\n      \"type\": \"text\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"4\",\n      \"height\": 60,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 100\n    },\n    {\n      \"height\": 200,\n      \"id\": \"g\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 260,\n      \"x\": -20,\n      \"y\": -20\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": ["Private/Plans.md"]
+            "withheld": ["Private/Plans.md"],
+            "withheldAddresses": []
         },
         {
             "name": "a card of a published note with a heading stays, and gives an item of links with its file as the link",
@@ -47,7 +48,8 @@
                 }
             ],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "a card of a note that is not published, of a note under a guard and of a note of a folder of the deny list are withheld, with no item",
@@ -56,7 +58,8 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"#ff0000\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": ["10 Garden/Seed list.md", "Private/Costs.md", "Denied/Secret plan.md"]
+            "withheld": ["10 Garden/Seed list.md", "Private/Costs.md", "Denied/Secret plan.md"],
+            "withheldAddresses": []
         },
         {
             "name": "a card of a note that the manifest has as published but that the scan did not find is withheld",
@@ -65,7 +68,8 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": ["10 Garden/Gone.md"]
+            "withheld": ["10 Garden/Gone.md"],
+            "withheldAddresses": []
         },
         {
             "name": "a card of an image is an attachment; a card of an image of the deny list, of an image with an Obsidian twin and of a missing image is withheld",
@@ -83,7 +87,8 @@
                     "path": "Attachments/plot.png"
                 }
             ],
-            "withheld": ["Denied/key.png", "Attachments/plot b.png", "Attachments/none.png"]
+            "withheld": ["Denied/key.png", "Attachments/plot b.png", "Attachments/none.png"],
+            "withheldAddresses": []
         },
         {
             "name": "a card names its file exactly: another letter case, a link path and a path from the folder of the canvas are withheld",
@@ -98,7 +103,8 @@
                 "Compost basics",
                 "/10 Garden/Compost basics.md",
                 "../10 Garden/Compost basics.md"
-            ]
+            ],
+            "withheldAddresses": []
         },
         {
             "name": "a card of a published canvas stays and gives no item; a card of a canvas that is not published, of a name in .CANVAS and of a note in .MD is withheld",
@@ -111,7 +117,8 @@
                 "Boards/Draft board.canvas",
                 "Boards/Wall.CANVAS",
                 "10 Garden/Plot notes.MD"
-            ]
+            ],
+            "withheldAddresses": []
         },
         {
             "name": "the links of a text card follow the rules of a note: a note that is not published gives its item, a file under a guard and a canvas give none",
@@ -134,7 +141,8 @@
                     "path": "Attachments/plot.png"
                 }
             ],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "a text link and a card of the same file give one item; the item of the text comes first",
@@ -153,7 +161,8 @@
                     "path": "Attachments/plot.png"
                 }
             ],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "a key that the allow list does not name is left out of every node and edge, also a key that names a file",
@@ -162,7 +171,8 @@
             "cleaned": "{\n  \"edges\": [\n    {\n      \"color\": \"2\",\n      \"fromEnd\": \"arrow\",\n      \"fromNode\": \"t\",\n      \"fromSide\": \"top\",\n      \"id\": \"e\",\n      \"label\": \"leads to\",\n      \"toEnd\": \"none\",\n      \"toNode\": \"f\",\n      \"toSide\": \"left\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Plain\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l\",\n      \"type\": \"link\",\n      \"url\": \"https://example.org/beds\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": ["Private/Plans.md"]
+            "withheld": ["Private/Plans.md"],
+            "withheldAddresses": []
         },
         {
             "name": "a node of a plugin is left out whole, whatever its keys, and so are its edges",
@@ -171,7 +181,8 @@
             "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e4\",\n      \"toNode\": \"t\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Kept\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "an edge of a withheld card stays",
@@ -180,7 +191,8 @@
             "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e\",\n      \"label\": \"the private plan\",\n      \"toNode\": \"f\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Costs\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": ["Private/Plans.md"]
+            "withheld": ["Private/Plans.md"],
+            "withheldAddresses": []
         },
         {
             "name": "a text keeps a carriage return alone; a pair with a line feed becomes a line feed; labels keep theirs",
@@ -189,7 +201,8 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"one\\ntwo\\rthree\\n\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g\",\n      \"label\": \"a\\r\\nb\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "a whole number in another form is that number: 1.0, -0, 1e2",
@@ -198,7 +211,8 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 9007199254740991,\n      \"id\": \"t\",\n      \"text\": \"\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 1,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "an empty object is a canvas with no node and no edge",
@@ -207,7 +221,8 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": []\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
         },
         {
             "name": "a canvas with spaces and line ends of Windows around its data",
@@ -216,7 +231,29 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": []\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
+        },
+        {
+            "name": "a link card keeps only an absolute http or https address; every other address is a withheld card",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"l1\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"https://example.org/beds?a=1#top\",\"color\":\"2\"},{\"id\":\"l2\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"http://example.org\"},{\"id\":\"l3\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"obsidian://open?vault=V&file=Private%2FPlans\"},{\"id\":\"l4\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"file:///C:/Vault/Private/Plans.md\"},{\"id\":\"l5\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"javascript:alert(1)\"},{\"id\":\"l6\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"HTTPS://example.org\"},{\"id\":\"l7\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"https://\"},{\"id\":\"l8\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"https://example.org/a b\"},{\"id\":\"l9\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"https://example.org/\"},{\"id\":\"l10\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"../Private/Plans.md\"},{\"id\":\"l11\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"data:text/plain,Private\"},{\"id\":\"l12\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"l1\",\"toNode\":\"l3\",\"label\":\"to a withheld card\"}]}",
+            "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"l1\",\n      \"id\": \"e\",\n      \"label\": \"to a withheld card\",\n      \"toNode\": \"l3\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"color\": \"2\",\n      \"height\": 50,\n      \"id\": \"l1\",\n      \"type\": \"link\",\n      \"url\": \"https://example.org/beds?a=1#top\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l2\",\n      \"type\": \"link\",\n      \"url\": \"http://example.org\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l3\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l4\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l5\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l6\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l7\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l8\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l9\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l10\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l11\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l12\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": [],
+            "withheldAddresses": [
+                "obsidian://open?vault=V&file=Private%2FPlans",
+                "file:///C:/Vault/Private/Plans.md",
+                "javascript:alert(1)",
+                "HTTPS://example.org",
+                "https://",
+                "https://example.org/a b",
+                "https://example.org/",
+                "../Private/Plans.md",
+                "data:text/plain,Private",
+                ""
+            ]
         },
         {
             "name": "not JSON",
@@ -381,7 +418,36 @@
             "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 1,\n      \"id\": \"é\",\n      \"text\": \"Café 🌱\",\n      \"type\": \"text\",\n      \"width\": 1,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
             "links": [],
             "attachments": [],
-            "withheld": []
+            "withheld": [],
+            "withheldAddresses": []
+        }
+    ],
+    "stored": [
+        {
+            "name": "a card of a note that left becomes a withheld card; the other nodes and the edges stay",
+            "stored": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"10 Garden/Compost basics.md\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"subpath\": \"#Turning the heap\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "gone": ["10 Garden/Compost basics.md"],
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "files": ["10 Garden/Compost basics.md"]
+        },
+        {
+            "name": "a card of an image that came under a guard becomes a withheld card",
+            "stored": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Attachments/plot.png\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"d\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"file\": \"Attachments/manual.pdf\",\n      \"height\": 50,\n      \"id\": \"e\",\n      \"subpath\": \"#page=2\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "gone": ["Attachments/plot.png"],
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"d\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"file\": \"Attachments/manual.pdf\",\n      \"height\": 50,\n      \"id\": \"e\",\n      \"subpath\": \"#page=2\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "files": ["Attachments/plot.png"]
+        },
+        {
+            "name": "nothing is gone: no rewrite",
+            "stored": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"10 Garden/Compost basics.md\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"subpath\": \"#Turning the heap\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "gone": ["10 Garden/Seed list.md"],
+            "unchanged": true
+        },
+        {
+            "name": "a withheld card and a text card are never rewritten",
+            "stored": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e1\",\n      \"label\": \"costs\",\n      \"toNode\": \"f\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 60,\n      \"id\": \"t\",\n      \"text\": \"Sow\\nbeans\",\n      \"type\": \"text\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"4\",\n      \"height\": 60,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 100\n    },\n    {\n      \"height\": 200,\n      \"id\": \"g\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 260,\n      \"x\": -20,\n      \"y\": -20\n    }\n  ]\n}\n",
+            "gone": ["Private/Plans.md"],
+            "unchanged": true
         }
     ]
 }

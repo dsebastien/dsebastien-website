@@ -1578,3 +1578,59 @@ pub fn moved_entry(entry: &ManifestEntry, to: &str, time: &str) -> ManifestEntry
     to.clone_into(&mut moved.path);
     moved
 }
+
+/// The queue that a face shows (rule 7 of "The selection and the guards of a
+/// canvas"): every list without a canvas, and the counts of what is left. The
+/// scan keeps the canvases in its own queue: a plan still takes them. How the
+/// publication center shows canvases is issue 164.
+pub fn shown_queue(queue: &PublicationQueue) -> PublicationQueue {
+    let notes = |paths: &[String]| -> Vec<String> {
+        paths
+            .iter()
+            .filter(|path| !is_canvas_file(path))
+            .cloned()
+            .collect()
+    };
+    let moves = |items: &[Move]| -> Vec<Move> {
+        items
+            .iter()
+            .filter(|item| !is_canvas_file(&item.from) && !is_canvas_file(&item.to))
+            .map(|item| Move {
+                from: item.from.clone(),
+                to: item.to.clone(),
+            })
+            .collect()
+    };
+    let changed = notes(&queue.changed);
+    let new = notes(&queue.new);
+    let to_remove = notes(&queue.to_remove);
+    let unchanged = notes(&queue.unchanged);
+    PublicationQueue {
+        behind: queue.behind,
+        counts: Counts {
+            changed: changed.len(),
+            new: new.len(),
+            to_remove: to_remove.len(),
+            unchanged: unchanged.len(),
+        },
+        changed,
+        missing: notes(&queue.missing),
+        moved_edited: notes(&queue.moved_edited),
+        new,
+        older_than_published: notes(&queue.older_than_published),
+        pairings: moves(&queue.pairings),
+        proposals: queue.proposals.clone(),
+        renamed: moves(&queue.renamed),
+        technical_updates: notes(&queue.technical_updates),
+        to_remove,
+        too_large: queue
+            .too_large
+            .iter()
+            .filter(|item| !is_canvas_file(&item.path))
+            .cloned()
+            .collect(),
+        unchanged,
+        unpublished: notes(&queue.unpublished),
+        unpublished_under_guard: notes(&queue.unpublished_under_guard),
+    }
+}

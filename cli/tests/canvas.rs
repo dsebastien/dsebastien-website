@@ -298,8 +298,9 @@ fn assert_cleaned_canvas(board: &Value) {
 #[test]
 fn writes_the_cleaned_canvas_and_an_entry_with_no_aliases_and_leaves_the_canvas_as_it_is() {
     let setup = set_up();
+    // The queue lists no canvas before issue 164; a plan takes one by its path.
     let queue = setup.json_of(&["status"]);
-    assert!(strings(&queue["new"]).contains(&BOARD.to_owned()));
+    assert!(!strings(&queue["new"]).contains(&BOARD.to_owned()));
     let planned = setup.plan(&[BOARD, COMPOST]);
     assert_eq!(strings(&planned["plan"]["publish"]), [COMPOST, BOARD]);
 
@@ -388,7 +389,7 @@ fn lists_the_withheld_cards_of_each_canvas_in_the_plan_and_never_in_the_stored_p
     files.sort_unstable();
     assert_eq!(
         planned["withheldCards"],
-        json!([{ "path": BOARD, "cards": 6, "files": files }])
+        json!([{ "path": BOARD, "cards": 6, "files": files, "addresses": [] }])
     );
     assert_eq!(planned["heldCanvases"], json!([]));
     let id = planned["id"].as_str().expect("the plan has an id");
@@ -553,14 +554,126 @@ fn a_canvas_moved_into_a_folder_of_the_deny_list_is_a_forced_removal() {
 }
 
 #[test]
-fn a_note_that_is_unpublished_makes_a_technical_update_of_the_canvas() {
+fn an_unpublish_of_a_note_withholds_its_card_in_the_stored_canvas_in_the_same_run() {
     let setup = set_up();
     setup.apply(&setup.plan(&[BOARD, COMPOST]), TIME);
-    let queue = setup.json_of(&["status"]);
-    assert!(strings(&queue["unchanged"]).contains(&BOARD.to_owned()));
 
     setup.unpublish(COMPOST);
 
-    let queue = setup.json_of(&["status"]);
-    assert_eq!(strings(&queue["technicalUpdates"]), [BOARD]);
+    let stored = fs::read_to_string(setup.copy.join("canvases").join(BOARD))
+        .expect("the cleaned canvas stays");
+    let board: Value = serde_json::from_str(&stored).expect("the canvas is JSON");
+    let card = board["nodes"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|node| node["id"] == "f1")
+        .expect("the card stays");
+    assert_eq!(
+        card,
+        &json!({ "height": 200, "id": "f1", "type": "withheld", "width": 300, "x": 400, "y": 0 })
+    );
+    assert!(!stored.contains("\"file\": \"10 Garden/Compost basics.md\""));
+    let entry = setup.entry_of(BOARD).expect("the entry stays");
+    assert_eq!(
+        entry["links"],
+        json!([{ "link": "Compost basics", "path": COMPOST }])
+    );
+    assert_eq!(entry["lastPublished"], TIME);
+    // A plan without paths has nothing left to update.
+    assert!(!strings(&setup.plan(&[])["plan"]["update"]).contains(&BOARD.to_owned()));
+}
+
+#[test]
+fn a_takedown_of_a_note_withholds_its_card_when_the_canvas_is_gone_from_the_vault() {
+    let setup = set_up();
+    setup.apply(&setup.plan(&[BOARD, COMPOST]), TIME);
+    fs::remove_file(setup.vault.join(BOARD)).expect("the canvas can go");
+
+    setup.takedown(COMPOST);
+
+    let stored = fs::read_to_string(setup.copy.join("canvases").join(BOARD))
+        .expect("the cleaned canvas stays");
+    assert!(stored.contains("\"id\": \"f1\""));
+    assert!(!stored.contains("\"file\": \"10 Garden/Compost basics.md\""));
+    assert!(!stored.contains("#Compost basics"));
+}
+
+#[test]
+fn the_command_line_selects_a_canvas_by_its_path_and_refuses_one_of_a_denied_folder() {
+    let setup = set_up();
+    let denied = "90 Locked Shed/Secret board.canvas";
+    fs::write(setup.vault.join(denied), "{\"nodes\":[],\"edges\":[]}").expect("a canvas");
+
+    let planned = setup.json_of(&["plan", &format!("--include={BOARD}")]);
+    assert_eq!(strings(&planned["plan"]["publish"]), [BOARD]);
+    let output = setup.run(&["plan", &format!("--include={denied}")]);
+    assert!(!output.status.success());
+    assert!(
+        errors_of(&output).contains("deny list"),
+        "{}",
+        errors_of(&output)
+    );
+}
+
+#[test]
+fn the_mcp_server_selects_a_canvas_by_its_path_and_refuses_one_of_a_denied_folder() {
+    let setup = set_up();
+    let denied = "90 Locked Shed/Secret board.canvas";
+    fs::write(setup.vault.join(denied), "{\"nodes\":[],\"edges\":[]}").expect("a canvas");
+    let call = |id: u32, include: &str| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": "plan", "arguments": { "include": [include] } }
+        })
+        .to_string()
+    };
+    let input = [
+        json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" } } })
+        .to_string(),
+        call(1, BOARD),
+        call(2, denied),
+    ]
+    .join("\n")
+        + "\n";
+    let mut child = support::program()
+        .arg("mcp")
+        .arg("--vault")
+        .arg(&setup.vault)
+        .arg("--content-store")
+        .arg(&setup.copy)
+        .arg("--attachment-storage")
+        .arg(setup.stores.attachment_storage())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    {
+        use std::io::Write as _;
+        let mut stdin = child.stdin.take().expect("a standard input");
+        stdin
+            .write_all(input.as_bytes())
+            .expect("the input is written");
+    }
+    let output = child.wait_with_output().expect("the program ends");
+    let answers: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("an answer is JSON"))
+        .collect();
+    let answer = |id: u32| {
+        answers
+            .iter()
+            .find(|one| one["id"] == id)
+            .unwrap_or_else(|| panic!("no answer {id}: {}", errors_of(&output)))
+            .to_string()
+    };
+    assert!(answer(1).contains(BOARD), "{}", answer(1));
+    assert!(answer(1).contains("withheldCards"), "{}", answer(1));
+    assert!(answer(2).contains("deny list"), "{}", answer(2));
 }

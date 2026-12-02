@@ -494,7 +494,11 @@ export async function computeQueue(input: {
     const posts = new Map<string, PostProperties>()
     progress({ step: 'listing the vault' })
     const scanned = await scanVault(input.vault, input.configuration)
-    const total = scanned.notes.length
+    // A canvas is read apart from the notes, after them: it has no file
+    // record and no step of its own (R129, issue 161).
+    const notePaths = scanned.notes.filter((path) => !isCanvasFile(path))
+    const canvasPaths = scanned.notes.filter(isCanvasFile)
+    const total = notePaths.length
     const records = input.vault.stat === undefined ? undefined : input.records
     const counted = (): { read?: number; stored?: number } =>
         records === undefined ? {} : { read: records.counts.read, stored: records.counts.stored }
@@ -506,13 +510,10 @@ export async function computeQueue(input: {
     // order of the scan. With a stored state, a note whose size and time
     // did not change is not read: its facts are the stored ones (R121).
     await eachInPool(
-        scanned.notes,
+        notePaths,
         async (path) => {
             let facts: NoteFacts | undefined
             try {
-                if (isCanvasFile(path)) {
-                    return await canvasScanned(input.vault, path, publishedPaths.has(path), records)
-                }
                 facts = await noteFactsAt(
                     input.vault,
                     path,
@@ -549,15 +550,12 @@ export async function computeQueue(input: {
         (read, index) => {
             done += 1
             progress({ step: 'reading the notes', done, total, ...counted() })
-            const path = scanned.notes[index] as string
+            const path = notePaths[index] as string
             if (read === undefined) {
                 return
             }
             if (read.ignored) {
                 ignored.add(path)
-            }
-            if ('canvas' in read && read.canvas !== undefined) {
-                canvases.set(path, read.canvas)
             }
             if (read.linkPaths !== undefined) {
                 linkPaths.set(path, read.linkPaths)
@@ -571,6 +569,24 @@ export async function computeQueue(input: {
             notes.set(path, read.note)
         }
     )
+
+    for (const path of canvasPaths) {
+        let read: Awaited<ReturnType<typeof canvasScanned>>
+        try {
+            read = await canvasScanned(input.vault, path, publishedPaths.has(path))
+        } catch (error) {
+            throw new Error(
+                `"${path}" cannot be read: it ${error instanceof Error ? error.message : 'failed'}`,
+                { cause: error }
+            )
+        }
+        if (read !== undefined) {
+            if (read.canvas !== undefined) {
+                canvases.set(path, read.canvas)
+            }
+            notes.set(path, read.note)
+        }
+    }
 
     // A link that Obsidian leads to a file under a guard must not lead to
     // another file of the same name. So the files of the deny list folders
@@ -993,8 +1009,7 @@ function cleaningVersionOf(path: string): number {
 async function canvasScanned(
     vault: Vault,
     path: string,
-    published: boolean,
-    records: CheckRecords | undefined
+    published: boolean
 ): Promise<
     | {
           ignored: false
@@ -1009,10 +1024,6 @@ async function canvasScanned(
     const bytes = await vault.readBytes(path)
     if (bytes === undefined) {
         return undefined
-    }
-    // A canvas is read at each check: no file record keeps it.
-    if (records !== undefined) {
-        records.counts.read += 1
     }
     const hash = bytesHash(bytes)
     const read = published ? readCanvas(bytes) : undefined
@@ -1347,5 +1358,44 @@ export function movedEntry(entry: ManifestEntry, to: string, time: string): Mani
         ...entry,
         path: to,
         formerPaths: formerPathsAfter(entry.formerPaths, entry.path, to, time)
+    }
+}
+
+/**
+ * The queue that a face shows (rule 7 of "The selection and the guards of a
+ * canvas"): every list without a canvas, and the counts of what is left. The
+ * scan keeps the canvases in its own queue: a plan still takes them. How the
+ * publication center shows canvases is issue 164.
+ */
+export function shownQueue(queue: QueueLists): QueueLists {
+    const notes = (paths: readonly string[]): string[] =>
+        paths.filter((path) => !isCanvasFile(path))
+    const moves = (items: readonly Move[]): Move[] =>
+        items.filter((move) => !isCanvasFile(move.from) && !isCanvasFile(move.to))
+    const changed = notes(queue.changed)
+    const fresh = notes(queue.new)
+    const toRemove = notes(queue.toRemove)
+    const unchanged = notes(queue.unchanged)
+    return {
+        ...queue,
+        changed,
+        counts: {
+            changed: changed.length,
+            new: fresh.length,
+            toRemove: toRemove.length,
+            unchanged: unchanged.length
+        },
+        missing: notes(queue.missing),
+        movedEdited: notes(queue.movedEdited),
+        new: fresh,
+        olderThanPublished: notes(queue.olderThanPublished),
+        pairings: moves(queue.pairings),
+        renamed: moves(queue.renamed),
+        technicalUpdates: notes(queue.technicalUpdates),
+        tooLarge: queue.tooLarge.filter((item) => !isCanvasFile(item.path)),
+        toRemove,
+        unchanged,
+        unpublished: notes(queue.unpublished),
+        unpublishedUnderGuard: notes(queue.unpublishedUnderGuard)
     }
 }

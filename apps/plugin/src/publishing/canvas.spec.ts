@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import { cleanCanvas, readCanvas } from './canvas.ts'
+import { cleanCanvas, isWebAddress, readCanvas, withoutGoneCards } from './canvas.ts'
 import { LinkIndex } from './links.ts'
 import type { NoteLink } from './links.ts'
 
@@ -18,6 +18,7 @@ interface Case {
     links?: NoteLink[]
     attachments?: NoteLink[]
     withheld?: string[]
+    withheldAddresses?: string[]
 }
 
 // The file is test data of this repository. The cast is the boundary: a wrong
@@ -27,6 +28,14 @@ const shared = (await Bun.file(CASES).json()) as {
     guarded: string[]
     published: string[]
     cases: Case[]
+    stored: {
+        name: string
+        stored: string
+        gone: string[]
+        unchanged?: true
+        cleaned?: string
+        files?: string[]
+    }[]
 }
 
 const context = {
@@ -57,6 +66,26 @@ describe('cleaned canvas', () => {
         expect(cleaned.targets.links).toEqual(entry.links ?? [])
         expect(cleaned.targets.files).toEqual(entry.attachments ?? [])
         expect(cleaned.withheld).toEqual(entry.withheld ?? [])
+        expect(cleaned.withheldAddresses).toEqual(entry.withheldAddresses ?? [])
+    })
+
+    test.each(shared.stored.map((entry) => [entry.name, entry] as const))(
+        'stored: %s',
+        (_name, entry) => {
+            const rewrite = withoutGoneCards(entry.stored, (file) => entry.gone.includes(file))
+            expect(rewrite).toEqual(
+                entry.unchanged === true
+                    ? undefined
+                    : { cleaned: entry.cleaned ?? '', files: entry.files ?? [] }
+            )
+        }
+    )
+
+    test('an address of a link card is shown only in an absolute http or https form', () => {
+        expect(isWebAddress('https://example.org')).toBe(true)
+        expect(isWebAddress('obsidian://open?file=x')).toBe(false)
+        expect(isWebAddress('https://example.org/ ')).toBe(true)
+        expect(isWebAddress('https://example.org/')).toBe(false)
     })
 
     test('the shared file has canvases that are held, and canvases with withheld cards', () => {

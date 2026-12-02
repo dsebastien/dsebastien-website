@@ -11,6 +11,7 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
+import { SEARCH_PATH } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
 
 // The attachments of a note, from the vault to a served page (issue 35,
@@ -412,6 +413,47 @@ describe('plain local server of attachments', () => {
             const response = await fetch(`${serverUrl()}${path}`)
             expect(response.status, path).toBe(404)
         }
+    })
+    // Issue 161: the address of a canvas and the files of canvases/ give
+    // nothing of the canvas, in the form of a page or of Markdown. The
+    // Worker answers through the same handler (siteHandler).
+    test('gives nothing of a canvas at its address, in canvases/ or in the search index', async () => {
+        for (const path of [
+            '/50+Field+guide/Bed+layout.canvas',
+            '/50%20Field%20guide/Bed%20layout.canvas',
+            '/50+Field+guide/Old+layout.canvas',
+            '/canvases/50%20Field%20guide/Bed%20layout.canvas',
+            '/-/md/50+Field+guide/Bed+layout.canvas.md',
+            `/-/note/${CANVAS_ID}.html`,
+            `/-/md/${CANVAS_ID}.md`
+        ]) {
+            for (const accept of ['text/html', 'text/markdown']) {
+                const response = await fetch(`${serverUrl()}${path}`, { headers: { accept } })
+                expect(response.status, `${path} ${accept}`).toBe(404)
+                const body = await response.text()
+                for (const mark of CANVAS_MARKS) {
+                    expect(body, `${path} ${accept}`).not.toContain(mark)
+                }
+            }
+        }
+        // The title index and the full-text index of Pagefind (gzip).
+        const search = join(outputPath(), ...SEARCH_PATH.split('/').filter((part) => part !== ''))
+        const index = (await readdir(search, { recursive: true, withFileTypes: true }))
+            .filter((entry) => entry.isFile() && !/\.(?:js|css)$/u.test(entry.name))
+            .map((entry) => join(entry.parentPath, entry.name))
+        let read = 0
+        for (const file of index) {
+            const bytes = await Bun.file(file).bytes()
+            const text = new TextDecoder('utf-8', { fatal: false }).decode(
+                bytes[0] === 0x1f && bytes[1] === 0x8b ? Bun.gunzipSync(bytes) : bytes
+            )
+            read += 1
+            // The note that embeds the canvas writes its name as its own text.
+            for (const mark of [...CANVAS_MARKS, 'Old layout.canvas']) {
+                expect(text, file).not.toContain(mark)
+            }
+        }
+        expect(read).toBeGreaterThan(0)
     })
 })
 

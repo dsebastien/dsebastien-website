@@ -54,6 +54,12 @@ type ReadNode =
           readonly box: Record<string, CanonicalValue>
           readonly file: string
       }
+    | {
+          readonly kind: 'link'
+          readonly data: Record<string, CanonicalValue>
+          readonly box: Record<string, CanonicalValue>
+          readonly url: string
+      }
 
 /** A canvas as the cleaning step reads it, before the cards are shown or withheld. */
 export interface ReadCanvas {
@@ -190,8 +196,9 @@ function readCanvasValue(value: unknown): ReadCanvas {
             cards.push(file)
             nodes.push({ kind: 'file', data, box, file })
         } else if (type === 'link') {
-            data['url'] = text(node, 'url', where)
-            nodes.push({ kind: 'node', data })
+            const url = text(node, 'url', where)
+            data['url'] = url
+            nodes.push({ kind: 'link', data, box, url })
         } else {
             optionalText(node, 'label', where, data)
             nodes.push({ kind: 'node', data })
@@ -256,8 +263,10 @@ export interface CleanedCanvas {
     readonly cleaned: string
     /** The links of the entry and the files of its attachments, each sorted by its link. */
     readonly targets: Targets
-    /** The `file` of each withheld card, in the order of the nodes. */
+    /** The `file` of each withheld file card, in the order of the nodes. */
     readonly withheld: readonly string[]
+    /** The `url` of each withheld link card, in the order of the nodes. */
+    readonly withheldAddresses: readonly string[]
 }
 
 /**
@@ -287,8 +296,19 @@ export function canvasTargets(read: ReadCanvas, path: string, context: CanvasCon
 /** Cleans a canvas that `readCanvas` read: its shown cards and its withheld cards (rule 5). */
 export function cleanCanvas(read: ReadCanvas, path: string, context: CanvasContext): CleanedCanvas {
     const withheld: string[] = []
+    const withheldAddresses: string[] = []
     const nodes = read.nodes.map((node) => {
-        if (node.kind === 'node' || isShownCard(node.file, context)) {
+        if (node.kind === 'node') {
+            return node.data
+        }
+        if (node.kind === 'link') {
+            if (isWebAddress(node.url)) {
+                return node.data
+            }
+            withheldAddresses.push(node.url)
+            return { ...node.box, type: WITHHELD }
+        }
+        if (isShownCard(node.file, context)) {
             return node.data
         }
         withheld.push(node.file)
@@ -297,7 +317,78 @@ export function cleanCanvas(read: ReadCanvas, path: string, context: CanvasConte
     return {
         cleaned: toCanonicalJson({ edges: [...read.edges], nodes }),
         targets: canvasTargets(read, path, context),
-        withheld
+        withheld,
+        withheldAddresses
+    }
+}
+
+/**
+ * True when the address of a link card is an absolute `http` or `https`
+ * address (rule 6 of "The cleaned canvas"): it starts with `http://` or
+ * `https://` in small letters, has more after it, and holds no control
+ * character and no space (U+0000 to U+0020, U+007F to U+009F).
+ */
+export function isWebAddress(url: string): boolean {
+    const rest = url.startsWith('https://')
+        ? url.slice('https://'.length)
+        : url.startsWith('http://')
+          ? url.slice('http://'.length)
+          : undefined
+    if (rest === undefined || rest === '') {
+        return false
+    }
+    for (const character of url) {
+        const code = character.codePointAt(0) ?? 0
+        if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * Rewrites a stored cleaned canvas (section "The stored canvases after a
+ * removal"): each file card whose file is gone becomes a withheld card, and
+ * every other node and every edge stays. `undefined` when no card is gone.
+ * It throws when the text is not an object with the lists `nodes` and
+ * `edges`: only the tool writes it.
+ */
+export function withoutGoneCards(
+    stored: string,
+    gone: (file: string) => boolean
+): { readonly cleaned: string; readonly files: readonly string[] } | undefined {
+    const value: unknown = parseJson(stored)
+    if (!isRecord(value) || !Array.isArray(value['nodes']) || !Array.isArray(value['edges'])) {
+        throw new Error('a stored cleaned canvas is not an object with the lists nodes and edges')
+    }
+    const files: string[] = []
+    const nodes = (value['nodes'] as unknown[]).map((node) => {
+        if (
+            isRecord(node) &&
+            node['type'] === 'file' &&
+            typeof node['file'] === 'string' &&
+            gone(node['file'])
+        ) {
+            files.push(node['file'])
+            const box: Record<string, unknown> = { type: WITHHELD }
+            for (const key of ['color', 'height', 'id', 'width', 'x', 'y']) {
+                if (key in node) {
+                    box[key] = node[key]
+                }
+            }
+            return box
+        }
+        return node
+    })
+    if (files.length === 0) {
+        return undefined
+    }
+    return {
+        cleaned: toCanonicalJson({
+            edges: value['edges'] as CanonicalValue[],
+            nodes: nodes as CanonicalValue[]
+        }),
+        files
     }
 }
 
