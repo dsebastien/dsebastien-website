@@ -22,6 +22,7 @@ import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import {
     brotliSize,
     checkNotePage,
+    CANVAS_BUDGET,
     GRAPH_BUDGET,
     MOTION_BUDGET,
     PAGE_BUDGET,
@@ -235,7 +236,7 @@ describe('budgets of the page of a canvas (issue 165)', () => {
 
     // Issue 167 (R57, D28): the page loads a small script that shows the bar
     // of the board; the zoom and the pan load at the first use of the board,
-    // after the page shows. Their size is printed: their budget is the author's.
+    // after the page shows, within their budget (R134).
     test('the zoom and the pan of a board load after the page shows', async () => {
         const dist = outDir ?? ''
         const read = async (address: string): Promise<Uint8Array> =>
@@ -252,6 +253,7 @@ describe('budgets of the page of a canvas (issue 165)', () => {
             `the zoom and the pan of a board, at its first use: ${String(check.measure.script)} B of script with Brotli (${check.measure.scriptFiles.join(', ')})`
         )
         expect(check.measure.script).toBeGreaterThan(0)
+        expect(check.measure.script).toBeLessThanOrEqual(CANVAS_BUDGET.boardBrotli)
         for (const [name, page] of canvasChecks) {
             expect(
                 page.measure.scriptFiles.filter((file) => file.includes(chunk ?? '-')),
