@@ -185,7 +185,7 @@ describe('the short run of the random parity test', () => {
         expect(canvases).toBeGreaterThan(0)
     })
 
-    test('no step after a list of ignored paths, in any form, puts a byte of its canvases into the store (issue 162)', () => {
+    test('no byte of a canvas on the ignored paths is in the store, on both runs, after the list (issue 162)', () => {
         const leaks: string[] = []
         let lists = 0
         let refusedForms = 0
@@ -193,25 +193,31 @@ describe('the short run of the random parity test', () => {
             const steps = run.given.steps
             for (const [index, step] of steps.entries()) {
                 const named = /; ignored: (\[[^\]]*\])/u.exec(step.why)
-                if (step.do !== 'store' || named === null) {
+                if (named === null) {
                     continue
                 }
                 const canvases = JSON.parse(named[1] ?? '[]') as string[]
                 lists += canvases.length > 0 ? 1 : 0
-                const before = run.typescript[index - 1]?.files.store ?? {}
                 if (step.why.includes('; refused: ')) {
                     refusedForms += 1
                     // The next step publishes those canvases: both sides refuse it.
-                    const next = run.typescript[index + 1]
-                    const refused = [next?.plan, next?.outcome].some(
-                        (outcome) => outcome !== undefined && 'refused' in outcome
-                    )
-                    if (!refused) {
-                        leaks.push(
-                            `seed ${String(run.given.seed)}, step ${String(index + 2)}: not refused`
+                    for (const side of [run.typescript, run.rust]) {
+                        const next = side[index + 1]
+                        const refused = [next?.plan, next?.outcome].some(
+                            (outcome) => outcome !== undefined && 'refused' in outcome
                         )
+                        if (!refused) {
+                            leaks.push(
+                                `seed ${String(run.given.seed)}, step ${String(index + 2)}: not refused`
+                            )
+                        }
                     }
                 }
+                // Until another device writes the configuration again: no
+                // path of a canvas of the list, and no text of its cards, in
+                // any file of the store, also as a card of another canvas or
+                // in a manifest entry. The configuration and the log of the
+                // edits name the path of the guard itself.
                 for (let later = index; later < steps.length; later++) {
                     const after = steps[later]
                     if (
@@ -221,13 +227,28 @@ describe('the short run of the random parity test', () => {
                     ) {
                         break
                     }
-                    const store = run.typescript[later]?.files.store ?? {}
-                    for (const canvas of canvases) {
-                        const file = `canvases/${canvas}`
-                        if (store[file] !== undefined && store[file] !== before[file]) {
-                            leaks.push(
-                                `seed ${String(run.given.seed)}, step ${String(later + 1)}: ${file}`
-                            )
+                    for (const [side, results] of [
+                        ['typescript', run.typescript],
+                        ['rust', run.rust]
+                    ] as const) {
+                        const files = results[later]?.files
+                        if (files === undefined) {
+                            continue
+                        }
+                        for (const canvas of canvases) {
+                            const cards = (files.vault[canvas] ?? '').match(/Card \d+\./gu) ?? []
+                            for (const [name, text] of Object.entries(files.store)) {
+                                if (name === 'configuration.json' || name === 'edits.json') {
+                                    continue
+                                }
+                                for (const secret of [canvas, ...cards]) {
+                                    if (name.includes(secret) || text.includes(secret)) {
+                                        leaks.push(
+                                            `seed ${String(run.given.seed)}, step ${String(later + 1)}, ${side}: ${name} holds ${secret}`
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

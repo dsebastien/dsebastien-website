@@ -782,10 +782,16 @@ function refusedForm(
     const forms: [string, unknown][] = [
         ['letter case', { denyList, ignoredPaths: [first.toUpperCase(), ...rest] }],
         [
-            'a combining mark',
+            'another Unicode form',
             {
                 denyList,
-                ignoredPaths: [first.replace(/[ae]/u, (letter) => `${letter}${mark}`), ...rest]
+                ignoredPaths: [
+                    // The decomposed form (NFD), or a mark after a letter for a name of ASCII.
+                    first.normalize('NFD') === first
+                        ? first.replace(/[ae]/u, (letter) => `${letter}${mark}`)
+                        : first.normalize('NFD'),
+                    ...rest
+                ]
             }
         ],
         ['dot slash', { denyList, ignoredPaths: [`./${first}`, ...rest] }],
@@ -843,7 +849,7 @@ function ignoredPathsSteps(model: Model, denyList: readonly string[]): Action[] 
             model.ignoredPaths = [...model.ignoredPaths, path]
             steps.push({
                 do: 'edit',
-                why: `ignore ${path}`,
+                why: `ignore ${path}; ignored: ${JSON.stringify([path])}`,
                 action: 'ignore',
                 path,
                 time: timeOf(0)
