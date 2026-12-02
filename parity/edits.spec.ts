@@ -14,9 +14,11 @@ import type { EditAction } from '../apps/plugin/src/publishing/edits.ts'
 import { outcomeOfPlan } from '../apps/plugin/src/publishing/mcp.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import {
+    changeStoreSetting,
     confirmProposal,
     edit,
     guards,
+    reviewStoreSetting,
     plan,
     publish,
     status
@@ -649,6 +651,64 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
         ])
         expect(JSON.parse(outcome[3] ?? '{}')).toMatchObject({
             noindexFolders: ['40 Writing'],
+            proposals: []
+        })
+    }, 300_000)
+
+    test('both read the ignored paths that the publication center changed, and edit them the same way after (issue 164)', async () => {
+        const BOARD = '10 Garden/Shed plan.canvas'
+        const outcome = await compare(async (side, vault, copy) => {
+            await writeFile(
+                join(vault, BOARD),
+                '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
+            )
+            const device = nodeDevice({
+                noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+                vault,
+                contentStore: copy,
+                attachmentStorage: storageOf(copy)
+            })
+            const author = (time: string) => ({ time, device: DEVICE, face: 'plugin' as const })
+            // The author adds the canvas from the settings of the center.
+            const ignore = await reviewStoreSetting(device, { action: 'ignore', path: BOARD })
+            const ignored = await changeStoreSetting(device, ignore, author('2031-04-02T08:00:00Z'))
+            const again = await agentEdit(
+                side,
+                vault,
+                copy,
+                'ignore',
+                BOARD,
+                '2031-04-02T08:01:00Z',
+                'already on the ignored paths'
+            )
+            // The author takes it off: a proposal and its confirmation, in one commit.
+            const unignore = await reviewStoreSetting(device, { action: 'unignore', path: BOARD })
+            const unignored = await changeStoreSetting(
+                device,
+                unignore,
+                author('2031-04-02T08:02:00Z')
+            )
+            const after = await agentEdit(
+                side,
+                vault,
+                copy,
+                'ignore',
+                BOARD,
+                '2031-04-02T08:03:00Z'
+            )
+            return [
+                toCanonicalJson([...ignored, ...unignored].map((event) => event.state)),
+                again,
+                after
+            ]
+        })
+        expect(outcome[0]).toBe(toCanonicalJson(['applied', 'proposed', 'confirmed']))
+        expect(outcome.slice(1, 3).map(stateOf)).toEqual([
+            'refused: already on the ignored paths',
+            'applied'
+        ])
+        expect(JSON.parse(outcome[3] ?? '{}')).toMatchObject({
+            ignoredPaths: ['10 Garden/Shed plan.canvas'],
             proposals: []
         })
     }, 300_000)

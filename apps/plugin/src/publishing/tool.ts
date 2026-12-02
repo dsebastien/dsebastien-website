@@ -27,6 +27,7 @@ import {
     editsText,
     eventsSince,
     isAlwaysProposed,
+    isNoteEdit,
     makeEvent,
     openProposals,
     configurationChanged,
@@ -271,7 +272,11 @@ async function readConfiguration(
     const configuration = parseConfiguration(text)
     // The settings of the view come before the check of GATE-38, so a deny
     // list that stops every run is shown, and corrected (R114).
-    settings?.({ denyList: configuration.denyList, noindexFolders: configuration.noindexFolders })
+    settings?.({
+        denyList: configuration.denyList,
+        noindexFolders: configuration.noindexFolders,
+        ignoredPaths: configuration.ignoredPaths
+    })
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates (GATE-38).
     for (const folder of configuration.denyList) {
@@ -306,10 +311,11 @@ function refuseUnnamedIgnoredPaths(scan: Scan): Scan {
     return scan
 }
 
-/** The settings of the content store that the view shows (R114): the deny list and the noindex folders. */
+/** The settings of the content store that the view shows (R114): the deny list, the noindex folders and the ignored paths (issue 164). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
+    readonly ignoredPaths: readonly string[]
 }
 
 /** What a read of the state gives along the way. */
@@ -637,7 +643,9 @@ async function recover(
  * writes nothing into the vault and nothing into the content store.
  */
 export async function status(given: Device): Promise<PublicationQueue> {
-    return (await statusWithEdits(given)).queue
+    // The queue of status lists no canvas (rule 7 of "The selection and the
+    // guards of a canvas"): only the publication center shows them (issue 164).
+    return shownQueue((await statusWithEdits(given)).queue)
 }
 
 /** How the publication center asks for the queue (issue 151). */
@@ -840,8 +848,9 @@ export type Status = {
 /** What `statusWithEdits` gives, from the state that it read. */
 async function statusOf(device: Device, state: State): Promise<Status> {
     return {
-        // No face shows or ticks a canvas before issue 164.
-        queue: { ...shownQueue(state.scan.queue), behind: state.behind },
+        // The publication center shows the canvases too (issue 164): only
+        // `status` leaves them out.
+        queue: { ...state.scan.queue, behind: state.behind },
         reached: state.reached,
         edits: eventsSince(state.scan.edits),
         guardedEntries: state.scan.guardedEntries,
@@ -850,12 +859,10 @@ async function statusOf(device: Device, state: State): Promise<Status> {
                 ...state.scan.queue.new,
                 ...state.scan.queue.movedEdited,
                 ...state.scan.queue.olderThanPublished
-            ]
-                .filter((path) => !isCanvasFile(path))
-                .flatMap((path): [string, string][] => {
-                    const note = state.scan.notes.get(path)
-                    return note === undefined ? [] : [[path, note.sourceHash]]
-                })
+            ].flatMap((path): [string, string][] => {
+                const note = state.scan.notes.get(path)
+                return note === undefined ? [] : [[path, note.sourceHash]]
+            })
         ),
         configurationChanged: configurationChanged(state.scan.edits, state.configurationHash),
         ...(await foldersSincePublication(device, state.scan.edits, state.configurationHash)),
@@ -1474,9 +1481,8 @@ function selectionOf(record: string, id: string): NormalSelection {
     }
     const selection = isRecord(value) ? value['selection'] : undefined
     if (isRecord(selection)) {
-        const { accept, hold, include, pair, remove, holdCanvases } = selection
+        const { accept, hold, include, pair, remove } = selection
         if (
-            (holdCanvases === undefined || holdCanvases === true) &&
             isTextList(accept) &&
             isTextList(hold) &&
             isTextList(include) &&
@@ -1494,15 +1500,7 @@ function selectionOf(record: string, id: string): NormalSelection {
                 from: item['from'] ?? '',
                 to: item['to'] ?? ''
             }))
-            // The publication center holds every canvas (issue 163).
-            return normalSelection({
-                accept,
-                hold,
-                include,
-                pair: pairs,
-                remove,
-                ...(holdCanvases === true ? { holdCanvases } : {})
-            })
+            return normalSelection({ accept, hold, include, pair: pairs, remove })
         }
     }
     throw new Error(`the stored plan ${id} cannot be read`)
@@ -4405,8 +4403,19 @@ export async function rejectProposal(given: Device, id: string, run: Run): Promi
     })
 }
 
-/** The edits of the settings of the content store that the publication center makes (R114): the two lists of folders. */
-export const STORE_SETTING_ACTIONS = ['deny', 'allow', 'noindex', 'index'] as const
+/**
+ * The edits of the settings of the content store that the publication center
+ * makes (R114): the two lists of folders, and the ignored paths of the
+ * canvases (issue 164).
+ */
+export const STORE_SETTING_ACTIONS = [
+    'deny',
+    'allow',
+    'noindex',
+    'index',
+    'ignore',
+    'unignore'
+] as const
 export type StoreSettingAction = (typeof STORE_SETTING_ACTIONS)[number]
 
 /**
@@ -4425,9 +4434,58 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
 } {
     if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
         throw new Error(
-            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow) and the noindex folders (noindex, index)`
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index) and the ignored paths of the canvases (ignore, unignore)`
         )
     }
+    // The ignore property of a note is an edit of the note, not a setting.
+    if (isNoteEdit(request.action) && !isCanvasFile(request.path)) {
+        throw new Error(
+            `"${request.path}" is not a canvas, so its ${request.action} is not a setting of the content store: the ignored paths hold canvases only, and a note is guarded by its property publish_ignore`
+        )
+    }
+}
+
+/**
+ * What an `unignore` of a canvas opens (rule 12 of "The edits of the guards",
+ * issue 164): 1 candidate when the canvas becomes a new canvas, and the
+ * canvas in `inside` when it still has a published entry (an `ignore` that no
+ * publication applied yet). From one read, with the list without the canvas.
+ */
+async function unignoreOpens(
+    device: Device,
+    context: EditContext,
+    path: string
+): Promise<{ candidates: number; inside: string[] }> {
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const after = await scan(
+        context.configuration.denyList,
+        undefined,
+        context.configuration.ignoredPaths.filter((one) => one !== path)
+    )
+    const published = after.manifest.get(path)?.state === 'published'
+    return {
+        candidates: after.queue.new.includes(path) ? 1 : 0,
+        inside: published ? [path] : []
+    }
+}
+
+/** What a change of a setting opens: rule 11 for an `allow`, rule 12 for an `unignore` of a canvas. */
+async function settingOpens(
+    device: Device,
+    context: EditContext,
+    request: EditRequest
+): Promise<Pick<ProposalReview, 'opens' | 'candidates' | 'inside' | 'linkingCandidates'>> {
+    if (request.action === 'allow') {
+        return await allowOpens(device, context, request.path)
+    }
+    if (request.action === 'unignore') {
+        return {
+            opens: [],
+            linkingCandidates: [],
+            ...(await unignoreOpens(device, context, request.path))
+        }
+    }
+    return { opens: [], candidates: 0, inside: [], linkingCandidates: [] }
 }
 
 /**
@@ -4454,10 +4512,7 @@ export async function reviewStoreSetting(
     await device.store.verify('none')
     const context = await editContext(device)
     const checked = await checkEdit(device, context, request.action, request.path, true)
-    const opened =
-        request.action === 'allow'
-            ? await allowOpens(device, context, request.path)
-            : { opens: [], candidates: 0, inside: [], linkingCandidates: [] }
+    const opened = await settingOpens(device, context, request)
     return {
         action: request.action,
         path: request.path,
@@ -4494,17 +4549,17 @@ export async function changeStoreSetting(
         const owed = await prepareEdit(device, ownLock)
         const context = await editContext(device)
         const checked = await checkEdit(device, context, request.action, request.path, true)
-        const { opens } =
-            request.action === 'allow'
-                ? await allowOpens(device, context, request.path)
-                : { opens: [] }
+        const { opens, candidates, inside } = await settingOpens(device, context, request)
+        // An unignore of a canvas compares what it opens too (issue 164).
+        const unignore = request.action === 'unignore'
         if (
             !sameList(review.opens, opens) ||
             !sameList(review.removes, checked.removes) ||
-            !sameList(review.affects, checked.affects)
+            !sameList(review.affects, checked.affects) ||
+            (unignore && (review.candidates !== candidates || !sameList(review.inside, inside)))
         ) {
             throw new Error(
-                `what the change does changed since the dialog showed it (now: ${listText(checked.removes)} leave; ${listText(checked.affects)} lose an attachment; ${listText(opens)} would link to a file of the folder), so nothing is applied: open the dialog again`
+                `what the change does changed since the dialog showed it (now: ${listText(checked.removes)} leave; ${listText(checked.affects)} lose an attachment; ${listText(opens)} would link to a file of the folder${unignore ? `; ${listText(inside)} still published` : ''}), so nothing is applied: open the dialog again`
             )
         }
         const fields = {

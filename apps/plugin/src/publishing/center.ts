@@ -3,6 +3,7 @@ import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { planLists, withGuardedAfterPlan } from './plan.ts'
 import type { NormalSelection, PublicationPlan } from './plan.ts'
 import type { GuardedEntry, Move, Progress, QueueLists } from './queue.ts'
+import type { WithheldCards } from './tool.ts'
 
 // The model of the publication center of the plugin (issue 39, decision
 // R67): the ticks of the author, the selection that they give, the plan that
@@ -801,4 +802,19 @@ export function lastKnownText(asOf: string, checking: boolean): string {
     return checking
         ? `Last known lists, as of ${asOf}, checking…`
         : `Last known lists, as of ${asOf}: check to publish`
+}
+
+/**
+ * The line of the withheld cards of one canvas of a plan (issue 164, D27):
+ * how many of its cards will show "Not published", the files of its
+ * withheld file cards and the addresses of its withheld link cards. The view
+ * shows it, never the run log: it names notes of the vault.
+ */
+export function withheldCardsText(item: WithheldCards): string {
+    const quoted = (paths: readonly string[]): string => paths.map((path) => `"${path}"`).join(', ')
+    const files = item.files.length === 0 ? '' : `: ${quoted(item.files)}`
+    const addresses =
+        item.addresses.length === 0 ? '' : `; addresses that cannot show: ${quoted(item.addresses)}`
+    const cards = `${String(item.cards)} ${item.cards === 1 ? 'card' : 'cards'}`
+    return `"${item.path}": ${cards} will show "Not published"${files}${addresses}`
 }

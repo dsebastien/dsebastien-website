@@ -797,7 +797,11 @@ describe('status of the fixture vault', () => {
             'comparing with the published notes',
             'reading the history of the copy'
         ])
-        const notes = queue.counts.new + queue.counts.changed + queue.counts.unchanged
+        // The canvases are read apart from the notes, after them (issue 164: the queue of the
+        // center lists them too).
+        const notes = [...queue.new, ...queue.changed, ...queue.unchanged].filter(
+            (path) => !path.endsWith('.canvas')
+        ).length
         const reading = seen.filter((one) => one.step === 'reading the notes')
         expect(reading[0]).toEqual({
             step: 'reading the notes',

@@ -12,6 +12,7 @@ import {
 } from 'obsidian'
 import type { App, TAbstractFile, TFile, WorkspaceLeaf } from 'obsidian'
 import { markUnpublish } from '../publishing/center.ts'
+import { isCanvasFile } from '../publishing/canvas.ts'
 import { STATE_PROPERTY } from '../publishing/clean.ts'
 import type { NoteStateKind } from '../publishing/center.ts'
 import { runDeploy, succeeded } from '../publishing/deploy.ts'
@@ -106,8 +107,13 @@ function notify(text: string): void {
     new Notice(isolateNames(text))
 }
 
+/** True for a note, and for a canvas, which the publication center lists as a note (issue 164). */
 function isNote(file: TAbstractFile): boolean {
-    return !(file instanceof TFolder) && file.path.endsWith('.md')
+    return !(file instanceof TFolder) && isPublishable(file.path)
+}
+
+function isPublishable(path: string): boolean {
+    return path.endsWith('.md') || isCanvasFile(path)
 }
 
 /** Random bytes of the system, for the key of the MCP server. */
@@ -397,10 +403,10 @@ export class VaultPublishPlugin extends Plugin {
         }
     }
 
-    /** The path of the open file in Obsidian, when it is a note. */
+    /** The path of the open file in Obsidian, when it is a note or a canvas. */
     #activePath(): string | undefined {
         const file = this.app.workspace.getActiveFile()
-        return file !== null && file.path.endsWith('.md') ? file.path : undefined
+        return file !== null && isPublishable(file.path) ? file.path : undefined
     }
 
     /**

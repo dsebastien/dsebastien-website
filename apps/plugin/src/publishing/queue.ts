@@ -1409,12 +1409,12 @@ export function movedEntry(entry: ManifestEntry, to: string, time: string): Mani
 }
 
 /**
- * The queue that a face shows (rule 7 of "The selection and the guards of a
+ * The queue of `status` (rule 7 of "The selection and the guards of a
  * canvas"): every list without a canvas, and the counts of what is left. The
- * scan keeps the canvases in its own queue: a plan still takes them. How the
- * publication center shows canvases is issue 164.
+ * scan keeps the canvases in its queue: a plan still takes them, and the
+ * publication center shows them (issue 164).
  */
-export function shownQueue(queue: QueueLists): QueueLists {
+export function shownQueue<Queue extends QueueLists>(queue: Queue): Queue {
     const notes = (paths: readonly string[]): string[] =>
         paths.filter((path) => !isCanvasFile(path))
     const moves = (items: readonly Move[]): Move[] =>

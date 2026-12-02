@@ -11,7 +11,7 @@ import {
 } from '../publishing/center.ts'
 import type { Choices, NoteState } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
-import type { PublicationPlan, Selection } from '../publishing/plan.ts'
+import type { PublicationPlan } from '../publishing/plan.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
 import type { EditEvent } from '../publishing/edits.ts'
@@ -43,7 +43,6 @@ import {
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
 import { noteTypesReady } from '../publishing/queue.ts'
-import type { QueueLists } from '../publishing/queue.ts'
 import type {
     GuardedEntry,
     Move,
@@ -77,7 +76,8 @@ import type {
     Run,
     StoreSettingReview,
     StoredPlan,
-    TakedownReport
+    TakedownReport,
+    WithheldCards
 } from '../publishing/tool.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
@@ -289,6 +289,14 @@ export type Report =
               readonly reason: string
               readonly paths: readonly string[]
           }[]
+          /**
+           * The withheld cards of each canvas of the plan of the view (R129,
+           * D27): the view shows them, never the run log. Absent for a
+           * publication of an agent.
+           */
+          readonly withheldCards?: readonly WithheldCards[]
+          /** The canvases that the plan of the view held, with the reason (rule 10 of "The cleaned canvas"). */
+          readonly heldCanvases?: readonly { readonly path: string; readonly reason: string }[]
           /** Where this publication went, as read at its click (issue 154). */
           readonly destination?: Destination
           /** The refresh of the frozen lists after the run (R84), when it ended. */
@@ -370,10 +378,11 @@ function refreshedText(lists: ListsAfterRun, count: (value: number) => string): 
         : `Lists refreshed: ${count(lists.listsRefreshed.length)} written by the Dataview Serializer. Lists not refreshed: ${why}.`
 }
 
-/** The settings of the content store that the view shows (R114). */
+/** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
+    readonly ignoredPaths: readonly string[]
 }
 
 export interface CenterState {
@@ -506,20 +515,19 @@ export function configurationChangeText(folders: ConfigurationFolders | undefine
         : `${start}. The net change of the folders since the last publication, the edits of the tool included: ${parts.join('; ')}`
 }
 
-/** The live address of a note. */
+/**
+ * The live address of a note, or of a canvas: the address that a note
+ * `<vault path>.md` would have (point 4 of "The build" of a canvas).
+ */
 export function addressOf(path: string): string {
-    return `${SITE_ORIGIN}${canonicalPath(path)}`
+    return `${SITE_ORIGIN}${canonicalPath(isCanvasFile(path) ? `${path}.md` : path)}`
 }
 
 /** The live addresses of the notes that a publication published, updated or moved (story 92). */
 function addressesOf(report: PublicationReport): Address[] {
-    return (
-        [...report.published, ...report.updated, ...report.moved.map((move) => move.to)]
-            // A canvas has no page of its own before issue 165.
-            .filter((path) => !isCanvasFile(path))
-            .sort()
-            .map((path) => ({ path, url: addressOf(path) }))
-    )
+    return [...report.published, ...report.updated, ...report.moved.map((move) => move.to)]
+        .sort()
+        .map((path) => ({ path, url: addressOf(path) }))
 }
 
 /** The names of the two settings of a deployment in the messages of the deploy (`SETTINGS` of the logic). */
@@ -572,24 +580,22 @@ function samePlan(one: PublicationPlan, two: PublicationPlan): boolean {
 }
 
 /**
- * The selection of the center: it holds every canvas until issue 164 (rule 6
- * of "Technical updates of a canvas", issue 163).
+ * The plan of the label without the canvases that the plan of the vault
+ * holds (rule 10 of "The cleaned canvas"): only a plan reads a canvas, so the
+ * check does not know them, and the publication leaves them out (issue 164).
  */
-function centerSelection(queue: QueueLists, choices: Choices): Selection {
-    return { ...selectionOf(queue, choices), holdCanvases: true }
-}
-
-/**
- * The plan of the center without its forced removals and its moves of
- * canvases, which the lists of the center do not show until issue 164: a
- * guard removes a canvas also from the center, and a move takes the stored
- * cleaned canvas to its new path as it is, with no new text (issue 163).
- */
-function withoutCanvasRemovals(plan: PublicationPlan): PublicationPlan {
+function withoutHeldCanvases(
+    expected: PublicationPlan,
+    held: readonly { readonly path: string }[]
+): PublicationPlan {
+    if (held.length === 0) {
+        return expected
+    }
+    const paths = new Set(held.map((one) => one.path))
     return {
-        ...plan,
-        forcedRemove: plan.forcedRemove.filter((path) => !isCanvasFile(path)),
-        move: plan.move.filter((move) => !isCanvasFile(move.from))
+        ...expected,
+        publish: expected.publish.filter((path) => !paths.has(path)),
+        update: expected.update.filter((path) => !paths.has(path))
     }
 }
 
@@ -1659,8 +1665,8 @@ export class PublicationCenter {
      */
     async #readSettings(device: Device): Promise<void> {
         try {
-            const { denyList, noindexFolders } = await guards(device)
-            this.#set({ settings: { denyList, noindexFolders } })
+            const { denyList, noindexFolders, ignoredPaths } = await guards(device)
+            this.#set({ settings: { denyList, noindexFolders, ignoredPaths } })
         } catch {
             // The error of the check names the cause.
         }
@@ -1725,7 +1731,7 @@ export class PublicationCenter {
             const device = this.#device()
             // Where the publication would go, read at the click (issue 154).
             await this.#readDestination()
-            const stored = await plan(device, centerSelection(queue, choices), this.#pluginRun())
+            const stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
             this.#set({ dryRun: stored })
             this.#log(
                 `Dry run: ${describePlan(stored.plan)}${stored.offline ? ' (no network: the last fetch)' : ''}`
@@ -1768,7 +1774,7 @@ export class PublicationCenter {
                 const destination = await this.#readDestination()
                 let stored: StoredPlan
                 try {
-                    stored = await plan(device, centerSelection(queue, choices), this.#pluginRun())
+                    stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
                 } catch (error) {
                     if (error instanceof SelectionError) {
                         throw new Error(
@@ -1782,15 +1788,15 @@ export class PublicationCenter {
                 // the same path: the author never saw it in the lists. The
                 // texts of the plan decide, not the events (issue 111).
                 this.#refuseChangedNewNotes(queue, expected, selection.pair, stored)
-                if (!samePlan(withoutCanvasRemovals(stored.plan), expected)) {
+                if (!samePlan(stored.plan, withoutHeldCanvases(expected, stored.heldCanvases))) {
                     this.#set({ dryRun: stored })
                     throw new Error(
                         `The plan changed since the check, so nothing was published. The plan is now: ${describePlan(stored.plan)} (${pathsOfPlan(stored.plan)}). Check the lists and publish again.`
                     )
                 }
                 this.#logLists(stored)
-                this.#log(`Publication started: ${describePlan(expected)}`)
-                this.host.started?.(describePlan(expected), clickedAt)
+                this.#log(`Publication started: ${describePlan(stored.plan)}`)
+                this.host.started?.(describePlan(stored.plan), clickedAt)
                 this.#fresh = false
                 const report = await this.#pushing(
                     device,
@@ -1813,6 +1819,8 @@ export class PublicationCenter {
                         addresses: addressesOf(report),
                         // Why each skipped note stays as it is live (issue 154).
                         skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped),
+                        withheldCards: stored.withheldCards,
+                        heldCanvases: stored.heldCanvases,
                         ...(destination === undefined ? {} : { destination })
                     }
                 })
@@ -2257,12 +2265,37 @@ export class PublicationCenter {
                     face: 'plugin'
                 })
                 const last = events.at(-1)
+                if (last !== undefined) {
+                    this.#holdUnignored(last)
+                }
                 this.#log(
                     `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
                 )
             },
             'author'
         )
+    }
+
+    /**
+     * A canvas that a confirmed `unignore` takes off the ignored paths is
+     * listed again, and never selected by itself (rule 12 of "The edits of
+     * the guards", issue 164): a new canvas waits for a tick as every
+     * candidate, and the edit of a canvas that is still published is held
+     * until the author ticks it. The check after the edit keeps the hold only
+     * when the canvas is an edited canvas of "Changed".
+     */
+    #holdUnignored(event: EditEvent): void {
+        if (
+            event.state !== 'confirmed' ||
+            event.action !== 'unignore' ||
+            !isCanvasFile(event.path)
+        ) {
+            return
+        }
+        const { choices } = this.#state
+        if (!choices.hold.includes(event.path)) {
+            this.#set({ choices: { ...choices, hold: [...choices.hold, event.path] } })
+        }
     }
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */
@@ -2289,9 +2322,15 @@ export class PublicationCenter {
                     device: this.host.deviceName,
                     face: 'plugin'
                 })
-                if (event.state === 'confirmed' && isNoteEdit(event.action)) {
+                // The edit of a canvas writes no file of the vault (R129).
+                if (
+                    event.state === 'confirmed' &&
+                    isNoteEdit(event.action) &&
+                    !isCanvasFile(event.path)
+                ) {
                     await this.#wrote([event.path])
                 }
+                this.#holdUnignored(event)
                 this.#log(`${name} done: ${event.action} "${event.path}" (${event.state})`)
             },
             'author'
