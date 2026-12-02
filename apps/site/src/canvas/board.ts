@@ -7,6 +7,7 @@ import {
     ZOOM_STEP,
     type Transform
 } from '../graph/transform.ts'
+import { isBoardKey } from './keys.ts'
 import {
     canZoom,
     DRAG_START,
@@ -54,18 +55,6 @@ export interface LiveBoard {
     handle(event: Event): void
 }
 
-/** The keys that a board with the focus takes. */
-export const BOARD_KEYS: ReadonlySet<string> = new Set([
-    'ArrowLeft',
-    'ArrowRight',
-    'ArrowUp',
-    'ArrowDown',
-    '+',
-    '=',
-    '-',
-    '0'
-])
-
 /** Makes a board move. `figure` is the element `[data-cv-board]` of the page. */
 export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     const document = figure.ownerDocument
@@ -76,7 +65,14 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     const always = !figure.hasAttribute('data-cv-embed')
     const base = picture.viewBox.baseVal
     const frame: CanvasFrame = { x: base.x, y: base.y, width: base.width, height: base.height }
-    const screen = startFullScreen(full, figure.querySelector('[data-cv-fullscreen]'))
+    const fullButton = figure.querySelector<HTMLElement>('[data-cv-fullscreen]')
+    // Out of the full screen (its button, Escape), the focus goes back to the
+    // button that opened it, so the keyboard goes on from where it was.
+    let wasFull = false
+    const screen = startFullScreen(full, fullButton, (active) => {
+        if (wasFull && !active) fullButton?.focus({ preventScroll: true })
+        wasFull = active
+    })
 
     /**
      * The size of the picture. Out of the full screen its height follows its
@@ -257,8 +253,7 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     picture.addEventListener('touchcancel', onTouchEnd)
 
     const onKey = (event: KeyboardEvent): void => {
-        if (event.target !== picture || !BOARD_KEYS.has(event.key)) return
-        if (event.ctrlKey || event.metaKey || event.altKey) return
+        if (!isBoardKey(event, picture)) return
         const moves: Partial<Record<string, [number, number]>> = {
             ArrowLeft: [PAN_STEP, 0],
             ArrowRight: [-PAN_STEP, 0],
