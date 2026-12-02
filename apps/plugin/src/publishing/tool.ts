@@ -4047,7 +4047,8 @@ async function settleEdit(device: Device, owed: boolean): Promise<void> {
 
 /**
  * Writes the event into the log, and the configuration when it changes, in
- * one commit that is checked and pushed, with the run journal (rule 5). When
+ * one commit that is checked and pushed, with the run journal (rule 5), and
+ * the entry that a confirmed `unignore` of a canvas holds (rule 12). When
  * the commit or the push fails, the files are put back. `failed` is the end
  * of the message after a failure: what is applied, or not.
  */
@@ -4059,16 +4060,18 @@ async function commitEvent(
     run: Run,
     owed: boolean,
     ownLock: () => Promise<void>,
-    failed: string
+    failed: string,
+    held?: ManifestEntry
 ): Promise<void> {
     const head = await device.store.head()
     await ownLock()
+    const heldFile = held === undefined ? undefined : manifestFile(held.id)
     await device.local.saveJournal(
         journalText({
             step: 'write',
             correctionOwed: owed,
             head,
-            paths: [CONFIGURATION_FILE, EDITS_FILE],
+            paths: [CONFIGURATION_FILE, EDITS_FILE, ...(heldFile === undefined ? [] : [heldFile])],
             plan: event.id
         })
     )
@@ -4080,6 +4083,16 @@ async function commitEvent(
             (await backup.apply({ path: CONFIGURATION_FILE, text: configuration }))
         ) {
             written.push(CONFIGURATION_FILE)
+        }
+        if (
+            held !== undefined &&
+            heldFile !== undefined &&
+            (await backup.apply({
+                path: heldFile,
+                text: toCanonicalJson({ ...held, updateHeld: true })
+            }))
+        ) {
+            written.push(heldFile)
         }
         // A change of the tool moves the hash of the last publication with
         // it, unless the file had changed by hand before (issue 108).
@@ -4189,6 +4202,7 @@ async function applyEvent(
     const configuration = applies ? configurationAfter(context, event) : undefined
     const note = checked.note
     const propertyFirst = applies && event.action === 'ignore' && note !== undefined
+    const held = await heldByUnignore(device, context, event)
     if (propertyFirst) {
         // The note is written only while the lock is the lock of this run.
         await ownLock()
@@ -4204,7 +4218,8 @@ async function applyEvent(
         ownLock,
         propertyFirst
             ? `The ${IGNORE_PROPERTY} property stays in the note "${event.path}" (a stricter guard is safe), but the log of the edits has no event for it`
-            : 'Nothing is applied'
+            : 'Nothing is applied',
+        held
     )
     if (applies && event.action === 'unignore' && note !== undefined) {
         try {
@@ -4217,6 +4232,42 @@ async function applyEvent(
             )
         }
     }
+}
+
+/**
+ * The stored entry that a confirmed `unignore` of a canvas holds (rule 12 of
+ * "The edits of the guards", issue 164): the published entry at the path of
+ * the canvas, when the scan with the list without the canvas finds the
+ * canvas at that path with another source than the entry (an edit, not a
+ * technical update). The commit of the event writes it with `updateHeld`, so
+ * its update waits for `include` (`movedEdited`) in every window and face,
+ * until an update of the canvas or its source again (R81) ends the mark.
+ * `undefined` for every other event.
+ */
+async function heldByUnignore(
+    device: Device,
+    context: EditContext,
+    event: EditEvent
+): Promise<ManifestEntry | undefined> {
+    if (event.state !== 'confirmed' || event.action !== 'unignore' || !isCanvasFile(event.path)) {
+        return undefined
+    }
+    const { path } = event
+    const entry = (await readManifest(device.store)).get(path)
+    if (entry?.state !== 'published') {
+        return undefined
+    }
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const after = await scan(
+        context.configuration.denyList,
+        undefined,
+        context.configuration.ignoredPaths.filter((one) => one !== path)
+    )
+    const edited =
+        after.manifest.get(path)?.id === entry.id &&
+        after.queue.changed.includes(path) &&
+        !after.queue.technicalUpdates.includes(path)
+    return edited ? entry : undefined
 }
 
 /**

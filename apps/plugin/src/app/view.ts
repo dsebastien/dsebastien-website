@@ -786,7 +786,12 @@ export class PublicationCenterView extends ItemView {
             }
         })
         const note =
-            row.pairedWith === undefined ? GROUP_TEXT[row.group] : `paired with ${row.pairedWith}`
+            row.pairedWith !== undefined
+                ? `paired with ${row.pairedWith}`
+                : row.group === 'movedEdited' && isCanvasFile(row.path)
+                  ? // A canvas taken off the ignored paths is held too (issue 164).
+                    'moved or taken off the ignored paths, its new text waits for a tick'
+                  : GROUP_TEXT[row.group]
         if (note !== '') {
             line.createSpan({ cls: 'vault-publish-note', text: note })
         }

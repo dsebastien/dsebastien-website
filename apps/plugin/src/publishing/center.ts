@@ -1,3 +1,4 @@
+import { isCanvasFile } from './canvas.ts'
 import type { EditEvent } from './edits.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { planLists, withGuardedAfterPlan } from './plan.ts'
@@ -666,7 +667,13 @@ export function stateOfNote(
         return { kind: 'unknown', label: LABELS.unknown }
     }
     const kind = kindOf(queue, choices, path) ?? (edited ? 'unchecked' : 'excluded')
-    const label = LABELS[kind]
+    // A canvas that a confirmed unignore holds does not move (issue 164).
+    const label =
+        kind === 'movedEdited' &&
+        isCanvasFile(path) &&
+        !queue.renamed.some((move) => move.to === path)
+            ? 'Live: its new text waits for a tick'
+            : LABELS[kind]
     return {
         kind,
         label: edited && kind !== 'unchecked' ? `${label} (edited since the check)` : label

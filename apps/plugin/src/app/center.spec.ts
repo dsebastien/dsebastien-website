@@ -4014,6 +4014,173 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         await center.publish()
         expect(await storeText(copy)).not.toContain(MARK)
     }, 240_000)
+
+    /**
+     * A published canvas that the author ignores, fills with a private card
+     * and takes off the ignored paths again, with no publication between
+     * (rule 12 of "The edits of the guards", issue 164).
+     */
+    async function unignoredWithSecret(
+        stores: TestStores,
+        path: string = BOARD,
+        nodes: Record<string, unknown>[] = [{ id: 't', type: 'text', text: SECRET, ...box }]
+    ): Promise<Setup> {
+        const setup = await withCanvases(stores, false)
+        const { vault, center } = setup
+        await center.check()
+        const ignore = await center.reviewSetting({ action: 'ignore', path })
+        if (ignore === undefined) throw new Error(center.state.error)
+        await center.changeSetting(ignore)
+        await writeFile(join(vault, path), board(nodes))
+        await center.check()
+        const review = await center.reviewSetting({ action: 'unignore', path })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+        expect(center.state.error).toBeUndefined()
+        return setup
+    }
+
+    /** The row of a path in "Changed" of a center. */
+    function changedRow(center: PublicationCenter, path: string): Row | undefined {
+        const { queue, choices } = center.state
+        if (queue === undefined) throw new Error(center.state.error)
+        return rowsOf(queue, choices).changed.find((one) => one.path === path)
+    }
+
+    /** The stored entry of a vault path, as data. */
+    async function entryOf(copy: string, path: string): Promise<Record<string, unknown>> {
+        for (const [name, text] of await canvasesOf(copy)) {
+            const entry = JSON.parse(text) as Record<string, unknown>
+            if (name.startsWith('manifest/') && entry['path'] === path) return entry
+        }
+        throw new Error(`no entry of ${path}`)
+    }
+
+    test('the hold of an unignored canvas is stored: a check, another window and the logic keep it', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await unignoredWithSecret(stores)
+        expect((await entryOf(copy, BOARD))['updateHeld']).toBe(true)
+        // A check of the same center (its choices reconciled with the new lists).
+        await center.check()
+        expect(center.state.queue?.movedEdited).toEqual([BOARD])
+        expect(changedRow(center, BOARD)).toMatchObject({ group: 'movedEdited', ticked: false })
+        expect(center.state.choices.hold).not.toContain(BOARD)
+        // Another window, open at the same time.
+        const other = centerAgain(stores, vault, copy)
+        await other.check()
+        expect(changedRow(other, BOARD)?.ticked).toBe(false)
+        // A plan without paths of the logic (the command line, an agent) holds it too.
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+        })
+        const planned = await planOf(device, { include: [] })
+        expect(planned.plan.update).not.toContain(BOARD)
+        expect(planned.plan.update).toContain(OTHER)
+    }, 180_000)
+
+    test('a publication of other notes keeps the hold of an unignored canvas', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await unignoredWithSecret(stores)
+        await center.check()
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        const report = center.state.report
+        expect(report?.kind === 'publication' ? report.report.updated : []).toEqual([OTHER])
+        expect(await storeText(copy)).not.toContain(SECRET)
+        expect((await entryOf(copy, BOARD))['updateHeld']).toBe(true)
+
+        const again = centerAgain(stores, vault, copy)
+        await again.check()
+        expect(changedRow(again, BOARD)).toMatchObject({ group: 'movedEdited', ticked: false })
+        await again.publish()
+        expect(await storeText(copy)).not.toContain(SECRET)
+    }, 240_000)
+
+    test('a rename of an unignored canvas keeps its hold', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await unignoredWithSecret(stores)
+        const to = 'Elsewhere/One.canvas'
+        await mkdir(join(vault, 'Elsewhere'), { recursive: true })
+        await rename(join(vault, BOARD), join(vault, to))
+        await mkdir(dirnameOf(join(vault, JOURNAL)), { recursive: true })
+        await writeFile(
+            join(vault, JOURNAL),
+            `{"from":"${BOARD}","kind":"note","time":"2031-04-01T10:00:00Z","to":"${to}"}\n`
+        )
+        await center.check()
+        expect(center.state.queue?.movedEdited).toEqual([to])
+        expect(changedRow(center, to)?.ticked).toBe(false)
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        expect(await storeText(copy)).not.toContain(SECRET)
+        // The move is published; the text still waits, in a new window too.
+        const again = centerAgain(stores, vault, copy)
+        await again.check()
+        expect(again.state.queue?.renamed).toEqual([])
+        expect(changedRow(again, to)).toMatchObject({ group: 'movedEdited', ticked: false })
+        expect((await entryOf(copy, to))['updateHeld']).toBe(true)
+    }, 240_000)
+
+    test('the hold of an unignored canvas ends when the author ticks it and publishes it', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await unignoredWithSecret(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, BOARD))
+        expect(changedRow(center, BOARD)?.ticked).toBe(true)
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        // The author chose it: the card is published, and the mark is gone.
+        expect(await storeText(copy)).toContain(SECRET)
+        expect((await entryOf(copy, BOARD))['updateHeld']).toBeUndefined()
+
+        // A later edit is the edit of a published canvas: ticked by default.
+        await writeFile(
+            join(vault, BOARD),
+            board([{ id: 't', type: 'text', text: 'later words', ...box }])
+        )
+        const again = centerAgain(stores, vault, copy)
+        await again.check()
+        expect(changedRow(again, BOARD)).toMatchObject({ group: 'changed', ticked: true })
+    }, 240_000)
+
+    test('an unignored canvas with its published text is a technical update, which carries no new text', async () => {
+        await using stores = await makeTestStores()
+        // The canvas of the technical update, ignored and taken off with its text as published.
+        const nodes = [{ id: 'f', type: 'file', file: SECOND, ...box }]
+        const { copy, center } = await unignoredWithSecret(stores, OTHER, nodes)
+        expect((await entryOf(copy, OTHER))['updateHeld']).toBeUndefined()
+        await center.check()
+        expect(center.state.queue?.technicalUpdates).toEqual([OTHER])
+        expect(changedRow(center, OTHER)).toMatchObject({ group: 'technical', ticked: true })
+        const before = (await canvasesOf(copy)).get(`canvases/${OTHER}`)
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        // The same source: only the card of the note that is published now changed.
+        const after = (await canvasesOf(copy)).get(`canvases/${OTHER}`) ?? ''
+        expect(after).not.toEqual(before)
+        expect(after).toContain(SECOND)
+        expect(await storeText(copy)).not.toContain(SECRET)
+    }, 240_000)
+
+    test('a private card in an unignored canvas of a technical update is held, not carried by the technical line', async () => {
+        await using stores = await makeTestStores()
+        const nodes = [
+            { id: 'f', type: 'file', file: SECOND, ...box },
+            { id: 't', type: 'text', text: SECRET, ...box, y: 200 }
+        ]
+        const { copy, center } = await unignoredWithSecret(stores, OTHER, nodes)
+        await center.check()
+        const { queue } = center.state
+        expect(queue?.technicalUpdates).not.toContain(OTHER)
+        expect(queue?.movedEdited).toEqual([OTHER])
+        expect(center.state.choices.holdTechnical).toBe(false)
+        expect(changedRow(center, OTHER)?.ticked).toBe(false)
+        await center.publish()
+        expect(await storeText(copy)).not.toContain(SECRET)
+    }, 240_000)
 })
 
 /** Every file of the copy but git, as one text. */

@@ -2265,37 +2265,12 @@ export class PublicationCenter {
                     face: 'plugin'
                 })
                 const last = events.at(-1)
-                if (last !== undefined) {
-                    this.#holdUnignored(last)
-                }
                 this.#log(
                     `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
                 )
             },
             'author'
         )
-    }
-
-    /**
-     * A canvas that a confirmed `unignore` takes off the ignored paths is
-     * listed again, and never selected by itself (rule 12 of "The edits of
-     * the guards", issue 164): a new canvas waits for a tick as every
-     * candidate, and the edit of a canvas that is still published is held
-     * until the author ticks it. The check after the edit keeps the hold only
-     * when the canvas is an edited canvas of "Changed".
-     */
-    #holdUnignored(event: EditEvent): void {
-        if (
-            event.state !== 'confirmed' ||
-            event.action !== 'unignore' ||
-            !isCanvasFile(event.path)
-        ) {
-            return
-        }
-        const { choices } = this.#state
-        if (!choices.hold.includes(event.path)) {
-            this.#set({ choices: { ...choices, hold: [...choices.hold, event.path] } })
-        }
     }
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */
@@ -2330,7 +2305,6 @@ export class PublicationCenter {
                 ) {
                     await this.#wrote([event.path])
                 }
-                this.#holdUnignored(event)
                 this.#log(`${name} done: ${event.action} "${event.path}" (${event.state})`)
             },
             'author'

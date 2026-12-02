@@ -12,7 +12,14 @@ import {
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { EditAction } from '../apps/plugin/src/publishing/edits.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
-import { edit, guards, plan, publish } from '../apps/plugin/src/publishing/tool.ts'
+import {
+    changeStoreSetting,
+    edit,
+    guards,
+    plan,
+    publish,
+    reviewStoreSetting
+} from '../apps/plugin/src/publishing/tool.ts'
 import { buildRustProgram, runRustProgram } from './harness.ts'
 
 // The attack review of issue 162: the list of ignored paths, the guard of one
@@ -71,6 +78,14 @@ type Step =
           readonly kind?: 'note'
       }
     | { readonly do: 'guards' }
+    | {
+          /** The author changes a setting in the publication center: the face plugin, on both sides (issue 164). */
+          readonly do: 'setting'
+          readonly action: 'ignore' | 'unignore'
+          readonly path: string
+          readonly time: string
+      }
+    | { readonly do: 'write'; readonly path: string; readonly text: string }
 
 interface Tool {
     publish(step: Extract<Step, { do: 'publish' }>): Promise<string>
@@ -233,6 +248,23 @@ async function run(toolOf: (vault: string, copy: string) => Tool, steps: readonl
             outcomes.push(await tool.edit(step))
         } else if (step.do === 'guards') {
             outcomes.push(await tool.guards())
+        } else if (step.do === 'write') {
+            await writeFile(join(vault, step.path), step.text)
+        } else if (step.do === 'setting') {
+            // Only the view confirms an edit of the guards: TypeScript on both sides.
+            const device = nodeDevice({
+                noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+                vault,
+                contentStore: copy,
+                attachmentStorage: storageOf(copy)
+            })
+            const review = await reviewStoreSetting(device, step)
+            const events = await changeStoreSetting(device, review, {
+                time: step.time,
+                device: DEVICE,
+                face: 'plugin'
+            })
+            outcomes.push(events.map((event) => event.state).join(','))
         } else {
             // A rename in Obsidian: the file moves, and the journal of the device says so.
             await mkdir(dirname(join(vault, step.to)), { recursive: true })
@@ -502,5 +534,56 @@ describe('parity of the list of ignored paths after a line of a canvas (issue 16
                 expect(text, name).not.toContain('Café')
             }
         }
+    })
+})
+
+describe('parity of the hold of an unignored canvas (issue 164)', () => {
+    test('a plan without paths holds the edit of a canvas taken off the list, until the author names it', async () => {
+        const PRIVATE = 'Private words of the shed'
+        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${base}}],"edges":[]}`
+        const outcome = await bothSides([
+            LIVE,
+            { do: 'setting', action: 'ignore', path: SHED, time: '2031-09-04T08:00:00Z' },
+            // While the canvas is on the list, the author writes a private card.
+            { do: 'write', path: SHED, text: edited },
+            { do: 'setting', action: 'unignore', path: SHED, time: '2031-09-04T08:10:00Z' },
+            // An agent publishes, then publishes again: the edit waits for a tick.
+            { do: 'publish', include: [], time: '2031-09-04T09:00:00Z' },
+            { do: 'publish', include: [], time: '2031-09-04T10:00:00Z' },
+            // The author names the canvas.
+            { do: 'publish', include: [SHED], time: '2031-09-04T11:00:00Z' }
+        ])
+
+        expect(outcome.outcomes.slice(1, 3)).toEqual(['proposed,confirmed', 'proposed,confirmed'])
+        for (const text of outcome.outcomes.slice(3, 5)) {
+            const value = JSON.parse(text) as { update: string[]; publish: string[] }
+            expect([...value.update, ...value.publish]).not.toContain(SHED)
+        }
+        const last = JSON.parse(outcome.outcomes[5] ?? '{}') as { update: string[] }
+        expect(last.update).toContain(SHED)
+        expect(outcome.store[`canvases/${SHED}`]).toContain(PRIVATE)
+        const entry = Object.entries(outcome.store).find(
+            ([name, text]) => name.startsWith('manifest/') && text.includes(`"path": "${SHED}"`)
+        )?.[1]
+        expect(entry).toBeDefined()
+        expect(entry).not.toContain('updateHeld')
+    })
+
+    test('a publication without paths after the unignore writes no private card on either side', async () => {
+        const PRIVATE = 'Private words of the shed'
+        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${base}}],"edges":[]}`
+        const outcome = await bothSides([
+            LIVE,
+            { do: 'setting', action: 'ignore', path: SHED, time: '2031-09-04T08:00:00Z' },
+            { do: 'write', path: SHED, text: edited },
+            { do: 'setting', action: 'unignore', path: SHED, time: '2031-09-04T08:10:00Z' },
+            { do: 'publish', include: [], time: '2031-09-04T09:00:00Z' }
+        ])
+
+        expect(JSON.stringify(outcome.store)).not.toContain(PRIVATE)
+        const entry = Object.entries(outcome.store).find(
+            ([name, text]) => name.startsWith('manifest/') && text.includes(`"path": "${SHED}"`)
+        )?.[1]
+        expect(entry).toContain('"updateHeld": true')
     })
 })

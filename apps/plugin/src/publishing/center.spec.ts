@@ -922,3 +922,19 @@ describe('the withheld cards of a canvas of a plan (issue 164, D27)', () => {
         )
     })
 })
+
+describe('the state of a canvas that a confirmed unignore holds (issue 164)', () => {
+    test('a held canvas that does not move says that its text waits, a moved note keeps its label', () => {
+        const queue = queueOf({
+            changed: ['Boards/Shed.canvas', 'New place.md'],
+            movedEdited: ['Boards/Shed.canvas', 'New place.md'],
+            renamed: [{ from: 'Old place.md', to: 'New place.md' }]
+        })
+        expect(stateOfNote(queue, NO_CHOICES, 'Boards/Shed.canvas', false).label).toBe(
+            'Live: its new text waits for a tick'
+        )
+        expect(stateOfNote(queue, NO_CHOICES, 'New place.md', false).label).toBe(
+            'Live: moves to this path at the next publication, and its new text waits for a tick'
+        )
+    })
+})

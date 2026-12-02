@@ -1633,3 +1633,73 @@ describe('attack: the ignored paths from the settings of the center (issue 164)'
         expect([...planned.plan.publish, ...planned.plan.update]).not.toContain(BOARD)
     }, 180_000)
 })
+
+describe('the hold of an unignored published canvas (rule 12, issue 164)', () => {
+    const BOARD = 'Boards/Shed plan.canvas'
+    const card = (text: string): string =>
+        `{"nodes":[{"id":"t","type":"text","text":"${text}","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n`
+    const PRIVATE = 'Private shed words'
+
+    /** The stored entry of the canvas, as text. */
+    async function entryText(copy: string): Promise<string> {
+        for (const name of await readdir(join(copy, 'manifest'))) {
+            const text = await readFile(join(copy, 'manifest', name), 'utf8')
+            if (text.includes(`"path": "${BOARD}"`)) return text
+        }
+        throw new Error('no entry of the canvas')
+    }
+
+    /** Publishes the canvas, puts it on the list (an agent, the author confirms), and lets the author write. */
+    async function ignored(stores: TestStores, after: string): Promise<Setup> {
+        const setup = await setUp(stores)
+        const { vault, device } = setup
+        await writeFiles(vault, { [BOARD]: card('Seeds') })
+        const first = await plan(device, { include: [BOARD] })
+        await publish(device, first.id, { ...AUTHOR, time: '2031-06-01T08:00:00Z' })
+        const ignore = await edit(device, { action: 'ignore', path: BOARD }, AGENT)
+        expect(ignore.state).toBe('proposed')
+        await confirmProposal(
+            device,
+            { proposal: ignore.id, removes: [BOARD], affects: [], opens: [] },
+            AUTHOR
+        )
+        await writeFiles(vault, { [BOARD]: after })
+        return setup
+    }
+
+    async function unignored(device: Device): Promise<void> {
+        const unignore = await edit(
+            device,
+            { action: 'unignore', path: BOARD },
+            { ...AGENT, time: '2031-06-01T11:00:00Z' }
+        )
+        expect(unignore.state).toBe('proposed')
+        await confirmProposal(
+            device,
+            { proposal: unignore.id, removes: [], affects: [], opens: [] },
+            { ...AUTHOR, time: '2031-06-01T12:00:00Z' }
+        )
+    }
+
+    test('a confirmed proposal of an unignore writes updateHeld, so no plan without paths updates the canvas', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await ignored(stores, card(PRIVATE))
+
+        await unignored(device)
+
+        expect(await entryText(copy)).toContain('"updateHeld": true')
+        const planned = await plan(device, { include: [] })
+        expect(planned.plan.update).not.toContain(BOARD)
+        const named = await plan(device, { include: [BOARD] })
+        expect(named.plan.update).toEqual([BOARD])
+    }, 120_000)
+
+    test('an unignore of a canvas with its published text writes no mark', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await ignored(stores, card('Seeds'))
+
+        await unignored(device)
+
+        expect(await entryText(copy)).not.toContain('updateHeld')
+    }, 120_000)
+})
