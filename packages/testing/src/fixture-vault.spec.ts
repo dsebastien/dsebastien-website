@@ -571,6 +571,44 @@ describe('first set of notes (spec 18.4)', () => {
                 expect(canvas.edges.some((edge) => edge.label !== undefined)).toBe(true)
             }
         },
+        'canvas-group-images': async (notes) => {
+            // A canvas with an image behind a group in each of the three
+            // styles, a group whose image is in a deny list folder, and a card
+            // of a wide image.
+            for (const note of take(notes, 1)) {
+                const canvas = JSON.parse(
+                    await Bun.file(join(FIXTURE_VAULT, note.path)).text()
+                ) as {
+                    nodes: {
+                        type: string
+                        file?: string
+                        background?: string
+                        backgroundStyle?: string
+                    }[]
+                }
+                const groups = canvas.nodes.filter((node) => node.type === 'group')
+                const styles = new Set(groups.map((group) => group.backgroundStyle))
+                expect([...styles].sort()).toEqual(['cover', 'ratio', 'repeat'])
+                for (const group of groups) {
+                    const background = group.background ?? ''
+                    expect(
+                        await Bun.file(join(FIXTURE_VAULT, background)).exists(),
+                        background
+                    ).toBe(true)
+                }
+                expect(
+                    groups.some((group) => group.background?.startsWith('90 Locked Shed/'))
+                ).toBe(true)
+                const wide = canvas.nodes.find(
+                    (node) => node.type === 'file' && node.file?.endsWith('.png')
+                )
+                expect(wide).toBeDefined()
+                // The width of a PNG is the first number of its header: wide
+                // enough for the variants.
+                const bytes = await Bun.file(join(FIXTURE_VAULT, wide?.file ?? '')).bytes()
+                expect(new DataView(bytes.buffer).getUint32(16)).toBeGreaterThanOrEqual(2400)
+            }
+        },
         'root-note': (notes) => {
             expect(notes.map((note) => note.folder)).toEqual([''])
         },
