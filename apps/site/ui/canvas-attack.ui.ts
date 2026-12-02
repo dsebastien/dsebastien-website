@@ -51,6 +51,8 @@ const ATTACKS: readonly (readonly [string, string, string?])[] = [
         'relative with large offsets',
         'position:relative;left:-5000px;top:-5000px;width:12000px;height:12000px'
     ],
+    ['sticky at the top of the window', 'position:sticky;top:0;width:9000px;height:9000px'],
+    ['a transform', 'transform:translate(-3000px,-3000px) scale(30)'],
     ['an image with a large size', 'display:block;width:6000px;height:6000px', 'img'],
     ['an open details with tall content', 'height:9000px;width:9000px', 'details']
 ]
@@ -146,6 +148,55 @@ test.describe('raw HTML of a card on the board (the paint containment of the pic
             expect(overCards).toBe(0)
         })
     }
+})
+
+test.describe('a transform in a card (point 9 of "The build" of the canonical form)', () => {
+    test('an element inside an SVG of a card keeps its transform, and only it; no other element has one', async ({
+        page
+    }, info) => {
+        await openBoard(page, info)
+        const styles = await page.evaluate(() => {
+            const card = document.querySelector('[data-cv-picture] foreignObject > div')
+            if (card === null) throw new Error('no card')
+            const box = document.createElement('div')
+            box.style.cssText = 'transform:translateX(40px);rotate:10deg;position:sticky'
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+            svg.setAttribute('viewBox', '0 0 10 10')
+            svg.setAttribute('width', '100')
+            svg.setAttribute('height', '100')
+            const group = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+            group.setAttribute('transform', 'translate(3 4)')
+            group.style.cssText = 'rotate:45deg'
+            const square = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+            square.setAttribute('width', '1')
+            square.setAttribute('height', '1')
+            group.append(square)
+            svg.append(group)
+            card.append(box, svg)
+            const style = getComputedStyle(box)
+            // The place of the square in units of the SVG (WebKit gives no
+            // computed transform for the attribute: the drawn place says it).
+            const frame = svg.getBoundingClientRect()
+            const drawn = square.getBoundingClientRect()
+            const unit = frame.width / 10
+            return {
+                box: [style.transform, style.rotate, style.position],
+                svg: getComputedStyle(svg).transform,
+                square: [
+                    (drawn.left - frame.left) / unit,
+                    (drawn.top - frame.top) / (frame.height / 10),
+                    drawn.width / unit
+                ]
+            }
+        })
+        expect(styles.box).toEqual(['none', 'none', 'static'])
+        expect(styles.svg).toBe('none')
+        // Moved by its transform (3, 4), and not turned by its rotate (a turned square is wider).
+        const [x = 0, y = 0, width = 0] = styles.square
+        expect(x).toBeCloseTo(3, 1)
+        expect(y).toBeCloseTo(4, 1)
+        expect(width).toBeCloseTo(1, 1)
+    })
 })
 
 test.describe('the bar of the board', () => {

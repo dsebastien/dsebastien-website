@@ -566,6 +566,54 @@ test.describe('the cards and the keyboard of the board (issue 167, after the att
         await expect(button).toBeFocused()
     })
 
+    test('in the full screen the keys move and zoom the board, the keys of the browser stay its own, and Escape leaves it', async ({
+        page
+    }, info) => {
+        test.skip(!isDesktop(info), 'a keyboard: the desktop size')
+        await page.addInitScript(() => {
+            Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+        })
+        await openBoard(page, info)
+        const button = page.getByRole('button', { name: 'Full screen', exact: true })
+        await button.click()
+        const full = page.locator('[data-cv-full]')
+        await expect(full).toHaveAttribute('data-graph-maximized', '')
+        await page.locator(PICTURE).focus()
+        await live(page)
+        await page.keyboard.press('0')
+        const whole = await viewBox(page)
+        await page.keyboard.press('+')
+        await expect.poll(() => shownWidth(page)).toBeLessThan(whole[2] ?? 0)
+        const near = await viewBox(page)
+        await page.keyboard.press('ArrowRight')
+        await expect.poll(async () => (await viewBox(page))[0]).toBeGreaterThan(near[0] ?? 0)
+        await page.keyboard.press('ArrowUp')
+        await expect.poll(async () => (await viewBox(page))[1]).toBeLessThan(near[1] ?? 0)
+        // The board runs: a key with Ctrl or Alt is still the browser's (its zoom, its history).
+        await page.evaluate(() => {
+            addEventListener('keydown', (event) => {
+                const log = document.documentElement.dataset['keys'] ?? ''
+                document.documentElement.dataset['keys'] =
+                    `${log}${(event as KeyboardEvent).key}:${String(event.defaultPrevented)};`
+            })
+        })
+        const moved = await viewBox(page)
+        for (const key of ['Control+=', 'Control+-', 'Control+0', 'Alt+ArrowLeft']) {
+            await page.keyboard.press(key)
+        }
+        const keys = (await page.locator('html').getAttribute('data-keys')) ?? ''
+        for (const key of ['=', '-', '0', 'ArrowLeft']) expect(keys).toContain(`;${key}:false;`)
+        expect(keys).not.toContain('true')
+        expect(await viewBox(page)).toEqual(moved)
+        await expect(full).toHaveAttribute('data-graph-maximized', '')
+        // `0` shows the whole canvas again; Escape leaves the full screen, the focus on its button.
+        await page.keyboard.press('0')
+        await expect.poll(() => viewBox(page)).toEqual(whole)
+        await page.keyboard.press('Escape')
+        await expect(full).not.toHaveAttribute('data-graph-maximized')
+        await expect(button).toBeFocused()
+    })
+
     for (const motion of ['reduce', 'no-preference'] as const) {
         test(`a reader who asks for ${motion} motion: the view changes at once, with no animation`, async ({
             page
