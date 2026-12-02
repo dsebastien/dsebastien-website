@@ -82,10 +82,10 @@ The list of new, changed and removed notes that wait for a publication.
 To leave a change in the publication queue without publishing it. The live version stays. A plan names such a note in its paths to hold.
 
 **Technical update**:
-An update of a published note that the author did not edit: the cleaning step has a new version, or a link of the note leads to another note. It does not move the dates of the note.
+An update of a published note that the author did not edit: the cleaning step has a new version, or a link of the note leads to another note. It does not move the dates of the note. A published canvas is one too when a card of it is shown or withheld now and was not at its last publication: the note or the canvas of the card was published, unpublished or came under a guard.
 
 **Fingerprint**:
-The hash of the text of a note without the properties that change with no edit of the author, by default `created` and `updated` (in any letter case). The manifest keeps the fingerprints of the last texts that were published for a note.
+The hash of the text of a note without the properties that change with no edit of the author, by default `created` and `updated` (in any letter case). The fingerprint of a canvas is the hash of its bytes: it has no properties. The manifest keeps the fingerprints of the last texts that were published for a note or a canvas.
 _Avoid_: source hash (the hash of the whole source)
 
 **Older than the published version**:
