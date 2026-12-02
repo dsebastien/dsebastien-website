@@ -35,7 +35,7 @@ import {
     withheldCardsText
 } from '../publishing/center.ts'
 import type { Row } from '../publishing/center.ts'
-import { plan as planOf, publish as publishOf } from '../publishing/tool.ts'
+import { edit as editOf, plan as planOf, publish as publishOf } from '../publishing/tool.ts'
 import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
 import {
     deployCommandOf,
@@ -3860,4 +3860,171 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(center.state.error ?? '').not.toContain('A canvas moved')
         expect(names).not.toContain('Compost basics')
     }, 120_000)
+
+    /** A second center on the same vault and copy: Obsidian opened again, or another window. */
+    function centerAgain(stores: TestStores, vault: string, copy: string): PublicationCenter {
+        let minute = 30
+        return new PublicationCenter({
+            device: () =>
+                nodeDevice({
+                    vault,
+                    contentStore: copy,
+                    attachmentStorage: stores.attachmentStorage,
+                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+                }),
+            pull: () => pullContentStore({ contentStore: copy }),
+            now: () => new Date(Date.UTC(2031, 3, 1, 9, minute++)),
+            deviceName: 'garden-shed',
+            stat: (path) => statOf(vault, path)
+        })
+    }
+
+    test('attack: the hold of an unignored published canvas survives Obsidian opened again', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withCanvases(stores, false)
+        await center.check()
+        const ignore = await center.reviewSetting({ action: 'ignore', path: BOARD })
+        if (ignore === undefined) throw new Error(center.state.error)
+        await center.changeSetting(ignore)
+        // While the canvas is ignored, the author writes a private card in it.
+        await writeFile(
+            join(vault, BOARD),
+            board([{ id: 't', type: 'text', text: SECRET, ...box }])
+        )
+        await center.check()
+        const review = await center.reviewSetting({ action: 'unignore', path: BOARD })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+        expect(center.state.error).toBeUndefined()
+        const first = center.state.queue
+        if (first === undefined) throw new Error('no queue')
+        expect(
+            rowsOf(first, center.state.choices).changed.find((one) => one.path === BOARD)?.ticked
+        ).toBe(false)
+
+        // Obsidian is opened again before the next publication.
+        const again = centerAgain(stores, vault, copy)
+        await again.check()
+        const { queue, choices } = again.state
+        if (queue === undefined) throw new Error(again.state.error)
+        expect(queue.changed).toContain(BOARD)
+        const row = rowsOf(queue, choices).changed.find((one) => one.path === BOARD)
+        const ticked = row?.ticked
+        // The author publishes what the center ticks (here: the other canvases).
+        await again.publish()
+        expect(again.state.error).toBeUndefined()
+        // Rule 12: nothing of the canvas leaves the vault by itself.
+        expect(JSON.stringify([...(await canvasesOf(copy))])).not.toContain(SECRET)
+        expect(ticked).toBe(false)
+    }, 180_000)
+
+    test('attack: a ticked new canvas that changed after the check is not published unseen', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withNewCanvas(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
+        // Another program writes another canvas at the same path.
+        await writeFile(
+            join(vault, NEW_BOARD),
+            board([{ id: 't', type: 'text', text: SECRET, ...box }])
+        )
+
+        await center.publish()
+
+        expect(center.state.error).toBeDefined()
+        expect(JSON.stringify([...(await canvasesOf(copy))])).not.toContain(SECRET)
+    }, 120_000)
+
+    test('attack: a ticked new canvas that a run ignored after the check is not published', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withNewCanvas(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+        })
+        const event = await editOf(
+            device,
+            { action: 'ignore', path: NEW_BOARD },
+            { time: '2031-04-01T07:00:00Z', device: 'garden-shed', face: 'command-line' }
+        )
+        expect(event.state).toBe('applied')
+
+        await center.publish()
+
+        expect([...(await canvasesOf(copy)).keys()].join()).not.toContain('Four')
+    }, 120_000)
+
+    test('attack: a note that takes the address of a ticked new canvas is not published with it', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withNewCanvas(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
+        await writeFile(join(vault, `${NEW_BOARD}.md`), `# ${SECRET}\n`)
+
+        await center.publish()
+
+        expect(await storeText(copy)).not.toContain(SECRET)
+        expect([...(await canvasesOf(copy)).keys()].join()).not.toContain('Four')
+        const published =
+            center.state.report?.kind === 'publication' ? center.state.report.report.published : []
+        expect(published).not.toContain(NEW_BOARD)
+        expect(published).not.toContain(`${NEW_BOARD}.md`)
+    }, 120_000)
+
+    test('attack: publish, unpublish a note of a card, ignore, unignore: no card text stays', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withCanvases(stores, false)
+        const MARK = 'Shed card words'
+        await writeFile(
+            join(vault, BOARD),
+            board([
+                { id: 't', type: 'text', text: MARK, ...box },
+                { id: 'f', type: 'file', file: SECOND, ...box, y: 200 }
+            ])
+        )
+        await center.check()
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        expect(await storeText(copy)).toContain(MARK)
+
+        await center.check()
+        center.choose((queue, choices) => markUnpublish(queue, choices, SECOND))
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        expect((await canvasesOf(copy)).get(`canvases/${BOARD}`) ?? '').not.toContain(SECOND)
+
+        await center.check()
+        const ignore = await center.reviewSetting({ action: 'ignore', path: BOARD })
+        if (ignore === undefined) throw new Error(center.state.error)
+        await center.changeSetting(ignore)
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        expect(await storeText(copy)).not.toContain(MARK)
+
+        await center.check()
+        const review = await center.reviewSetting({ action: 'unignore', path: BOARD })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.choices.include).not.toContain(BOARD)
+        await center.publish()
+        expect(await storeText(copy)).not.toContain(MARK)
+    }, 240_000)
 })
+
+/** Every file of the copy but git, as one text. */
+async function storeText(copy: string): Promise<string> {
+    const parts: string[] = []
+    for (const entry of await readdir(copy, { recursive: true, withFileTypes: true })) {
+        const path = join(entry.parentPath, entry.name)
+        const name = path.slice(copy.length + 1).replaceAll('\\', '/')
+        if (entry.isFile() && !name.startsWith('.git/')) {
+            parts.push(`${name}\n${await readFile(path, 'utf8')}`)
+        }
+    }
+    return parts.join('\n')
+}

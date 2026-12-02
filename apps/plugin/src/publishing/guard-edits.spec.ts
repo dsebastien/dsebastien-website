@@ -1566,3 +1566,70 @@ describe('the ignored paths in the settings of the publication center (issue 164
         ).toContain('is not a setting of the content store')
     }, 60_000)
 })
+
+describe('attack: the ignored paths from the settings of the center (issue 164)', () => {
+    const BOARD = 'Boards/Café plan.canvas'
+    const LOCKED_BOARD = 'Locked/Shed plan.canvas'
+    const CANVAS =
+        '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
+
+    test('odd paths, twice, another form, a denied folder: refused or harmless, and nothing selected', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
+        await writeFiles(vault, { [BOARD]: CANVAS, [LOCKED_BOARD]: CANVAS })
+        const outcome = async (action: 'ignore' | 'unignore', path: string): Promise<string> => {
+            try {
+                const review = await reviewStoreSetting(device, { action, path })
+                const events = await changeStoreSetting(device, review, AUTHOR)
+                return events.map((one) => one.state).join(',')
+            } catch (error) {
+                return `refused: ${(error as Error).message}`
+            }
+        }
+        const results: Record<string, string> = {}
+        for (const path of [
+            `../${BOARD}`,
+            `/${BOARD}`,
+            'Boards/../Boards/Café plan.canvas',
+            'Boards/CAFÉ PLAN.canvas',
+            'Boards/Café plan.CANVAS',
+            BOARD.normalize('NFD'),
+            'Boards/Nowhere.canvas',
+            'Boards'
+        ]) {
+            results[`ignore ${path}`] = await outcome('ignore', path)
+        }
+        results['ignore'] = await outcome('ignore', BOARD)
+        results['ignore twice'] = await outcome('ignore', BOARD)
+        results['unignore NFD'] = await outcome('unignore', BOARD.normalize('NFD'))
+        results['unignore other case'] = await outcome('unignore', 'boards/café plan.canvas')
+        results['unignore'] = await outcome('unignore', BOARD)
+        results['unignore twice'] = await outcome('unignore', BOARD)
+        results['ignore denied'] = await outcome('ignore', LOCKED_BOARD)
+        results['unignore denied'] = await outcome('unignore', LOCKED_BOARD)
+        const ignored = (await guards(device)).ignoredPaths
+        // Only exact vault paths of canvases ever reach the list.
+        for (const path of ignored) {
+            expect([BOARD, LOCKED_BOARD, 'Boards/Nowhere.canvas']).toContain(path)
+        }
+        for (const [key, value] of Object.entries(results)) {
+            if (
+                key.startsWith('ignore ../') ||
+                key.startsWith('ignore /') ||
+                key.includes('/../')
+            ) {
+                expect(value, key).toStartWith('refused')
+            }
+            if (key.includes('CANVAS') || key === 'ignore Boards') {
+                expect(value, key).toStartWith('refused')
+            }
+        }
+        expect(results['ignore twice']).toStartWith('refused')
+        expect(results['unignore twice']).toStartWith('refused')
+        expect(results['unignore NFD']).toStartWith('refused')
+        expect(results['unignore other case']).toStartWith('refused')
+        // An unignore selects nothing: no plan without paths publishes the canvas.
+        const planned = await plan(device, { include: [] })
+        expect([...planned.plan.publish, ...planned.plan.update]).not.toContain(BOARD)
+    }, 180_000)
+})
