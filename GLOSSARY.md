@@ -132,7 +132,7 @@ The record of each published note: identity, path, former paths, dates and state
 
 **Rename journal**:
 The record of the renames and moves of notes that Obsidian reported on one device. Each device has its own, and it travels with the vault.
-
+The record of the renames and moves of notes and canvases that Obsidian reported on one device. Each device has its own, and it travels with the vault. Its lines also move the entries of the list of ignored vault paths, so a renamed canvas stays under its guard.
 **Move**:
 The change of the path of a published note that a rename journal or a pairing gives. The note keeps its identity, and its old path becomes a former path.
 
