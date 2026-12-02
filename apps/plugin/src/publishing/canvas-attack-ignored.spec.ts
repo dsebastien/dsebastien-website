@@ -247,3 +247,44 @@ describe('the list of ignored paths: what the reader accepts', () => {
         expect(Date.now() - started).toBeLessThan(5000)
     })
 })
+
+describe('the near keys, second look', () => {
+    // One edit is refused; a swap of two letters is two edits, and a typo of two letters too.
+    test.each([
+        'ignoredPaht',
+        'ignroedPaths',
+        'ignoredPatsh',
+        'ignordPath',
+        'IgnoredPathss',
+        'ignored Paths',
+        'ignoredpaths ',
+        'IGNOREDPATHS'
+    ])('the key "%s" does not read as no list', (key) => {
+        let refused = false
+        try {
+            parseConfiguration(JSON.stringify({ denyList: [], [key]: [SHED] }))
+        } catch {
+            refused = true
+        }
+        expect(refused).toBe(true)
+    })
+
+    test('the known optional keys are refused when they are near', () => {
+        for (const key of [
+            'noindexFolder',
+            'NoindexFolders',
+            'denylist',
+            'fingerprintIgnoredProperty'
+        ]) {
+            expect(
+                () => parseConfiguration(JSON.stringify({ denyList: [], [key]: [] })),
+                key
+            ).toThrow()
+        }
+        expect(() => parseConfiguration('{"denyList":[],"version":1}')).not.toThrow()
+        expect(() => parseConfiguration('{"denyList":[],"ignoredPaths​":[]}')).toThrow()
+        expect(() =>
+            parseConfiguration('{"denyList":[],"ignoredPaths":[],"x":{"IgnoredPath":1}}')
+        ).not.toThrow()
+    })
+})
