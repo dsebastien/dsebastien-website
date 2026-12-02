@@ -1,4 +1,7 @@
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
+import type { ElementContent, Root } from 'hast'
+import { fromHtml } from 'hast-util-from-html'
+import { toHtml } from 'hast-util-to-html'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { link, plainText } from '../llms.ts'
 import { encode } from '../rendering/mark.ts'
@@ -26,6 +29,9 @@ import { escaped, renderCanvas, type ShownCard } from './render.ts'
 // vault, and a card of a note that this build does not publish is a chip.
 // The same step makes the Markdown form of each canvas (issue 172, D17) from
 // the same shown canvas and the same cards, so it shows what the page shows.
+
+/** The label of a canvas where a note shows its note type: its badge in the lists, the search and the title of its page (issue 173). */
+export const CANVAS_LABEL = 'Canvas'
 
 /** The fewest characters of the start of a note on its card (D7). */
 export const CARD_TEXT_LIMIT = 500
@@ -119,6 +125,39 @@ function firstLine(text: string): string {
         )
         .replace(/[*_`~=]/gu, '')
         .trim()
+}
+
+/**
+ * HTML that the full-text index does not read (issue 173, D18): the text of
+ * a published note on a card of a canvas is on the page of the note, so it
+ * does not count two times. With `embedsOnly`, only the embeds of a note in
+ * it (a text card that embeds a note); else all of it (the start of a note,
+ * a heading or a block of a note on a file card).
+ */
+function outsideSearch(html: string, embedsOnly = false): string {
+    const tree: Root = fromHtml(html, { fragment: true })
+    const mark = (nodes: readonly ElementContent[] | Root['children'], top: boolean): void => {
+        for (const node of nodes) {
+            if (node.type !== 'element') continue
+            const classes = node.properties['className']
+            const embed = Array.isArray(classes) && classes.includes('note-embed')
+            if (embedsOnly ? embed : top) {
+                node.properties['dataPagefindIgnore'] = ''
+                continue
+            }
+            if (embedsOnly) mark(node.children, false)
+        }
+    }
+    if (!embedsOnly) {
+        // A text at the top has no element to mark: it goes into one.
+        tree.children = tree.children.map((node) =>
+            node.type === 'text' && node.value.trim() !== ''
+                ? { type: 'element', tagName: 'span', properties: {}, children: [node] }
+                : node
+        )
+    }
+    mark(tree.children, true)
+    return toHtml(tree)
 }
 
 /** The two forms of a published canvas. */
@@ -247,7 +286,7 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
                     : `<a href="${escaped(href)}">${escaped(title)}</a>`
             return {
                 title,
-                html: `<p class="font-semibold">${anchor}</p>${pages.render(key)}`,
+                html: `<p class="font-semibold">${anchor}</p>${outsideSearch(pages.render(key))}`,
                 markdown: href === undefined ? plainText(title) : link(title, siteUrl(href))
             }
         }
@@ -273,7 +312,7 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
             if (node.type === 'text') {
                 card = {
                     title: firstLine(node.text),
-                    html: pages.render(keyOf(canvas, node)),
+                    html: outsideSearch(pages.render(keyOf(canvas, node)), true),
                     markdown: node.text
                 }
             } else if (node.type === 'link') {

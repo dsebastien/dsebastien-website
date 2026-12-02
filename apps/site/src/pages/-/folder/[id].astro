@@ -1,7 +1,9 @@
 ---
 import type { GetStaticPaths } from 'astro'
 import { canonicalPath, folderPath } from '@dsebastien-website/resolver'
-import { readPublishedNotes } from '../../../content-store.ts'
+import { compareEachCodePoint as compareCodePoints } from '../../../../../plugin/src/publishing/order.ts'
+import { CANVAS_LABEL } from '../../../canvas/canvas-pages.ts'
+import { readPublication } from '../../../content-store.ts'
 import Page from '../../../layouts/Page.astro'
 import { fullTitle } from '../../../page-titles.ts'
 import { folderId, folderLinkOf, listedFoldersOf } from '../../../site-files.ts'
@@ -10,23 +12,41 @@ import { foldersOf } from '@dsebastien-website/resolver'
 // The generated list of a folder without a published folder note (URL-16 of
 // the spec): its published notes and the folders inside it. The design comes
 // with the navigation slice. It says `noindex, follow` and has no canonical
-// link (IDX-23, decision R85).
+// link (IDX-23, decision R85). A published canvas with a page is in the list
+// of its folder, in the order of the vault paths, with the badge "Canvas"
+// (issue 173, D20); a folder that holds canvases only has no list (a canvas
+// has no folder of its own in the resolver map).
 export const getStaticPaths = (async () => {
-    const notes = await readPublishedNotes()
+    const { notes, canvases } = await readPublication()
     const all = new Map(
         foldersOf(notes.map((note) => ({ path: note.vaultPath, aliases: note.aliases }))).map(
             (folder) => [folder.path, folder]
         )
     )
     const titles = new Map(notes.map((note) => [note.vaultPath, note.title]))
+    const boards = new Map<string, typeof canvases>()
+    for (const canvas of canvases) {
+        const folder = canvas.vaultPath.slice(0, Math.max(0, canvas.vaultPath.lastIndexOf('/')))
+        boards.set(folder, [...(boards.get(folder) ?? []), canvas])
+    }
     return listedFoldersOf(notes).map((folder) => ({
         params: { id: folderId(folder.path) },
         props: {
             name: folder.path.slice(folder.path.lastIndexOf('/') + 1),
-            notes: folder.notes.map((path) => ({
-                href: canonicalPath(path),
-                title: titles.get(path) ?? path
-            })),
+            notes: [
+                ...folder.notes.map((path) => ({
+                    key: path,
+                    href: canonicalPath(path),
+                    title: titles.get(path) ?? path,
+                    canvas: false
+                })),
+                ...(boards.get(folder.path) ?? []).map((canvas) => ({
+                    key: canvas.vaultPath,
+                    href: canvas.path,
+                    title: canvas.title,
+                    canvas: true
+                }))
+            ].sort((one, two) => compareCodePoints(one.key, two.key)),
             folders: folder.folders.map((path) => {
                 const inside = all.get(path)
                 return {
@@ -71,7 +91,16 @@ const { name, notes, folders } = Astro.props
                             class='block px-4 py-3 break-words hover:bg-surface-elevated'
                             href={note.href}
                         >
-                            {note.title}
+                            {note.canvas ? (
+                                <>
+                                    <span>{note.title}</span>{' '}
+                                    <span class='badge' data-canvas-badge>
+                                        {CANVAS_LABEL}
+                                    </span>
+                                </>
+                            ) : (
+                                note.title
+                            )}
                         </a>
                     </li>
                 ))}

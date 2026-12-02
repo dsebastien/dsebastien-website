@@ -72,7 +72,7 @@ export function siteFilesOf(
         gone: '410.html',
         robots: 'robots.txt',
         icon: 'favicon.ico',
-        root: rootFilesOf(notes),
+        root: rootFilesOf(notes, canvases),
         generated: {
             ...Object.fromEntries(
                 llmsIndexes.map((path) => [path, { file: path.slice(1), type: 'text' as const }])
@@ -94,15 +94,21 @@ export function siteFilesOf(
 
 /**
  * The other files at the root of the site: the sitemaps and the IndexNow key
- * file (issue 54), and `llms.txt` (issue 10).
+ * file (issue 54), and `llms.txt` (issue 10). The sitemaps hold the canvases
+ * with a page too (issue 173).
  */
-export function rootFilesOf(notes: readonly PublishedNote[]): Record<string, SiteFile> {
+export function rootFilesOf(
+    notes: readonly PublishedNote[],
+    canvases: readonly PublishedCanvas[] = []
+): Record<string, SiteFile> {
     const files: Record<string, SiteFile> = {
         [SITEMAP_INDEX_PATH]: { file: SITEMAP_INDEX_PATH.slice(1), type: 'xml' },
         [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' },
         [LLMS_PATH]: { file: LLMS_PATH.slice(1), type: 'text' }
     }
-    for (const group of sitemapGroupsOf(notes.map((note) => note.noteType?.name))) {
+    // A canvas has no note type: it is in the group of the notes with no type (issue 173).
+    const types = [...notes.map((note) => note.noteType?.name), ...canvases.map(() => undefined)]
+    for (const group of sitemapGroupsOf(types)) {
         files[sitemapPath(group)] = { file: sitemapPath(group).slice(1), type: 'xml' }
     }
     return files

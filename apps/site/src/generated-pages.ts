@@ -34,6 +34,12 @@ export interface ListedNote {
     readonly type?: NoteTypeBadge | undefined
     /** In a recent list, the date that orders the note (R62). */
     readonly date?: NoteDate | undefined
+    /**
+     * True for a published canvas (issue 173, D20): it has no note type, and
+     * its row has the badge "Canvas". Only the recent lists and the list of
+     * its folder hold a canvas.
+     */
+    readonly canvas?: true
 }
 
 /** A link of a list page to another list: a nested tag, or a filter of a recent list. */

@@ -339,6 +339,45 @@ describe('the filter of a recent list by note type (NAV-05, R62)', () => {
     })
 })
 
+// Issue 173 (D20): a published canvas is in the recent lists with a badge;
+// it has no note type and no properties, so its dates are its runs.
+describe('a canvas in the recent lists', () => {
+    const canvas = (dates: Partial<Omit<RecentSource, 'note'>> = {}): RecentSource => ({
+        ...source('Garden board', dates, undefined),
+        note: {
+            vaultPath: 'Garden board.canvas',
+            path: '/Garden+board.canvas',
+            title: 'Garden board',
+            canvas: true
+        }
+    })
+
+    test('is dated by the run of its first publication, also when it is the run of the import', () => {
+        const sources = [source('Alder', { created: '2024-03-02' }), canvas()]
+
+        expect(shown(sources, 'added')).toEqual(['Garden board 2031-05-01', 'Alder 2024-03-02'])
+        expect(list(sources, 'added').pages[0]?.notes[0]?.canvas).toBe(true)
+        // It never changed after its first publication: it is not in "updated".
+        expect(shown(sources, 'updated')).toEqual(['Alder 2024-03-02'])
+    })
+
+    test('is in "updated" by the run of its last publication', () => {
+        const sources = [canvas({ lastPublished: '2031-06-02T10:00:00Z' })]
+
+        expect(shown(sources, 'updated')).toEqual(['Garden board 2031-06-02'])
+    })
+
+    test('is in no filter of a note type, and adds no filter', () => {
+        const sources = [source('Alien', { created: '2024-01-02' }, MOVIE), canvas()]
+
+        expect(list(sources, 'added').filters.map((filter) => filter.label)).toEqual([
+            'All',
+            'Movies'
+        ])
+        expect(shown(sources, 'added/movies')).toEqual(['Alien 2024-01-02'])
+    })
+})
+
 // IDX-32 and decision R85: the `lastmod` of the sitemaps is the `updated`
 // property of the note, which the plugin of the author keeps current, or
 // the time of its last publication when it has no valid date there.

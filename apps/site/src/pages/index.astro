@@ -12,7 +12,8 @@ import { SITE_NAME } from '../site.ts'
 // points by topic (the most linked maps of content), the entry points by note
 // type (the type hubs, the library and the notes with no type: the crawl path
 // from the home page to every note, NAV-07), the notes most recently added
-// and updated, and the stats line. The "start here" block stays out while no
+// and updated (notes only: a canvas is in the recent lists, issue 173, not
+// on the home page), and the stats line. The "start here" block stays out while no
 // note is featured; the newsletter comes with issue 57. The hero has a search
 // form that opens the search page (R63), and the command palette when scripts
 // run (R101). Behind the hero, across the whole width of the page, a network
@@ -118,24 +119,27 @@ function counted(value: number, one: string, many: string): string {
                             {list.label}
                         </h2>
                         <ol class='grid gap-2'>
-                            {(list.pages[0]?.notes ?? []).slice(0, RECENT_ON_HOME).map((note) => (
-                                <li class='flex items-baseline justify-between gap-4'>
-                                    <a class='link-control min-w-0' href={note.path}>
-                                        {note.title}
-                                    </a>
-                                    {note.date !== undefined && (
-                                        <span
-                                            class='shrink-0 text-sm text-muted tabular-nums'
-                                            data-listed-when
-                                        >
-                                            {list.key === 'added' ? 'Added' : 'Changed'}{' '}
-                                            <time datetime={note.date.datetime}>
-                                                {note.date.shown}
-                                            </time>
-                                        </span>
-                                    )}
-                                </li>
-                            ))}
+                            {(list.pages[0]?.notes ?? [])
+                                .filter((note) => note.canvas !== true)
+                                .slice(0, RECENT_ON_HOME)
+                                .map((note) => (
+                                    <li class='flex items-baseline justify-between gap-4'>
+                                        <a class='link-control min-w-0' href={note.path}>
+                                            {note.title}
+                                        </a>
+                                        {note.date !== undefined && (
+                                            <span
+                                                class='shrink-0 text-sm text-muted tabular-nums'
+                                                data-listed-when
+                                            >
+                                                {list.key === 'added' ? 'Added' : 'Changed'}{' '}
+                                                <time datetime={note.date.datetime}>
+                                                    {note.date.shown}
+                                                </time>
+                                            </span>
+                                        )}
+                                    </li>
+                                ))}
                         </ol>
                         <p class='mt-4'>
                             <a class='link-control' href={list.pages[0]?.path}>
