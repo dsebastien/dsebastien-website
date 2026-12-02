@@ -203,7 +203,8 @@ describe('link cards', () => {
         ['//host/x', false],
         ['http://', false],
         ['https://', false],
-        ['https://user:pass@host.example/x', true],
+        // User information can hold a password: withheld (decision of the last round).
+        ['https://user:pass@host.example/x', false],
         ['https://example.org/é', true],
         [`https://example.org/${'a'.repeat(100_000)}`, true],
         ['https://example.org/90 Locked Shed/Greenhouse', false],

@@ -231,6 +231,20 @@ class Model {
                 ...(random.chance(0.5) ? { background: LOCKED_IMAGE } : {})
             })
         }
+        // Link cards: an address that stays, and addresses that are withheld
+        // (another scheme, user information).
+        if (random.chance(0.5)) {
+            nodes.push({
+                ...box('l', nodes.length),
+                type: 'link',
+                url: random.pick([
+                    'https://example.org/beds',
+                    'https://example.org/a@b',
+                    'obsidian://open?file=Shed%2FInventory',
+                    'https://gardener:hunter2@example.org/'
+                ])
+            })
+        }
         if (random.chance(0.3)) {
             nodes.push({
                 ...box('p', nodes.length),

@@ -285,14 +285,24 @@ pub struct CleanedCanvas {
 
 /// True when the address of a link card is an absolute `http` or `https`
 /// address (rule 6 of "The cleaned canvas"): it starts with `http://` or
-/// `https://` in small letters, has more after it, and holds no control
-/// character and no space (U+0000 to U+0020, U+007F to U+009F).
+/// `https://` in small letters, has more after it, holds no control
+/// character and no space (U+0000 to U+0020, U+007F to U+009F), and has no
+/// `@` before its first `/`, `?` or `#` (no user information).
 pub fn is_web_address(url: &str) -> bool {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"));
     match rest {
         None | Some("") => false,
+        // No user information: it can hold a password.
+        Some(rest)
+            if rest
+                .split(['/', '?', '#'])
+                .next()
+                .is_some_and(|authority| authority.contains('@')) =>
+        {
+            false
+        }
         Some(_) => !url
             .chars()
             .any(|character| character <= '\u{20}' || ('\u{7f}'..='\u{9f}').contains(&character)),
@@ -533,6 +543,8 @@ mod tests {
         assert!(!is_web_address("obsidian://open?file=x"));
         assert!(is_web_address("https://example.org/\u{a0}"));
         assert!(!is_web_address("https://example.org/\u{9f}"));
+        assert!(!is_web_address("https://user:secret@example.org"));
+        assert!(is_web_address("https://example.org/a@b"));
     }
 
     #[test]
