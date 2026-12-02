@@ -185,6 +185,59 @@ describe('the short run of the random parity test', () => {
         expect(canvases).toBeGreaterThan(0)
     })
 
+    test('no step after a list of ignored paths, in any form, puts a byte of its canvases into the store (issue 162)', () => {
+        const leaks: string[] = []
+        let lists = 0
+        let refusedForms = 0
+        for (const run of runs) {
+            const steps = run.given.steps
+            for (const [index, step] of steps.entries()) {
+                const named = /; ignored: (\[[^\]]*\])/u.exec(step.why)
+                if (step.do !== 'store' || named === null) {
+                    continue
+                }
+                const canvases = JSON.parse(named[1] ?? '[]') as string[]
+                lists += canvases.length > 0 ? 1 : 0
+                const before = run.typescript[index - 1]?.files.store ?? {}
+                if (step.why.includes('; refused: ')) {
+                    refusedForms += 1
+                    // The next step publishes those canvases: both sides refuse it.
+                    const next = run.typescript[index + 1]
+                    const refused = [next?.plan, next?.outcome].some(
+                        (outcome) => outcome !== undefined && 'refused' in outcome
+                    )
+                    if (!refused) {
+                        leaks.push(
+                            `seed ${String(run.given.seed)}, step ${String(index + 2)}: not refused`
+                        )
+                    }
+                }
+                for (let later = index; later < steps.length; later++) {
+                    const after = steps[later]
+                    if (
+                        later > index &&
+                        after?.do === 'store' &&
+                        'configuration.json' in after.files
+                    ) {
+                        break
+                    }
+                    const store = run.typescript[later]?.files.store ?? {}
+                    for (const canvas of canvases) {
+                        const file = `canvases/${canvas}`
+                        if (store[file] !== undefined && store[file] !== before[file]) {
+                            leaks.push(
+                                `seed ${String(run.given.seed)}, step ${String(later + 1)}: ${file}`
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        expect(leaks).toEqual([])
+        expect(lists).toBeGreaterThan(0)
+        expect(refusedForms).toBeGreaterThan(0)
+    })
+
     // The comparison must have something to compare: the cases reach the
     // guards, the renames, the takedowns and the moves, where the reviews of
     // issues 40 and 42 found their blockers.
