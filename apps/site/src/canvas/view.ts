@@ -122,3 +122,29 @@ export function viewBoxOf(view: Transform, box: Box): string {
 export function fingersMove(fingers: number, full: boolean): 'board' | 'page' {
     return fingers >= 2 || (fingers === 1 && full) ? 'board' : 'page'
 }
+
+/**
+ * The scale from which a card shows its text (D22): the text of a card, of
+ * 14 units, is then about 10 px on the screen. Below it, the far view: the
+ * title of each card.
+ */
+export const NEAR = 0.7
+
+/**
+ * The view that flies to a card (D22): the card fits the box with a margin,
+ * at least near (its text shows) and at most the largest view. A card that is
+ * then larger than the box shows its top and its left side.
+ */
+export function flownTo(card: CanvasFrame, frame: CanvasFrame, box: Box): Transform {
+    const scale = Math.min(
+        limitsOf(frame, box).maximum,
+        Math.max(NEAR, 0.9 * Math.min(box.width / card.width, box.height / card.height))
+    )
+    const place = (start: number, size: number, room: number): number =>
+        size * scale > room ? room * 0.05 - start * scale : room / 2 - (start + size / 2) * scale
+    return {
+        scale,
+        panX: place(card.x, card.width, box.width),
+        panY: place(card.y, card.height, box.height)
+    }
+}

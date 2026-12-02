@@ -31,6 +31,12 @@ async function openBoard(page: Page, info: TestInfo, path = CANVAS): Promise<voi
     expect([200, 304]).toContain(answer?.status())
     if (!isDesktop(info)) await page.locator('label[for="cv-board"]').click()
     await expect(page.locator('[data-cv-controls]').first()).toBeVisible()
+    // The text of the cards, as the script shows it near (issue 168): the static board is far.
+    await page.evaluate(() => {
+        for (const text of document.querySelectorAll('[data-cv-picture] [data-cv-near]')) {
+            text.setAttribute('display', 'inline')
+        }
+    })
 }
 
 async function viewBox(page: Page, index = 0): Promise<number[]> {

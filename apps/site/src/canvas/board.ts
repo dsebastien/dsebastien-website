@@ -13,9 +13,11 @@ import {
     DRAG_START,
     fingersMove,
     fitOf,
+    flownTo,
     keptOf,
     limitsOf,
     movedBy,
+    NEAR,
     viewBoxOf,
     zoomedAt,
     type Box,
@@ -87,11 +89,43 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     }
     let box = measure()
     let view: Transform = fitOf(frame, box)
+    // Far, a card shows its title; near, its text (D22). The focus in the
+    // text of a card that goes stays on its card.
+    let near: boolean | undefined
+    const distance = (): void => {
+        const now = view.scale >= NEAR
+        if (now === near) return
+        near = now
+        document.activeElement?.closest<SVGElement>('[data-cv-card]')?.focus()
+        for (const part of picture.querySelectorAll('[data-cv-near],[data-cv-far]')) {
+            part.setAttribute(
+                'display',
+                part.hasAttribute('data-cv-near') === now ? 'inline' : 'none'
+            )
+        }
+    }
+    distance()
     const show = (next: Transform): void => {
         if (box.width <= 0 || box.height <= 0) return
         view = keptOf(next, frame, box)
         picture.setAttribute('viewBox', viewBoxOf(view, box))
+        distance()
     }
+    // A card is a stop of the keys: Enter, or a click, flies to it (D22).
+    const fly = (card: Element): void => {
+        const rect = card.querySelector('rect')
+        const [x = 0, y = 0, width = 1, height = 1] = ['x', 'y', 'width', 'height'].map((name) =>
+            Number(rect?.getAttribute(name))
+        )
+        show(flownTo({ x, y, width, height }, frame, box))
+    }
+    for (const card of picture.querySelectorAll('[data-cv-card]'))
+        card.setAttribute('tabindex', '0')
+    picture.addEventListener('click', (event) => {
+        const target = event.target as Element
+        const card = target.closest('[data-cv-card]')
+        if (card !== null && target.closest('a,button,input,select,audio,video') === null) fly(card)
+    })
     const limits = () => limitsOf(frame, box)
     const middle = (): Point => ({ x: box.width / 2, y: box.height / 2 })
     const pointOf = (place: { clientX: number; clientY: number }): Point => {
@@ -261,8 +295,11 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
             ArrowDown: [0, -PAN_STEP]
         }
         const move = moves[event.key]
+        if (event.key === 'Escape' && screen.active) return
         if (move !== undefined) show(movedBy(view, move[0], move[1]))
-        else if (event.key === '0') show(fitOf(frame, box))
+        else if (event.key === 'Enter') {
+            if (event.target !== picture) fly(event.target as Element)
+        } else if (event.key === '0' || event.key === 'Escape') show(fitOf(frame, box))
         else zoom(event.key === '-' ? 1 / ZOOM_STEP : ZOOM_STEP)
         event.preventDefault()
     }

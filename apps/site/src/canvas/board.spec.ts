@@ -404,6 +404,151 @@ describe('the full screen and the keyboard', () => {
     })
 })
 
+describe('titles from far, text from near, a flight to a card (issue 168, D22)', () => {
+    /** The cards whose text shows. */
+    const nearCards = (picture: SVGSVGElement): number =>
+        [...picture.querySelectorAll('foreignObject')].filter(
+            (text) => text.getAttribute('display') !== 'none'
+        ).length
+    const titlesShown = (picture: SVGSVGElement): boolean =>
+        [...picture.querySelectorAll('[data-cv-far]')].every(
+            (title) => title.getAttribute('display') !== 'none'
+        )
+    const cardOf = (picture: SVGSVGElement, index: number): Element => {
+        const card = picture.querySelectorAll('[data-cv-card]')[index]
+        if (card === undefined) throw new Error('no card')
+        return card
+    }
+
+    test('near (the canvas at its size), the cards show their text; a card is a stop of the keys', () => {
+        const { picture } = started()
+
+        expect(nearCards(picture)).toBe(2)
+        expect(titlesShown(picture)).toBe(false)
+        expect(cardOf(picture, 0).getAttribute('tabindex')).toBe('0')
+    })
+
+    test('a click on a card flies to it and fits it; 0 and Escape show the whole canvas, each time the same', () => {
+        const { picture } = started()
+        const whole = picture.getAttribute('viewBox')
+        const card = cardOf(picture, 1)
+
+        click(card)
+        const flown = picture.getAttribute('viewBox')
+        // The card of 300 by 100 units fills nine tenths of the box of 800 px.
+        expect(viewBox(picture)[2]).toBeCloseTo(300 / 0.9)
+        key(picture, '0')
+        expect(picture.getAttribute('viewBox')).toBe(whole)
+        click(card)
+        expect(picture.getAttribute('viewBox')).toBe(flown)
+        expect(key(picture, 'Escape')).toBe(false)
+        expect(picture.getAttribute('viewBox')).toBe(whole)
+    })
+
+    test('with the keys: a card takes the focus, Enter flies to it, 0 on it shows the whole canvas', () => {
+        const { picture } = started()
+        const whole = picture.getAttribute('viewBox')
+        const card = cardOf(picture, 0) as unknown as HTMLElement
+        card.focus()
+
+        expect(key(card, 'Enter')).toBe(false)
+        expect(picture.getAttribute('viewBox')).not.toBe(whole)
+        expect(document.activeElement).toBe(card as unknown as Element)
+        key(card, '0')
+        expect(picture.getAttribute('viewBox')).toBe(whole)
+        // The keys of the browser stay its own: Tab, and a key with Ctrl.
+        expect(key(card, 'Tab')).toBe(true)
+        const control = new window.KeyboardEvent('keydown', {
+            key: '0',
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true
+        }) as unknown as Event
+        card.dispatchEvent(control)
+        expect(control.defaultPrevented).toBe(false)
+    })
+
+    test('a click on a link of a card opens it: no flight', () => {
+        const { picture } = started()
+        const whole = picture.getAttribute('viewBox')
+        const link = picture.querySelector('a')
+        if (link === null) throw new Error('no link on the board')
+
+        click(link)
+        expect(picture.getAttribute('viewBox')).toBe(whole)
+    })
+
+    test('in the full screen, Escape is for the full screen, not for the view', () => {
+        const { figure, picture } = started()
+        const full = figure.querySelector('[data-cv-full]')
+        const button = figure.querySelector('[data-cv-fullscreen]')
+        Object.defineProperty(full, 'requestFullscreen', { value: undefined })
+        if (button === null) throw new Error('no button')
+        click(button)
+        click(cardOf(picture, 1))
+        const flown = picture.getAttribute('viewBox')
+        key(picture, 'Escape')
+
+        expect(full?.hasAttribute('data-graph-maximized')).toBe(false)
+        expect(picture.getAttribute('viewBox')).toBe(flown)
+    })
+})
+
+describe('a large canvas, far', () => {
+    test('at the first view the cards show their titles; a flight shows the text of the card', () => {
+        const nodes: Canvas['nodes'] = Array.from({ length: 24 }, (_, index) => ({
+            id: `n${String(index)}`,
+            type: 'text' as const,
+            text: `Bed ${String(index)}`,
+            x: (index % 6) * 2000,
+            y: Math.floor(index / 6) * 1500,
+            width: 1600,
+            height: 1000
+        }))
+        document.body.innerHTML = renderCanvas(
+            { nodes, edges: [] },
+            {
+                title: 'Large',
+                cardOf: (node) => ({
+                    title: node.type === 'text' ? node.text : '',
+                    html: '<p>Card <a href="/x">x</a></p>'
+                })
+            }
+        )
+        const figure = document.querySelector<HTMLElement>('[data-cv-board]')
+        const picture = document.querySelector<SVGSVGElement>('[data-cv-picture]')
+        if (figure === null || picture === null) throw new Error('no board')
+        Object.defineProperty(picture, 'getBoundingClientRect', {
+            value: () => ({
+                left: 0,
+                top: 0,
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 900,
+                right: 1200,
+                bottom: 900
+            })
+        })
+        startBoard(figure)
+        const shown = (): number =>
+            [...picture.querySelectorAll('foreignObject')].filter(
+                (text) => text.getAttribute('display') !== 'none'
+            ).length
+        expect(shown()).toBe(0)
+        const card = picture.querySelectorAll('[data-cv-card]')[7]
+        if (card === undefined) throw new Error('no card')
+        // The focus in the text of a card stays on its card when the text goes.
+        click(card)
+        expect(shown()).toBe(24)
+        const link = card.querySelector('a') as unknown as HTMLElement
+        link.focus()
+        key(picture, '0')
+        expect(shown()).toBe(0)
+        expect(document.activeElement).toBe(card)
+    })
+})
+
 describe('a large canvas', () => {
     test('30,000 units and 2,000 cards: the first use and a drag stay fast', () => {
         const nodes: Canvas['nodes'] = Array.from({ length: 2000 }, (_, index) => ({

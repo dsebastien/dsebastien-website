@@ -12,13 +12,16 @@ const BOARD_KEYS: ReadonlySet<string> = new Set([
     '+',
     '=',
     '-',
-    '0'
+    '0',
+    'Enter',
+    'Escape'
 ])
 
-/** True when a key press is for the board: a key that it uses, on the picture itself, with no Ctrl, Meta or Alt. */
+/** True when a key press is for the board: a key that it uses, on the picture or on a card (issue 168), with no Ctrl, Meta or Alt. */
 export function isBoardKey(event: KeyboardEvent, picture: Element): boolean {
     return (
-        event.target === picture &&
+        (event.target === picture ||
+            (event.target as Element | null)?.hasAttribute('data-cv-card') === true) &&
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&

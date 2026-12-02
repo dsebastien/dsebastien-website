@@ -57,6 +57,21 @@ async function live(page: Page): Promise<void> {
     await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
 }
 
+/** The first card of the board that holds a link of the site. */
+const LINKED_CARD = '[data-cv-card]:has(foreignObject a[href^="/"])'
+
+/**
+ * Flies to the first card with a link of the site (issue 168, D22): the first
+ * view of the fixture board is far, where a card shows its title only, and a
+ * click on a card flies to it, near, where its text and its links show.
+ */
+async function nearCard(page: Page, info: TestInfo): Promise<void> {
+    if (isDesktop(info)) await page.locator(PICTURE).hover()
+    await live(page)
+    await page.locator(LINKED_CARD).first().click()
+    await expect(page.locator(`${LINKED_CARD} foreignObject`).first()).toBeVisible()
+}
+
 /** A point of the screen over the board, on what `kind` names, found from the page. */
 async function pointOn(
     page: Page,
@@ -92,7 +107,7 @@ async function pointOn(
                 if (!inView(x, y)) continue
                 const hit = document.elementFromPoint(x, y)
                 if (hit === null || !picture.contains(hit)) continue
-                if (hit.closest('foreignObject') === null && hit.closest('text') === null) {
+                if (hit.closest('[data-cv-card]') === null && hit.closest('text') === null) {
                     return { x, y }
                 }
             }
@@ -349,6 +364,8 @@ test.describe('the board with a mouse (issue 167)', () => {
         await openBoard(page, info)
         const start = page.url()
         for (const kind of ['ground', 'card', 'link'] as const) {
+            // From far the ground; near (issue 168) a card and its link.
+            if (kind === 'card') await nearCard(page, info)
             const before = await viewBox(page)
             await drag(page, await pointOn(page, kind), -40, -20)
             await expect
@@ -372,6 +389,7 @@ test.describe('the board with a mouse (issue 167)', () => {
 
     test('a click on a link of a card opens it', async ({ page }, info) => {
         await openBoard(page, info)
+        await nearCard(page, info)
         const before = page.url()
         const link = await pointOn(page, 'link')
         await page.mouse.click(link.x, link.y)
@@ -477,7 +495,7 @@ test.describe('the board on a touch screen (issue 167)', () => {
 
     test('a tap on a link of a card opens it', async ({ page }, info) => {
         await openBoard(page, info)
-        await live(page)
+        await nearCard(page, info)
         const before = page.url()
         const link = await pointOn(page, 'link')
         await page.touchscreen.tap(link.x, link.y)
@@ -490,19 +508,19 @@ test.describe('the cards and the keyboard of the board (issue 167, after the att
         page
     }, info) => {
         await openBoard(page, info)
-        await page.evaluate(() => {
-            window.scrollTo(0, 0)
-        })
-        // A block of a known color in the first card, where the page says it is.
-        const expected = await page.evaluate(() => {
-            const card = document.querySelector('[data-cv-picture] foreignObject > div')
+        // Near (issue 168): the text of the card shows.
+        await nearCard(page, info)
+        // A block of a known color in the card, where the page says it is.
+        const expected = await page.evaluate((selector) => {
+            const card = document.querySelector(`${selector} foreignObject > div`)
             if (card === null) throw new Error('no card')
             const probe = document.createElement('div')
             probe.style.cssText = 'background:#f0f;width:50%;height:30px'
             card.prepend(probe)
+            probe.scrollIntoView({ block: 'center' })
             const { left, top, right, bottom } = probe.getBoundingClientRect()
             return { left, top, right, bottom, width: innerWidth, height: innerHeight }
-        })
+        }, LINKED_CARD)
         const { data, info: size } = await sharp(await page.screenshot())
             .raw()
             .toBuffer({ resolveWithObject: true })

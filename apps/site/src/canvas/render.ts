@@ -3,6 +3,7 @@ import { fromHtml } from 'hast-util-from-html'
 import { toHtml } from 'hast-util-to-html'
 import { imageVariants, variantPath } from '@dsebastien-website/resolver'
 import type {
+    Box,
     Canvas,
     CanvasEdge,
     CanvasNode,
@@ -11,7 +12,17 @@ import type {
     LinkNode,
     TextNode
 } from './cleaned.ts'
-import { arrowHead, chipBox, drawingOrder, edgePath, frameOf, readingOrder } from './layout.ts'
+import {
+    arrowHead,
+    chipBox,
+    drawingOrder,
+    edgePath,
+    frameOf,
+    GROUP_NAME,
+    groupNameSize,
+    readingOrder,
+    titleLines
+} from './layout.ts'
 
 // The HTML of the page of a canvas, with no script (issue 165, D11): one
 // board (an SVG whose every place is an attribute, with the cards as HTML in
@@ -358,6 +369,30 @@ function groupImage(node: GroupNode, image: GroupImage, number: number): string 
     return `<pattern id="${id}" patternUnits="userSpaceOnUse" ${place} width="${tile.width}" height="${tile.height}"><image href="${escaped(href)}" width="${tile.width}" height="${tile.height}"${tile.fit}/></pattern><rect ${place} width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="url(#${id})"/>`
 }
 
+/** The frame of a board, with room above it for the name of a group in the far view. */
+function withNames(frame: Box, nodes: readonly CanvasNode[]): Box {
+    let top = frame.y
+    for (const node of nodes) {
+        if (node.type !== 'group' || node.label === undefined || node.label === '') continue
+        top = Math.min(top, node.y - Math.ceil(groupNameSize(node.label, node, frame) * 1.2))
+    }
+    return { ...frame, y: top, height: frame.height + frame.y - top }
+}
+
+/** The title of a card in the far view (D22): its name in large type, in the middle of its box. */
+function titleText(title: string, box: Box): string {
+    const shown = titleLines(title, box)
+    if (shown === undefined) return ''
+    const line = shown.size * 1.2
+    const first = box.y + box.height / 2 - ((shown.lines.length - 1) * line) / 2
+    const x = String(box.x + box.width / 2)
+    const lines = shown.lines.map(
+        (text, index) =>
+            `<tspan x="${x}" y="${String(Math.round((first + index * line) * 100) / 100)}">${escaped(text)}</tspan>`
+    )
+    return `<text class="text-primary" font-size="${String(shown.size)}" font-weight="600" fill="currentColor" text-anchor="middle" dominant-baseline="central">${lines.join('')}</text>`
+}
+
 /** The board: groups, then edges, then cards in the drawing order (D26). */
 function board(
     canvas: Canvas,
@@ -367,7 +402,8 @@ function board(
 ): string {
     const title = page.title
     let images = 0
-    const frame = frameOf(canvas.nodes)
+    const nodesFrame = frameOf(canvas.nodes)
+    const frame = withNames(nodesFrame, canvas.nodes)
     const byId = new Map(canvas.nodes.map((node) => [node.id, node]))
     // An edge of a withheld card ends on its chip (D6).
     const boxOf = (node: CanvasNode): CanvasNode | ReturnType<typeof chipBox> =>
@@ -384,8 +420,11 @@ function board(
             `<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
         )
         if (node.label !== undefined && node.label !== '') {
+            // Near, the label above the group; far, its name as large as the group allows (D22).
+            const size = groupNameSize(node.label, node, nodesFrame)
             parts.push(
-                `<text x="${String(node.x)}" y="${String(node.y - 12)}" fill="currentColor" font-size="20">${escaped(node.label)}</text>`
+                `<text x="${String(node.x)}" y="${String(node.y - 12)}" fill="currentColor" font-size="${String(GROUP_NAME)}" data-cv-near display="none">${escaped(node.label)}</text>`,
+                `<text x="${String(node.x)}" y="${String(node.y - Math.round(size / 4))}" fill="currentColor" font-size="${String(size)}" font-weight="600" data-cv-far>${escaped(node.label)}</text>`
             )
         }
     }
@@ -425,9 +464,11 @@ function board(
         const place = `x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}"`
         // The text of a card has no clip of its own: the `foreignObject` clips it,
         // and WebKit draws a card with a layer of its own at a wrong place (D11).
+        // Far, the card is its title (D22); near, its text, which the script shows.
         parts.push(
-            `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
-            `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`
+            `<g data-cv-card><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
+            `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`,
+            `<g data-cv-far><rect ${place} fill="transparent"/>${titleText(card === undefined || isEmptyText(node) ? '' : card.title, node)}</g></g>`
         )
     }
     const box = `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`

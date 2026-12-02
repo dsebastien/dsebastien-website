@@ -212,3 +212,92 @@ export function arrowHead(tip: Point, side: Side, size = 12): string {
     const point = (p: Point): string => `${written(p.x)},${written(p.y)}`
     return `M${point(tip)} L${point(one)} L${point(two)} Z`
 }
+
+/** The far view of a title (issue 168, D22): its lines and the size of its type, in the units of the canvas. */
+export interface TitleLines {
+    readonly size: number
+    readonly lines: readonly string[]
+}
+
+/** The most lines of a title in the far view. */
+export const TITLE_LINES = 3
+
+/** The widest title in the far view, in sizes of its type: sixty narrow characters. A longer title ends with an ellipsis. */
+export const TITLE_WIDTH = 36
+
+/** The share of the shorter side of a box that its margin takes, on each side. */
+const TITLE_MARGIN = 0.08
+
+/** A character as wide as its size: CJK, kana, hangul, an emoji. */
+const WIDE =
+    /[\p{Ideographic}\p{Extended_Pictographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/** The width of a text in its type, in sizes of the type: a CJK character or an emoji is wide. */
+function widthOf(text: string): number {
+    let width = 0
+    for (const character of text) width += WIDE.test(character) ? 1 : 0.6
+    return width
+}
+
+/** The words of a title on lines of at most `room` sizes of the type (a longer word is a line of its own). */
+function wrapped(words: readonly string[], room: number): string[] {
+    const lines: string[] = []
+    for (const word of words) {
+        const last = lines.at(-1)
+        if (last !== undefined && widthOf(`${last} ${word}`) <= room) {
+            lines[lines.length - 1] = `${last} ${word}`
+        } else {
+            lines.push(word)
+        }
+    }
+    return lines
+}
+
+/**
+ * The title of a card in the far view (D22): the largest type with which its
+ * words fill the box with a margin, on one to `TITLE_LINES` lines, 1.2 sizes
+ * apart. A title wider than `TITLE_WIDTH` keeps its first words and ends with
+ * an ellipsis. No title for a text with no word.
+ */
+export function titleLines(title: string, box: Box): TitleLines | undefined {
+    const all = title.split(/\s+/u).filter((word) => word !== '')
+    const words: string[] = []
+    for (const word of all) {
+        if (words.length > 0 && widthOf([...words, word].join(' ')) > TITLE_WIDTH) {
+            words[words.length - 1] = `${words.at(-1) ?? ''}…`
+            break
+        }
+        words.push(word)
+    }
+    if (words.length === 0) return undefined
+    const margin = Math.min(box.width, box.height) * TITLE_MARGIN
+    const width = box.width - 2 * margin
+    const height = box.height - 2 * margin
+    const total = widthOf(words.join(' '))
+    let best: TitleLines | undefined
+    for (let count = 1; count <= Math.min(TITLE_LINES, words.length); count++) {
+        let room = total / count
+        let lines = wrapped(words, room)
+        while (lines.length > count) {
+            room *= 1.05
+            lines = wrapped(words, room)
+        }
+        const widest = Math.max(...lines.map(widthOf))
+        const size = Math.floor(Math.min(width / widest, height / (lines.length * 1.2)))
+        if (best === undefined || size > best.size) best = { size, lines }
+    }
+    return best !== undefined && best.size > 0 ? best : undefined
+}
+
+/** The smallest name of a group: its size near (the label above the group). */
+export const GROUP_NAME = 20
+
+/**
+ * The size of the name of a group in the far view (D22): on one line as wide
+ * as the group, at most a thirtieth of the width of the canvas and a quarter
+ * of the height of the group, and never smaller than its size near.
+ */
+export function groupNameSize(name: string, group: Box, canvas: Box): number {
+    const fit = Math.min((group.width * 0.9) / widthOf(name), canvas.width / 30, group.height / 4)
+    return Math.max(GROUP_NAME, Math.floor(fit))
+}
