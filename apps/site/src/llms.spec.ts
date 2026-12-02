@@ -292,3 +292,55 @@ describe('llms.txt', () => {
         expect(llmsLinksOf(text)).toHaveLength(6)
     })
 })
+
+describe('the canvases in llms.txt (issue 172)', () => {
+    const main = llmsText(
+        {
+            summary: 'Connected notes.',
+            entryPoints: [],
+            typeHubs: [],
+            indexes: [],
+            canvases: [
+                {
+                    title: 'Zeta [board]',
+                    vaultPath: 'Z/Zeta [board].canvas.md',
+                    description: 'The canvas Zeta.',
+                    updated: '2031-04-02'
+                },
+                {
+                    title: 'Garden board',
+                    vaultPath: 'Field guide/Garden board.canvas.md',
+                    description: 'The canvas Garden board.',
+                    updated: '2031-04-01'
+                }
+            ]
+        },
+        ORIGIN
+    )
+
+    test('list each canvas by its Markdown form, in the order of the vault paths', () => {
+        expect(main).toEndWith(
+            [
+                '## Canvases',
+                '',
+                '- [Garden board](https://notes.example/-/md/Field+guide/Garden+board.canvas.md): The canvas Garden board. (updated 2031-04-01)',
+                '- [Zeta \\[board\\]](https://notes.example/-/md/Z/Zeta+%5Bboard%5D.canvas.md): The canvas Zeta. (updated 2031-04-02)',
+                ''
+            ].join('\n')
+        )
+    })
+
+    test('say that a canvas has a Markdown form too', () => {
+        expect(main).toContain(
+            'Each canvas has a Markdown form too: `https://notes.example/-/md/<path>.canvas.md`, where `https://notes.example/<path>.canvas` is the address of its page; it says what the page shows.'
+        )
+    })
+
+    test('give no section and no sentence of canvases when the site has none', () => {
+        const none = llmsText(
+            { summary: 'S', entryPoints: [], typeHubs: [], indexes: [], canvases: [] },
+            ORIGIN
+        )
+        expect(none).not.toContain('anvas')
+    })
+})

@@ -718,8 +718,26 @@ describe('the address of a canvas', () => {
         }
     })
 
-    test('a canvas has no Markdown form and no folder of its own', () => {
-        expect(resolve('/-/md/10+Garden/Garden+plan.canvas.md', map).kind).toBe('not-found')
+    // Issue 172 (D17): the Markdown form is at the Markdown path of the note
+    // of its address; before it, a canvas had none.
+    test('the Markdown form of a canvas is at the Markdown path of the note of its address', () => {
+        expect(resolve('/-/md/10+Garden/Garden+plan.canvas.md', map)).toEqual({
+            kind: 'file',
+            file: 'markdown:10 Garden/Garden plan.canvas.md',
+            type: 'markdown'
+        })
+        expect(resolve('/-/md/Plans/Garden+plan.canvas.md', map)).toMatchObject({
+            kind: 'redirect',
+            location: '/-/md/10+Garden/Garden+plan.canvas.md'
+        })
+        expect(resolve('/-/md/Old/Shed.canvas.md', map).kind).toBe('gone')
+        expect(resolve('/-/md/10+Garden/Garden+plan.canvas', map).kind).toBe('not-found')
+        expect(resolve('/-/md/10+Garden/Garden+plan.md', map)).toMatchObject({
+            file: 'markdown:10 Garden/Garden plan.md'
+        })
+    })
+
+    test('a canvas has no folder of its own', () => {
         expect(Object.values(map.pages)).not.toContain('folder:A')
     })
 
@@ -766,6 +784,10 @@ describe('a canvas and a note with one address', () => {
         })
         expect(Object.keys(map.pages).filter((path) => path.includes('Plan'))).toEqual([
             '/A/Plan.canvas'
+        ])
+        // The note keeps its Markdown path too (issue 172): one file, the note's.
+        expect(Object.keys(map.files ?? {}).filter((path) => path.includes('Plan'))).toEqual([
+            '/-/md/A/Plan.canvas.md'
         ])
     })
 

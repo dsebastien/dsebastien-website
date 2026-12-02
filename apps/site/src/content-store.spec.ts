@@ -238,6 +238,7 @@ describe('published notes of a content store', () => {
                 resolverPath: '10 Garden/Bed layout.canvas.md',
                 path: '/10+Garden/Bed+layout.canvas',
                 file: '-/canvas/bbbbbbbbbbbbbbbb.html',
+                markdownFile: '-/md/bbbbbbbbbbbbbbbb.md',
                 formerPaths: [],
                 title: 'Bed layout',
                 firstPublished: '2030-01-01T08:00:00Z',

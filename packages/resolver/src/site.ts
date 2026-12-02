@@ -294,8 +294,9 @@ const GENERATED = '/-/'
  * gone (410), unless a published note, folder or page has them (decision R64)
  * @param canvases the published canvases (issue 165), each with the vault
  * path that a note of its address would have (`<path>.canvas.md`, D21): a
- * page of `files.page()`, its folded text, its file name when no other note
- * or canvas has it, and its former paths; no Markdown form, no folder and no
+ * page of `files.page()`, its Markdown form of `files.markdown()` at the
+ * Markdown path of that note (issue 172), its folded text, its file name when
+ * no other note or canvas has it, and its former paths; no folder and no
  * alias. An unpublished canvas is one of `removed`.
  */
 export function resolverMapOf(
@@ -348,6 +349,11 @@ export function resolverMapOf(
     for (const canvas of boards) {
         const path = canonicalPath(canvas.path)
         pages[path] = files.page(canvas.path)
+        // Its Markdown form (issue 172): the Markdown path of the note of its address.
+        siteFiles[markdownPath(canvas.path)] = {
+            file: files.markdown(canvas.path),
+            type: 'markdown'
+        }
         fold(canvas.path.slice(0, -'.md'.length), path)
     }
     for (const [path, file] of Object.entries(files.generated ?? {})) {
