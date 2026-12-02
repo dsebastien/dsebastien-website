@@ -21,7 +21,7 @@ function note(vaultPath: string, id: string): PublishedNote {
         lastPublished: '2031-01-01T00:00:00Z',
         links: [],
         attachments: []
-    } as unknown as PublishedNote
+    }
 }
 
 function canvas(vaultPath: string, id: string): PublishedCanvas {
@@ -144,7 +144,8 @@ describe('a file card that the manifest of this build does not have', () => {
         'Garden/./Pub.md',
         '../Garden/Pub.md',
         '/Garden/Pub.md',
-        'Garden\Pub.md',
+        // `\P` was no escape: the value is the text without it.
+        'GardenPub.md',
         'Garden/Pub.md\u0000',
         'https://example.org/Garden/Pub.md',
         'Garden/Pub',
@@ -407,7 +408,11 @@ describe('the strict read of a hostile store', () => {
             readNote: () => Promise.resolve(''),
             markup
         }
-        await expect(canvasPagesOf(build)).rejects.toThrow()
+        const failure = await canvasPagesOf(build).then(
+            () => undefined,
+            (error: unknown) => error
+        )
+        expect(failure).toBeInstanceOf(Error)
     })
 })
 
