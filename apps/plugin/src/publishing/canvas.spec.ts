@@ -101,7 +101,7 @@ describe('cleaned canvas', () => {
     // that is not published, or of a file under a guard, is in a cleaned
     // canvas through a card or a group. A text card keeps the text of the
     // author, as a cleaned note does.
-    test('holds no file, no heading and no image of a group of a withheld card', () => {
+    test('holds no file, no heading and no image of a group that is not shown', () => {
         let checked = 0
         for (const entry of shared.cases) {
             const cleaned = entry.cleaned ?? ''
@@ -112,7 +112,10 @@ describe('cleaned canvas', () => {
             for (const mark of ['"file": "Private/', '"file": "Denied/', '#Costs', '#Beans']) {
                 expect(cleaned).not.toContain(mark)
             }
-            expect(cleaned).not.toContain('"background')
+            // Issue 179: a group keeps only the image of a file that a card could show.
+            for (const line of cleaned.split('\n').filter((one) => one.includes('"background"'))) {
+                expect(line).toMatch(/^ *"background": "Attachments\/(?:plot\.png|field\.JPG)",$/u)
+            }
             expect(cleaned).not.toContain('styleAttributes')
         }
         expect(checked).toBeGreaterThan(15)

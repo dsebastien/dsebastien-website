@@ -44,6 +44,21 @@ const SIDES: ReadonlySet<string> = new Set(['top', 'right', 'bottom', 'left'])
 /** The ends of an edge. */
 const ENDS: ReadonlySet<string> = new Set(['none', 'arrow'])
 
+/** The styles of the image behind a group. */
+const BACKGROUND_STYLES: ReadonlySet<string> = new Set(['cover', 'ratio', 'repeat'])
+
+/** The kinds of an image behind a group: the images of an embed in a note (issue 179). */
+const IMAGE_KINDS: ReadonlySet<string> = new Set([
+    'avif',
+    'bmp',
+    'gif',
+    'jpeg',
+    'jpg',
+    'png',
+    'svg',
+    'webp'
+])
+
 /** A kept node of a canvas, before the cards are shown or withheld. */
 type ReadNode =
     | { readonly kind: 'node'; readonly data: Record<string, CanonicalValue> }
@@ -60,6 +75,12 @@ type ReadNode =
           readonly box: Record<string, CanonicalValue>
           readonly url: string
       }
+    | {
+          readonly kind: 'group'
+          readonly data: Record<string, CanonicalValue>
+          /** The image behind the group, when it has one. */
+          readonly background?: string
+      }
 
 /** A canvas as the cleaning step reads it, before the cards are shown or withheld. */
 export interface ReadCanvas {
@@ -69,6 +90,8 @@ export interface ReadCanvas {
     readonly linkPaths: readonly string[]
     /** The `file` of each file card, in the order of the nodes. */
     readonly cards: readonly string[]
+    /** The image behind each group that has one, in the order of the nodes (issue 179). */
+    readonly backgrounds: readonly string[]
 }
 
 /** A canvas that the tool holds (rule 9 of "The cleaned canvas"), with the reason. */
@@ -159,6 +182,7 @@ function readCanvasValue(value: unknown): ReadCanvas {
     }
     const nodes: ReadNode[] = []
     const cards: string[] = []
+    const backgrounds: string[] = []
     const linkPaths = new Set<string>()
     for (const [index, node] of (nodesValue as unknown[]).entries()) {
         const where = `the node ${String(index + 1)}`
@@ -201,7 +225,17 @@ function readCanvasValue(value: unknown): ReadCanvas {
             nodes.push({ kind: 'link', data, box, url })
         } else {
             optionalText(node, 'label', where, data)
-            nodes.push({ kind: 'node', data })
+            // The image behind a group (rule 9): its form is checked also when it is not shown.
+            optionalText(node, 'background', where, data)
+            optionalText(node, 'backgroundStyle', where, data, BACKGROUND_STYLES)
+            const background = data['background']
+            if (typeof background === 'string') {
+                backgrounds.push(background)
+                nodes.push({ kind: 'group', data, background })
+            } else {
+                delete data['backgroundStyle']
+                nodes.push({ kind: 'group', data })
+            }
         }
     }
     const ids = new Set(nodes.map((node) => node.data['id']))
@@ -227,7 +261,7 @@ function readCanvasValue(value: unknown): ReadCanvas {
             edges.push(kept)
         }
     }
-    return { nodes, edges, linkPaths: sortByCodePoint([...linkPaths]), cards }
+    return { nodes, edges, linkPaths: sortByCodePoint([...linkPaths]), cards, backgrounds }
 }
 
 /** What the cleaning step needs to know of the vault and of the plan. */
@@ -255,6 +289,23 @@ export function isShownCard(file: string, context: CanvasContext): boolean {
         return context.published.has(file)
     }
     return !isCanvasPath(file) && !smallLetters(file).endsWith('.md')
+}
+
+/**
+ * True when the image behind a group is shown (rule 9 of "The cleaned
+ * canvas", issue 179): a file that a file card shows as another file (not a
+ * note and not a canvas) whose name ends in a kind of image, in small letters.
+ */
+export function isShownBackground(file: string, context: CanvasContext): boolean {
+    if (file.endsWith('.md') || isCanvasFile(file) || !isShownCard(file, context)) {
+        return false
+    }
+    const name = file.slice(file.lastIndexOf('/') + 1)
+    const dot = name.lastIndexOf('.')
+    return (
+        dot !== -1 &&
+        IMAGE_KINDS.has(name.slice(dot + 1).replace(/[A-Z]/gu, (letter) => letter.toLowerCase()))
+    )
 }
 
 /** The cleaned canvas, with its targets and its withheld cards. */
@@ -289,6 +340,14 @@ export function canvasTargets(read: ReadCanvas, path: string, context: CanvasCon
             files.push({ link: file, path: file })
         }
     }
+    // The image behind a group is an attachment of the canvas (issue 179).
+    for (const file of read.backgrounds) {
+        if (taken.has(file) || !isShownBackground(file, context)) {
+            continue
+        }
+        taken.add(file)
+        files.push({ link: file, path: file })
+    }
     const byLink = (one: NoteLink, two: NoteLink): number => compareCodePoints(one.link, two.link)
     return { links: links.sort(byLink), files: files.sort(byLink) }
 }
@@ -300,6 +359,14 @@ export function cleanCanvas(read: ReadCanvas, path: string, context: CanvasConte
     const nodes = read.nodes.map((node) => {
         if (node.kind === 'node') {
             return node.data
+        }
+        if (node.kind === 'group') {
+            if (node.background === undefined || isShownBackground(node.background, context)) {
+                return node.data
+            }
+            // The group shows with no image: nothing of the file leaves the vault.
+            const { background: _background, backgroundStyle: _style, ...group } = node.data
+            return group
         }
         if (node.kind === 'link') {
             if (isWebAddress(node.url)) {
@@ -353,8 +420,9 @@ export function isWebAddress(url: string): boolean {
 
 /**
  * Rewrites a stored cleaned canvas (section "The stored canvases after a
- * removal"): each file card whose file is gone becomes a withheld card, and
- * every other node and every edge stays. `undefined` when no card is gone.
+ * removal"): each file card whose file is gone becomes a withheld card, each
+ * group whose image is gone loses it, and every other node and every edge
+ * stays. `undefined` when no card is gone.
  * It throws when the text is not an object with the lists `nodes` and
  * `edges`: only the tool writes it.
  */
@@ -368,6 +436,17 @@ export function withoutGoneCards(
     }
     const files: string[] = []
     const nodes = (value['nodes'] as unknown[]).map((node) => {
+        if (
+            isRecord(node) &&
+            node['type'] === 'group' &&
+            typeof node['background'] === 'string' &&
+            gone(node['background'])
+        ) {
+            // A group whose image is gone keeps its frame and its label (issue 179).
+            files.push(node['background'])
+            const { background: _background, backgroundStyle: _style, ...group } = node
+            return group
+        }
         if (
             isRecord(node) &&
             node['type'] === 'file' &&

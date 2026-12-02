@@ -41,6 +41,10 @@ pub fn content_file_of(path: &str) -> String {
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 const ENDS: [&str; 2] = ["none", "arrow"];
+/// The styles of the image behind a group.
+const BACKGROUND_STYLES: [&str; 3] = ["cover", "ratio", "repeat"];
+/// The kinds of an image behind a group: the images of an embed in a note (issue 179).
+const IMAGE_KINDS: [&str; 8] = ["avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"];
 
 type Data = Map<String, Value>;
 
@@ -60,12 +64,20 @@ pub enum ReadNode {
         card_box: Data,
         url: String,
     },
+    Group {
+        data: Data,
+        /// The image behind the group, when it has one (issue 179).
+        background: Option<String>,
+    },
 }
 
 impl ReadNode {
     fn data(&self) -> &Data {
         match self {
-            Self::Node(data) | Self::File { data, .. } | Self::Link { data, .. } => data,
+            Self::Node(data)
+            | Self::File { data, .. }
+            | Self::Link { data, .. }
+            | Self::Group { data, .. } => data,
         }
     }
 }
@@ -79,6 +91,8 @@ pub struct ReadCanvas {
     pub link_paths: Vec<String>,
     /// The `file` of each file card, in the order of the nodes.
     pub cards: Vec<String>,
+    /// The image behind each group that has one, in the order of the nodes (issue 179).
+    pub backgrounds: Vec<String>,
 }
 
 fn not_canvas(reason: &str) -> String {
@@ -136,6 +150,35 @@ fn whole(object: &Data, key: &str, place: &str) -> Result<Value, String> {
     }
 }
 
+/// Reads a group: its label and the image behind it (rule 9 of "The cleaned
+/// canvas"), whose form is checked also when it is not shown.
+fn read_group(
+    node: &Data,
+    place: &str,
+    mut data: Data,
+    backgrounds: &mut Vec<String>,
+) -> Result<ReadNode, String> {
+    optional_text(node, "label", place, &mut data, None)?;
+    optional_text(node, "background", place, &mut data, None)?;
+    optional_text(
+        node,
+        "backgroundStyle",
+        place,
+        &mut data,
+        Some(&BACKGROUND_STYLES),
+    )?;
+    let background = data
+        .get("background")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if let Some(file) = &background {
+        backgrounds.push(file.clone());
+    } else {
+        data.remove("backgroundStyle");
+    }
+    Ok(ReadNode::Group { data, background })
+}
+
 /// Reads the bytes of a canvas (rules 1 to 4 and 6 of "The cleaned canvas").
 /// `Err` is the reason why the canvas is held.
 pub fn read_canvas(bytes: &[u8]) -> Result<ReadCanvas, String> {
@@ -158,6 +201,7 @@ fn read_canvas_value(value: &Value) -> Result<ReadCanvas, String> {
     };
     let mut nodes = Vec::new();
     let mut cards = Vec::new();
+    let mut backgrounds = Vec::new();
     let mut link_paths = BTreeSet::new();
     for (index, node) in nodes_value.iter().enumerate() {
         let place = format!("the node {}", index + 1);
@@ -207,10 +251,7 @@ fn read_canvas_value(value: &Value) -> Result<ReadCanvas, String> {
                     url,
                 });
             }
-            _ => {
-                optional_text(node, "label", &place, &mut data, None)?;
-                nodes.push(ReadNode::Node(data));
-            }
+            _ => nodes.push(read_group(node, &place, data, &mut backgrounds)?),
         }
     }
     let ids: HashSet<&Value> = nodes
@@ -243,6 +284,7 @@ fn read_canvas_value(value: &Value) -> Result<ReadCanvas, String> {
         edges,
         link_paths: link_paths.into_iter().collect(),
         cards,
+        backgrounds,
     })
 }
 
@@ -268,6 +310,19 @@ pub fn is_shown_card(file: &str, context: &CanvasContext) -> bool {
         return context.published.contains(file);
     }
     !is_canvas(file) && !small_letters(file).ends_with(".md")
+}
+
+/// True when the image behind a group is shown (rule 9 of "The cleaned
+/// canvas", issue 179): a file that a file card shows as another file (not a
+/// note and not a canvas) whose name ends in a kind of image, in small letters.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+pub fn is_shown_background(file: &str, context: &CanvasContext) -> bool {
+    if file.ends_with(".md") || is_canvas_file(file) || !is_shown_card(file, context) {
+        return false;
+    }
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.rsplit_once('.')
+        .is_some_and(|(_, kind)| IMAGE_KINDS.contains(&kind.to_ascii_lowercase().as_str()))
 }
 
 /// The cleaned canvas, with its targets and its withheld cards.
@@ -310,8 +365,9 @@ pub fn is_web_address(url: &str) -> bool {
 }
 
 /// Rewrites a stored cleaned canvas (section "The stored canvases after a
-/// removal"): each file card whose file is gone becomes a withheld card, and
-/// every other node and every edge stays. `None` when no card is gone, with
+/// removal"): each file card whose file is gone becomes a withheld card, each
+/// group whose image is gone loses it, and every other node and every edge
+/// stays. `None` when no card is gone, with
 /// the files of the withheld cards otherwise.
 ///
 /// # Errors
@@ -337,6 +393,21 @@ pub fn without_gone_cards(
     let nodes: Vec<Value> = nodes
         .iter()
         .map(|node| match node {
+            Value::Object(object)
+                if object.get("type").and_then(Value::as_str) == Some("group")
+                    && object
+                        .get("background")
+                        .and_then(Value::as_str)
+                        .is_some_and(gone) =>
+            {
+                // A group whose image is gone keeps its frame and its label (issue 179).
+                let mut group = object.clone();
+                if let Some(Value::String(file)) = group.remove("background") {
+                    files.push(file);
+                }
+                group.remove("backgroundStyle");
+                Value::Object(group)
+            }
             Value::Object(object)
                 if object.get("type").and_then(Value::as_str) == Some("file")
                     && object.get("file").and_then(Value::as_str).is_some_and(gone) =>
@@ -397,6 +468,17 @@ pub fn canvas_targets(read: &ReadCanvas, path: &str, context: &CanvasContext) ->
             files.push(item);
         }
     }
+    // The image behind a group is an attachment of the canvas (issue 179).
+    for file in &read.backgrounds {
+        if taken.contains(file) || !is_shown_background(file, context) {
+            continue;
+        }
+        taken.insert(file.clone());
+        files.push(NoteLink {
+            link: file.clone(),
+            path: file.clone(),
+        });
+    }
     links.sort_by(|one, two| one.link.cmp(&two.link));
     files.sort_by(|one, two| one.link.cmp(&two.link));
     Targets { links, files }
@@ -439,6 +521,18 @@ pub fn clean_canvas(read: &ReadCanvas, path: &str, context: &CanvasContext) -> C
                 }
             }
             ReadNode::Node(data) => Value::Object(data.clone()),
+            ReadNode::Group { data, background } => {
+                let mut group = data.clone();
+                if background
+                    .as_deref()
+                    .is_some_and(|file| !is_shown_background(file, context))
+                {
+                    // The group shows with no image: nothing of the file leaves the vault.
+                    group.remove("background");
+                    group.remove("backgroundStyle");
+                }
+                Value::Object(group)
+            }
         })
         .collect();
     let mut canvas = Data::new();
@@ -602,10 +696,21 @@ mod tests {
                 "\"file\": \"Denied/",
                 "#Costs",
                 "#Beans",
-                "\"background",
                 "styleAttributes",
             ] {
                 assert!(!expected.contains(mark), "{name}: {mark}");
+            }
+            // Issue 179: a group keeps only the image of a file that a card could show.
+            for line in expected
+                .lines()
+                .filter(|line| line.contains("\"background\""))
+            {
+                let kept = line.trim();
+                assert!(
+                    kept == "\"background\": \"Attachments/plot.png\","
+                        || kept == "\"background\": \"Attachments/field.JPG\",",
+                    "{name}: {kept}"
+                );
             }
         }
         assert!(held > 20);

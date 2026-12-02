@@ -15,7 +15,8 @@
         "Attachments/plot b.png",
         "Attachments/manual.pdf",
         "Denied/key.png",
-        "Denied/Secret plan.md"
+        "Denied/Secret plan.md",
+        "Attachments/field.JPG"
     ],
     "guarded": [
         "Denied/key.png",
@@ -422,6 +423,80 @@
             "attachments": [],
             "withheld": [],
             "withheldAddresses": []
+        },
+        {
+            "name": "issue 179: the image behind a group is an attachment of the canvas, with its style, in the three styles and with none",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"North\",\"background\":\"Attachments/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"b\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Attachments/plot.png\",\"backgroundStyle\":\"ratio\",\"color\":\"2\"},{\"id\":\"c\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Attachments/field.JPG\",\"backgroundStyle\":\"repeat\"},{\"id\":\"d\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Attachments/plot.png\"}],\"edges\":[]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"background\": \"Attachments/plot.png\",\n      \"backgroundStyle\": \"cover\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/plot.png\",\n      \"backgroundStyle\": \"ratio\",\n      \"color\": \"2\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/field.JPG\",\n      \"backgroundStyle\": \"repeat\",\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/plot.png\",\n      \"height\": 50,\n      \"id\": \"d\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [
+                {
+                    "link": "Attachments/field.JPG",
+                    "path": "Attachments/field.JPG"
+                },
+                {
+                    "link": "Attachments/plot.png",
+                    "path": "Attachments/plot.png"
+                }
+            ],
+            "withheld": [],
+            "withheldAddresses": []
+        },
+        {
+            "name": "issue 179: a group keeps no image of the deny list, with an Obsidian twin, missing, not an image, a note, a canvas, outside the vault, an address, in another letter case or empty, and no style with no image",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"g0\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L0\",\"background\":\"Denied/key.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g1\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L1\",\"background\":\"Attachments/plot b.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g2\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L2\",\"background\":\"Attachments/plot b.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g3\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L3\",\"background\":\"Attachments/none.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g4\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L4\",\"background\":\"Attachments/manual.pdf\",\"backgroundStyle\":\"cover\"},{\"id\":\"g5\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L5\",\"background\":\"10 Garden/Compost basics.md\",\"backgroundStyle\":\"cover\"},{\"id\":\"g6\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L6\",\"background\":\"10 Garden/Plot notes.MD\",\"backgroundStyle\":\"cover\"},{\"id\":\"g7\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L7\",\"background\":\"Private/Plans.md\",\"backgroundStyle\":\"cover\"},{\"id\":\"g8\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L8\",\"background\":\"Boards/Shed.canvas\",\"backgroundStyle\":\"cover\"},{\"id\":\"g9\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L9\",\"background\":\"Boards/Wall.CANVAS\",\"backgroundStyle\":\"cover\"},{\"id\":\"g10\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L10\",\"background\":\"../Attachments/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g11\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L11\",\"background\":\"/Attachments/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g12\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L12\",\"background\":\"Attachments/../Attachments/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g13\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L13\",\"background\":\"http://example.org/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g14\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L14\",\"background\":\"https://example.org/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g15\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L15\",\"background\":\"file:///Attachments/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g16\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L16\",\"background\":\"obsidian://open?file=Attachments%2Fplot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g17\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L17\",\"background\":\"attachments/plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g18\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L18\",\"background\":\"Attachments/Plot.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"g19\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L19\",\"background\":\"Attachments/plot.PNG\",\"backgroundStyle\":\"cover\"},{\"id\":\"g20\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"L20\",\"background\":\"\",\"backgroundStyle\":\"cover\"},{\"id\":\"s\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"label\":\"Style only\",\"backgroundStyle\":\"ratio\"}],\"edges\":[]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"g0\",\n      \"label\": \"L0\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g1\",\n      \"label\": \"L1\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g2\",\n      \"label\": \"L2\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g3\",\n      \"label\": \"L3\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g4\",\n      \"label\": \"L4\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g5\",\n      \"label\": \"L5\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g6\",\n      \"label\": \"L6\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g7\",\n      \"label\": \"L7\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g8\",\n      \"label\": \"L8\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g9\",\n      \"label\": \"L9\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g10\",\n      \"label\": \"L10\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g11\",\n      \"label\": \"L11\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g12\",\n      \"label\": \"L12\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g13\",\n      \"label\": \"L13\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g14\",\n      \"label\": \"L14\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g15\",\n      \"label\": \"L15\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g16\",\n      \"label\": \"L16\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g17\",\n      \"label\": \"L17\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g18\",\n      \"label\": \"L18\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g19\",\n      \"label\": \"L19\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g20\",\n      \"label\": \"L20\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"s\",\n      \"label\": \"Style only\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": [],
+            "withheldAddresses": []
+        },
+        {
+            "name": "issue 179: a card and the image of a group of one file give one item; the image of a group gives no withheld card",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"f\",\"type\":\"file\",\"file\":\"Attachments/plot.png\",\"x\":0,\"y\":0,\"width\":100,\"height\":50},{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Attachments/plot.png\"},{\"id\":\"h\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Denied/key.png\"}],\"edges\":[]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Attachments/plot.png\",\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/plot.png\",\n      \"height\": 50,\n      \"id\": \"g\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"h\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [
+                {
+                    "link": "Attachments/plot.png",
+                    "path": "Attachments/plot.png"
+                }
+            ],
+            "withheld": [],
+            "withheldAddresses": []
+        },
+        {
+            "name": "issue 179: held, a background that is no text",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":3}]}",
+            "held": true
+        },
+        {
+            "name": "issue 179: held, a background that is null",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":null}]}",
+            "held": true
+        },
+        {
+            "name": "issue 179: held, a backgroundStyle that is not cover, ratio or repeat",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Attachments/plot.png\",\"backgroundStyle\":\"tile\"}]}",
+            "held": true
+        },
+        {
+            "name": "issue 179: held, a backgroundStyle in capital letters, on an image that is not shown",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"background\":\"Denied/key.png\",\"backgroundStyle\":\"Cover\"}]}",
+            "held": true
+        },
+        {
+            "name": "issue 179: held, a backgroundStyle that is null",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"backgroundStyle\":null}]}",
+            "held": true
         }
     ],
     "stored": [
@@ -449,6 +524,19 @@
             "name": "a withheld card and a text card are never rewritten",
             "stored": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e1\",\n      \"label\": \"costs\",\n      \"toNode\": \"f\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 60,\n      \"id\": \"t\",\n      \"text\": \"Sow\\nbeans\",\n      \"type\": \"text\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"4\",\n      \"height\": 60,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 100\n    },\n    {\n      \"height\": 200,\n      \"id\": \"g\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 260,\n      \"x\": -20,\n      \"y\": -20\n    }\n  ]\n}\n",
             "gone": ["Private/Plans.md"],
+            "unchanged": true
+        },
+        {
+            "name": "issue 179: a group whose image is gone loses its image and its style; its frame, its label and the other nodes stay",
+            "stored": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Attachments/manual.pdf\",\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/plot.png\",\n      \"backgroundStyle\": \"repeat\",\n      \"color\": \"3\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/field.JPG\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "gone": ["Attachments/plot.png"],
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Attachments/manual.pdf\",\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"3\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/field.JPG\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "files": ["Attachments/plot.png"]
+        },
+        {
+            "name": "issue 179: a group whose image is not gone is not rewritten",
+            "stored": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Attachments/manual.pdf\",\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/plot.png\",\n      \"backgroundStyle\": \"repeat\",\n      \"color\": \"3\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"background\": \"Attachments/field.JPG\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "gone": ["Attachments/other.png"],
             "unchanged": true
         }
     ]

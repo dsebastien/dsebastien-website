@@ -236,7 +236,16 @@ class Model {
                 ...box('g', 0),
                 type: 'group',
                 label: 'Beds',
-                ...(random.chance(0.5) ? { background: LOCKED_IMAGE } : {})
+                // The image behind a group (issue 179): an image that leaves
+                // with the canvas, or one under a guard, with a style or none.
+                ...(random.chance(0.5)
+                    ? {
+                          background: random.pick([LOCKED_IMAGE, IMAGE]),
+                          ...(random.chance(0.5)
+                              ? { backgroundStyle: random.pick(['cover', 'ratio', 'repeat']) }
+                              : {})
+                      }
+                    : {})
             })
         }
         // Link cards: an address that stays, and addresses that are withheld

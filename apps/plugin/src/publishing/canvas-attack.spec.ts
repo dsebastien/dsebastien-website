@@ -235,7 +235,9 @@ describe('attack 3 and 4: text cards, links and groups', () => {
         expect(await readdir(stores.attachmentStorage, { recursive: true })).toEqual([])
     })
 
-    test('a group with a background that is missing, guarded or public has no such key', async () => {
+    // Issue 179 changed this test: the image of a group that a card could
+    // show (a public image) stays, as an attachment of the canvas.
+    test('a group with a background that is missing or guarded has no such key; a public one keeps it', async () => {
         await using stores = await makeTestStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([
@@ -250,9 +252,11 @@ describe('attack 3 and 4: text cards, links and groups', () => {
         })
         await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
         const stored = (await filesOf(copy)).get(`canvases/${BOARD}`) ?? ''
-        expect(stored).not.toContain('background')
+        expect(stored.match(/"background/gu)).toEqual(['"background'])
+        expect(stored).toContain('"background": "Attachments/garden-plan.png"')
+        expect(stored).not.toContain('backgroundStyle')
         expect(stored).not.toContain('shed-key')
-        expect(stored).not.toContain('garden-plan')
+        expect(stored).not.toContain('x.png')
     })
 
     // The rules keep an address as it is (rule 6 of "The cleaned canvas").

@@ -101,8 +101,13 @@ function storedLeaks(store: Record<string, string>, withheld: unknown): string[]
         }
         for (const node of canvas.nodes ?? []) {
             const target = node.file
-            if (node.background !== undefined) {
-                leaks.push(`${file}: an image behind a group`)
+            // Issue 179: an image behind a group stays only as an attachment of
+            // the canvas, out of the folders of the deny list.
+            if (
+                node.background !== undefined &&
+                (!(attachments.get(path)?.has(node.background) ?? false) || denied(node.background))
+            ) {
+                leaks.push(`${file}: the image behind a group ${node.background}`)
             }
             if (node.type === 'link' && !keptAddress(node.url ?? '')) {
                 leaks.push(`${file}: the address ${node.url ?? ''}`)
