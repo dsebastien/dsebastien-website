@@ -579,9 +579,9 @@ fn ignored_canvases(
     notes: &BTreeMap<String, ScannedNote>,
     denied: &[String],
 ) -> (IgnoredPaths, BTreeSet<String>) {
-    let listed = |path: &str| {
-        (is_canvas_file(path) && notes.contains_key(path)) || denied.iter().any(|one| one == path)
-    };
+    let denied: BTreeSet<&str> = denied.iter().map(String::as_str).collect();
+    let listed =
+        |path: &str| (is_canvas_file(path) && notes.contains_key(path)) || denied.contains(path);
     let after = ignored_paths_after_moves(list, lines, listed);
     let excluded = after
         .iter()

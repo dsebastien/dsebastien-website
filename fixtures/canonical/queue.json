@@ -16430,9 +16430,9 @@
                 },
                 {
                     "do": "status",
-                    "why": "its entry names no canvas any more: every run stops until the list is corrected",
+                    "why": "its entry names no canvas any more: every run stops, and the message says how to correct the list",
                     "refused": true,
-                    "says": "the ignored paths name \"Boards/Shed.canvas\""
+                    "says": "when the canvas was renamed or deleted, put its new path on the list (the edit ignore) and take the old path off"
                 }
             ]
         },

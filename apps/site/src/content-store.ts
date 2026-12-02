@@ -10,6 +10,7 @@ import {
 } from '@dsebastien-website/resolver'
 import {
     CONFIGURATION_FILE,
+    ConfigurationError,
     parseConfiguration
 } from '../../plugin/src/publishing/configuration.ts'
 import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
@@ -655,5 +656,17 @@ export async function readNoindexFolders(
             cause: error
         })
     }
-    return parseConfiguration(text).noindexFolders
+    try {
+        return parseConfiguration(text).noindexFolders
+    } catch (error) {
+        // A build log can be public: the kind of the fault only, never an
+        // entry of a list or a key (issue 162). No cause: a printed cause
+        // would put the path back into the log.
+        // eslint-disable-next-line preserve-caught-error -- the cause names a private path
+        throw new Error(
+            error instanceof ConfigurationError
+                ? error.kind
+                : `${CONFIGURATION_FILE} of the content store is not valid`
+        )
+    }
 }

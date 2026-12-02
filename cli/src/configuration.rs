@@ -71,6 +71,9 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
     };
     let value = parse_json(text).map_err(|_| format!("{CONFIGURATION_FILE} is not JSON"))?;
     let object = value.as_object();
+    if let Some(object) = object {
+        refuse_near_keys(object.keys().map(String::as_str))?;
+    }
     let deny_list = folders_of(
         object.and_then(|object| object.get("denyList")),
         "deny list",
@@ -100,6 +103,73 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         fingerprint_ignored_properties,
         ignored_paths,
     })
+}
+
+/// The keys that the tool reads (rule 8 of the configuration).
+const KNOWN_KEYS: [&str; 4] = [
+    "denyList",
+    "fingerprintIgnoredProperties",
+    "ignoredPaths",
+    "noindexFolders",
+];
+
+/// The fold of a key: small ASCII letters, no `_` and no `-`, and one `s` at
+/// its end left out.
+fn fold_of_key(key: &str) -> String {
+    let folded: String = key
+        .chars()
+        .filter(|character| !matches!(character, '_' | '-'))
+        .map(|character| character.to_ascii_lowercase())
+        .collect();
+    folded
+        .strip_suffix('s')
+        .map_or_else(|| folded.clone(), str::to_owned)
+}
+
+/// True when the two texts of ASCII are one edit apart or less
+/// (Levenshtein).
+fn within_one_edit(one: &str, two: &str) -> bool {
+    let (one, two) = (one.as_bytes(), two.as_bytes());
+    if one.len().abs_diff(two.len()) > 1 {
+        return false;
+    }
+    let mut row: Vec<usize> = (0..=two.len()).collect();
+    for (at, left) in one.iter().enumerate() {
+        let mut next = vec![at + 1];
+        for (to, right) in two.iter().enumerate() {
+            let cost = usize::from(left != right);
+            next.push((row[to + 1] + 1).min(next[to] + 1).min(row[to] + cost));
+        }
+        row = next;
+    }
+    row[two.len()] <= 1
+}
+
+/// `Err` on a key that is close to a key of the tool but is not it, or that
+/// holds a character outside U+0020 to U+007E (rule 8 of the configuration):
+/// a guard under a near name would read as no list. Every other key is kept.
+fn refuse_near_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    let mut keys: Vec<&str> = keys.collect();
+    keys.sort_unstable();
+    for key in keys {
+        if KNOWN_KEYS.contains(&key) {
+            continue;
+        }
+        if !key.chars().all(|character| matches!(character, ' '..='~')) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: a key holds a character outside U+0020 to U+007E, which no key of the configuration has"
+            ));
+        }
+        if let Some(near) = KNOWN_KEYS
+            .iter()
+            .find(|known| within_one_edit(&fold_of_key(key), &fold_of_key(known)))
+        {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the key \"{key}\" is not a key of the configuration, but it is close to \"{near}\": a guard under another name guards nothing. Write \"{near}\", or give the key a name that is not close to a key of the tool"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The canvases of the list `ignoredPaths`, or an error (rule 6 of the

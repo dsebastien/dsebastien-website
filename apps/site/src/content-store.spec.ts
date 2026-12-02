@@ -563,10 +563,44 @@ describe('the noindex folders of a content store', () => {
             join(folder ?? '', 'configuration.json'),
             JSON.stringify({ denyList: [], noindexFolders: ['Seed Bank/'] })
         )
-        expect(await rejectionOf(readNoindexFolders())).toContain(
-            'the noindex folders entry "Seed Bank/" is not a vault path'
+        // The kind of the fault only: a build log can be public (issue 162).
+        expect(await rejectionOf(readNoindexFolders())).toBe(
+            'configuration.json: an entry of the noindex folders is not a vault path'
         )
         await Bun.write(join(folder ?? '', 'configuration.json'), '{ not json')
         expect(await rejectionOf(readNoindexFolders())).toContain('configuration.json')
+    })
+
+    test('stop the build on a wrong list of ignored paths or a near key, with no path in the message', async () => {
+        await contentStore({})
+        const secret = 'Private diary/Shed secret.canvas'
+        const wrong: [unknown, string][] = [
+            [
+                { denyList: [], ignoredPaths: [`./${secret}`] },
+                'configuration.json: an entry of the ignored paths is not a vault path'
+            ],
+            [
+                { denyList: [], ignoredPaths: [`${secret} `] },
+                'configuration.json: an entry of the ignored paths is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property'
+            ],
+            [
+                { denyList: [], ignoredPaths: [secret, secret] },
+                'configuration.json: the ignored paths name an entry two times'
+            ],
+            [
+                { denyList: [], ignored_paths: [secret] },
+                'configuration.json: a key is close to a key of the configuration'
+            ],
+            [
+                { denyList: [`../${secret}`] },
+                'configuration.json: an entry of the deny list is not a vault path'
+            ]
+        ]
+        for (const [value, kind] of wrong) {
+            await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify(value))
+            const message = await rejectionOf(readNoindexFolders())
+            expect(message).toBe(kind)
+            expect(message).not.toContain('Shed secret')
+        }
     })
 })

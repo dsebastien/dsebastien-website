@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
-import { parseConfiguration } from './configuration.ts'
+import { ConfigurationError, parseConfiguration } from './configuration.ts'
 
 // The configuration of the content store (GATE-04, R103). The Rust
 // implementation reads the same cases (`cli/src/configuration.rs`), so both
@@ -18,6 +18,7 @@ interface Cases {
         fingerprintIgnoredProperties?: string[]
         ignoredPaths?: string[]
         error?: string
+        kind?: string
     }[]
 }
 
@@ -30,6 +31,14 @@ describe('the configuration of the content store', () => {
         const read = () => parseConfiguration(entry.text ?? undefined)
         if (entry.error !== undefined) {
             expect(read).toThrow(entry.error)
+            // The build prints the kind only: no entry of a list, no key.
+            let kind = ''
+            try {
+                read()
+            } catch (error) {
+                kind = error instanceof ConfigurationError ? error.kind : ''
+            }
+            expect(kind).toBe(entry.kind ?? '')
             return
         }
         expect(read()).toEqual({

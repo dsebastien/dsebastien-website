@@ -97,7 +97,7 @@ describe('the list of ignored paths: the order of time', () => {
 
         let message = ''
         try {
-            await publish(device, (await plan(device, {})).id, LATER)
+            await publish(device, (await plan(device, { include: [] })).id, LATER)
         } catch (error) {
             message = error instanceof Error ? error.message : ''
         }
@@ -111,7 +111,7 @@ describe('the list of ignored paths: the order of time', () => {
         await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
 
-        const planned = await plan(device, { accept: [SHED] })
+        const planned = await plan(device, { include: [], accept: [SHED] })
         expect(planned.plan.forcedRemove).toEqual([SHED])
         await publish(device, planned.id, LATER)
 
@@ -132,10 +132,10 @@ describe('the list of ignored paths: the order of time', () => {
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
-        await publish(device, (await plan(device, { accept: [SHED] })).id, LATER)
+        await publish(device, (await plan(device, { include: [], accept: [SHED] })).id, LATER)
         await configure(copy, { denyList: DENY, ignoredPaths: [] })
 
-        const planned = await plan(device, {})
+        const planned = await plan(device, { include: [] })
         expect(JSON.stringify(planned.plan)).not.toContain('Shed plan')
         await publish(device, planned.id, { ...LATER, time: '2031-05-03T08:00:00Z' })
         expect((await filesOf(copy)).has(`canvases/${SHED}`)).toBe(false)
