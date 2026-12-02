@@ -357,7 +357,21 @@ describe('the strict read of a hostile store', () => {
         ['a withheld card with a url', { ...box, id: 'a', type: 'withheld', url: SECRET }],
         ['a withheld card with a text', { ...box, id: 'a', type: 'withheld', text: SECRET }],
         ['a withheld card with a label', { ...box, id: 'a', type: 'withheld', label: SECRET }],
-        ['a group with a background', { ...box, id: 'a', type: 'group', background: SECRET }],
+        // Issue 179 changed this case: a group may hold an image (the filter of
+        // the build then keeps it only for an image attachment of the canvas),
+        // so a background that is no text, and a style of no form, stop the build.
+        [
+            'a group with a background that is no text',
+            { ...box, id: 'a', type: 'group', background: 1, label: SECRET }
+        ],
+        [
+            'a group with a style of no form',
+            { ...box, id: 'a', type: 'group', background: SECRET, backgroundStyle: SECRET }
+        ],
+        [
+            'a group with a style and no image',
+            { ...box, id: 'a', type: 'group', backgroundStyle: 'cover', label: SECRET }
+        ],
         ['a type of the prototype chain', { ...box, id: 'a', type: 'constructor', text: SECRET }],
         ['a type __proto__', { ...box, id: 'a', type: '__proto__', text: SECRET }],
         ['a type toString', { ...box, id: 'a', type: 'toString', text: SECRET }]
