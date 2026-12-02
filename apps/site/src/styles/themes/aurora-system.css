@@ -41,6 +41,13 @@
         --theme-badge-work: #b42370;
         --theme-badge-work-edge: #960059;
         --theme-badge-work-hover: #9f005f;
+        /* The six preset colors of a canvas (issue 165, R133): lines on the background. */
+        --theme-canvas-1: #c8323a;
+        --theme-canvas-2: #b85a12;
+        --theme-canvas-3: #8f6d00;
+        --theme-canvas-4: #2a7e3b;
+        --theme-canvas-5: #0b7d8c;
+        --theme-canvas-6: #7a4bc4;
         --theme-badge-reading: #935a00;
         --theme-badge-reading-edge: #754600;
         --theme-badge-reading-hover: #7c4b00;

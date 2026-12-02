@@ -1274,3 +1274,71 @@
         @apply h-[min(18rem,45dvh)];
     }
 }
+
+/* The page of a canvas (issue 165, R133), with no script: the list on a
+   narrow screen, the board from the medium one, and two radio buttons that
+   choose one (an id wins over the width). Plain CSS out of the layers, as
+   the rail of R130: fewer bytes than the variants of Tailwind. */
+.cv-board {
+    display: none;
+}
+
+@media (width >= 48rem) {
+    .cv-board {
+        display: block;
+    }
+
+    .cv-list {
+        display: none;
+    }
+}
+
+#cv-board:checked ~ .cv-board,
+#cv-list:checked ~ .cv-list {
+    display: block;
+}
+
+#cv-board:checked ~ .cv-list,
+#cv-list:checked ~ .cv-board {
+    display: none;
+}
+
+.cv-view :checked + label {
+    background: var(--color-secondary);
+    color: var(--color-on-secondary);
+}
+
+.cv-view :focus-visible + label {
+    outline: 2px solid var(--color-focus);
+}
+
+/* The quiet chip of a card that is not published (D6). */
+.cv-chip {
+    fill: var(--color-well);
+    stroke: var(--color-border-strong);
+}
+
+/* The six preset colors of JSON Canvas: a line and an arrow take the color of the text. */
+.cv-c1 {
+    color: var(--color-canvas-1);
+}
+
+.cv-c2 {
+    color: var(--color-canvas-2);
+}
+
+.cv-c3 {
+    color: var(--color-canvas-3);
+}
+
+.cv-c4 {
+    color: var(--color-canvas-4);
+}
+
+.cv-c5 {
+    color: var(--color-canvas-5);
+}
+
+.cv-c6 {
+    color: var(--color-canvas-6);
+}
