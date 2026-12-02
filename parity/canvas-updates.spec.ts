@@ -10,6 +10,8 @@ import {
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { plan, publish, unpublish } from '../apps/plugin/src/publishing/tool.ts'
 import type { Selection } from '../apps/plugin/src/publishing/plan.ts'
+import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
+import { sha256Hex } from '../apps/plugin/src/publishing/hash.ts'
 import { buildRustProgram, runRustProgram } from './harness.ts'
 
 // Issue 163: the technical updates, the renames and the fingerprints of a
@@ -306,6 +308,123 @@ describe('parity of the order of time of a canvas (issue 163)', () => {
             expect(
                 ts.some((store) => Object.keys(store).some((name) => name.startsWith('canvases/')))
             ).toBe(true)
+        })
+    }
+})
+
+// Attack review of issue 164: the key holdCanvases left the TypeScript logic.
+// A stored plan of an older build of the plugin, and a plan of the center
+// with canvases, given to each implementation and each face.
+describe('attack: the stored plans of the center after issue 164', () => {
+    type Side = 'plugin' | 'command-line' | 'rust'
+
+    /** A vault with a published canvas that is edited since, and a new canvas. */
+    async function prepared(stores: Awaited<ReturnType<typeof makeTestStores>>) {
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        await mkdir(join(vault, 'Boards'), { recursive: true })
+        await writeFile(join(vault, BOARD), board([text('t', 'first'), card('c', COMPOST)]))
+        await viaTypeScript(vault, copy, stores.attachmentStorage, {
+            do: 'publish',
+            selection: { include: [BOARD, COMPOST] },
+            day: 1
+        })
+        await writeFile(join(vault, BOARD), board([text('t', 'second edit'), card('c', TRELLIS)]))
+        await writeFile(join(vault, SECOND), board([text('t', 'a new board'), card('c', COMPOST)]))
+        const device = nodeDevice({
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+        return { vault, copy, device }
+    }
+
+    async function publishOn(
+        side: Side,
+        stores: Awaited<ReturnType<typeof makeTestStores>>,
+        vault: string,
+        copy: string,
+        device: ReturnType<typeof nodeDevice>,
+        id: string
+    ): Promise<string> {
+        if (side === 'rust') {
+            const done = await runRustProgram(program, [
+                'publish',
+                '--vault',
+                vault,
+                '--content-store',
+                copy,
+                '--attachment-storage',
+                stores.attachmentStorage,
+                '--no-deploy',
+                '--time',
+                at(2),
+                '--device',
+                DEVICE,
+                '--plan',
+                id
+            ])
+            return done.exitCode === 0
+                ? 'done'
+                : `refused: ${done.stderr.replace(/^error: /, '').split('.')[0] ?? ''}`
+        }
+        try {
+            await publish(device, id, { time: at(2), device: DEVICE, face: side })
+            return 'done'
+        } catch (error) {
+            return `refused: ${(error as Error).message.split('.')[0] ?? ''}`
+        }
+    }
+
+    for (const old of [true, false]) {
+        test(`a plan ${old ? 'stored by an older build, with holdCanvases' : 'of the center now'}: same outcome and bytes on every side`, async () => {
+            const outcomes: string[] = []
+            const results: Record<string, string>[] = []
+            for (const side of ['plugin', 'command-line', 'rust'] as const) {
+                await using stores = await makeTestStores()
+                const { vault, copy, device } = await prepared(stores)
+                const made = await plan(device, { include: [SECOND] })
+                let id = made.id
+                if (old) {
+                    const record = (await device.local.load(made.id)) ?? ''
+                    const value = JSON.parse(record) as {
+                        selection: Record<string, unknown>
+                        plan: { update: string[]; publish: string[] }
+                    }
+                    value.selection['holdCanvases'] = true
+                    value.plan.update = value.plan.update.filter(
+                        (path) => !path.endsWith('.canvas')
+                    )
+                    value.plan.publish = value.plan.publish.filter(
+                        (path) => !path.endsWith('.canvas')
+                    )
+                    const text = toCanonicalJson(value as never)
+                    id = sha256Hex(text).slice(0, 16)
+                    await device.local.save(id, text)
+                }
+                const before = await storeOf(copy)
+                outcomes.push(
+                    `${side}: ${(await publishOn(side, stores, vault, copy, device, id)).replace(id, '<id>')}`
+                )
+                const after = await storeOf(copy)
+                if (old) {
+                    expect(after).toEqual(before)
+                }
+                results.push(after)
+                if (old) expect(JSON.stringify(after)).not.toContain('second edit')
+            }
+            const expected = old
+                ? 'refused: the plan <id> is stale: a note of the plan, the publication queue, a rename journal, the configuration or the content store changed'
+                : 'done'
+            expect(outcomes).toEqual([
+                `plugin: ${expected}`,
+                `command-line: ${expected}`,
+                `rust: ${expected}`
+            ])
+            expect(results[1]).toEqual(results[0])
+            expect(results[2]).toEqual(results[0])
+            expect(shownButNotPublished(results[0] ?? {})).toEqual([])
         })
     }
 })
