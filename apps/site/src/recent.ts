@@ -210,8 +210,8 @@ export function recentListsOf(
         ]
         const newest = ordered.slice(0, RECENT_NOTES)
         const verb = kind === 'added' ? 'added' : 'updated'
-        // A canvas is no note: a list that holds one counts pages (issue 173).
-        const pagesCounted = ordered.some((note) => note.canvas === true)
+        // A canvas is no note: a list that shows one counts pages (issue 173).
+        const pagesCounted = newest.some((note) => note.canvas === true)
         lists.push({
             kind: 'recent',
             key: kind,
