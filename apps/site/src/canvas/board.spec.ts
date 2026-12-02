@@ -468,6 +468,29 @@ describe('titles from far, text from near, a flight to a card (issue 168, D22)',
         expect(control.defaultPrevented).toBe(false)
     })
 
+    test('the line of a card with the focus of the keys is wide at every scale, and narrow again after', () => {
+        const { picture } = started()
+        const card = cardOf(picture, 0) as unknown as HTMLElement
+        const line = card.querySelector(':scope > rect')
+        // happy-dom knows no `:focus-visible`: the focus came from the keys.
+        const matches = card.matches.bind(card)
+        Object.defineProperty(card, 'matches', {
+            value: (selector: string) => selector === ':focus-visible' || matches(selector)
+        })
+        const focus = (target: Element, type: string): void => {
+            target.dispatchEvent(new window.FocusEvent(type, { bubbles: true }) as unknown as Event)
+        }
+        focus(card, 'focusin')
+
+        expect(line?.getAttribute('stroke-width')).toBe('4')
+        expect(line?.getAttribute('vector-effect')).toBe('non-scaling-stroke')
+        focus(card, 'focusout')
+        expect(line?.getAttribute('stroke-width')).toBe('2')
+        // The focus of the picture changes no line.
+        focus(picture, 'focusin')
+        expect(picture.querySelector('rect')?.getAttribute('stroke-width')).toBe('2')
+    })
+
     test('a click on a link of a card opens it: no flight', () => {
         const { picture } = started()
         const whole = picture.getAttribute('viewBox')

@@ -121,6 +121,18 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     }
     for (const card of picture.querySelectorAll('[data-cv-card]'))
         card.setAttribute('tabindex', '0')
+    // The line of a card with the focus of the keys is 4 px wide at every
+    // scale: WebKit draws no focus ring around an element of an SVG.
+    for (const type of ['focusin', 'focusout']) {
+        picture.addEventListener(type, (event) => {
+            const target = event.target as Element
+            if (!target.matches('[data-cv-card]')) return
+            const line = target.querySelector(':scope > rect')
+            const on = type === 'focusin' && target.matches(':focus-visible')
+            line?.setAttribute('stroke-width', on ? '4' : '2')
+            line?.setAttribute('vector-effect', on ? 'non-scaling-stroke' : 'none')
+        })
+    }
     picture.addEventListener('click', (event) => {
         const target = event.target as Element
         const card = target.closest('[data-cv-card]')
