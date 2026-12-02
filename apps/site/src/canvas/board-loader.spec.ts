@@ -115,6 +115,29 @@ describe('at the first use', () => {
         expect(handled).toHaveLength(2)
     })
 
+    test('while the module loads, a key of the browser is not taken; a key of the board is kept', async () => {
+        start(true)
+        const press = (key: string, init: Record<string, boolean> = {}): boolean => {
+            const event = new window.KeyboardEvent('keydown', {
+                key,
+                bubbles: true,
+                cancelable: true,
+                ...init
+            }) as unknown as Event
+            picture().dispatchEvent(event)
+            return !event.defaultPrevented
+        }
+
+        expect(press('=', { ctrlKey: true })).toBe(true)
+        expect(press('-', { ctrlKey: true })).toBe(true)
+        expect(press('0', { metaKey: true })).toBe(true)
+        expect(press('ArrowLeft', { altKey: true })).toBe(true)
+        expect(press('a')).toBe(true)
+        expect(press('+')).toBe(false)
+        await settled()
+        expect(handled).toEqual(['keydown'])
+    })
+
     test('a button pressed before the module loads acts once it loads', async () => {
         start(true)
         document.querySelector<HTMLElement>('[data-cv-zoom="in"]')?.click()
@@ -128,6 +151,24 @@ describe('at the first use', () => {
         start(true)
 
         expect(wheel(-100)).toBe(true)
+    })
+})
+
+describe('a board that enters the page after the script ran (issue 166)', () => {
+    test('stays static until the script runs again; a second run starts it alone', () => {
+        start(true)
+        const first = document.querySelector('[data-cv-board]')
+        const later = first?.cloneNode(true) as HTMLElement
+        later.querySelector('[data-cv-controls]')?.setAttribute('hidden', '')
+        later.querySelector('[data-cv-picture]')?.removeAttribute('tabindex')
+        document.body.append(later)
+
+        expect(later.querySelector<HTMLElement>('[data-cv-controls]')?.hidden).toBe(true)
+        start(true)
+        expect(later.querySelector<HTMLElement>('[data-cv-controls]')?.hidden).toBe(false)
+        // The first board is not started two times: one press loads one module.
+        picture().dispatchEvent(new window.PointerEvent('pointerenter') as unknown as Event)
+        expect(loads).toBe(1)
     })
 })
 

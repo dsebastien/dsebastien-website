@@ -1,5 +1,6 @@
 import { wheelZooms } from '../graph/transform.ts'
 import type { BoardAction, LiveBoard } from './board.ts'
+import { isBoardKey } from './keys.ts'
 
 // The script that a page with a board loads (issue 167, D28 point 6). It
 // shows the bar of each board, gives the picture a place in the order of the
@@ -11,18 +12,6 @@ import type { BoardAction, LiveBoard } from './board.ts'
 // while the module loads are kept and given to it, so the first wheel and the
 // first drag are not lost. Without a script the board is a static picture
 // with no bar and no focus stop.
-
-/** The keys that a board with the focus takes (`BOARD_KEYS` of `board.ts`). */
-const KEYS: ReadonlySet<string> = new Set([
-    'ArrowLeft',
-    'ArrowRight',
-    'ArrowUp',
-    'ArrowDown',
-    '+',
-    '=',
-    '-',
-    '0'
-])
 
 /** The module of the zoom and the pan. */
 export type BoardModule = (figure: HTMLElement) => LiveBoard | undefined
@@ -36,7 +25,14 @@ function actionOf(button: Element | null | undefined): BoardAction | undefined {
     return zoom === 'in' || zoom === 'out' ? zoom : undefined
 }
 
-/** Starts every board of a page. */
+/** The boards that the script started: a second run starts only the boards that came since. */
+const started = new WeakSet<Element>()
+
+/**
+ * Starts every board of a page that is not started yet. A board that enters
+ * the page after the script ran (an embed that a script adds, issue 166)
+ * stays a static picture until this runs again.
+ */
 export function startBoards(
     document: Document,
     load: () => Promise<BoardModule> = async () => (await import('./board.ts')).startBoard
@@ -44,6 +40,8 @@ export function startBoards(
     const window = document.defaultView
     if (window === null) return
     for (const figure of document.querySelectorAll<HTMLElement>('[data-cv-board]')) {
+        if (started.has(figure)) continue
+        started.add(figure)
         const picture = figure.querySelector<SVGSVGElement>('[data-cv-picture]')
         const controls = figure.querySelector<HTMLElement>('[data-cv-controls]')
         if (picture === null || controls === null) continue
@@ -86,7 +84,7 @@ export function startBoards(
                 if (!zooms || (!control && wheel.deltaY >= 0)) return
                 event.preventDefault()
             } else if (event.type === 'keydown') {
-                if (event.target !== picture || !KEYS.has((event as KeyboardEvent).key)) return
+                if (!isBoardKey(event as KeyboardEvent, picture)) return
                 event.preventDefault()
             } else if (event.type === 'touchstart' || event.type === 'touchmove') {
                 if ((event as TouchEvent).touches.length < 2) return
