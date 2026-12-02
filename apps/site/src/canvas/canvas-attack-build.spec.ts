@@ -25,6 +25,11 @@ const CANVAS_ID = 'c0ffee00c0ffee00'
 const OLD_ID = 'c0ffee00c0ffee01'
 const OLD = '50 Field guide/Old layout.canvas'
 const TEXT = 'A text card of the cleaned canvas, invented'
+/** The line of the published canvas in `llms.txt`, and the sentence that says that a canvas has a Markdown form (issue 172). */
+const LLMS_CANVAS_LINE =
+    '\n- [Bed layout](https://notes.dsebastien.net/-/md/50+Field+guide/Bed+layout.canvas.md): The canvas Bed layout: its cards, groups and edges, as a board and as a list. (updated 2031-04-01)\n'
+const LLMS_CANVAS_SENTENCE =
+    ' Each canvas has a Markdown form too: `https://notes.dsebastien.net/-/md/<path>.canvas.md`, where `https://notes.dsebastien.net/<path>.canvas` is the address of its page; it says what the page shows.'
 
 const box = { height: 100, width: 200 }
 const STORED = {
@@ -207,18 +212,26 @@ describe('a built site with one published canvas', () => {
             if (file.name.endsWith('.js') || file.name.endsWith('.css')) continue
             if (file.name === `-/canvas/${CANVAS_ID}.html`) continue
             if (file.name === `-/md/${CANVAS_ID}.md`) continue
-            const text =
-                file.name === 'llms.txt'
-                    ? file.text
-                          .split('\n')
-                          .filter((line) => !line.startsWith('- [Bed layout]('))
-                          .join('\n')
-                          .replace(
-                              /Each canvas has a Markdown form too: [^\n]*the page shows\./u,
-                              ''
-                          )
-                    : file.text
-            expect(text, file.name).not.toContain('.canvas')
+            let text = file.text
+            if (file.name === 'llms.txt') {
+                // Exactly one line of the published canvas and one sentence
+                // are taken out, each one time; nothing else may name a canvas.
+                for (const part of [LLMS_CANVAS_LINE, LLMS_CANVAS_SENTENCE]) {
+                    expect(text.split(part)).toHaveLength(2)
+                    text = text.replace(part, '')
+                }
+            }
+            for (const mark of [
+                '.canvas',
+                'Bed layout',
+                'Bed+layout',
+                'Old layout',
+                'Old+layout',
+                CANVAS_ID,
+                OLD_ID
+            ]) {
+                expect(text, file.name).not.toContain(mark)
+            }
         }
     })
 })
