@@ -661,8 +661,8 @@ export class PublicationCenterView extends ItemView {
                 center.choose((current, choices) => setTicks(current, choices, paths, ticked))
             })
         }
-        // The rows that the two buttons never change, and why (issue 154).
-        const note = bulkText(bulkScope(this.#shown))
+        // The shown rows that a button leaves, and why (issue 154, R132).
+        const note = bulkText(bulkScope(this.#rows, this.#shown))
         if (note !== undefined) {
             this.#summary.createSpan({ cls: 'vault-publish-bulk', text: note })
         }

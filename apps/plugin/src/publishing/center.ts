@@ -334,10 +334,15 @@ export function toggleRow(queue: QueueLists, choices: Choices, path: string): Ch
 
 /**
  * The choices with every row of these paths ticked or unticked: "select
- * shown" and "unselect shown". A note that is missing from this vault
- * (PUB-95), a moved note whose text is not the published text (R67) and a
- * note that is older than the published version (R108) are never in a bulk
- * choice: each one is a choice of its own.
+ * shown" and "unselect shown" (R132). They act on everything: in "Changed",
+ * "unselect shown" also unticks a ticked moved note whose text changed (R67)
+ * and holds the technical updates (their one line, PUB-24) when one of them is
+ * shown; "select shown" ticks that line only when every technical update of
+ * the list is shown, so it never selects a note that a filter hides. "Select
+ * shown" never ticks a note that is missing from this vault (PUB-95), a moved
+ * note whose text is not the published text (R67) or a note that is older
+ * than the published version (R108): each one is a choice of its own. A
+ * locked row never changes.
  */
 export function setTicks(
     queue: QueueLists,
@@ -366,72 +371,113 @@ export function setTicks(
         } else if (found.group === 'unpublish') {
             if (ticked) unpublish.add(path)
             else unpublish.delete(path)
+        } else if (found.group === 'movedEdited' && !ticked) {
+            // To untick is always safe.
+            include.delete(path)
         }
     }
-    return { ...choices, include: [...include], hold: [...hold], unpublish: [...unpublish] }
+    const shown = new Set(paths)
+    const technical = rows.changed.filter((one) => one.group === 'technical')
+    const holdTechnical = ticked
+        ? choices.holdTechnical &&
+          !(technical.length > 0 && technical.every((one) => shown.has(one.path)))
+        : choices.holdTechnical || technical.some((one) => shown.has(one.path))
+    return {
+        ...choices,
+        include: [...include],
+        hold: [...hold],
+        holdTechnical,
+        unpublish: [...unpublish]
+    }
+}
+
+/** The shown rows that one of the two select buttons leaves, by reason. */
+export interface BulkLeft {
+    /** The rows that need a tick of their own: a moved note whose text changed, a note missing from this vault, a note older than the published version. */
+    readonly own: number
+    /** The technical updates: "select shown" leaves them when the filter hides one (R132). */
+    readonly technical: number
+    /** The locked rows: a forced removal, a pairing. */
+    readonly locked: number
+}
+
+/** What "select shown" and "unselect shown" leave of the shown rows (issue 154, R132). */
+export interface BulkScope {
+    readonly select: BulkLeft
+    readonly unselect: BulkLeft
+    /** The technical updates of the list. */
+    readonly technicalTotal: number
+    /** The technical updates of the list that the filter hides. */
+    readonly technicalHidden: number
+}
+
+function needsOwnTick(one: Row): boolean {
+    return one.group === 'movedEdited' || one.group === 'missing' || one.group === 'older'
 }
 
 /**
- * What "select shown" and "unselect shown" do with these rows (issue 154):
- * the rows that they act on (ticked or not), and apart the rows that they never change: the
- * technical updates, which follow their one line (PUB-24); the rows that need
- * a tick of their own (a moved note whose text changed, R67, a note missing
- * from this vault, PUB-95, a note older than the published version, R108);
- * and the locked rows (a forced removal, a pairing).
+ * The shown rows that "select shown" and "unselect shown" really leave, from
+ * the rows of the list and the shown ones (R132): a row that stays unticked
+ * after "select shown", or ticked after "unselect shown". "Select shown"
+ * leaves an unticked row that needs a tick of its own, and the unticked
+ * technical updates when the filter hides one of them; "unselect shown"
+ * leaves a ticked locked row and a ticked note that is missing from this vault
+ * or older than the published version. It says the same as `setTicks`.
  */
-export function bulkScope(rows: readonly Row[]): {
-    changes: number
-    technical: number
-    own: number
-    locked: number
-} {
-    const scope = { changes: 0, technical: 0, own: 0, locked: 0 }
-    for (const one of rows) {
+export function bulkScope(rows: readonly Row[], shown: readonly Row[]): BulkScope {
+    const visible = new Set(shown.map((one) => one.path))
+    const technical = rows.filter((one) => one.group === 'technical')
+    const technicalHidden = technical.filter((one) => !visible.has(one.path)).length
+    const select = { own: 0, technical: 0, locked: 0 }
+    const unselect = { own: 0, technical: 0, locked: 0 }
+    for (const one of shown) {
+        if (!one.checkable) {
+            continue
+        }
         if (one.group === 'technical') {
-            scope.technical += 1
-        } else if (
-            one.group === 'movedEdited' ||
-            one.group === 'missing' ||
-            one.group === 'older'
-        ) {
-            scope.own += 1
-        } else if (one.locked || !one.checkable) {
-            scope.locked += 1
-        } else {
-            scope.changes += 1
+            if (!one.ticked && technicalHidden > 0) select.technical += 1
+        } else if (needsOwnTick(one)) {
+            if (!one.ticked) select.own += 1
+            else if (one.group !== 'movedEdited') unselect.own += 1
+        } else if (one.locked) {
+            if (one.ticked) unselect.locked += 1
+            else select.locked += 1
         }
     }
-    return scope
+    return { select, unselect, technicalTotal: technical.length, technicalHidden }
 }
 
 /**
- * The note beside "select shown" and "unselect shown" (issue 154), or
- * `undefined` when they change every shown row.
+ * The note beside "select shown" and "unselect shown" (issue 154, R132): one
+ * sentence per button and reason, or `undefined` when they change every
+ * shown row.
  */
-export function bulkText(scope: ReturnType<typeof bulkScope>): string | undefined {
-    if (scope.technical + scope.own + scope.locked === 0) {
-        return undefined
-    }
+export function bulkText(scope: BulkScope): string | undefined {
     const count = (value: number): string => value.toLocaleString('en-US')
-    const parts = [
-        `These buttons act on ${count(scope.changes)} of the shown notes.`,
-        ...(scope.technical > 0
-            ? [
-                  `${count(scope.technical)} technical ${scope.technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below.`
-              ]
-            : []),
-        ...(scope.own > 0
-            ? [
-                  `${count(scope.own)} ${scope.own === 1 ? 'needs' : 'need'} a tick of ${scope.own === 1 ? 'its' : 'their'} own.`
-              ]
-            : []),
-        ...(scope.locked > 0
-            ? [
-                  `${count(scope.locked)} ${scope.locked === 1 ? 'is' : 'are'} locked (a forced removal or a pairing).`
-              ]
-            : [])
-    ]
-    return parts.join(' ')
+    const notes = (value: number, one: string, many: string): string =>
+        `${count(value)} ${value === 1 ? one : many}`
+    const sentences: string[] = []
+    for (const [button, left] of [
+        ['Select shown', scope.select],
+        ['Unselect shown', scope.unselect]
+    ] as const) {
+        if (left.own > 0) {
+            sentences.push(
+                `${button} leaves ${notes(left.own, 'note that needs a tick of its own', 'notes that need a tick of their own')}.`
+            )
+        }
+        if (left.technical > 0) {
+            sentences.push(
+                `${button} leaves the ${count(scope.technicalTotal)} technical updates, because the filter hides ${count(scope.technicalHidden)} of them.`
+            )
+        }
+        if (left.locked > 0) {
+            sentences.push(
+                `${button} leaves ${notes(left.locked, 'note that is locked', 'notes that are locked')} (a forced removal or a pairing).`
+            )
+        }
+    }
+    return sentences.length === 0 ? undefined : sentences.join(' ')
 }
 
 /** The choices after a tick or an untick of the one line of the technical updates. */

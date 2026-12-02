@@ -28,6 +28,7 @@ import {
     NO_CHOICES,
     rowsOf,
     setTicks,
+    summaryOf,
     toggleRow,
     markUnpublish
 } from '../publishing/center.ts'
@@ -3131,7 +3132,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
 })
 
 describe('the findings of the first real pass in the publication center (issue 154)', () => {
-    test('select shown and unselect shown tick every edited note of Changed, each time, and name the rows that they leave', async () => {
+    test('select shown and unselect shown act on every shown row of Changed, each time, and name the rows that they leave (R132)', async () => {
         await using stores = await makeTestStores()
         const { vault, center } = await setUp(stores)
         await center.check()
@@ -3167,14 +3168,18 @@ describe('the findings of the first real pass in the publication center (issue 1
         expect(technical).toBeGreaterThan(0)
         expect(groups(changed(), 'movedEdited').map((row) => row.path)).toEqual([moved])
         expect(groups(changed(), 'changed').map((row) => row.path)).toEqual([SECOND, PLAN])
-        // Each use, with no filter and with a filter on, three times.
+        // Each use, with no filter and with a filter on, three times (R132).
         for (const filter of [
             { text: '', folder: '' },
-            { text: 'garden', folder: '10 Garden' }
+            { text: 'garden', folder: '10 Garden' },
+            // A filter that shows one technical update and hides the other ones.
+            { text: groups(changed(), 'technical')[0]?.path ?? '', folder: '' }
         ]) {
             for (const round of [1, 2, 3]) {
                 for (const ticked of [false, true]) {
                     const shown = filterRows(changed(), filter)
+                    const shownTechnical = groups(shown, 'technical').length
+                    const lineBefore = !center.state.choices.holdTechnical
                     center.choose((queue, choices) =>
                         setTicks(
                             queue,
@@ -3189,19 +3194,54 @@ describe('the findings of the first real pass in the publication center (issue 1
                         ticked,
                         edited: groups(after, 'changed').map((row) => ({ ...row, ticked }))
                     })
-                    // A technical update follows its one line (PUB-24), a
-                    // moved note whose text changed waits for a tick of
-                    // its own (R67): the buttons never change them.
-                    expect(groups(after, 'technical').every((row) => row.ticked)).toBe(true)
+                    // The technical updates follow their one line (PUB-24):
+                    // "unselect shown" unticks it when one of them is shown,
+                    // "select shown" ticks it when every one of them is shown.
+                    const line = ticked
+                        ? shownTechnical === technical || lineBefore
+                        : shownTechnical === 0 && lineBefore
+                    expect({ round, ticked, line: !center.state.choices.holdTechnical }).toEqual({
+                        round,
+                        ticked,
+                        line
+                    })
+                    expect(groups(changed(), 'technical').every((row) => row.ticked === line)).toBe(
+                        true
+                    )
+                    // A moved note whose text changed waits for a tick of its
+                    // own (R67): "select shown" never ticks it.
                     expect(groups(after, 'movedEdited').every((row) => !row.ticked)).toBe(true)
+                    if (!ticked) {
+                        expect(after.filter((row) => row.ticked)).toEqual([])
+                    }
                 }
             }
         }
-        const scope = bulkScope(changed())
-        expect(scope).toEqual({ changes: 2, technical, own: 1, locked: 0 })
-        expect(bulkText(scope)).toBe(
-            `These buttons act on 2 of the shown notes. ${String(technical)} technical ${technical === 1 ? 'update follows' : 'updates follow'} the line "Technical updates" below. 1 needs a tick of its own.`
+        // With no filter, "unselect shown" leaves nothing selected, the
+        // technical updates and a ticked moved note included.
+        center.choose((queue, choices) => toggleRow(queue, choices, moved))
+        expect(groups(changed(), 'movedEdited').every((row) => row.ticked)).toBe(true)
+        center.choose((queue, choices) =>
+            setTicks(
+                queue,
+                choices,
+                changed().map((row) => row.path),
+                false
+            )
         )
+        expect(summaryOf(changed(), changed()).selected).toBe(0)
+        expect(bulkText(bulkScope(changed(), changed()))).toBe(
+            'Select shown leaves 1 note that needs a tick of its own.'
+        )
+        center.choose((queue, choices) =>
+            setTicks(
+                queue,
+                choices,
+                changed().map((row) => row.path),
+                true
+            )
+        )
+        expect(summaryOf(changed(), changed()).selected).toBe(2 + technical)
     }, 120_000)
 
     test('a deploy that is not set on this device is a state with what to set, and a failure stays a failure', () => {
