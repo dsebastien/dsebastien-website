@@ -17,7 +17,7 @@ import {
     withheld
 } from './cleaned.ts'
 import { addressLink, canvasMarkdown } from './markdown.ts'
-import { escaped, renderCanvas, type ShownCard } from './render.ts'
+import { EMPTY_CARD, escaped, renderCanvas, type ShownCard } from './render.ts'
 
 // The pages of the canvases of a build (issue 165). The build reads each
 // stored cleaned canvas, filters it again on the manifest of this build (the
@@ -115,17 +115,99 @@ function firstHeading(source: string): string | undefined {
     return /^# (.+)$/mu.exec(bodyOf(source).trimStart())?.[1]?.trim()
 }
 
-/** The plain text of the first line of a text card: its title in the list and on the edges. */
-function firstLine(text: string): string {
-    const line = text.split('\n').find((one) => one.trim() !== '') ?? ''
-    return line
-        .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[.\]\s+)?|\d+[.)]\s+|>\s*)/u, '')
-        .replace(
-            /!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/gu,
-            (_all, target: string, label?: string) => label ?? target
-        )
-        .replace(/[*_`~=]/gu, '')
-        .trim()
+/**
+ * White space and the invisible format characters (a zero-width space, a
+ * joiner, a mark of direction, a soft hyphen…): no text to a reader (issue 175).
+ */
+const INVISIBLE = /[\s\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+
+/** True when a text shows nothing: white space and invisible format characters only. */
+function isBlank(text: string): boolean {
+    return text.replace(INVISIBLE, '') === ''
+}
+
+/** The elements that break a line of the plain text of a card. */
+const BLOCKS = new Set([
+    'address',
+    'article',
+    'aside',
+    'blockquote',
+    'details',
+    'dd',
+    'div',
+    'dl',
+    'dt',
+    'figcaption',
+    'figure',
+    'footer',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'header',
+    'hr',
+    'li',
+    'ol',
+    'p',
+    'pre',
+    'section',
+    'summary',
+    'table',
+    'tr',
+    'ul'
+])
+
+/** The elements that show no text. */
+const UNSEEN = new Set(['script', 'style', 'template'])
+
+/**
+ * The name of a text card in the list and on the edges (issue 175): the
+ * first line of the plain text that the page shows for it, so nothing that
+ * the conversion of a note drops (a comment, Meta Bind code, an inline query,
+ * raw HTML outside the allow list) can be in it. An image is its `alt` text.
+ * A card that shows nothing is named as an empty card.
+ */
+function shownName(html: string): string {
+    const lines: string[] = ['']
+    const add = (text: string): void => {
+        lines.push(`${lines.pop() ?? ''}${text}`)
+    }
+    const walk = (nodes: readonly (RootContent | ElementContent)[]): void => {
+        for (const node of nodes) {
+            if (node.type === 'text') {
+                // A text of white space between two elements is no line break.
+                const [first = '', ...more] = isBlank(node.value) ? [' '] : node.value.split('\n')
+                add(first)
+                for (const part of more) lines.push(part)
+                continue
+            }
+            if (node.type !== 'element') continue
+            if (UNSEEN.has(node.tagName) || node.properties['hidden'] !== undefined) continue
+            if (node.tagName === 'br') {
+                lines.push('')
+            } else if (node.tagName === 'img') {
+                add(node.properties['alt'] ?? '')
+            } else if (BLOCKS.has(node.tagName)) {
+                lines.push('')
+                walk(node.children)
+                lines.push('')
+            } else {
+                // A cell of a table is a word of its row.
+                const cell = node.tagName === 'td' || node.tagName === 'th'
+                if (cell) add(' ')
+                walk(node.children)
+                if (cell) add(' ')
+            }
+        }
+    }
+    const nodes = fromHtml(html, { fragment: true }).children
+    walk(nodes)
+    const line = lines.find((one) => !isBlank(one))
+    if (line !== undefined) return line.replace(/\s+/gu, ' ').trim()
+    // A card that shows no text but shows something (a rule) has no name, as before.
+    return nodes.every(showsNothing) ? EMPTY_CARD : ''
 }
 
 /**
@@ -161,9 +243,24 @@ function outsideSearch(html: string, embedsOnly = false): string {
     return toHtml(tree)
 }
 
-/** The elements of a fragment of HTML, without the white space between them. */
-function elementsOf(nodes: readonly RootContent[]): RootContent[] {
-    return nodes.filter((node) => node.type !== 'text' || node.value.trim() !== '')
+/**
+ * True when a node of a converted card shows nothing: white space and
+ * invisible format characters, a line break, or a paragraph of such nodes
+ * only, as the conversion leaves for a comment on its own line (issue 175).
+ */
+function showsNothing(node: RootContent | ElementContent): boolean {
+    if (node.type === 'comment') return true
+    if (node.type === 'text') return isBlank(node.value)
+    if (node.type !== 'element') return false
+    if (node.tagName === 'br') return true
+    return node.tagName === 'p' && node.children.every(showsNothing)
+}
+
+/** The nodes of a fragment of HTML that show something. */
+function elementsOf(
+    nodes: readonly (RootContent | ElementContent)[]
+): (RootContent | ElementContent)[] {
+    return nodes.filter((node) => !showsNothing(node))
 }
 
 /**
@@ -373,9 +470,10 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
             if (known !== undefined) return known
             let card: Card
             if (node.type === 'text') {
+                const html = pages.render(keyOf(canvas, node))
                 card = {
-                    title: firstLine(node.text),
-                    html: outsideSearch(pages.render(keyOf(canvas, node)), true),
+                    title: shownName(html),
+                    html: outsideSearch(html, true),
                     markdown: node.text
                 }
             } else if (node.type === 'link') {

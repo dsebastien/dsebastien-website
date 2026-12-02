@@ -235,3 +235,50 @@ describe('a text card whose one line is an embed that cannot show (issue 175, D2
         expect(html).toContain('/-/attachments/aa/Plants.base')
     })
 })
+
+describe('what the conversion drops counts for nothing beside a lone embed (issue 175)', () => {
+    test('invisible format characters and an empty line beside the embed leave a chip', async () => {
+        const { html, markdown } = await formsOf([
+            { ...NODE, id: 'a', type: 'text', text: '​![[Quillmoss]]⁠﻿' },
+            { ...NODE, id: 'b', type: 'text', text: '![[Quillmoss]]\n\n%%a note%%\n\n', y: 300 },
+            { ...NODE, id: 'c', type: 'text', text: '<!-- a note -->\n![[Quillmoss]]', y: 600 }
+        ])
+        expect(chips(html)).toBe(3)
+        expect(html).not.toContain('Quillmoss')
+        expect(markdown).not.toContain('Quillmoss')
+    })
+})
+
+describe('the name of a text card is the first line that the card shows (issue 175)', () => {
+    /** The "Leads to" name and the edge line of the Markdown form of a card of this text. */
+    async function namesOf(text: string): Promise<{ page: string; edge: string }> {
+        const { html, markdown } = await formsOf(
+            [
+                { ...NODE, id: 'a', type: 'text', text: 'Sow' },
+                { ...NODE, id: 'b', type: 'text', text, y: 300 }
+            ],
+            [{ id: 'e', fromNode: 'a', toNode: 'b' }]
+        )
+        const page = /Leads to <a href="#canvas-card-\d+">([^<]*)<\/a>/u.exec(html)?.[1] ?? ''
+        const edge = /^- Sow -> (.*)$/mu.exec(markdown)?.[1] ?? ''
+        return { page, edge }
+    }
+
+    test.each([
+        ['%%Hidden words%%\nSow beans', 'Sow beans'],
+        ['`INPUT[toggle:Hidden]`\n# Beans *early*', 'Beans early'],
+        ['- [ ] Water the beds\n- Weed', 'Water the beds'],
+        ['See ![[Winter plan (draft)#Frost|the frost]] soon', 'See the frost soon'],
+        ['![[Garden/sketch.png]]', 'Garden/sketch.png'],
+        ['| Bed | Crop |\n| - | - |\n| 1 | Kale |', 'Bed Crop']
+    ])('%j is named %j', async (text, name) => {
+        expect(await namesOf(text)).toEqual({ page: name, edge: name })
+    })
+
+    test('a card that shows no text is named as an empty card', async () => {
+        expect(await namesOf('%%only a note%%\n<!-- and a comment -->')).toEqual({
+            page: 'An empty card',
+            edge: 'An empty card'
+        })
+    })
+})
