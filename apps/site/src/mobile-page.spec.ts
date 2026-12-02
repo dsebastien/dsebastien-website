@@ -217,6 +217,26 @@ async function pagesToCheck(page: Page): Promise<{ name: string; path: string }[
     ]
 }
 
+/**
+ * Marks the badge of each row of a canvas (its label "Canvas", issue 173),
+ * so that a selector finds those rows; fails when no row has it.
+ */
+async function markCanvasRows(page: Page, rows: string): Promise<void> {
+    const marked = await page.evaluate((selector) => {
+        let count = 0
+        for (const row of document.querySelectorAll(selector)) {
+            for (const badge of row.querySelectorAll('.badge')) {
+                if (badge.textContent === 'Canvas') {
+                    badge.setAttribute('data-canvas-row', '')
+                    count += 1
+                }
+            }
+        }
+        return count
+    }, rows)
+    if (marked === 0) throw new Error(`no row of a canvas in ${rows}`)
+}
+
 function describeFindings(findings: readonly MobileFinding[]): string[] {
     return findings.map((finding) => `${finding.rule}: ${finding.detail}`)
 }
@@ -516,6 +536,31 @@ describe('the mobile rules (issue 91)', () => {
                     // The full text answers after the titles and draws every row again.
                     await page.locator('.palette-list[aria-busy="false"]').waitFor()
                     await page.getByRole('dialog').getByRole('option').first().waitFor()
+                }
+            },
+            // Issue 173: a canvas in the results of the search page and of the
+            // palette, with its label "Canvas" beside its title.
+            {
+                name: 'search canvas',
+                path: () => `${SEARCH_PATH}?q=garden+board`,
+                titles: '.search-result:has(.badge[data-canvas-row]) .search-result-link',
+                open: async (page) => {
+                    await page.waitForSelector('.search-result')
+                    await markCanvasRows(page, '.search-result')
+                }
+            },
+            {
+                name: 'palette canvas',
+                path: () => canonicalPath(WIDE),
+                titles: '.palette-option:has(.badge[data-canvas-row]) .palette-option-title',
+                open: async (page) => {
+                    await page.locator('[data-palette]').first().tap()
+                    const field = page.getByRole('dialog').getByRole('combobox')
+                    await field.waitFor()
+                    await field.fill('garden board')
+                    await page.locator('.palette-list[aria-busy="false"]').waitFor()
+                    await page.getByRole('dialog').getByRole('option').first().waitFor()
+                    await markCanvasRows(page, '.palette-option')
                 }
             }
         ]

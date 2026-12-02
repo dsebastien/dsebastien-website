@@ -367,6 +367,21 @@ describe('a canvas in the recent lists', () => {
         expect(shown(sources, 'updated')).toEqual(['Garden board 2031-06-02'])
     })
 
+    test('makes the list count pages, not notes, in its description and its count word', () => {
+        const added = list([source('Alder', { created: '2024-03-02' }), canvas()], 'added')
+
+        expect(added.countedAs).toBe('pages')
+        expect(added.pages[0]?.description).toBe(
+            'The 2 pages of Sébastien’s Notes most recently added, newest first.'
+        )
+        // A list with no canvas keeps its words.
+        const notes = list([source('Alder', { created: '2024-03-02' })], 'added')
+        expect(notes.countedAs).toBeUndefined()
+        expect(notes.pages[0]?.description).toBe(
+            'The 1 notes of Sébastien’s Notes most recently added, newest first.'
+        )
+    })
+
     test('is in no filter of a note type, and adds no filter', () => {
         const sources = [source('Alien', { created: '2024-01-02' }, MOVIE), canvas()]
 
