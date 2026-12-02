@@ -1320,8 +1320,13 @@
    an SVG of a card keeps its transform (`svg svg *`: the board is the first
    SVG), and only it. Two rules: in one, the minifier makes the four
    properties one transform that is not `none`. The build leaves out of a card
-   what needs a position (`onBoard()` of `canvas/render.ts`). WebKit still
-   draws a filter, an isolation, a blend or a will-change outside the card. */
+   what needs a position (`onBoard()` of `canvas/render.ts`), and, as this
+   file has no byte left, every box that has a layer of its own, which WebKit
+   also draws outside the card: a block of code has no scroll box and wraps, a
+   table clips, a details element is a div (no animation of the opacity), and
+   a class of a scroll box, a z-index, an opacity, an isolation, a filter, a
+   blend, a will-change, a mask or columns goes. Not held: an opacity that a
+   script sets, and the fade of a lazy image by the motion script. */
 .cv-board foreignObject * {
     contain: none;
     position: static !important;
