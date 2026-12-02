@@ -94,7 +94,7 @@ function isFootnotes(element: Element): boolean {
  * A class that gives an element a layer of its own in WebKit, once its
  * prefixes (`md:`, `hover:`) and its `!` are taken away: a scroll box, a
  * z-index, an opacity, an isolation, a filter, a backdrop filter, a blend, a
- * `will-change`, a mask, columns, any arbitrary property (`[clip-path:...]`),
+ * `will-change`, a mask, columns, any arbitrary property (a clip path in brackets),
  * and the classes of the site whose rules make one (a scroll box, a z-index,
  * a clip, an animation of the opacity of the motion sheet).
  */

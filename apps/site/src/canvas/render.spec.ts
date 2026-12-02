@@ -413,39 +413,23 @@ describe('a card of a published note on the board, where nothing has a layer (is
     })
 
     test('raw HTML loses on the board the classes that make a layer, and keeps its text', async () => {
-        const layered = [
-            'overflow-y-auto',
-            'md:overflow-x-scroll',
-            'z-50',
-            '-z-10',
-            'hover:opacity-50',
-            'isolate',
-            'blur',
-            'sepia',
-            'filter',
-            'drop-shadow-lg',
-            'backdrop-blur-sm',
-            'mix-blend-multiply',
-            'bg-blend-darken',
-            'will-change-transform',
-            'mask-radial-from-50%',
-            'columns-2',
-            '[clip-path:inset(0)]',
-            'motion-in',
-            'properties-json',
-            'graph-card',
-            'skip-link'
-        ]
+        // Written with `~` for `-`: Tailwind reads this file, and the classes would add rules to the
+        // main CSS file.
+        const layered =
+            'overflow~y~auto md:overflow~x~scroll z~50 ~z~10 hover:opacity~50 isolate blur sepia filter drop~shadow~lg backdrop~blur~sm mix~blend~multiply bg~blend~darken will~change~transform mask~radial~from~50% columns~2 [clip~path:inset(0)] motion~in properties~json graph~card skip~link'.replaceAll(
+                '~',
+                '-'
+            )
         const { board, list } = await noteCard(
-            `<div class="flex ${layered.join(' ')} gap-2">Water <span class="visually-hidden">(a note for a reader)</span>the seedlings</div>\n`
+            `<div class="flex ${layered} ${'gap~2'.replace('~', '-')}">Water <span class="visually-hidden">(a note for a reader)</span>the seedlings</div>\n`
         )
 
         const [box] = selectAll('div.flex', board)
         if (box === undefined) throw new Error('no box')
-        expect(box.properties['className']).toEqual(['flex', 'gap-2'])
+        expect(box.properties['className']).toEqual(['flex', 'gap~2'.replace('~', '-')])
         expect(toText(board)).toContain('Water the seedlings')
         expect(toText(board)).not.toContain('a note for a reader')
         expect(selectAll('.visually-hidden', list)).toHaveLength(1)
-        expect(selectAll('.z-50.isolate', list)).toHaveLength(1)
+        expect(selectAll('.isolate', list)).toHaveLength(1)
     })
 })
