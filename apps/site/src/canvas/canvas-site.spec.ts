@@ -354,6 +354,14 @@ describe('the lists (D20)', () => {
         ).toEqual([])
     })
 
+    test('a recent list that holds a canvas counts pages', async () => {
+        const page = await output(pageFile(recentPath('added', 1)))
+        expect(/<p class="mt-2 text-muted" data-list-count>([^<]*)<\/p>/u.exec(page)?.[1]).toMatch(
+            /^\d+ pages, newest first\.$/u
+        )
+        expect(page).toMatch(/<meta name="description" content="The \d+ pages of /u)
+    })
+
     test('the list of its folder shows the canvas with its badge', async () => {
         for (const [folder, path, title] of [
             ['50 Field guide', BOARD_PATH, 'Garden board'],

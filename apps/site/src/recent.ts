@@ -210,12 +210,15 @@ export function recentListsOf(
         ]
         const newest = ordered.slice(0, RECENT_NOTES)
         const verb = kind === 'added' ? 'added' : 'updated'
+        // A canvas is no note: a list that holds one counts pages (issue 173).
+        const pagesCounted = ordered.some((note) => note.canvas === true)
         lists.push({
             kind: 'recent',
             key: kind,
             label: NAMES[kind],
             count: newest.length,
             total: ordered.length,
+            ...(pagesCounted ? { countedAs: 'pages' as const } : {}),
             indexed: true,
             media: false,
             filters: links,
@@ -224,7 +227,7 @@ export function recentListsOf(
                 (page) => recentPath(kind, page),
                 NAMES[kind],
                 (page, pages) =>
-                    `The ${count(newest.length)} notes of ${SITE_NAME} most recently ${verb}, newest first${pageText(page, pages)}.`,
+                    `The ${count(newest.length)} ${pagesCounted ? 'pages' : 'notes'} of ${SITE_NAME} most recently ${verb}, newest first${pageText(page, pages)}.`,
                 { first: true, later: false },
                 [],
                 true

@@ -79,6 +79,11 @@ export interface NoteList {
     readonly count: number
     /** For a recent list, the number of notes that it is cut from: its newest notes are listed. */
     readonly total?: number
+    /**
+     * `pages` for a recent list that holds a canvas (issue 173): its counts
+     * say "pages", as a canvas is no note; absent, they say "notes".
+     */
+    readonly countedAs?: 'pages'
     /** False for a list whose pages search engines must not index (IDX-22). */
     readonly indexed: boolean
     readonly pages: readonly ListPage[]

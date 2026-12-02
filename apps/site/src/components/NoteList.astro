@@ -17,10 +17,12 @@ interface Props {
 
 const { list, page } = Astro.props
 const pages = list.pages.length
-const notes = `${list.count.toLocaleString('en')} ${list.count === 1 ? 'note' : 'notes'}`
+// A recent list that holds a canvas counts pages (issue 173): a canvas is no note.
+const word = list.countedAs === 'pages' ? 'page' : 'note'
+const notes = `${list.count.toLocaleString('en')} ${word}${list.count === 1 ? '' : 's'}`
 const cut =
     list.total !== undefined && list.total > list.count
-        ? `${list.count.toLocaleString('en')} newest of ${list.total.toLocaleString('en')} notes`
+        ? `${list.count.toLocaleString('en')} newest of ${list.total.toLocaleString('en')} ${word}s`
         : undefined
 const order = list.kind === 'recent' ? 'newest first' : 'from A to Z'
 const summary = `${cut ?? `${notes}, ${order}`}${pages > 1 ? `, page ${String(page.number)} of ${String(pages)}` : ''}.`
