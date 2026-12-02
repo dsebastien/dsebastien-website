@@ -13,6 +13,7 @@ import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/devi
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { SEARCH_PATH } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
+import { createWorker, type StaticFiles } from '../worker/worker.ts'
 
 // The attachments of a note, from the vault to a served page (issue 35,
 // SEAM-05 of the spec): the tool publishes notes with an image, an image of a
@@ -414,28 +415,70 @@ describe('plain local server of attachments', () => {
             expect(response.status, path).toBe(404)
         }
     })
-    // Issue 161: the address of a canvas and the files of canvases/ give
-    // nothing of the canvas, in the form of a page or of Markdown. The
-    // Worker answers through the same handler (siteHandler).
-    test('gives nothing of a canvas at its address, in canvases/ or in the search index', async () => {
-        for (const path of [
-            '/50+Field+guide/Bed+layout.canvas',
-            '/50%20Field%20guide/Bed%20layout.canvas',
-            '/50+Field+guide/Old+layout.canvas',
-            '/canvases/50%20Field%20guide/Bed%20layout.canvas',
-            '/-/md/50+Field+guide/Bed+layout.canvas.md',
-            `/-/note/${CANVAS_ID}.html`,
-            `/-/md/${CANVAS_ID}.md`
-        ]) {
-            for (const accept of ['text/html', 'text/markdown']) {
-                const response = await fetch(`${serverUrl()}${path}`, { headers: { accept } })
+})
+
+// Issue 161, acceptance 1: a deployed site and Worker read a content store
+// with the entry of a canvas and its cleaned canvas, and no output names it.
+// The Worker is the one of the host (`createWorker`), on the static files of
+// this build, with the attachment storage of the test.
+describe('a site and a Worker with the entry of a canvas (issue 161)', () => {
+    /** The Worker on the output of the build: a file by the exact path of its name, 404 else. */
+    function worker(): (request: Request) => Promise<Response> {
+        const files: StaticFiles = {
+            async fetch(request) {
+                const name = new URL(request.url).pathname
+                    .split('/')
+                    .map((part) => decodeURIComponent(part))
+                    .join('/')
+                const file = Bun.file(join(outputPath(), name))
+                return (await file.exists())
+                    ? new Response(file)
+                    : new Response(null, { status: 404 })
+            }
+        }
+        const host = createWorker({ report: () => undefined })
+        return (request) => host.fetch(request, { ASSETS: files })
+    }
+
+    async function expectNothingOfTheCanvas(paths: readonly string[]): Promise<void> {
+        const ask = worker()
+        for (const path of paths) {
+            for (const accept of ['text/html', 'text/markdown', '*/*']) {
+                const response = await ask(
+                    new Request(`https://notes.example.org${path}`, { headers: { accept } })
+                )
                 expect(response.status, `${path} ${accept}`).toBe(404)
                 const body = await response.text()
-                for (const mark of CANVAS_MARKS) {
+                for (const mark of [...CANVAS_MARKS, '"nodes"', '"withheld"']) {
                     expect(body, `${path} ${accept}`).not.toContain(mark)
                 }
             }
         }
+    }
+
+    test('the Worker gives no canvas data at the address of a canvas', async () => {
+        await expectNothingOfTheCanvas([
+            '/50+Field+guide/Bed+layout.canvas',
+            '/50%20Field%20guide/Bed%20layout.canvas',
+            '/50+field+guide/bed+layout.canvas',
+            '/Bed+layout.canvas',
+            '/50+Field+guide/Old+layout.canvas',
+            '/-/md/50+Field+guide/Bed+layout.canvas.md',
+            `/-/note/${CANVAS_ID}.html`,
+            `/-/md/${CANVAS_ID}.md`
+        ])
+    })
+
+    test('the Worker gives nothing for canvases/', async () => {
+        await expectNothingOfTheCanvas([
+            '/canvases/50%20Field%20guide/Bed%20layout.canvas',
+            '/canvases/50+Field+guide/Bed+layout.canvas',
+            '/canvases/',
+            '/canvases'
+        ])
+    })
+
+    test('the search index holds no path, no id and no card text of the canvas', async () => {
         // The title index and the full-text index of Pagefind (gzip).
         const search = join(outputPath(), ...SEARCH_PATH.split('/').filter((part) => part !== ''))
         const index = (await readdir(search, { recursive: true, withFileTypes: true }))
@@ -448,12 +491,18 @@ describe('plain local server of attachments', () => {
                 bytes[0] === 0x1f && bytes[1] === 0x8b ? Bun.gunzipSync(bytes) : bytes
             )
             read += 1
-            // The note that embeds the canvas writes its name as its own text.
-            for (const mark of [...CANVAS_MARKS, 'Old layout.canvas']) {
+            // The note that embeds the canvas writes its name as its own
+            // text (`Bed layout.canvas`): the path and the id of the entry
+            // never.
+            for (const mark of [
+                ...CANVAS_MARKS,
+                'Old layout.canvas',
+                '50 Field guide/Bed layout'
+            ]) {
                 expect(text, file).not.toContain(mark)
             }
         }
-        expect(read).toBeGreaterThan(0)
+        expect(read).toBeGreaterThan(1)
     })
 })
 

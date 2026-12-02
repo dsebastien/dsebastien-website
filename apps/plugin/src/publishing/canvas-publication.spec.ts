@@ -427,3 +427,44 @@ describe('the removal of a canvas', () => {
         expect(entry?.['lastPublished']).toBe(RUN.time)
     })
 })
+
+// Point 4 of the second round: an image that only a canvas uses, whose card
+// is withheld later because the image moves into a folder of the deny list.
+// Its key must leave the attachment storage and go into withdrawn.json, as
+// the key of an image that only a note used, also when the canvas is held.
+describe('an image that only a canvas uses', () => {
+    const ONLY = 'Attachments/canvas-only.png'
+    const ONLY_TEXT = `${JSON.stringify({
+        nodes: [{ id: 'i1', type: 'file', file: ONLY, x: 0, y: 0, width: 100, height: 100 }],
+        edges: []
+    })}\n`
+    const ONLY_BOARD = 'Boards/Only image.canvas'
+
+    for (const held of [false, true]) {
+        test(`leaves the storage and goes into withdrawn.json when it comes under a guard${held ? ', the canvas held' : ''}`, async () => {
+            await using stores = await makeTestStores()
+            const { vault, copy, device } = await setUp(stores)
+            await writeFile(join(vault, ONLY_BOARD), ONLY_TEXT)
+            // Invented bytes, not those of another file of the vault.
+            const image = await readFile(join(vault, IMAGE))
+            const bytes = Buffer.concat([image, Buffer.from('canvas only')])
+            await writeFile(join(vault, ONLY), bytes)
+            const key = new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+            await publish(device, (await plan(device, { include: [ONLY_BOARD] })).id, RUN)
+            expect(await readdir(stores.attachmentStorage)).toContain(key)
+
+            await rename(join(vault, ONLY), join(vault, '90 Locked Shed', 'canvas-only.png'))
+            const planned = await plan(
+                device,
+                held ? { include: [], hold: [ONLY_BOARD] } : { include: [] }
+            )
+            await publish(device, planned.id, LATER)
+
+            expect(await readdir(stores.attachmentStorage)).not.toContain(key)
+            const files = await filesOf(copy)
+            expect(files.get('withdrawn.json') ?? '').toContain(key)
+            expect(files.get(`canvases/${ONLY_BOARD}`) ?? '').not.toContain(ONLY)
+            expect(JSON.stringify(await entryOf(copy, ONLY_BOARD))).not.toContain(key)
+        })
+    }
+})

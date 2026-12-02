@@ -325,8 +325,9 @@ export function cleanCanvas(read: ReadCanvas, path: string, context: CanvasConte
 /**
  * True when the address of a link card is an absolute `http` or `https`
  * address (rule 6 of "The cleaned canvas"): it starts with `http://` or
- * `https://` in small letters, has more after it, and holds no control
- * character and no space (U+0000 to U+0020, U+007F to U+009F).
+ * `https://` in small letters, has more after it, holds no control
+ * character and no space (U+0000 to U+0020, U+007F to U+009F), and has no
+ * `@` before its first `/`, `?` or `#` (no user information).
  */
 export function isWebAddress(url: string): boolean {
     const rest = url.startsWith('https://')
@@ -335,6 +336,10 @@ export function isWebAddress(url: string): boolean {
           ? url.slice('http://'.length)
           : undefined
     if (rest === undefined || rest === '') {
+        return false
+    }
+    // No user information: it can hold a password.
+    if (/^[^/?#]*@/u.test(rest)) {
         return false
     }
     for (const character of url) {

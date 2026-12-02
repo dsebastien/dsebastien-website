@@ -677,3 +677,74 @@ fn the_mcp_server_selects_a_canvas_by_its_path_and_refuses_one_of_a_denied_folde
     assert!(answer(1).contains("withheldCards"), "{}", answer(1));
     assert!(answer(2).contains("deny list"), "{}", answer(2));
 }
+
+/// An image that only a canvas uses, whose card is withheld later because the
+/// image moves into a folder of the deny list: its key leaves the attachment
+/// storage and goes into `withdrawn.json`, as for an image of a note, also when
+/// the canvas is held.
+#[test]
+fn an_image_that_only_a_canvas_uses_is_withdrawn_when_it_comes_under_a_guard() {
+    for held in [false, true] {
+        let setup = set_up();
+        let only = "Attachments/canvas-only.png";
+        let board = "Boards/Only image.canvas";
+        fs::write(
+            setup.vault.join(board),
+            format!(
+                "{}\n",
+                json!({ "nodes": [{ "id": "i1", "type": "file", "file": only,
+                    "x": 0, "y": 0, "width": 100, "height": 100 }], "edges": [] })
+            ),
+        )
+        .expect("a canvas");
+        let mut bytes = fs::read(setup.vault.join(IMAGE)).expect("the image");
+        bytes.extend_from_slice(b"canvas only");
+        fs::write(setup.vault.join(only), &bytes).expect("an image");
+        let key = sha256_of(&bytes);
+        setup.apply(&setup.plan(&[board]), TIME);
+        assert!(setup.stores.attachment_storage().join(&key).exists());
+
+        fs::rename(
+            setup.vault.join(only),
+            setup.vault.join("90 Locked Shed/canvas-only.png"),
+        )
+        .expect("the image can move");
+        let planned = if held {
+            setup.json_of(&[
+                "plan",
+                &format!("--hold={board}"),
+                &format!("--accept={board}"),
+            ])
+        } else {
+            // The canvas loses a file under a guard (guardedAttachments), as
+            // a note does: the command line names it in accept.
+            setup.json_of(&["plan", &format!("--accept={board}")])
+        };
+        setup.apply(&planned, LATER);
+
+        assert!(
+            !setup.stores.attachment_storage().join(&key).exists(),
+            "{held}"
+        );
+        let withdrawn =
+            fs::read_to_string(setup.copy.join("withdrawn.json")).expect("the withdrawn keys");
+        assert!(withdrawn.contains(&key), "{held}");
+        let stored = fs::read_to_string(setup.copy.join("canvases").join(board))
+            .expect("the cleaned canvas");
+        assert!(!stored.contains(only), "{held}");
+        let entry = setup.entry_of(board).expect("the entry").to_string();
+        assert!(!entry.contains(&key), "{held}");
+    }
+}
+
+/// The SHA-256 of bytes, in small hexadecimal digits.
+fn sha256_of(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}

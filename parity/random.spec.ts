@@ -42,37 +42,100 @@ function results(): string[] {
     )
 }
 
+/** True for an address that a link card keeps (rule 6 of "The cleaned canvas"), written again here. */
+function keptAddress(url: string): boolean {
+    const match = /^https?:\/\/([^/?#]*)/u.exec(url)
+    return (
+        match !== null &&
+        url.length > (url.startsWith('https') ? 8 : 7) &&
+        !(match[1] ?? '').includes('@') &&
+        !Array.from(url).some((one) => {
+            const code = one.codePointAt(0) ?? 0
+            return code <= 0x20 || (code >= 0x7f && code <= 0x9f)
+        })
+    )
+}
+
 /**
- * The files of the cards of the stored canvases that name a note or a canvas
- * that the manifest of the same step does not have as published (issue 161):
- * after each step, a stored canvas holds no path of a note that is not
- * published, also after an unpublish, a takedown or a forced removal.
+ * What the stored canvases of one step hold that they must not (issue 161):
+ * a card of a note or a canvas that the manifest of the step does not have as
+ * published, a card of another file that the entry of the canvas does not
+ * list as an attachment or that is in a folder of the deny list, an image
+ * behind a group, and an address that a link card withholds. And the bytes of
+ * the whole store hold no file and no address that the plan of the step
+ * withheld, but as the text of the author in a text card, or as a link of a
+ * text card to a note, which the rules of a note keep.
  */
-function storedLeaks(store: Record<string, string>): string[] {
+function storedLeaks(store: Record<string, string>, withheld: unknown): string[] {
     const published = new Set<string>()
+    const attachments = new Map<string, Set<string>>()
     for (const [file, text] of Object.entries(store)) {
         if (file.startsWith('manifest/')) {
-            const entry = JSON.parse(text) as { path?: string; state?: string }
+            const entry = JSON.parse(text) as {
+                path?: string
+                state?: string
+                attachments?: { link: string; path: string }[]
+            }
             if (entry.state === 'published' && entry.path !== undefined) {
                 published.add(entry.path)
+                attachments.set(
+                    entry.path,
+                    new Set((entry.attachments ?? []).map((item) => item.link))
+                )
             }
         }
     }
+    const configuration = JSON.parse(store['configuration.json'] ?? '{}') as {
+        denyList?: string[]
+    }
+    const denied = (path: string): boolean =>
+        (configuration.denyList ?? []).some((folder) => path.startsWith(`${folder}/`))
     const leaks: string[] = []
     for (const [file, text] of Object.entries(store)) {
         if (!file.startsWith('canvases/')) {
             continue
         }
-        const canvas = JSON.parse(text) as { nodes?: { type?: string; file?: string }[] }
+        const path = file.slice('canvases/'.length)
+        const canvas = JSON.parse(text) as {
+            nodes?: { type?: string; file?: string; url?: string; background?: string }[]
+        }
         for (const node of canvas.nodes ?? []) {
             const target = node.file
+            if (node.background !== undefined) {
+                leaks.push(`${file}: an image behind a group`)
+            }
+            if (node.type === 'link' && !keptAddress(node.url ?? '')) {
+                leaks.push(`${file}: the address ${node.url ?? ''}`)
+            }
+            if (node.type !== 'file' || target === undefined) {
+                continue
+            }
+            const note = target.endsWith('.md') || target.endsWith('.canvas')
             if (
-                node.type === 'file' &&
-                target !== undefined &&
-                (target.endsWith('.md') || target.endsWith('.canvas')) &&
-                !published.has(target)
+                (note && !published.has(target)) ||
+                (!note && (!(attachments.get(path)?.has(target) ?? false) || denied(target)))
             ) {
                 leaks.push(`${file}: ${target}`)
+            }
+        }
+    }
+    const items = Array.isArray(withheld)
+        ? (withheld as { files?: string[]; addresses?: string[] }[])
+        : []
+    for (const item of items) {
+        for (const address of item.addresses ?? []) {
+            for (const [file, text] of Object.entries(store)) {
+                if (address !== '' && text.includes(JSON.stringify(address).slice(1, -1))) {
+                    leaks.push(`${file}: the withheld address ${address}`)
+                }
+            }
+        }
+        for (const target of item.files ?? []) {
+            const card = `"file": ${JSON.stringify(target)}`
+            for (const [file, text] of Object.entries(store)) {
+                if (file.startsWith('canvases/') && text.includes(card)) {
+                    leaks.push(`${file}: the withheld file ${target}`)
+                }
             }
         }
     }
@@ -92,15 +155,26 @@ describe('the short run of the random parity test', () => {
         expect(runs.length).toBe(SEEDS.length)
     })
 
-    test('no stored canvas names a note or a canvas that is not published, at any step', () => {
+    test('no stored canvas names a note, a file or an address that is withheld, at any step', () => {
         const leaks: string[] = []
         let canvases = 0
         for (const run of runs) {
             for (const [step, result] of run.typescript.entries()) {
                 const store = result.files.store
                 canvases += Object.keys(store).filter((file) => file.startsWith('canvases/')).length
+                // The withheld cards of a plan that the step applied, and that
+                // committed: a plan alone changes no stored canvas.
+                const applied =
+                    result.plan !== undefined &&
+                    'value' in result.plan &&
+                    result.outcome !== undefined &&
+                    'value' in result.outcome &&
+                    result.outcome.failure !== true
+                const planned = applied
+                    ? (result.plan as { value: { withheldCards?: unknown } }).value.withheldCards
+                    : undefined
                 leaks.push(
-                    ...storedLeaks(store).map(
+                    ...storedLeaks(store, planned).map(
                         (leak) =>
                             `seed ${String(run.given.seed)}, step ${String(step + 1)}: ${leak}`
                     )
@@ -129,6 +203,7 @@ describe('the short run of the random parity test', () => {
         // The canvases (issue 161): withheld cards and canvases that are held.
         expect(count(/"withheldCards":\[\{/u)).toBeGreaterThan(0)
         expect(count(/"heldCanvases":\["/u)).toBeGreaterThan(0)
+        expect(count(/"addresses":\["/u)).toBeGreaterThan(0)
         // Most steps succeed: a case of refusals only compares little.
         const refused = count(/"refused":/u)
         expect(refused).toBeLessThan(texts.length / 4)

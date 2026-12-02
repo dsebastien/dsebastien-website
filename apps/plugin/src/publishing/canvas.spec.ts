@@ -86,6 +86,8 @@ describe('cleaned canvas', () => {
         expect(isWebAddress('obsidian://open?file=x')).toBe(false)
         expect(isWebAddress('https://example.org/ ')).toBe(true)
         expect(isWebAddress('https://example.org/')).toBe(false)
+        expect(isWebAddress('https://user:secret@example.org')).toBe(false)
+        expect(isWebAddress('https://example.org/a@b')).toBe(true)
     })
 
     test('the shared file has canvases that are held, and canvases with withheld cards', () => {
