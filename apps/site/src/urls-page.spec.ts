@@ -119,8 +119,10 @@ describe('site of the URL table', () => {
     })
 
     // The aliases of the table are the ones that the tool reads from the
-    // fixture vault: the table cannot drift from the notes. A canvas of the
-    // table (issue 172) has no aliases.
+    // fixture vault: the table cannot drift from the notes. The table lists
+    // notes only, so the entries of the canvases of the table (issue 172)
+    // are compared apart: by the rule of issue 161, an entry of a canvas has
+    // no key `aliases`, so leaving it out of the notes hides no alias.
     test('has the aliases of the table in its manifest', async () => {
         const folder = join(store(), 'manifest')
         const entries = await Promise.all(
@@ -139,6 +141,13 @@ describe('site of the URL table', () => {
                     .filter((entry) => entry.state === state && entry.path.endsWith('.md'))
                     .map((entry) => [entry.path, entry.aliases])
             )
+        const canvasEntries = entries.filter((entry) => !entry.path.endsWith('.md'))
+        expect(canvasEntries.map((entry) => entry.path).sort()).toEqual(
+            [...(table.canvases ?? [])].sort()
+        )
+        for (const entry of canvasEntries) {
+            expect(Object.hasOwn(entry, 'aliases'), entry.path).toBe(false)
+        }
         expect(aliasesOf('published')).toEqual(
             Object.fromEntries(table.notes.map((note) => [note.path, note.aliases]))
         )

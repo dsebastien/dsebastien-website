@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import type { Link } from 'mdast'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
 import { resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { markdownProcessor } from '../rendering/markup.ts'
@@ -319,5 +323,51 @@ describe('the Markdown address of a canvas and of a note named X.canvas.md', () 
             type: 'markdown'
         })
         expect(JSON.stringify(map)).not.toContain('bbbbbbbbbbbbbbbb')
+    })
+})
+
+describe('the address of a link card, read back as Markdown', () => {
+    const linksOf = (markdown: string): { url: string; text: string }[] => {
+        const found: { url: string; text: string }[] = []
+        visit(unified().use(remarkParse).parse(markdown), 'link', (node: Link) => {
+            found.push({
+                url: node.url,
+                text: node.children.map((child) => ('value' in child ? child.value : '')).join('')
+            })
+        })
+        return found
+    }
+    const encoded = (url: string): string =>
+        url
+            .replaceAll('<', '%3C')
+            .replaceAll('>', '%3E')
+            .replace(/\s/gu, (sign) => encodeURIComponent(sign))
+
+    test.each([
+        'https://x.example/a\\(b)',
+        'https://x.example/a(b',
+        'https://x.example/a)b',
+        'https://x.example/a\\b\\',
+        'https://x.example/a\\>b',
+        'https://x.example/a>b<c',
+        'https://x.example/a]b[c`d',
+        'https://x.example/a\u00a0b',
+        'https://x.example/a\u2028b\u2029c',
+        'https://x.example/a\u3000b\ufeff',
+        'https://[x\\(y)'
+    ])('%j is one link with its address, and the edge line holds no link', async (url) => {
+        const { markdown } = await formsOf(
+            [
+                { ...NODE, id: 'l', type: 'link', url },
+                { ...NODE, id: 't', type: 'text', text: 'Seeds', y: 200 }
+            ],
+            { edges: [{ id: 'e', fromNode: 'l', toNode: 't', label: 'see' }] }
+        )
+        const links = linksOf(markdown).filter((link) => !link.url.startsWith(SITE_ORIGIN))
+        expect(links).toHaveLength(1)
+        expect(links[0]?.url).toBe(encoded(url))
+        const edges = markdown.slice(markdown.indexOf('## Edges'))
+        expect(linksOf(edges)).toEqual([])
+        expect(edges).toEndWith(' -> Seeds: see\n')
     })
 })

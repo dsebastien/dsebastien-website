@@ -97,7 +97,7 @@ export interface LlmsSite {
     readonly typeHubs: readonly LlmsLink[]
     readonly indexes: readonly LlmsIndex[]
     /** The canvases with a page (issue 172). */
-    readonly canvases?: readonly LlmsCanvas[]
+    readonly canvases?: readonly LlmsCanvas[] | undefined
 }
 
 function partSuffix(part: number): string {
