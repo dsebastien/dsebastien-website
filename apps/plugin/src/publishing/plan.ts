@@ -67,6 +67,12 @@ export interface Selection {
      * them (rule 10 of "The edits of the guards"). It changes nothing in the plan.
      */
     readonly accept?: readonly string[]
+    /**
+     * True for the publication center of the plugin until issue 164: the plan
+     * takes every canvas out of `publish` and `update` (rule 6 of "Technical
+     * updates of a canvas"). The other faces never set it.
+     */
+    readonly holdCanvases?: boolean
 }
 
 /** A selection with its three lists, each path one time, sorted. It is a part of the record of a plan. */
@@ -77,6 +83,8 @@ export type NormalSelection = {
     /** Each pairing one time, sorted by `from`. */
     readonly pair: readonly Move[]
     readonly remove: readonly string[]
+    /** Only when true: the publication center holds every canvas (issue 163). */
+    readonly holdCanvases?: true
 }
 
 /** A selection that cannot become a plan. The message says which path and why. */
@@ -158,7 +166,8 @@ export function normalSelection(selection: Selection): NormalSelection {
         hold: unique(selection.hold),
         include: unique(selection.include),
         pair: sortMoves(selection.pair ?? []),
-        remove: unique(selection.remove)
+        remove: unique(selection.remove),
+        ...(selection.holdCanvases === true ? { holdCanvases: true as const } : {})
     }
 }
 
@@ -558,6 +567,8 @@ function listsOf(
     const candidates = new Set(queue.new)
     const pairTo = selection.pair.map((pairing) => pairing.to)
     const held = new Set(selection.hold)
+    // The publication center holds every canvas until issue 164.
+    const shown = (path: string): boolean => selection.holdCanvases !== true || !isCanvasFile(path)
     const removed = new Set(selection.remove)
     // The update of a moved note whose text changed waits for a tick (R67),
     // and the update of a note that is older than the published version (R108).
@@ -589,7 +600,7 @@ function listsOf(
         move: [...queue.renamed, ...selection.pair],
         // A note that links to a file above the size limit is held (issue 72).
         publish: selection.include.filter(
-            (path) => candidates.has(path) && !tooLargeNotes.has(path)
+            (path) => candidates.has(path) && !tooLargeNotes.has(path) && shown(path)
         ),
         update: [
             ...queue.changed.filter(
@@ -597,9 +608,10 @@ function listsOf(
                     !held.has(path) &&
                     !removed.has(path) &&
                     !waiting.has(path) &&
-                    !tooLargeNotes.has(path)
+                    !tooLargeNotes.has(path) &&
+                    shown(path)
             ),
-            ...pairTo.filter((path) => !held.has(path) && !tooLargeNotes.has(path))
+            ...pairTo.filter((path) => !held.has(path) && !tooLargeNotes.has(path) && shown(path))
         ],
         // A guard wins over an unpublish: the note leaves the manifest.
         remove

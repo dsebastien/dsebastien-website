@@ -319,6 +319,30 @@ fn a_canvas_that_is_no_longer_json_is_held_and_a_removal_still_rewrites_it() {
 }
 
 #[test]
+fn an_unpublished_canvas_keeps_no_item_of_links_and_attachments_in_its_entry() {
+    let setup = set_up(&[(
+        BOARD,
+        board(&[
+            card("a", COMPOST, Some(&format!("#{HEAD}"))),
+            card("b", "Attachments/garden-plan.png", None),
+            text_card("t", &format!("[[{TRELLIS}]]")),
+        ]),
+    )]);
+    setup.publish(&include(&[BOARD, COMPOST]), 1);
+    assert_ne!(
+        setup.entry_of(BOARD).expect("the entry")["attachments"],
+        json!([])
+    );
+
+    setup.unpublish(BOARD, 2);
+
+    let entry = setup.entry_of(BOARD).expect("the entry");
+    assert_eq!(entry["state"], "unpublished");
+    assert_eq!(entry["links"], json!([]));
+    assert_eq!(entry["attachments"], json!([]));
+}
+
+#[test]
 fn an_older_canvas_is_not_taken_by_a_plan_without_paths_only_by_its_path() {
     let first = board(&[text_card("t", "first")]);
     let setup = set_up(&[(BOARD, first.clone())]);

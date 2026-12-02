@@ -11,7 +11,8 @@ import {
 } from '../publishing/center.ts'
 import type { Choices, NoteState } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
-import type { PublicationPlan } from '../publishing/plan.ts'
+import type { PublicationPlan, Selection } from '../publishing/plan.ts'
+import { isCanvasFile } from '../publishing/canvas.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
@@ -42,6 +43,7 @@ import {
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
 import { noteTypesReady } from '../publishing/queue.ts'
+import type { QueueLists } from '../publishing/queue.ts'
 import type {
     GuardedEntry,
     Move,
@@ -563,6 +565,35 @@ function countsOf(report: PublicationReport): string {
 
 function samePlan(one: PublicationPlan, two: PublicationPlan): boolean {
     return JSON.stringify(one) === JSON.stringify(two)
+}
+
+/**
+ * The selection of the center: it holds every canvas until issue 164 (rule 6
+ * of "Technical updates of a canvas", issue 163).
+ */
+function centerSelection(queue: QueueLists, choices: Choices): Selection {
+    return { ...selectionOf(queue, choices), holdCanvases: true }
+}
+
+/**
+ * The plan of the center without its forced removals of canvases: a guard
+ * removes a canvas also from the center, which lists no canvas (issue 163).
+ */
+function withoutCanvasRemovals(plan: PublicationPlan): PublicationPlan {
+    return { ...plan, forcedRemove: plan.forcedRemove.filter((path) => !isCanvasFile(path)) }
+}
+
+/**
+ * Stops a plan of the center that moves a canvas: a move cannot be held, and
+ * the center shows no canvas until issue 164 (issue 163).
+ */
+function refuseCanvasMoves(plan: PublicationPlan): void {
+    const moves = plan.move.filter((move) => isCanvasFile(move.from) || isCanvasFile(move.to))
+    if (moves.length > 0) {
+        throw new Error(
+            `A canvas moved (${moves.map((move) => `"${move.from}" to "${move.to}"`).join(', ')}), and the publication center does not publish canvases yet. Publish the move with the command line program or the MCP tools, then check again.`
+        )
+    }
 }
 
 /** The paths that a plan names, as the text of a message. */
@@ -1697,7 +1728,8 @@ export class PublicationCenter {
             const device = this.#device()
             // Where the publication would go, read at the click (issue 154).
             await this.#readDestination()
-            const stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
+            const stored = await plan(device, centerSelection(queue, choices), this.#pluginRun())
+            refuseCanvasMoves(stored.plan)
             this.#set({ dryRun: stored })
             this.#log(
                 `Dry run: ${describePlan(stored.plan)}${stored.offline ? ' (no network: the last fetch)' : ''}`
@@ -1740,7 +1772,7 @@ export class PublicationCenter {
                 const destination = await this.#readDestination()
                 let stored: StoredPlan
                 try {
-                    stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
+                    stored = await plan(device, centerSelection(queue, choices), this.#pluginRun())
                 } catch (error) {
                     if (error instanceof SelectionError) {
                         throw new Error(
@@ -1754,7 +1786,8 @@ export class PublicationCenter {
                 // the same path: the author never saw it in the lists. The
                 // texts of the plan decide, not the events (issue 111).
                 this.#refuseChangedNewNotes(queue, expected, selection.pair, stored)
-                if (!samePlan(stored.plan, expected)) {
+                refuseCanvasMoves(stored.plan)
+                if (!samePlan(withoutCanvasRemovals(stored.plan), expected)) {
                     this.#set({ dryRun: stored })
                     throw new Error(
                         `The plan changed since the check, so nothing was published. The plan is now: ${describePlan(stored.plan)} (${pathsOfPlan(stored.plan)}). Check the lists and publish again.`

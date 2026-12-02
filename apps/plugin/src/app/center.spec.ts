@@ -33,6 +33,7 @@ import {
     markUnpublish
 } from '../publishing/center.ts'
 import type { Row } from '../publishing/center.ts'
+import { plan as planOf, publish as publishOf } from '../publishing/tool.ts'
 import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
 import {
     deployCommandOf,
@@ -3413,4 +3414,123 @@ describe('the findings of the first real pass in the publication center (issue 1
         expect(center.state.destination).toEqual(where[1])
         expect(asked).toBe(3)
     }, 60_000)
+})
+
+describe('the canvases in the publication center until issue 164 (issue 163)', () => {
+    const BOARD = 'Boards/One.canvas'
+    const MOVED_BOARD = 'Boards/Two.canvas'
+    const OTHER = 'Boards/Three.canvas'
+    const box = { x: 0, y: 0, width: 100, height: 100 }
+    const board = (nodes: Record<string, unknown>[]): string => JSON.stringify({ nodes, edges: [] })
+
+    /** Three published canvases: one that is edited, one that is a technical update, one that moves. */
+    async function withCanvases(stores: TestStores, moved: boolean): Promise<Setup> {
+        const setup = await setUp(stores)
+        await mkdir(join(setup.vault, 'Boards'), { recursive: true })
+        await writeFile(
+            join(setup.vault, BOARD),
+            board([{ id: 't', type: 'text', text: 'one', ...box }])
+        )
+        await writeFile(
+            join(setup.vault, OTHER),
+            board([{ id: 'f', type: 'file', file: SECOND, ...box }])
+        )
+        if (moved) {
+            await writeFile(
+                join(setup.vault, MOVED_BOARD),
+                board([{ id: 't', type: 'text', text: 'two', ...box }])
+            )
+        }
+        const device = nodeDevice({
+            vault: setup.vault,
+            contentStore: setup.copy,
+            attachmentStorage: stores.attachmentStorage,
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+        })
+        const include = moved ? [BOARD, OTHER, MOVED_BOARD] : [BOARD, OTHER]
+        const first = await planOf(device, { include })
+        await publishOf(device, first.id, {
+            time: '2031-03-01T08:00:00Z',
+            device: 'garden-shed',
+            face: 'command-line'
+        })
+        // An edit of one canvas, and the note of a card of another is published.
+        await writeFile(
+            join(setup.vault, BOARD),
+            board([{ id: 't', type: 'text', text: 'edited', ...box }])
+        )
+        const second = await planOf(device, { include: [SECOND], hold: [BOARD] })
+        await publishOf(device, second.id, {
+            time: '2031-03-02T08:00:00Z',
+            device: 'garden-shed',
+            face: 'command-line'
+        })
+        if (moved) {
+            await mkdir(join(setup.vault, 'Elsewhere'), { recursive: true })
+            await rename(join(setup.vault, MOVED_BOARD), join(setup.vault, 'Elsewhere/Two.canvas'))
+            await mkdir(dirnameOf(join(setup.vault, JOURNAL)), { recursive: true })
+            await writeFile(
+                join(setup.vault, JOURNAL),
+                `{"from":"${MOVED_BOARD}","kind":"note","time":"2031-03-03T08:00:00Z","to":"Elsewhere/Two.canvas"}\n`
+            )
+        }
+        return setup
+    }
+
+    const dirnameOf = (path: string): string => join(path, '..')
+
+    /** The cleaned canvases and the manifest entries of the copy, by name. */
+    async function canvasesOf(copy: string): Promise<Map<string, string>> {
+        const found = new Map<string, string>()
+        for (const entry of await readdir(copy, { recursive: true, withFileTypes: true })) {
+            const path = join(entry.parentPath, entry.name)
+            const name = path.slice(copy.length + 1).replaceAll('\\', '/')
+            if (entry.isFile() && (name.startsWith('canvases/') || name.startsWith('manifest/'))) {
+                found.set(name, await readFile(path, 'utf8'))
+            }
+        }
+        return found
+    }
+
+    test('a publication from the center writes no change of an edited canvas or of a technical update', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await withCanvases(stores, false)
+        const before = await canvasesOf(copy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.dryRun()
+        const preview = center.state.dryRun?.plan
+        expect(preview?.update).toEqual([])
+        expect(preview?.move).toEqual([])
+        expect(preview?.publish).toEqual([NOTE])
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        const after = await canvasesOf(copy)
+        // Only the entry of the new note is new: no canvas and no entry of a canvas changed.
+        for (const [name, text] of before) {
+            expect(after.get(name), name).toBe(text)
+        }
+        expect(after.size).toBe(before.size + 1)
+        const stored = after.get(`canvases/${BOARD}`) ?? ''
+        expect(stored).toContain('"text": "one"')
+        expect(after.get(`canvases/${OTHER}`)).toContain('"type": "withheld"')
+    }, 120_000)
+
+    test('a plan of the center that moves a canvas is refused, and writes nothing', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await withCanvases(stores, true)
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.dryRun()
+        expect(center.state.dryRun).toBeUndefined()
+        expect(center.state.error).toContain('A canvas moved')
+        await center.publish()
+
+        expect(center.state.error).toContain('A canvas moved')
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 120_000)
 })

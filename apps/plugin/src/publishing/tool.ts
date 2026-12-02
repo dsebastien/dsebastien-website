@@ -1474,8 +1474,9 @@ function selectionOf(record: string, id: string): NormalSelection {
     }
     const selection = isRecord(value) ? value['selection'] : undefined
     if (isRecord(selection)) {
-        const { accept, hold, include, pair, remove } = selection
+        const { accept, hold, include, pair, remove, holdCanvases } = selection
         if (
+            (holdCanvases === undefined || holdCanvases === true) &&
             isTextList(accept) &&
             isTextList(hold) &&
             isTextList(include) &&
@@ -1493,7 +1494,15 @@ function selectionOf(record: string, id: string): NormalSelection {
                 from: item['from'] ?? '',
                 to: item['to'] ?? ''
             }))
-            return normalSelection({ accept, hold, include, pair: pairs, remove })
+            // The publication center holds every canvas (issue 163).
+            return normalSelection({
+                accept,
+                hold,
+                include,
+                pair: pairs,
+                remove,
+                ...(holdCanvases === true ? { holdCanvases } : {})
+            })
         }
     }
     throw new Error(`the stored plan ${id} cannot be read`)
@@ -2592,7 +2601,11 @@ async function writeAll(
             if (entry === undefined) {
                 throw new Error('the note has no manifest entry')
             }
-            const unpublished: ManifestEntry = { ...entry, state: 'unpublished' }
+            // The entry of an unpublished canvas keeps no item: it never keeps
+            // the path of a note that leaves after it (issue 163).
+            const unpublished: ManifestEntry = isCanvasFile(path)
+                ? { ...entry, state: 'unpublished', links: [], attachments: [] }
+                : { ...entry, state: 'unpublished' }
             return {
                 files: [
                     { path: contentFileOf(path), text: undefined },

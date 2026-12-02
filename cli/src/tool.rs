@@ -1470,10 +1470,16 @@ fn note_unit(
 /// stays with another state.
 fn removal_unit(path: &str, before: Option<&ManifestEntry>) -> Result<Unit, String> {
     let entry = before.ok_or("the note has no manifest entry")?;
-    let unpublished = ManifestEntry {
+    let mut unpublished = ManifestEntry {
         state: State::Unpublished,
         ..entry.clone()
     };
+    // The entry of an unpublished canvas keeps no item: it never keeps the
+    // path of a note that leaves after it (issue 163).
+    if is_canvas_file(path) {
+        unpublished.links.clear();
+        unpublished.attachments.clear();
+    }
     Ok(Unit {
         files: vec![
             StoreFile {
