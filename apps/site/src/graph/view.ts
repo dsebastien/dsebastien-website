@@ -67,7 +67,7 @@ import {
     type Camera,
     type Tween
 } from './motion.ts'
-import { resized, wheelZooms } from './transform.ts'
+import { PAN_STEP, resized, wheelFactor, wheelZooms, ZOOM_STEP } from './transform.ts'
 
 /** The clusters of a graph, as the view draws them (the global graph). */
 export interface ViewClusters {
@@ -1603,11 +1603,7 @@ export class GraphView {
                 if (!zooms) return
                 event.preventDefault()
                 const point = this.#point(event)
-                this.zoomBy(
-                    Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.002)),
-                    point.x,
-                    point.y
-                )
+                this.zoomBy(wheelFactor(event.deltaY, event.deltaMode), point.x, point.y)
             },
             { signal, passive: false }
         )
@@ -1623,7 +1619,7 @@ export class GraphView {
                     this.select(undefined)
                     return
                 }
-                const step = 60
+                const step = PAN_STEP
                 const actions: Record<string, () => void> = {
                     'ArrowLeft': () => {
                         this.#keyPan(step, 0)
@@ -1638,13 +1634,13 @@ export class GraphView {
                         this.#keyPan(0, -step)
                     },
                     '+': () => {
-                        this.#keyZoom(1.25)
+                        this.#keyZoom(ZOOM_STEP)
                     },
                     '=': () => {
-                        this.#keyZoom(1.25)
+                        this.#keyZoom(ZOOM_STEP)
                     },
                     '-': () => {
-                        this.#keyZoom(0.8)
+                        this.#keyZoom(1 / ZOOM_STEP)
                     },
                     '0': () => {
                         this.select(undefined)
