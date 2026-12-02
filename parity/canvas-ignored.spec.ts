@@ -587,3 +587,30 @@ describe('parity of the hold of an unignored canvas (issue 164)', () => {
         expect(entry).toContain('"updateHeld": true')
     })
 })
+
+describe('attack: the hold of an unignored canvas on both sides, second look (issue 164)', () => {
+    test('a move, a publication of another note and the end of the hold write the same bytes', async () => {
+        const PRIVATE = 'Private words of the yard'
+        const MOVED = 'Atk/Moved shed.canvas'
+        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${base}}],"edges":[]}`
+        const outcome = await bothSides([
+            LIVE,
+            { do: 'setting', action: 'ignore', path: SHED, time: '2031-09-04T08:00:00Z' },
+            { do: 'write', path: SHED, text: edited },
+            { do: 'setting', action: 'unignore', path: SHED, time: '2031-09-04T08:10:00Z' },
+            { do: 'rename', from: SHED, to: MOVED, kind: 'note', time: '2031-09-04T08:20:00Z' },
+            // A plan that names another note, then a plan without paths.
+            { do: 'publish', include: [OPEN], time: '2031-09-04T09:00:00Z' },
+            { do: 'publish', include: [], time: '2031-09-04T09:30:00Z' },
+            // The author takes the private card away: the hold ends (R81).
+            { do: 'write', path: MOVED, text: SHED_TEXT },
+            { do: 'publish', include: [], time: '2031-09-04T10:00:00Z' }
+        ])
+        expect(JSON.stringify(outcome.store)).not.toContain(PRIVATE)
+        const entry = Object.entries(outcome.store).find(
+            ([name, text]) => name.startsWith('manifest/') && text.includes(`"path": "${MOVED}"`)
+        )?.[1]
+        expect(entry).toBeDefined()
+        expect(entry).not.toContain('updateHeld')
+    })
+})

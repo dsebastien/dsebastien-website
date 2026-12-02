@@ -1703,3 +1703,166 @@ describe('the hold of an unignored published canvas (rule 12, issue 164)', () =>
         expect(await entryText(copy)).not.toContain('updateHeld')
     }, 120_000)
 })
+
+describe('attack: the hold of an unignored canvas, second look (issue 164)', () => {
+    const BOARD = 'Boards/Shed plan.canvas'
+    const MOVED = 'Yard/Shed plan.canvas'
+    const card = (text: string): string =>
+        `{"nodes":[{"id":"t","type":"text","text":"${text}","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n`
+    const PRIVATE = 'Private shed words'
+
+    async function published(stores: TestStores): Promise<Setup> {
+        const setup = await setUp(stores)
+        await writeFiles(setup.vault, { [BOARD]: card('Seeds') })
+        await publishNotes(setup.device, [BOARD, 'Notes/Public.md'], '2031-06-01T08:00:00Z')
+        return setup
+    }
+
+    async function confirmed(
+        device: Device,
+        action: 'ignore' | 'unignore',
+        path: string,
+        removes: string[],
+        hour: string
+    ): Promise<void> {
+        const event = await edit(
+            device,
+            { action, path },
+            { ...AGENT, time: `2031-06-01T${hour}:00:00Z` }
+        )
+        if (event.state !== 'proposed') return
+        await confirmProposal(
+            device,
+            { proposal: event.id, removes, affects: [], opens: [] },
+            { ...AUTHOR, time: `2031-06-01T${hour}:30:00Z` }
+        )
+    }
+
+    test('ignored, removed by a publication, edited and unignored: a new canvas that no plan without paths takes', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await published(stores)
+        await confirmed(device, 'ignore', BOARD, [BOARD], '09')
+        await writeFiles(vault, { 'Notes/Public.md': 'Public, edited\n' })
+        await publishNotes(device, [], '2031-06-01T10:00:00Z')
+        await writeFiles(vault, { [BOARD]: card(PRIVATE) })
+        await confirmed(device, 'unignore', BOARD, [], '11')
+        const planned = await plan(device, { include: [] })
+        expect([...planned.plan.publish, ...planned.plan.update]).not.toContain(BOARD)
+        const other = await plan(device, { include: ['Notes/Draft.md'] })
+        expect([...other.plan.publish, ...other.plan.update]).not.toContain(BOARD)
+        await publish(device, other.id, { ...AUTHOR, time: '2031-06-01T12:00:00Z' })
+        expect(await textOf(join(copy, 'canvases', BOARD))).toBeNull()
+    }, 180_000)
+
+    test('renamed and edited while ignored, then unignored by its listed path: held before and after a publication', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await published(stores)
+        await confirmed(device, 'ignore', BOARD, [BOARD], '09')
+        await rm(join(vault, BOARD))
+        await writeFiles(vault, { [MOVED]: card(PRIVATE), [JOURNAL]: journalLine(BOARD, MOVED) })
+        await confirmed(device, 'unignore', BOARD, [], '11')
+        const planned = await plan(device, { include: [] })
+        expect([...planned.plan.publish, ...planned.plan.update]).not.toContain(MOVED)
+        await publish(device, planned.id, { ...AUTHOR, time: '2031-06-01T12:00:00Z' })
+        const again = await plan(device, { include: [] })
+        expect([...again.plan.publish, ...again.plan.update]).not.toContain(MOVED)
+        expect(await textOf(join(copy, 'canvases', MOVED))).not.toContain(PRIVATE)
+    }, 180_000)
+
+    test('a held canvas, ignored and unignored again with its published text, then edited: the edit is a plain edit', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await published(stores)
+        await confirmed(device, 'ignore', BOARD, [BOARD], '09')
+        await writeFiles(vault, { [BOARD]: card(PRIVATE) })
+        await confirmed(device, 'unignore', BOARD, [], '10')
+        // The author takes the private card away, ignores and unignores again.
+        await writeFiles(vault, { [BOARD]: card('Seeds') })
+        await confirmed(device, 'ignore', BOARD, [BOARD], '11')
+        await writeFiles(vault, { [BOARD]: card(PRIVATE) })
+        await confirmed(device, 'unignore', BOARD, [], '12')
+        const planned = await plan(device, { include: [] })
+        expect(planned.plan.update).not.toContain(BOARD)
+        await publish(device, planned.id, { ...AUTHOR, time: '2031-06-01T13:00:00Z' })
+        expect(await textOf(join(copy, 'canvases', BOARD))).not.toContain(PRIVATE)
+    }, 180_000)
+
+    test.each<[CrashPoint]>([['write'], ['commit'], ['push']])(
+        'a confirmation of the unignore that stops halfway (%s) never leaves the events without the mark',
+        async (at) => {
+            await using stores = await makeTestStores()
+            const { vault, copy, device } = await published(stores)
+            await confirmed(device, 'ignore', BOARD, [BOARD], '09')
+            await writeFiles(vault, { [BOARD]: card(PRIVATE) })
+            const proposal = await edit(device, { action: 'unignore', path: BOARD }, AGENT)
+            const stopped = crashingStore(device.store, copy, at)
+            void confirmProposal(
+                { ...device, store: stopped.store },
+                { proposal: proposal.id, removes: [], affects: [], opens: [] },
+                { ...AUTHOR, time: '2031-06-01T11:30:00Z' }
+            ).catch(() => undefined)
+            await stopped.reached
+            const journal = JSON.parse((await device.local.loadJournal()) ?? '{}') as {
+                paths: string[]
+            }
+            expect(journal.paths.some((one) => one.startsWith('manifest/'))).toBe(true)
+            expect(await unlock(device)).toBe(true)
+            const planned = await plan(device, { include: [] })
+            expect([...planned.plan.publish, ...planned.plan.update]).not.toContain(BOARD)
+            await publish(device, planned.id, { ...AUTHOR, time: '2031-06-01T12:00:00Z' })
+            expect((await textOf(join(copy, 'canvases', BOARD))) ?? '').not.toContain(PRIVATE)
+        },
+        180_000
+    )
+
+    // A known window, not a failure of the rule: the confirmation decides the mark on its
+    // scan, so a write that lands after that scan and before the commit is not held, as a
+    // write just after the commit is not. `failing` keeps the window visible.
+    test.failing(
+        'race: the canvas changes on the disk after the scan of the confirmation read it',
+        async () => {
+            await using stores = await makeTestStores()
+            const { vault, copy, device } = await published(stores)
+            await confirmed(device, 'ignore', BOARD, [BOARD], '09')
+            const proposal = await edit(device, { action: 'unignore', path: BOARD }, AGENT)
+            let changed = false
+            const changing: Device = {
+                ...device,
+                vault: {
+                    ...device.vault,
+                    forRun: () => {
+                        const inner = device.vault.forRun()
+                        return {
+                            ...inner,
+                            read: async (one: string) => {
+                                const text = await inner.read(one)
+                                if (one === BOARD && !changed) {
+                                    changed = true
+                                    await writeFile(join(vault, BOARD), card(PRIVATE))
+                                }
+                                return text
+                            },
+                            readBytes: async (one: string) => {
+                                const bytes = await inner.readBytes(one)
+                                if (one === BOARD && !changed) {
+                                    changed = true
+                                    await writeFile(join(vault, BOARD), card(PRIVATE))
+                                }
+                                return bytes
+                            }
+                        }
+                    }
+                }
+            }
+            await confirmProposal(
+                changing,
+                { proposal: proposal.id, removes: [], affects: [], opens: [] },
+                { ...AUTHOR, time: '2031-06-01T11:30:00Z' }
+            )
+            expect(changed).toBe(true)
+            const planned = await plan(device, { include: [] })
+            await publish(device, planned.id, { ...AUTHOR, time: '2031-06-01T12:00:00Z' })
+            expect((await textOf(join(copy, 'canvases', BOARD))) ?? '').not.toContain(PRIVATE)
+        },
+        180_000
+    )
+})
