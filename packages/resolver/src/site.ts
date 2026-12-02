@@ -292,13 +292,19 @@ const GENERATED = '/-/'
  * path under `/-/` (the page with every backlink of a note)
  * @param removed the notes that the author unpublished: their addresses are
  * gone (410), unless a published note, folder or page has them (decision R64)
+ * @param canvases the published canvases (issue 165), each with the vault
+ * path that a note of its address would have (`<path>.canvas.md`, D21): a
+ * page of `files.page()`, its folded text, its file name when no other note
+ * or canvas has it, and its former paths; no Markdown form, no folder and no
+ * alias. An unpublished canvas is one of `removed`.
  */
 export function resolverMapOf(
     notes: readonly SiteNote[],
     files: SiteFiles,
     attachments: Readonly<Record<string, string>> = {},
     generated: Readonly<Record<string, string>> = {},
-    removed: readonly SiteNote[] = []
+    removed: readonly SiteNote[] = [],
+    canvases: readonly SiteNote[] = []
 ): ResolverMap {
     const ordered = [...notes].sort((one, two) => compareCodePoints(one.path, two.path))
     const pages: Record<string, string> = { '/': files.home }
@@ -333,6 +339,12 @@ export function resolverMapOf(
         siteFiles[markdownPath(note.path)] = { file: files.markdown(note.path), type: 'markdown' }
         fold(note.path.slice(0, -'.md'.length), path)
     }
+    const boards = [...canvases].sort((one, two) => compareCodePoints(one.path, two.path))
+    for (const canvas of boards) {
+        const path = canonicalPath(canvas.path)
+        pages[path] = files.page(canvas.path)
+        fold(canvas.path.slice(0, -'.md'.length), path)
+    }
     for (const [path, file] of Object.entries(files.generated ?? {})) {
         if (!path.startsWith(GENERATED) || path in pages || path in siteFiles) {
             throw new Error(`"${path}" is not the path of another generated file`)
@@ -349,6 +361,11 @@ export function resolverMapOf(
         fold(folder.path, target)
     }
     const { names, aliases } = namesAndAliases(ordered)
+    // The file name of a canvas leads to it when no note and no other canvas
+    // has it: a canvas has no page of choices (its lists are issue 173).
+    for (const [key, paths] of namesAndAliases(boards).names) {
+        if (paths.length === 1 && !names.has(key)) names.set(key, paths)
+    }
     const urls = (map: Map<string, string[]>): Record<string, string[]> =>
         Object.fromEntries([...map].map(([key, paths]) => [key, paths.map(canonicalPath)]))
     const choices: Record<string, string> = {}
@@ -365,7 +382,7 @@ export function resolverMapOf(
         choices,
         notFound: files.notFound,
         gone: goneMapOf(removed, files.gone),
-        former: formerMapOf(ordered, removed, folded)
+        former: formerMapOf([...ordered, ...boards], removed, folded)
     }
 }
 

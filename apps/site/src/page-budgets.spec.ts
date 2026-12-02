@@ -7,6 +7,8 @@ import { fromHtml } from 'hast-util-from-html'
 import {
     FIXTURE_NOTE_TYPES,
     BUDGET_SAMPLE,
+    BUDGET_SAMPLE_CANVAS,
+    FIXTURE_CANVASES,
     BUDGET_SAMPLE_BACKLINKS,
     copyFixtureVault,
     makeContentStoreCopy,
@@ -51,6 +53,8 @@ let outDir: string | undefined
 let previews: string | undefined
 let exitCode = -1
 const checks = new Map<string, PageCheck>()
+/** The checks of the pages of the canvases (issue 165), by their file names. */
+const canvasChecks = new Map<string, PageCheck>()
 let sampleFiles: Record<string, string> = {}
 /** The parsed pages of the build, by their path in the output folder. */
 const pages = new Map<string, Root>()
@@ -142,7 +146,10 @@ beforeAll(async () => {
     await mkdir(join(vault, '96 Id traps'), { recursive: true })
     await Bun.write(join(vault, ID_TRAPS), ID_TRAPS_TEXT)
     const queue = await status(device)
-    const planned = await plan(device, { include: queue.new })
+    // The canvases by their paths: the queue lists no canvas (issue 164).
+    const planned = await plan(device, {
+        include: [...queue.new, ...FIXTURE_CANVASES, BUDGET_SAMPLE_CANVAS]
+    })
     await publish(device, planned.id, {
         time: '2031-05-01T00:00:00Z',
         device: 'garden-shed',
@@ -176,6 +183,11 @@ beforeAll(async () => {
         const html = await readFile(join(dist, '-', 'note', name), 'utf8')
         checks.set(name, await checkNotePage(html, read, { analytics: TEST_ANALYTICS }))
     }
+    // The page of a canvas (issue 165): a new kind of page, measured as a note page.
+    for (const name of await readdir(join(dist, '-', 'canvas'))) {
+        const html = await readFile(join(dist, '-', 'canvas', name), 'utf8')
+        canvasChecks.set(name, await checkNotePage(html, read, { analytics: TEST_ANALYTICS }))
+    }
     for (const entry of await readdir(dist, { recursive: true, withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith('.html')) continue
         const file = join(entry.parentPath, entry.name)
@@ -200,6 +212,26 @@ afterAll(async () => {
         await rm(previews, { recursive: true, force: true })
     }
     await stores?.remove()
+})
+
+describe('budgets of the page of a canvas (issue 165)', () => {
+    // The design note recommends the budgets of the default note page
+    // (section 3.7): the measure is printed, for the author to set the
+    // budget of this kind of page.
+    test('the page of the canvas of the budget sample is measured, and passes the budgets of the note page', () => {
+        const sample = canvasChecks.get(sampleFiles[BUDGET_SAMPLE_CANVAS] ?? '')
+        for (const [name, check] of canvasChecks) {
+            console.warn(
+                `canvas page ${name}: HTML ${String(check.measure.html)} B, CSS ${String(check.measure.css)} B in ${String(check.measure.stylesheets)} file(s), script ${String(check.measure.script)} B, ${String(check.measure.requests.length)} requests before the page shows (with Brotli)`
+            )
+        }
+
+        expect(canvasChecks.size).toBe(2)
+        expect(sample?.measure.html).toBeGreaterThan(5_000)
+        expect(
+            Object.fromEntries([...canvasChecks].map(([name, check]) => [name, check.failures]))
+        ).toEqual(Object.fromEntries([...canvasChecks].map(([name]) => [name, []])))
+    })
 })
 
 describe('budgets of the note page', () => {
@@ -434,7 +466,8 @@ describe('the later pages of a recent list', () => {
         expect(list).toContain('role="list"')
         const start = page.indexOf(list)
         const rows = page.slice(start, page.indexOf('</ol>', start)).match(/<li\b[^>]*>/gu) ?? []
-        const total = Object.keys(sampleFiles).length
+        // The notes only: a canvas is in no list until issue 173.
+        const total = Object.keys(sampleFiles).filter((path) => path.endsWith('.md')).length
         expect(rows).toHaveLength(100)
         expect(rows[0]).toContain('aria-posinset="101"')
         expect(rows[0]).toContain(`aria-setsize="${String(total)}"`)

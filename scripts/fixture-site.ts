@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+    BUDGET_SAMPLE_CANVAS,
+    FIXTURE_CANVASES,
     FIXTURE_NOTE_TYPES,
     copyFixtureVault,
     makeContentStoreCopy,
@@ -116,7 +118,14 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
         })
         const queue = await status(device)
         check()
-        const planned = await plan(device, { include: queue.new })
+        // The canvases of the fixture vault, by their paths: the queue lists no canvas (issue 164).
+        const planned = await plan(device, {
+            include: [
+                ...queue.new,
+                ...FIXTURE_CANVASES,
+                ...(options.sample ? [BUDGET_SAMPLE_CANVAS] : [])
+            ]
+        })
         check()
         const run = {
             time: options.time ?? new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z'),

@@ -77,6 +77,42 @@ export interface PublishedNote {
     original?: string
 }
 
+/**
+ * A published canvas, as the manifest names it (R129, issue 165). Its page
+ * has the address of its vault path with `.canvas` (D21): the address that a
+ * note `<vault path>.md` would have, so the resolver reads it as that note
+ * (`resolverPath`). It has no aliases, no note type and no Markdown form yet.
+ */
+export interface PublishedCanvas {
+    /** The identity of the canvas in the manifest. */
+    id: string
+    /** The vault path of the canvas: its name ends in `.canvas`. */
+    vaultPath: string
+    /** The vault path that the resolver reads: the vault path with `.md`. */
+    resolverPath: string
+    /** The path part of the canonical URL of its page. */
+    path: string
+    /** The file of its page, relative to the output of the build. */
+    file: string
+    /** The vault paths that the canvas had before it moved, with `.md`, for the resolver. */
+    formerPaths: FormerPath[]
+    /** The name of the canvas: its file name without `.canvas`. */
+    title: string
+    firstPublished: string
+    lastPublished: string
+    /** The links of its text cards to notes. */
+    links: { link: string; path: string }[]
+    /** The links of its text cards and its file cards to attachments. */
+    attachments: PublishedAttachment[]
+}
+
+/** A canvas that the author unpublished: its addresses answer 410. */
+export interface RemovedCanvas {
+    /** The vault path of the canvas with `.md`, as the resolver reads it. */
+    readonly resolverPath: string
+    readonly formerPaths: readonly FormerPath[]
+}
+
 /** A link of a published note to an attachment. */
 export interface PublishedAttachment {
     /** The link path as the note writes it. */
@@ -208,6 +244,43 @@ function isCanvasEntryPath(value: unknown): boolean {
     return typeof value === 'string' && value.endsWith('.canvas')
 }
 
+/**
+ * True when the value is a former path of the entry of a canvas: a vault
+ * path that ends in `.canvas`, with the time of its move, or a text alone.
+ */
+function isCanvasFormerPath(value: unknown): value is FormerPath {
+    const text = isRecord(value) ? value['path'] : value
+    return (
+        typeof text === 'string' &&
+        isCanvasEntryPath(text) &&
+        isFormerPath(isRecord(value) ? { ...value, path: `${text}.md` } : `${text}.md`)
+    )
+}
+
+/** A former path of a canvas as the resolver reads it: with `.md`. */
+function resolverFormerPath(former: FormerPath): FormerPath {
+    return typeof former === 'string'
+        ? `${former}.md`
+        : { path: `${former.path}.md`, time: former.time }
+}
+
+/** The attachments of an entry as the build reads them, without a canvas (issue 160). */
+function attachmentsOf(
+    items: readonly { link: string; path: string; hash: string; width?: number; height?: number }[]
+): PublishedAttachment[] {
+    return items
+        .filter((item) => !isCanvasPath(item.path))
+        .map((item) => ({
+            link: item.link,
+            key: item.hash.slice('sha256:'.length),
+            url: attachmentPath(item.hash, item.path),
+            name: item.path.slice(item.path.lastIndexOf('/') + 1),
+            ...(item.width === undefined || item.height === undefined
+                ? {}
+                : { width: item.width, height: item.height })
+        }))
+}
+
 /** The form of the identity of a note. It becomes the name of a file of the site. */
 const NOTE_ID = /^[0-9a-f]{16}$/
 
@@ -253,26 +326,42 @@ export async function readImportRun(): Promise<string | undefined> {
 export async function readPublication(): Promise<{
     notes: PublishedNote[]
     removed: RemovedNote[]
+    canvases: PublishedCanvas[]
+    removedCanvases: RemovedCanvas[]
     importRun: string | undefined
 }> {
-    const { notes, removed, firstRuns } = await readManifest()
+    const { notes, removed, canvases, removedCanvases, firstRuns } = await readManifest()
     // A time of the manifest is ASCII in one form, so its text order is its time order.
     return {
         notes,
         removed,
+        canvases,
+        removedCanvases,
         importRun: [...firstRuns].sort((one, two) => (one < two ? -1 : 1))[0]
     }
 }
 
+/**
+ * The published canvases of the content store, in the order of their paths
+ * (issue 165): the deployment uploads the attachments of their cards.
+ */
+export async function readPublishedCanvases(
+    store: string | undefined = contentStoreFolder()
+): Promise<PublishedCanvas[]> {
+    return (await readManifest(store)).canvases
+}
+
 /** The published notes, the unpublished notes and the first publication of every entry of the manifest. */
-async function readManifest(store: string | undefined = contentStoreFolder()): Promise<{
-    notes: PublishedNote[]
-    removed: RemovedNote[]
-    firstRuns: Set<string>
-}> {
-    const firstRuns = new Set<string>()
+async function readManifest(store: string | undefined = contentStoreFolder()): Promise<Manifest> {
+    const none: Manifest = {
+        notes: [],
+        removed: [],
+        canvases: [],
+        removedCanvases: [],
+        firstRuns: new Set()
+    }
     if (store === undefined) {
-        return { notes: [], removed: [], firstRuns }
+        return none
     }
     try {
         if (!(await stat(store)).isDirectory()) {
@@ -286,7 +375,7 @@ async function readManifest(store: string | undefined = contentStoreFolder()): P
         files = await readdir(join(store, 'manifest'))
     } catch {
         // A content store with no publication yet has no manifest.
-        return { notes: [], removed: [], firstRuns }
+        return none
     }
     const texts: { file: string; text: string }[] = []
     for (const file of files.filter((name) => name.endsWith('.json')).sort()) {
@@ -306,28 +395,94 @@ export function publishedNotesOf(
     return manifestOf(files).notes
 }
 
-/** The entries of the manifest files with these names (`<id>.json`) and texts. */
-function manifestOf(files: readonly { readonly file: string; readonly text: string }[]): {
+/** The published canvases of a manifest whose files have these names and texts (issue 165). */
+export function publishedCanvasesOf(
+    files: readonly { readonly file: string; readonly text: string }[]
+): PublishedCanvas[] {
+    return manifestOf(files).canvases
+}
+
+/** The entries of a manifest, as the build reads them. */
+interface Manifest {
     notes: PublishedNote[]
     removed: RemovedNote[]
+    canvases: PublishedCanvas[]
+    removedCanvases: RemovedCanvas[]
     firstRuns: Set<string>
-} {
+}
+
+/**
+ * The entry of a canvas (R129, issue 165): its path ends in `.canvas`, and
+ * it has no aliases, no note type and no original. The build reads the keys
+ * that its page uses as strictly as the keys of a note, and no other key: a
+ * key that a later tool adds stops no build (forward only, as R82 was). The
+ * first publication of a canvas is no import run: the recent lists hold
+ * notes only (issue 173).
+ */
+function canvasOf(entry: Record<string, unknown>, file: string): PublishedCanvas | RemovedCanvas {
+    const vaultPath = entry['path']
+    const formerPaths = entry['formerPaths'] ?? []
+    if (
+        typeof vaultPath !== 'string' ||
+        !Array.isArray(formerPaths) ||
+        !formerPaths.every(isCanvasFormerPath) ||
+        (entry['state'] !== 'published' && entry['state'] !== 'unpublished')
+    ) {
+        throw new Error(`manifest/${file} is not a manifest entry`)
+    }
+    const resolverPath = `${vaultPath}.md`
+    const formers = formerPathsCopy(formerPaths).map(resolverFormerPath)
+    if (entry['state'] === 'unpublished') {
+        return { resolverPath, formerPaths: formers }
+    }
+    if (
+        typeof entry['id'] !== 'string' ||
+        !NOTE_ID.test(entry['id']) ||
+        !isLinkList(entry['links']) ||
+        !isTime(entry['firstPublished']) ||
+        !isTime(entry['lastPublished']) ||
+        !isAttachmentList(entry['attachments'])
+    ) {
+        throw new Error(`manifest/${file} is not a manifest entry`)
+    }
+    return {
+        id: entry['id'],
+        vaultPath,
+        resolverPath,
+        path: canonicalPath(resolverPath),
+        file: `-/canvas/${entry['id']}.html`,
+        formerPaths: formers,
+        title: (vaultPath.split('/').at(-1) ?? vaultPath).slice(0, -'.canvas'.length),
+        firstPublished: entry['firstPublished'],
+        lastPublished: entry['lastPublished'],
+        links: entry['links'].map((item) => ({ link: item.link, path: item.path })),
+        attachments: attachmentsOf(entry['attachments'])
+    }
+}
+
+/** The entries of the manifest files with these names (`<id>.json`) and texts. */
+function manifestOf(files: readonly { readonly file: string; readonly text: string }[]): Manifest {
     const firstRuns = new Set<string>()
     const notes = new Map<string, PublishedNote>()
     const removed = new Map<string, RemovedNote>()
+    const canvases = new Map<string, PublishedCanvas>()
+    const removedCanvases = new Map<string, RemovedCanvas>()
     const ordered = files
         .filter(({ file }) => file.endsWith('.json'))
         .sort((one, two) => (one.file < two.file ? -1 : one.file > two.file ? 1 : 0))
     for (const { file, text } of ordered) {
         const entry: unknown = JSON.parse(text)
-        // The entry of a canvas (R129, issue 161): its path ends in
-        // `.canvas`. The build has no page for a canvas yet (issue 165), so
-        // such an entry is left out of every output, published or not: no
-        // page, no gone address, no attachment, no import run. It is read
-        // before the keys of a note, so a tool that writes an entry of
-        // another form for a canvas never stops the build (forward only, as
-        // R82 was).
+        // The entry of a canvas (R129): its path ends in `.canvas`. It is
+        // read before the keys of a note: a canvas has a page and a gone
+        // address (issue 165), and no other output of a note yet.
         if (isRecord(entry) && isCanvasEntryPath(entry['path'])) {
+            const canvas = canvasOf(entry, file)
+            const key = canvas.resolverPath
+            if (canvases.has(key) || removedCanvases.has(key)) {
+                throw new Error(`two entries of the manifest have the path "${key.slice(0, -3)}"`)
+            }
+            if ('id' in canvas) canvases.set(key, canvas)
+            else removedCanvases.set(key, canvas)
             continue
         }
         if (
@@ -381,17 +536,7 @@ function manifestOf(files: readonly { readonly file: string; readonly text: stri
             // text of its cards, so no output of the build names its file,
             // and a link or an embed of it is plain text (business rule 5).
             // The deployment reads the same list, so it never uploads it.
-            attachments: entry['attachments']
-                .filter((item) => !isCanvasPath(item.path))
-                .map((item) => ({
-                    link: item.link,
-                    key: item.hash.slice('sha256:'.length),
-                    url: attachmentPath(item.hash, item.path),
-                    name: item.path.slice(item.path.lastIndexOf('/') + 1),
-                    ...(item.width === undefined || item.height === undefined
-                        ? {}
-                        : { width: item.width, height: item.height })
-                })),
+            attachments: attachmentsOf(entry['attachments']),
             ...(isNoteType(noteType) ? { noteType } : {}),
             ...(isOriginal(original) ? { original: original.url } : {})
         })
@@ -403,8 +548,21 @@ function manifestOf(files: readonly { readonly file: string; readonly text: stri
     return {
         notes: [...notes.values()].sort(byPath),
         removed: [...removed.values()].sort(byPath),
+        canvases: [...canvases.values()].sort(byPath),
+        removedCanvases: [...removedCanvases.values()].sort((one, two) =>
+            one.resolverPath < two.resolverPath ? -1 : one.resolverPath > two.resolverPath ? 1 : 0
+        ),
         firstRuns
     }
+}
+
+/** The text of the cleaned canvas of a published canvas, as the content store holds it (issue 165). */
+export async function readStoredCanvas(vaultPath: string): Promise<string> {
+    const store = contentStoreFolder()
+    if (store === undefined) {
+        throw new Error('the build has no content store')
+    }
+    return await readFile(join(store, 'canvases', vaultPath), 'utf8')
 }
 
 /** The text of the cleaned note of a published note, as the content store holds it. */

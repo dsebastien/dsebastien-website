@@ -1,0 +1,215 @@
+import type { Canvas, CanvasEdge, CanvasNode, FileNode, LinkNode, TextNode } from './cleaned.ts'
+import { arrowHead, chipBox, drawingOrder, edgePath, frameOf, readingOrder } from './layout.ts'
+
+// The HTML of the page of a canvas, with no script (issue 165, D11): one
+// board (an SVG whose every place is an attribute, with the cards as HTML in
+// `foreignObject`) and the list of the same cards in the reading order (D12).
+// The page holds no `style` attribute: the policy of the pages refuses one.
+//
+// The look waits for a decision of the author on the bytes of its CSS (R57:
+// the one CSS file of a page has no room for the switch of D11). Until then
+// the page uses only the classes that the site has already and passes the
+// mobile rules on every screen: the list is shown, and the board is in a
+// closed `<details>` under it ("The board"), as wide as its column and never
+// wider. A screen reader meets the list, and the board once it opens it. The
+// six preset colors show as the line of a card until they have their tokens;
+// a hexadecimal color is an attribute of SVG (point 6 of the issue).
+
+/** The words of the chip of a withheld card (D6, business rule 5): they name nothing. */
+export const NOT_PUBLISHED = 'Not published'
+
+/** The name of a card with no text that an edge names, in the list (D25). */
+export const EMPTY_CARD = 'An empty card'
+
+/** What a card shows: its title (for the list and the edges) and its HTML. */
+export interface ShownCard {
+    readonly title: string
+    /** HTML that the page step made: links of this build only. */
+    readonly html: string
+}
+
+/** The card of a text, file or link node. */
+export type CardOf = (node: TextNode | FileNode | LinkNode) => ShownCard
+
+export interface CanvasPage {
+    /** The name of the canvas. */
+    readonly title: string
+    readonly cardOf: CardOf
+}
+
+/** A text as the content of an element or the value of an attribute. */
+export function escaped(text: string): string {
+    return text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+}
+
+/** A hexadecimal color of JSON Canvas, as an attribute; `undefined` for a preset or any other text. */
+function hexColor(color: string | undefined): string | undefined {
+    return color !== undefined && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(color) ? color : undefined
+}
+
+/** The HTML of a card with no id: the board and the list both hold it. */
+function withoutIds(html: string): string {
+    return html.replace(/\sid="[^"]*"/gu, '')
+}
+
+/**
+ * The HTML of a card on the board, with its links as plain text: until the
+ * zoom of issue 167, a board that fits a phone has links too small to touch
+ * (R95), and the list holds every link of the cards.
+ */
+function withoutLinks(html: string): string {
+    return html.replace(/<a\b[^>]*>/gu, '<span>').replace(/<\/a>/gu, '</span>')
+}
+
+function isEmptyText(node: CanvasNode): boolean {
+    return node.type === 'text' && node.text.trim() === ''
+}
+
+/** The paint of a line: its hexadecimal color, or the color of the text. */
+function stroke(color: string | undefined): string {
+    return hexColor(color) ?? 'currentColor'
+}
+
+/** The board: groups, then edges, then cards in the drawing order (D26). */
+function board(
+    canvas: Canvas,
+    reading: readonly CanvasNode[],
+    shown: ReadonlyMap<string, ShownCard>,
+    title: string
+): string {
+    const frame = frameOf(canvas.nodes)
+    const byId = new Map(canvas.nodes.map((node) => [node.id, node]))
+    // An edge of a withheld card ends on its chip (D6).
+    const boxOf = (node: CanvasNode): CanvasNode | ReturnType<typeof chipBox> =>
+        node.type === 'withheld' ? chipBox(node) : node
+    const parts: string[] = []
+    for (const node of canvas.nodes) {
+        if (node.type !== 'group') continue
+        parts.push(
+            `<rect x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}" rx="12" fill="none" stroke="${stroke(node.color)}" stroke-width="2" stroke-dasharray="8 6"/>`
+        )
+        if (node.label !== undefined && node.label !== '') {
+            parts.push(
+                `<text x="${String(node.x)}" y="${String(node.y - 12)}" fill="currentColor" font-size="20">${escaped(node.label)}</text>`
+            )
+        }
+    }
+    for (const edge of canvas.edges) {
+        const from = byId.get(edge.fromNode)
+        const to = byId.get(edge.toNode)
+        if (from === undefined || to === undefined) continue
+        const path = edgePath(boxOf(from), boxOf(to), edge.fromSide, edge.toSide)
+        const paint = stroke(edge.color)
+        parts.push(
+            `<path data-canvas-edge d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
+        )
+        if ((edge.toEnd ?? 'arrow') === 'arrow') {
+            parts.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
+        }
+        if (edge.fromEnd === 'arrow') {
+            parts.push(`<path d="${arrowHead(path.from, path.fromSide)}" fill="${paint}"/>`)
+        }
+        if (edge.label !== undefined && edge.label !== '') {
+            parts.push(
+                `<text x="${String(path.middle.x)}" y="${String(path.middle.y)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${escaped(edge.label)}</text>`
+            )
+        }
+    }
+    const cards = reading.filter((node) => node.type !== 'group')
+    for (const node of drawingOrder(cards, canvas.nodes)) {
+        if (node.type === 'withheld') {
+            const chip = chipBox(node)
+            parts.push(
+                `<rect data-canvas-chip x="${String(chip.x)}" y="${String(chip.y)}" width="${String(chip.width)}" height="${String(chip.height)}" rx="${String(chip.height / 2)}" fill="none" stroke="currentColor"/>`,
+                `<text x="${String(chip.x + chip.width / 2)}" y="${String(chip.y + chip.height / 2)}" fill="currentColor" font-size="14" text-anchor="middle" dominant-baseline="central">${NOT_PUBLISHED}</text>`
+            )
+            continue
+        }
+        const card = shown.get(node.id)
+        const place = `x="${String(node.x)}" y="${String(node.y)}" width="${String(node.width)}" height="${String(node.height)}"`
+        parts.push(
+            `<foreignObject ${place}><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full overflow-hidden rounded-card bg-surface px-4 py-3 text-sm">${withoutLinks(withoutIds(card?.html ?? ''))}</div></foreignObject>`,
+            `<rect ${place} rx="8" fill="none" stroke="${stroke(node.color)}" stroke-width="2"/>`
+        )
+    }
+    const box = `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`
+    return `<details class="fold mt-6" data-canvas-board data-pagefind-ignore><summary class="fold-summary">The board</summary><svg viewBox="${box}" width="100%" class="block w-full text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}">${parts.join('')}</svg></details>`
+}
+
+/** The title of a node for the list and the edges. */
+function titleOf(node: CanvasNode, shown: ReadonlyMap<string, ShownCard>): string {
+    if (node.type === 'withheld') return NOT_PUBLISHED
+    if (node.type === 'group') return node.label ?? ''
+    if (isEmptyText(node)) return EMPTY_CARD
+    return shown.get(node.id)?.title ?? ''
+}
+
+/** The list: the cards in the reading order, each with the cards that its edges lead to (D11). */
+function list(
+    canvas: Canvas,
+    reading: readonly CanvasNode[],
+    shown: ReadonlyMap<string, ShownCard>
+): string {
+    const named = new Set(canvas.edges.flatMap((edge) => [edge.fromNode, edge.toNode]))
+    const listed = reading.filter(
+        (node) =>
+            (!isEmptyText(node) || named.has(node.id)) &&
+            !(node.type === 'group' && (node.label ?? '') === '')
+    )
+    const number = new Map(listed.map((node, index) => [node.id, index + 1]))
+    const leadsOf = (node: CanvasNode): string[] =>
+        canvas.edges
+            .filter((edge: CanvasEdge) => edge.fromNode === node.id)
+            .flatMap((edge) => {
+                const to = canvas.nodes.find((other) => other.id === edge.toNode)
+                const at = number.get(edge.toNode)
+                if (to === undefined || at === undefined) return []
+                const label =
+                    edge.label === undefined || edge.label === '' ? '' : ` (${escaped(edge.label)})`
+                return [
+                    `<p class="mt-1 text-xs text-muted">Leads to <a href="#canvas-card-${String(at)}">${escaped(titleOf(to, shown))}</a>${label}</p>`
+                ]
+            })
+    const items = listed.map((node) => {
+        const id = `canvas-card-${String(number.get(node.id) ?? 0)}`
+        let body: string
+        if (node.type === 'group') {
+            body = `<p class="font-semibold">${escaped(node.label ?? '')}</p>`
+        } else if (node.type === 'withheld') {
+            body = `<span class="chip">${NOT_PUBLISHED}</span>`
+        } else if (isEmptyText(node)) {
+            body = `<p class="text-muted">${EMPTY_CARD}</p>`
+        } else {
+            // The text of a card, as the text of a note: a link in it is a
+            // link of the text for the mobile rules (`data-note-body`, R95).
+            body = `<div class="note-text" data-note-body>${withoutIds(shown.get(node.id)?.html ?? '')}</div>`
+        }
+        return `<li id="${id}" class="mt-4">${body}${leadsOf(node).join('')}</li>`
+    })
+    return `<ol class="mt-6" data-canvas-list>${items.join('')}</ol>`
+}
+
+/** The HTML of the board and the list of a canvas that the build shows. */
+export function renderCanvas(canvas: Canvas, page: CanvasPage): string {
+    const reading = readingOrder(canvas.nodes)
+    const shown = new Map<string, ShownCard>()
+    for (const node of reading) {
+        if (node.type === 'text' || node.type === 'file' || node.type === 'link') {
+            shown.set(
+                node.id,
+                isEmptyText(node) ? { title: EMPTY_CARD, html: '' } : page.cardOf(node)
+            )
+        }
+    }
+    // The list comes first: it is the form that every screen shows, so its
+    // first image loads at once with a high priority (PERF-25), and the images
+    // of the closed board stay lazy.
+    const first = list(canvas, reading, shown).replace(/<img\b[^>]*>/u, (image) =>
+        image.replace(/\sloading="lazy"/u, '').replace(/\s*\/?>$/u, ' fetchpriority="high">')
+    )
+    return `${first}${board(canvas, reading, shown, page.title)}`
+}

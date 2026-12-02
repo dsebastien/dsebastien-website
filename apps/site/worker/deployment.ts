@@ -27,7 +27,7 @@ import {
     analyticsFrom,
     type AnalyticsSettings
 } from '../src/analytics/analytics.ts'
-import { readPublishedNotes } from '../src/content-store.ts'
+import { readPublishedCanvases, readPublishedNotes } from '../src/content-store.ts'
 import { HOST_NAME } from '../src/host-name.ts'
 
 /** Where a release goes. */
@@ -545,13 +545,17 @@ export function deployToken(environment: Record<string, string | undefined>): st
 
 /**
  * The keys of the attachments that a release uses: the keys of the
- * attachments of the published entries of the manifest of the copy of the
+ * attachments of the published entries (notes and canvases) of the manifest of the copy of the
  * content store, each one time, in their order. The build reads the same
  * manifest with the same reader.
  */
 export async function usedAttachmentKeys(store: string): Promise<string[]> {
     const keys = new Set<string>()
-    for (const note of await readPublishedNotes(store)) {
+    // The attachments of the cards of a canvas too (issue 165).
+    for (const note of [
+        ...(await readPublishedNotes(store)),
+        ...(await readPublishedCanvases(store))
+    ]) {
         for (const attachment of note.attachments) {
             keys.add(attachment.key)
         }
@@ -587,7 +591,11 @@ export interface ReleaseImage {
  */
 export async function releaseImages(store: string): Promise<ReleaseImage[]> {
     const images = new Map<string, ReleaseImage>()
-    for (const note of await readPublishedNotes(store)) {
+    // The attachments of the cards of a canvas too (issue 165).
+    for (const note of [
+        ...(await readPublishedNotes(store)),
+        ...(await readPublishedCanvases(store))
+    ]) {
         for (const attachment of note.attachments) {
             if (
                 images.has(attachment.key) ||

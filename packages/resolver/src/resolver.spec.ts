@@ -658,3 +658,76 @@ describe('resolver of former paths', () => {
         expect(resolve('/Tools', map)).toEqual(moved('/Garden/Moved'))
     })
 })
+
+// The page of a canvas (issue 165, D21): the address of its vault path with
+// `.canvas`, read as a note `<path>.canvas.md` would be, with its variants.
+describe('the address of a canvas', () => {
+    const files: SiteFiles = {
+        home: 'index.html',
+        notFound: '404.html',
+        gone: '410.html',
+        robots: 'robots.txt',
+        icon: 'favicon.ico',
+        page: (path) => `page:${path}`,
+        markdown: (path) => `markdown:${path}`,
+        folder: (path) => `folder:${path}`,
+        choice: (paths) => `choice:${paths.join('|')}`
+    }
+    const map = JSON.parse(
+        JSON.stringify(
+            resolverMapOf(
+                [{ path: '10 Garden/Garden plan.md', aliases: [] }],
+                files,
+                {},
+                {},
+                [{ path: 'Old/Shed.canvas.md', aliases: [] }],
+                [
+                    {
+                        path: '10 Garden/Garden plan.canvas.md',
+                        aliases: [],
+                        formerPaths: ['Plans/Garden plan.canvas.md']
+                    },
+                    { path: 'A/Twin.canvas.md', aliases: [] },
+                    { path: 'B/Twin.canvas.md', aliases: [] }
+                ]
+            )
+        )
+    ) as ResolverMap
+
+    test('the canonical address is the page of the canvas, beside the note of the same name', () => {
+        expect(resolve('/10+Garden/Garden+plan.canvas', map)).toEqual({
+            kind: 'page',
+            file: 'page:10 Garden/Garden plan.canvas.md',
+            note: true
+        })
+        expect(resolve('/10+Garden/Garden+plan', map)).toMatchObject({
+            file: 'page:10 Garden/Garden plan.md'
+        })
+    })
+
+    test('another letter case, the file name alone and a former path lead to it', () => {
+        for (const path of [
+            '/10+garden/garden+plan.canvas',
+            '/Garden+plan.canvas',
+            '/Plans/Garden+plan.canvas'
+        ]) {
+            expect(resolve(path, map)).toMatchObject({
+                kind: 'redirect',
+                location: '/10+Garden/Garden+plan.canvas'
+            })
+        }
+    })
+
+    test('a canvas has no Markdown form and no folder of its own', () => {
+        expect(resolve('/-/md/10+Garden/Garden+plan.canvas.md', map).kind).toBe('not-found')
+        expect(Object.values(map.pages)).not.toContain('folder:A')
+    })
+
+    test('a file name of two canvases leads to neither', () => {
+        expect(resolve('/Twin.canvas', map).kind).toBe('not-found')
+    })
+
+    test('an unpublished canvas is gone', () => {
+        expect(resolve('/Old/Shed.canvas', map).kind).toBe('gone')
+    })
+})

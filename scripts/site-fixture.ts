@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
+import { BUDGET_SAMPLE, BUDGET_SAMPLE_CANVAS, FIXTURE_CANVASES } from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import {
     GONE_NOTE,
@@ -60,6 +60,10 @@ try {
         `  the old address of a note that moved (301): ${site.url}${canonicalPath(MOVED_NOTE.from)}`
     )
     console.error(`  the server error page (500), as a file: ${join(site.outDir, '500.html')}`)
+    // The pages of the canvases (issue 165): the address of a canvas is the one of a note `<path>.md`.
+    for (const path of [...FIXTURE_CANVASES, ...(values.sample ? [BUDGET_SAMPLE_CANVAS] : [])]) {
+        console.error(`  a canvas: ${site.url}${canonicalPath(`${path}.md`)}`)
+    }
     if (values.sample) {
         for (const path of Object.values(BUDGET_SAMPLE)) {
             console.error(`  ${site.url}${canonicalPath(path)}`)
