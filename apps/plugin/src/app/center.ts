@@ -513,9 +513,13 @@ export function addressOf(path: string): string {
 
 /** The live addresses of the notes that a publication published, updated or moved (story 92). */
 function addressesOf(report: PublicationReport): Address[] {
-    return [...report.published, ...report.updated, ...report.moved.map((move) => move.to)]
-        .sort()
-        .map((path) => ({ path, url: addressOf(path) }))
+    return (
+        [...report.published, ...report.updated, ...report.moved.map((move) => move.to)]
+            // A canvas has no page of its own before issue 165.
+            .filter((path) => !isCanvasFile(path))
+            .sort()
+            .map((path) => ({ path, url: addressOf(path) }))
+    )
 }
 
 /** The names of the two settings of a deployment in the messages of the deploy (`SETTINGS` of the logic). */
@@ -576,23 +580,16 @@ function centerSelection(queue: QueueLists, choices: Choices): Selection {
 }
 
 /**
- * The plan of the center without its forced removals of canvases: a guard
- * removes a canvas also from the center, which lists no canvas (issue 163).
+ * The plan of the center without its forced removals and its moves of
+ * canvases, which the lists of the center do not show until issue 164: a
+ * guard removes a canvas also from the center, and a move takes the stored
+ * cleaned canvas to its new path as it is, with no new text (issue 163).
  */
 function withoutCanvasRemovals(plan: PublicationPlan): PublicationPlan {
-    return { ...plan, forcedRemove: plan.forcedRemove.filter((path) => !isCanvasFile(path)) }
-}
-
-/**
- * Stops a plan of the center that moves a canvas: a move cannot be held, and
- * the center shows no canvas until issue 164 (issue 163).
- */
-function refuseCanvasMoves(plan: PublicationPlan): void {
-    const moves = plan.move.filter((move) => isCanvasFile(move.from) || isCanvasFile(move.to))
-    if (moves.length > 0) {
-        throw new Error(
-            `A canvas moved (${moves.map((move) => `"${move.from}" to "${move.to}"`).join(', ')}), and the publication center does not publish canvases yet. Publish the move with the command line program or the MCP tools, then check again.`
-        )
+    return {
+        ...plan,
+        forcedRemove: plan.forcedRemove.filter((path) => !isCanvasFile(path)),
+        move: plan.move.filter((move) => !isCanvasFile(move.from))
     }
 }
 
@@ -1729,7 +1726,6 @@ export class PublicationCenter {
             // Where the publication would go, read at the click (issue 154).
             await this.#readDestination()
             const stored = await plan(device, centerSelection(queue, choices), this.#pluginRun())
-            refuseCanvasMoves(stored.plan)
             this.#set({ dryRun: stored })
             this.#log(
                 `Dry run: ${describePlan(stored.plan)}${stored.offline ? ' (no network: the last fetch)' : ''}`
@@ -1786,7 +1782,6 @@ export class PublicationCenter {
                 // the same path: the author never saw it in the lists. The
                 // texts of the plan decide, not the events (issue 111).
                 this.#refuseChangedNewNotes(queue, expected, selection.pair, stored)
-                refuseCanvasMoves(stored.plan)
                 if (!samePlan(withoutCanvasRemovals(stored.plan), expected)) {
                     this.#set({ dryRun: stored })
                     throw new Error(
