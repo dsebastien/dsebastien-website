@@ -1,5 +1,6 @@
 import type { FormerPath } from '@dsebastien-website/resolver'
 import { ATTACHMENT_HASH, isAttachmentList } from './attachments.ts'
+import { isCanvasFile } from './canvas.ts'
 import type { Attachment } from './attachments.ts'
 import { isVaultPath } from './configuration.ts'
 import { contentHash, sha256Hex } from './hash.ts'
@@ -41,8 +42,12 @@ export type Fingerprints = {
 
 // A type alias, not an interface: the canonical form takes any object of data.
 export type ManifestEntry = {
-    /** The aliases of the note that get a URL, each one time, in the order of the code points. */
-    readonly aliases: readonly string[]
+    /**
+     * The aliases of the note that get a URL, each one time, in the order of
+     * the code points. The entry of a canvas has no such key (R129, issue
+     * 161); the entry of a note always has it.
+     */
+    readonly aliases?: readonly string[]
     /** The links of the note that lead to a file that is not a note, with the facts of the file, sorted by their link path. */
     readonly attachments: readonly Attachment[]
     readonly cleanedHash: string
@@ -235,6 +240,14 @@ export function isNotePath(path: string): boolean {
 }
 
 /**
+ * True when the path is the vault path of a note or of a canvas (R129, issue
+ * 161): the path of a manifest entry.
+ */
+export function isEntryPath(path: string): boolean {
+    return isNotePath(path) || (isVaultPath(path) && isCanvasFile(path))
+}
+
+/**
  * Reads one entry from the text of its file. It throws when the text is not an
  * entry. The path and the id are checked, because the tool makes paths of the
  * content store from them.
@@ -254,8 +267,13 @@ export function parseManifestEntry(text: string, file: string): ManifestEntry {
     const { fingerprints } = value
     const { id, lastPublished, links, noteType, original, path, sourceHash, state, updateHeld } =
         value
+    // The entry of a canvas has no aliases, no note type and no original
+    // (R129, issue 161); the entry of a note always has its aliases.
+    const canvas = typeof path === 'string' && isCanvasFile(path)
     if (
-        !isAliasList(aliases) ||
+        (canvas
+            ? aliases !== undefined || noteType !== undefined || original !== undefined
+            : !isAliasList(aliases)) ||
         !isAttachmentList(attachments, isVaultPath) ||
         typeof cleanedHash !== 'string' ||
         typeof cleaningVersion !== 'number' ||
@@ -271,7 +289,7 @@ export function parseManifestEntry(text: string, file: string): ManifestEntry {
         (noteType !== undefined && !isNoteType(noteType)) ||
         (original !== undefined && !isOriginal(original)) ||
         typeof path !== 'string' ||
-        !isNotePath(path) ||
+        !isEntryPath(path) ||
         typeof sourceHash !== 'string' ||
         (state !== 'published' && state !== 'unpublished') ||
         (updateHeld !== undefined && updateHeld !== true)
@@ -279,7 +297,7 @@ export function parseManifestEntry(text: string, file: string): ManifestEntry {
         throw new Error(`${file} is not a manifest entry`)
     }
     return {
-        aliases,
+        ...(isAliasList(aliases) ? { aliases } : {}),
         attachments: attachments.map((item) => ({
             hash: item.hash,
             ...(item.height === undefined ? {} : { height: item.height }),

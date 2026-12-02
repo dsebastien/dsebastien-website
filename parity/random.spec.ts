@@ -70,6 +70,9 @@ describe('the short run of the random parity test', () => {
         expect(count(/"attachmentsRemoved":\[\{/u)).toBeGreaterThan(0)
         expect(count(/has the publish_ignore property/u)).toBeGreaterThan(0)
         expect(count(/is in a folder of the deny list/u)).toBeGreaterThan(0)
+        // The canvases (issue 161): withheld cards and canvases that are held.
+        expect(count(/"withheldCards":\[\{/u)).toBeGreaterThan(0)
+        expect(count(/"heldCanvases":\["/u)).toBeGreaterThan(0)
         // Most steps succeed: a case of refusals only compares little.
         const refused = count(/"refused":/u)
         expect(refused).toBeLessThan(texts.length / 4)

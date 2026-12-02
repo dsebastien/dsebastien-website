@@ -2,6 +2,15 @@ import { attachmentsOf, keyOf, MAX_ATTACHMENT_SIZE, removedAttachments } from '.
 import type { Attachment, RemovedAttachment, TooLarge } from './attachments.ts'
 import { toCanonicalJson } from './canonical.ts'
 import { CLEANING_VERSION, cleanNote, fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
+import {
+    CANVAS_CLEANING_VERSION,
+    CANVASES_FOLDER,
+    cleanCanvas,
+    contentFileOf,
+    isCanvasFile,
+    readCanvas
+} from './canvas.ts'
+import type { CanvasContext } from './canvas.ts'
 import { linksOf } from './links.ts'
 import type { CanonicalValue } from './canonical.ts'
 import {
@@ -96,6 +105,17 @@ import type { Face } from './run.ts'
 // and the tests in the place of the command line program, whose Rust twin is
 // `cli/src/tool.rs`. No rule of the publishing logic lives in a face.
 
+/** The withheld cards of one canvas of a plan (R129, D27). */
+// A type alias, not an interface: the canonical form takes any object of data.
+export type WithheldCards = {
+    /** The vault path of the canvas. */
+    readonly path: string
+    /** The number of its withheld cards. */
+    readonly cards: number
+    /** The file of each withheld card, each one time, in the order of the code points. */
+    readonly files: readonly string[]
+}
+
 /** A plan and the id under which it is stored on the device. */
 export interface StoredPlan {
     readonly id: string
@@ -120,6 +140,14 @@ export interface StoredPlan {
     readonly liveQueries: readonly string[]
     /** The notes that the plan holds: they link to a file above the size limit (issue 72). */
     readonly tooLarge: readonly TooLarge[]
+    /**
+     * For each canvas of `publish` and `update` with a withheld card: how many
+     * cards are withheld, and their files (R129, D27). In the tool only: the
+     * record holds no path of them.
+     */
+    readonly withheldCards: readonly WithheldCards[]
+    /** The canvases that the plan holds: not JSON Canvas, or a note keeps their URL (issue 161). */
+    readonly heldCanvases: readonly { readonly path: string; readonly reason: string }[]
     /** True when `configuration.json` is not the file of the last publication (issue 108, GATE-07). */
     readonly configurationChanged: boolean
     /**
@@ -517,6 +545,7 @@ function isStorePath(path: string): boolean {
             path === EDITS_FILE ||
             path === WITHDRAWN_FILE ||
             path.startsWith(`${NOTES_FOLDER}/`) ||
+            path.startsWith(`${CANVASES_FOLDER}/`) ||
             (path.startsWith(`${MANIFEST_FOLDER}/`) && path.split('/').length === 2))
     )
 }
@@ -869,8 +898,8 @@ interface NoteTexts {
     readonly links: readonly NoteLink[]
     readonly attachments: readonly Attachment[]
     readonly noteType: NoteType | undefined
-    /** The fingerprint of the text (R108), and the properties that it leaves out. */
-    readonly fingerprint: string
+    /** The fingerprint of the text (R108), and the properties that it leaves out. A canvas has none (issue 163). */
+    readonly fingerprint: string | undefined
     readonly fingerprintIgnored: readonly string[]
 }
 
@@ -890,6 +919,10 @@ interface Computed {
     readonly texts: ReadonlyMap<string, NoteTexts>
     /** The notes that the plan holds for the size limit of an attachment (issue 72). */
     readonly tooLarge: readonly TooLarge[]
+    /** The withheld cards of each canvas of the plan (R129, D27). */
+    readonly withheldCards: readonly WithheldCards[]
+    /** The canvases that the plan holds (rule 9 of "The cleaned canvas"). */
+    readonly heldCanvases: readonly { readonly path: string; readonly reason: string }[]
     /** The hash of the configuration that the plan read, as the record holds it. */
     readonly configurationHash: string
 }
@@ -902,6 +935,8 @@ interface ReadNote {
     readonly links: readonly NoteLink[]
     readonly attachments: readonly Attachment[]
     readonly open: ReadonlySet<string>
+    /** The cleaned canvas and the files of its withheld cards, for a canvas (R129). */
+    readonly canvas?: { readonly cleaned: string; readonly withheld: readonly string[] }
 }
 
 /**
@@ -913,10 +948,23 @@ async function readNotes(
     device: Device,
     scan: Scan,
     paths: readonly string[],
-    missing: 'refuse' | 'skip' = 'refuse'
+    missing: 'refuse' | 'skip' = 'refuse',
+    publishedAfter: ReadonlySet<string> = new Set()
 ): Promise<ReadNote[]> {
     const read: ReadNote[] = []
+    const context = canvasContextOf(scan, publishedAfter)
     for (const path of paths) {
+        if (isCanvasFile(path)) {
+            const canvas = await readCanvasNote(device, scan, path, context)
+            if (canvas === undefined && missing === 'skip') {
+                continue
+            }
+            if (canvas === undefined) {
+                throw new Error(`"${path}" does not exist in the vault any more`)
+            }
+            read.push(canvas)
+            continue
+        }
         const text = await device.vault.read(path)
         if (text === undefined && missing === 'skip') {
             continue
@@ -938,6 +986,82 @@ async function readNotes(
         read.push({ path, text, source, links, attachments, open })
     }
     return read
+}
+
+/** What the cleaning step of a canvas reads of the scan, with the notes and canvases published after the plan. */
+function canvasContextOf(scan: Scan, published: ReadonlySet<string>): CanvasContext {
+    return {
+        files: new Set([...scan.notes.keys(), ...scan.others]),
+        guarded: scan.guarded,
+        published,
+        index: scan.index
+    }
+}
+
+/**
+ * Reads a canvas of a plan (R129, issue 161): its cleaned canvas, with its
+ * links, its attachments and its withheld cards. `undefined` when the vault
+ * has no such file. The plan held it already when it is not JSON Canvas.
+ */
+async function readCanvasNote(
+    device: Device,
+    scan: Scan,
+    path: string,
+    context: CanvasContext
+): Promise<ReadNote | undefined> {
+    const bytes = await device.vault.readBytes(path)
+    if (bytes === undefined) {
+        return undefined
+    }
+    const read = readCanvas(bytes)
+    if ('held' in read) {
+        throw new Error(`"${path}" cannot be published: ${read.held}`)
+    }
+    const cleaned = cleanCanvas(read, path, context)
+    const attachments = await attachmentsOf(cleaned.targets.files, scan.files, 'full')
+    const open = new Set<string>()
+    for (const attachment of attachments) {
+        if (!(await scan.isGuardedFile(attachment.path, attachment.hash))) {
+            open.add(attachment.hash)
+        }
+    }
+    // A canvas that is not held is JSON, so it is valid UTF-8.
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+    return {
+        path,
+        text,
+        source: text,
+        links: cleaned.targets.links,
+        attachments,
+        open,
+        canvas: { cleaned: cleaned.cleaned, withheld: cleaned.withheld }
+    }
+}
+
+/**
+ * The canvases of a plan that it holds (rule 9 of "The cleaned canvas"): a
+ * canvas that is not JSON Canvas, or whose URL a note keeps (rule 6 of "The
+ * selection and the guards of a canvas"). Each with its reason, sorted by path.
+ */
+async function heldCanvasesOf(
+    device: Device,
+    scan: Scan,
+    paths: readonly string[]
+): Promise<{ path: string; reason: string }[]> {
+    const held: { path: string; reason: string }[] = []
+    for (const path of paths.filter(isCanvasFile)) {
+        const note = `${path}.md`
+        if (scan.notes.has(note) || scan.manifest.get(note)?.state === 'published') {
+            held.push({ path, reason: `the note "${note}" has the same address, and keeps it` })
+            continue
+        }
+        const bytes = await device.vault.readBytes(path)
+        const read = bytes === undefined ? undefined : readCanvas(bytes)
+        if (read !== undefined && 'held' in read) {
+            held.push({ path, reason: read.held })
+        }
+    }
+    return held.sort((one, two) => compareCodePoints(one.path, two.path))
 }
 
 /**
@@ -1025,23 +1149,55 @@ async function recordOf(
     const selection = selectionFor(scan)
     const sized = await planWithSizes(scan, selection)
     const tooLarge = sized.tooLarge
+    // A canvas that is not JSON Canvas, or whose URL a note keeps, is held
+    // as a note above the size limit is (rule 9 of "The cleaned canvas").
+    const heldCanvases = await heldCanvasesOf(device, scan, [
+        ...sized.plan.publish,
+        ...sized.plan.update
+    ])
+    const heldPaths = new Set(heldCanvases.map((canvas) => canvas.path))
+    const unheld = {
+        ...sized.plan,
+        publish: sized.plan.publish.filter((path) => !heldPaths.has(path)),
+        update: sized.plan.update.filter((path) => !heldPaths.has(path))
+    }
+    // The notes and the canvases that are published after the plan: a card
+    // of a canvas shows only them (rule 5 of "The cleaned canvas").
+    const leaving = new Set([...unheld.remove, ...unheld.forcedRemove])
+    const publishedAfter = new Set([
+        ...[...scan.manifest]
+            .filter(([path, entry]) => entry.state === 'published' && !leaving.has(path))
+            .map(([path]) => path),
+        ...unheld.publish
+    ])
     // The sources and the attachments of the notes to publish and to update
     // come first: guardedAttachments reads the entries after the plan.
     // The two lists have no path in common, and each one is sorted.
-    const read = await readNotes(device, scan, [...sized.plan.publish, ...sized.plan.update])
+    const read = await readNotes(
+        device,
+        scan,
+        [...unheld.publish, ...unheld.update],
+        'refuse',
+        publishedAfter
+    )
     const open = new Map(read.map((note) => [note.path, note.open]))
-    const plan = withGuardedAfterPlan(sized.plan, selection, scan.guardedEntries, open)
+    const plan = withGuardedAfterPlan(unheld, selection, scan.guardedEntries, open)
     refuseAccept(plan, selection)
     // The published notes got their type in the scan. The new ones of the plan
-    // get theirs in one more question.
+    // get theirs in one more question. A canvas has no type.
     // The candidates of the pairings get theirs in the same question (R66).
     const newTypes = await noteTypesOf(
         device.noteTypes,
-        sortByCodePoint([...plan.publish, ...selection.pair.map((pairing) => pairing.to)])
+        sortByCodePoint(
+            [...plan.publish, ...selection.pair.map((pairing) => pairing.to)].filter(
+                (path) => !isCanvasFile(path)
+            )
+        )
     )
+    const withheldCards: WithheldCards[] = []
     const texts = new Map<string, NoteTexts>()
     const notes: {
-        aliases: readonly string[]
+        aliases?: readonly string[]
         attachments: readonly Attachment[]
         cleanedHash: string
         links: readonly NoteLink[]
@@ -1049,7 +1205,36 @@ async function recordOf(
         path: string
         sourceHash: string
     }[] = []
-    for (const { path, text, source, links, attachments } of read) {
+    for (const { path, text, source, links, attachments, canvas } of read) {
+        if (canvas !== undefined) {
+            // A canvas: no aliases, no type, no fingerprint (issue 163).
+            texts.set(path, {
+                source,
+                textHash: contentHash(text),
+                aliases: { aliases: [], reserved: [] },
+                cleaned: canvas.cleaned,
+                links,
+                attachments,
+                noteType: undefined,
+                fingerprint: undefined,
+                fingerprintIgnored: []
+            })
+            notes.push({
+                attachments,
+                cleanedHash: contentHash(canvas.cleaned),
+                links,
+                path,
+                sourceHash: contentHash(source)
+            })
+            if (canvas.withheld.length > 0) {
+                withheldCards.push({
+                    path,
+                    cards: canvas.withheld.length,
+                    files: sortByCodePoint([...new Set(canvas.withheld)])
+                })
+            }
+            continue
+        }
         const cleaned = cleanNote(source)
         const aliases = aliasesOf(source)
         const noteType = newTypes.get(path) ?? scan.noteTypes.get(path)
@@ -1097,6 +1282,7 @@ async function recordOf(
             new Map([...texts].map(([path, noteTexts]) => [path, noteTexts.attachments]))
         )
     )
+    withheldCards.sort((one, two) => compareCodePoints(one.path, two.path))
     return {
         plan,
         attachmentsRemoved,
@@ -1106,6 +1292,8 @@ async function recordOf(
         selection,
         texts,
         tooLarge,
+        withheldCards,
+        heldCanvases,
         configurationHash
     }
 }
@@ -1159,7 +1347,12 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
     const paths = sortByCodePoint(
         [...computed.plan.publish, ...computed.plan.update].filter((path) => {
             const source = computed.texts.get(path)?.source
-            return source !== undefined && hasListToRefresh(source) && !twins.has(path)
+            return (
+                source !== undefined &&
+                !isCanvasFile(path) &&
+                hasListToRefresh(source) &&
+                !twins.has(path)
+            )
         })
     )
     let refresh: RefreshResult = {
@@ -1194,6 +1387,8 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
                       : 'the Dataview Serializer did not refresh it')
         })),
         tooLarge: computed.tooLarge,
+        withheldCards: computed.withheldCards,
+        heldCanvases: computed.heldCanvases,
         configurationChanged: configurationChanged(computed.scan.edits, computed.configurationHash),
         ...(await foldersSincePublication(device, computed.scan.edits, computed.configurationHash)),
         listsRefreshed: sortByCodePoint([...refresh.written.keys()]),
@@ -1212,7 +1407,10 @@ function listsOfPlan(
     computed: Computed,
     refreshed: ReadonlySet<string>
 ): Pick<StoredPlan, 'listsNotRefreshed' | 'liveQueries'> {
-    const paths = [...computed.plan.publish, ...computed.plan.update]
+    // The rules of the frozen lists never read a canvas (R129, issue 161).
+    const paths = [...computed.plan.publish, ...computed.plan.update].filter(
+        (path) => !isCanvasFile(path)
+    )
     const sources = new Map([...computed.texts].map(([path, texts]) => [path, texts.source]))
     return {
         listsNotRefreshed: listsNotRefreshed(paths, sources, refreshed),
@@ -1416,20 +1614,27 @@ function entryOf(
     time: string,
     original: Original | undefined
 ): ManifestEntry {
+    // The entry of a canvas has no aliases, no type, no original and no
+    // fingerprints until issue 163 (R129, issue 161).
+    const canvas = isCanvasFile(path)
     const hashes = {
-        aliases: texts.aliases.aliases,
+        ...(canvas ? {} : { aliases: texts.aliases.aliases }),
         attachments: texts.attachments,
         cleanedHash: contentHash(texts.cleaned),
-        cleaningVersion: CLEANING_VERSION,
+        cleaningVersion: canvas ? CANVAS_CLEANING_VERSION : CLEANING_VERSION,
         // The fingerprint of the published text comes last (R108).
-        fingerprints: fingerprintsAfter(
-            before?.fingerprints,
-            texts.fingerprint,
-            texts.fingerprintIgnored
-        ),
+        ...(texts.fingerprint === undefined
+            ? {}
+            : {
+                  fingerprints: fingerprintsAfter(
+                      before?.fingerprints,
+                      texts.fingerprint,
+                      texts.fingerprintIgnored
+                  )
+              }),
         links: texts.links,
         ...(texts.noteType === undefined ? {} : { noteType: texts.noteType }),
-        ...(original === undefined ? {} : { original }),
+        ...(original === undefined || canvas ? {} : { original }),
         sourceHash: contentHash(texts.source)
     }
     if (before === undefined) {
@@ -1481,13 +1686,14 @@ function liveQueryWarnings(
     texts: ReadonlyMap<string, NoteTexts>,
     paths: readonly string[]
 ): { path: string; message: string }[] {
-    return liveQueries(paths, new Map([...texts].map(([path, note]) => [path, note.source]))).map(
-        (path) => ({
-            path,
-            message:
-                'the note has a live Dataview or Bases block with no frozen form: the page does not show it (REN-14)'
-        })
-    )
+    return liveQueries(
+        paths.filter((path) => !isCanvasFile(path)),
+        new Map([...texts].map(([path, note]) => [path, note.source]))
+    ).map((path) => ({
+        path,
+        message:
+            'the note has a live Dataview or Bases block with no frozen form: the page does not show it (REN-14)'
+    }))
 }
 
 /** The warning of a note that changed between the read of the tool and its write. */
@@ -1509,7 +1715,8 @@ async function correctState(
     const warnings: { path: string; message: string }[] = []
     for (const [path, note] of scan.notes) {
         const isPublished = published.has(path)
-        if (isPublished ? note.stateIsSet : !note.namesState) {
+        // A canvas has no state property: the tool never writes into one (R129).
+        if (isCanvasFile(path) || (isPublished ? note.stateIsSet : !note.namesState)) {
             continue
         }
         try {
@@ -1599,7 +1806,7 @@ async function usedKeys(
  * manifest entry. A forced removal and a takedown remove both (PUB-84).
  */
 function filesOfNote(path: string, id: string): readonly [string, string] {
-    return [`${NOTES_FOLDER}/${path}`, manifestFile(id)]
+    return [contentFileOf(path), manifestFile(id)]
 }
 
 /**
@@ -1926,7 +2133,7 @@ function storePathsOf(
         const id = journalMoves.has(`${from}\n${to}`) ? ids.get(to) : ids.get(from)
         if (id !== undefined) {
             ids.set(to, id)
-            for (const file of [...filesOfNote(from, id), `${NOTES_FOLDER}/${to}`]) {
+            for (const file of [...filesOfNote(from, id), contentFileOf(to)]) {
                 paths.add(file)
             }
         }
@@ -2036,7 +2243,7 @@ async function writeAll(
             targets.add(move.to)
             let text: string | undefined
             if (entry.state === 'published') {
-                const from = `${NOTES_FOLDER}/${move.from}`
+                const from = contentFileOf(move.from)
                 text = await device.store.read(from)
                 if (text === undefined) {
                     throw new Error(`the copy has no ${from}`)
@@ -2055,7 +2262,7 @@ async function writeAll(
     for (const { move, text } of steps) {
         try {
             if (text !== undefined && !rewritten.has(move.from)) {
-                const from = `${NOTES_FOLDER}/${move.from}`
+                const from = contentFileOf(move.from)
                 if (await journal.apply({ path: from, text: undefined })) {
                     written.push(from)
                 }
@@ -2070,7 +2277,7 @@ async function writeAll(
                 { path: manifestFile(entry.id), text: toCanonicalJson(entry) }
             ]
             if (text !== undefined && !removing.has(move.to)) {
-                files.push({ path: `${NOTES_FOLDER}/${move.to}`, text })
+                files.push({ path: contentFileOf(move.to), text })
             }
             for (const file of files) {
                 if (await journal.apply(file)) {
@@ -2168,7 +2375,7 @@ async function writeAll(
         const entry = entryOf(path, noteTexts, manifest.get(path), run.time, original)
         return {
             files: [
-                { path: `${NOTES_FOLDER}/${path}`, text: noteTexts.cleaned },
+                { path: contentFileOf(path), text: noteTexts.cleaned },
                 { path: manifestFile(entry.id), text: toCanonicalJson(entry) }
             ],
             entry,
@@ -2190,7 +2397,7 @@ async function writeAll(
             const unpublished: ManifestEntry = { ...entry, state: 'unpublished' }
             return {
                 files: [
-                    { path: `${NOTES_FOLDER}/${path}`, text: undefined },
+                    { path: contentFileOf(path), text: undefined },
                     { path: manifestFile(entry.id), text: toCanonicalJson(unpublished) }
                 ],
                 entry: unpublished,
@@ -2662,7 +2869,8 @@ async function removeState(
         return { propertyRemoved, warnings }
     }
     for (const path of paths) {
-        if (guardOfPath(path, configuration) !== undefined) {
+        // A canvas has no state property: the tool never writes into one (R129).
+        if (guardOfPath(path, configuration) !== undefined || isCanvasFile(path)) {
             continue
         }
         try {
@@ -2819,14 +3027,17 @@ async function applyCurrent(
     // publication: a note without a verified post is noindex (IDX-13).
     const originals = await checkOriginals(
         device.mainSite,
-        [...current.plan.publish, ...current.plan.update].map((path) => {
-            const noteTexts = current.texts.get(path)
-            return {
-                path,
-                noteType: noteTexts?.noteType,
-                source: noteTexts?.source ?? ''
-            }
-        }),
+        // A canvas has no original on the main site (R129).
+        [...current.plan.publish, ...current.plan.update]
+            .filter((path) => !isCanvasFile(path))
+            .map((path) => {
+                const noteTexts = current.texts.get(path)
+                return {
+                    path,
+                    noteType: noteTexts?.noteType,
+                    source: noteTexts?.source ?? ''
+                }
+            }),
         run.time
     )
     const head = await device.store.head()

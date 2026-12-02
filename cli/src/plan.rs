@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::attachments::{Attachment, TooLarge, sort_too_large};
+use crate::canvas::is_canvas_file;
 use crate::configuration::is_vault_path;
 use crate::device::Vault;
 use crate::edits::Event;
@@ -77,6 +78,13 @@ impl PublicationPlan {
             edits,
             guarded_attachments: Vec::new(),
         }
+    }
+
+    /// Takes the paths that the plan holds out of `publish` and `update`
+    /// (rule 9 of "The cleaned canvas", issue 161).
+    pub fn without_held(&mut self, held: &BTreeSet<String>) {
+        self.publish.retain(|path| !held.contains(path));
+        self.update.retain(|path| !held.contains(path));
     }
 
     /// Sets the published entries after the plan whose attachments list a
@@ -469,6 +477,11 @@ fn refuse_paths(selection: &Selection) -> Result<(), String> {
                 .filter(|path| !held_to(path)),
         )
         .collect();
+    let paired: BTreeSet<&str> = selection
+        .pair
+        .iter()
+        .flat_map(|pairing| [pairing.from.as_str(), pairing.to.as_str()])
+        .collect();
     // A path of accept has the form of a note too. It can be in another
     // list: a forced removal can also be named in remove.
     for path in all.iter().copied().chain(&selection.accept) {
@@ -478,8 +491,18 @@ fn refuse_paths(selection: &Selection) -> Result<(), String> {
         // Letter case is never ignored in the logic.
         #[allow(clippy::case_sensitive_file_extension_comparisons)]
         let is_note = path.ends_with(".md");
-        if !is_note {
-            return refuse(path, "is not a note: its name does not end in .md");
+        // A canvas is selected as a note (R129, issue 161), but a pairing
+        // names notes only: the renames of a canvas are issue 163.
+        let is_paired = paired.contains(path.as_str());
+        if !is_note && (is_paired || !is_canvas_file(path)) {
+            return refuse(
+                path,
+                if is_paired {
+                    "is not a note: its name does not end in .md"
+                } else {
+                    "is not a note or a canvas: its name does not end in .md or in .canvas"
+                },
+            );
         }
     }
     all.sort_unstable();
@@ -583,6 +606,9 @@ fn refuse_obsidian_paths(
 
 /// The vault path of a note without `.md`: the text of its URL.
 fn without_suffix(path: &str) -> &str {
+    if is_canvas_file(path) {
+        return path;
+    }
     path.strip_suffix(".md").unwrap_or(path)
 }
 

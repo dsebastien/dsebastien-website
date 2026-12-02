@@ -325,7 +325,9 @@ function planParts(planned: unknown): unknown {
         listsNotRefreshed,
         liveQueries,
         tooLarge,
-        configurationChanged
+        configurationChanged,
+        withheldCards,
+        heldCanvases
     } = planned as Record<string, unknown>
     return canonical({
         plan,
@@ -334,7 +336,12 @@ function planParts(planned: unknown): unknown {
         listsNotRefreshed,
         liveQueries,
         tooLarge,
-        configurationChanged
+        configurationChanged,
+        // The canvases of the plan (issue 161): the held paths, not their reasons.
+        withheldCards,
+        heldCanvases: Array.isArray(heldCanvases)
+            ? (heldCanvases as unknown[]).map((held) => (held as { path?: unknown }).path)
+            : heldCanvases
     })
 }
 

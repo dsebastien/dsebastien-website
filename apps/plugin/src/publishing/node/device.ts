@@ -380,9 +380,16 @@ const STATE_PATHS = [
     'edits.json',
     'manifest',
     'notes',
+    // The cleaned canvases (R129, issue 161) are checked as the cleaned notes.
+    'canvases',
     'renames.json',
     'withdrawn.json'
 ]
+
+/** True for a cleaned note or a cleaned canvas of the content store (R129, issue 161). */
+function isCleanedFile(path: string): boolean {
+    return path.startsWith('notes/') || path.startsWith('canvases/')
+}
 
 /**
  * The options of the comparison of the copy with its last commit: the line
@@ -492,9 +499,9 @@ function waysOut(different: readonly { code: string; path: string }[], folder: s
     const manifest = different.filter(
         (entry) =>
             !['configuration.json', 'edits.json', 'withdrawn.json'].includes(entry.path) &&
-            !entry.path.startsWith('notes/')
+            !isCleanedFile(entry.path)
     )
-    const notes = different.filter((entry) => entry.path.startsWith('notes/'))
+    const notes = different.filter((entry) => isCleanedFile(entry.path))
     if (notes.some((entry) => entry.code === 'skipped')) {
         ways.push(
             'Let git compare the cleaned notes again (git update-index --no-skip-worktree --no-assume-unchanged on the files that it skips)'
@@ -925,7 +932,8 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                     '-z',
                     '--untracked-files=no',
                     '--',
-                    'notes'
+                    'notes',
+                    'canvases'
                 ],
                 '',
                 COMPARE_OPTIONS
@@ -940,7 +948,8 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                 'manifest',
                 'renames.json',
                 'withdrawn.json',
-                'notes'
+                'notes',
+                'canvases'
             )
             // Git status trusts the stat data of a file: an edit of the same
             // size in the same second can look unchanged. So the text of each

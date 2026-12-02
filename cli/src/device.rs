@@ -545,6 +545,8 @@ impl ContentStore {
             "edits.json",
             "manifest",
             "notes",
+            // The cleaned canvases (R129, issue 161) are checked as the cleaned notes.
+            "canvases",
             "renames.json",
             "withdrawn.json",
         ])?;
@@ -1129,6 +1131,7 @@ impl ContentStore {
                 "--untracked-files=no",
                 "--",
                 "notes",
+                "canvases",
             ],
             &[],
         )?;
@@ -1143,6 +1146,7 @@ impl ContentStore {
             "edits.json",
             "withdrawn.json",
             "notes",
+            "canvases",
         ])?;
         let edited = self.edited_files()?;
         let different: Vec<(&str, &str)> = edited
@@ -1974,7 +1978,7 @@ fn ways_out(different: &[(&str, &str)], folder: &Path) -> String {
     ways.extend(tool_ways.iter().flatten().map(String::as_str));
     let notes: Vec<&str> = different
         .iter()
-        .filter(|(_, path)| path.starts_with("notes/"))
+        .filter(|(_, path)| is_cleaned_file(path))
         .map(|(code, _)| *code)
         .collect();
     if notes.contains(&"skipped") {
@@ -1985,7 +1989,7 @@ fn ways_out(different: &[(&str, &str)], folder: &Path) -> String {
         ways.push("Put the cleaned notes back with git checkout HEAD -- notes: a cleaned note that the copy lost would stay in the content store after its removal");
         let unwritable: Vec<String> = different
             .iter()
-            .filter(|(code, path)| path.starts_with("notes/") && code.contains('D'))
+            .filter(|(code, path)| is_cleaned_file(path) && code.contains('D'))
             .filter_map(|(_, path)| {
                 unwritable_cause(path, folder).map(|cause| format!("{path} ({cause})"))
             })
@@ -2008,7 +2012,7 @@ fn ways_out(different: &[(&str, &str)], folder: &Path) -> String {
             *path != "configuration.json"
                 && *path != "edits.json"
                 && *path != "withdrawn.json"
-                && !path.starts_with("notes/")
+                && !is_cleaned_file(path)
         })
         .map(|(code, _)| *code)
         .collect();
@@ -2025,6 +2029,11 @@ fn ways_out(different: &[(&str, &str)], folder: &Path) -> String {
         ways.push("Put the manifest back with git checkout HEAD -- manifest");
     }
     format!("{}. Only the tool writes the manifest", ways.join(". "))
+}
+
+/// True for a cleaned note or a cleaned canvas of the content store (R129, issue 161).
+fn is_cleaned_file(path: &str) -> bool {
+    path.starts_with("notes/") || path.starts_with("canvases/")
 }
 
 /// The number of writes of this process: each one has a hidden file of its

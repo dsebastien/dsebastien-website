@@ -1,0 +1,387 @@
+{
+    "about": "Shared cases of the cleaned canvas (documentation/Canonical Form.md, section \"Canvases\": the cleaned canvas, rule 4 of the entry of a canvas). One small vault for every case: files, the files of the scan and of the folders of the deny list; guarded, the files that a guard excludes (a folder of the deny list, the ignore property, an Obsidian twin); published, the notes and canvases that are published after the plan. Each case has a canvas at path, as a text or as bytes in hexadecimal (hex), and either held (the canvas is held with a message) or the cleaned canvas in the canonical form, the items of links, the link paths and paths of the attachments, and the file of each withheld card in the order of the nodes. The TypeScript tests and the Rust tests read this file. Every name is invented; each expected text was read and checked by hand against the rules.",
+    "files": [
+        "Boards/Beds.canvas",
+        "Boards/Shed.canvas",
+        "Boards/Draft board.canvas",
+        "Boards/Wall.CANVAS",
+        "10 Garden/Compost basics.md",
+        "10 Garden/Seed list.md",
+        "10 Garden/Plot notes.MD",
+        "Private/Plans.md",
+        "Private/Costs.md",
+        "Attachments/plot.png",
+        "Attachments/plot b.png",
+        "Attachments/plot b.png",
+        "Attachments/manual.pdf",
+        "Denied/key.png",
+        "Denied/Secret plan.md"
+    ],
+    "guarded": [
+        "Denied/key.png",
+        "Denied/Secret plan.md",
+        "Private/Costs.md",
+        "Attachments/plot b.png",
+        "Attachments/plot b.png"
+    ],
+    "published": ["10 Garden/Compost basics.md", "Boards/Shed.canvas", "Boards/Beds.canvas"],
+    "cases": [
+        {
+            "name": "the example of the canonical form: a text card, a withheld note with a heading, a group with an image, a node of a plugin and an edge to it",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Sow\\r\\nbeans\",\"x\":0,\"y\":0,\"width\":200,\"height\":60},{\"id\":\"f\",\"type\":\"file\",\"file\":\"Private/Plans.md\",\"subpath\":\"#Costs\",\"x\":0,\"y\":100,\"width\":200,\"height\":60,\"color\":\"4\"},{\"id\":\"g\",\"type\":\"group\",\"label\":\"North\",\"background\":\"Private/map.png\",\"x\":-20,\"y\":-20,\"width\":260,\"height\":200},{\"id\":\"p\",\"type\":\"mindmap\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}],\"edges\":[{\"id\":\"e1\",\"fromNode\":\"t\",\"toNode\":\"f\",\"label\":\"costs\"},{\"id\":\"e2\",\"fromNode\":\"t\",\"toNode\":\"p\"}],\"plugin\":{\"path\":\"Private/x.md\"}}",
+            "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e1\",\n      \"label\": \"costs\",\n      \"toNode\": \"f\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 60,\n      \"id\": \"t\",\n      \"text\": \"Sow\\nbeans\",\n      \"type\": \"text\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"4\",\n      \"height\": 60,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 200,\n      \"x\": 0,\n      \"y\": 100\n    },\n    {\n      \"height\": 200,\n      \"id\": \"g\",\n      \"label\": \"North\",\n      \"type\": \"group\",\n      \"width\": 260,\n      \"x\": -20,\n      \"y\": -20\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": ["Private/Plans.md"]
+        },
+        {
+            "name": "a card of a published note with a heading stays, and gives an item of links with its file as the link",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"10 Garden/Compost basics.md\",\"subpath\":\"#Turning the heap\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"10 Garden/Compost basics.md\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"subpath\": \"#Turning the heap\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [
+                {
+                    "link": "10 Garden/Compost basics.md",
+                    "path": "10 Garden/Compost basics.md"
+                }
+            ],
+            "attachments": [],
+            "withheld": []
+        },
+        {
+            "name": "a card of a note that is not published, of a note under a guard and of a note of a folder of the deny list are withheld, with no item",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"10 Garden/Seed list.md\",\"subpath\":\"#Beans\"},{\"id\":\"b\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Private/Costs.md\",\"color\":\"#ff0000\"},{\"id\":\"c\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Denied/Secret plan.md\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"color\": \"#ff0000\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": ["10 Garden/Seed list.md", "Private/Costs.md", "Denied/Secret plan.md"]
+        },
+        {
+            "name": "a card of a note that the manifest has as published but that the scan did not find is withheld",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"10 Garden/Gone.md\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": ["10 Garden/Gone.md"]
+        },
+        {
+            "name": "a card of an image is an attachment; a card of an image of the deny list, of an image with an Obsidian twin and of a missing image is withheld",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Attachments/plot.png\"},{\"id\":\"b\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Denied/key.png\"},{\"id\":\"c\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Attachments/plot b.png\"},{\"id\":\"d\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Attachments/none.png\"},{\"id\":\"e\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Attachments/manual.pdf\",\"subpath\":\"#page=2\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Attachments/plot.png\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"d\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"file\": \"Attachments/manual.pdf\",\n      \"height\": 50,\n      \"id\": \"e\",\n      \"subpath\": \"#page=2\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [
+                {
+                    "link": "Attachments/manual.pdf",
+                    "path": "Attachments/manual.pdf"
+                },
+                {
+                    "link": "Attachments/plot.png",
+                    "path": "Attachments/plot.png"
+                }
+            ],
+            "withheld": ["Denied/key.png", "Attachments/plot b.png", "Attachments/none.png"]
+        },
+        {
+            "name": "a card names its file exactly: another letter case, a link path and a path from the folder of the canvas are withheld",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"10 Garden/compost basics.md\"},{\"id\":\"b\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Compost basics.md\"},{\"id\":\"c\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Compost basics\"},{\"id\":\"d\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"/10 Garden/Compost basics.md\"},{\"id\":\"e\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"../10 Garden/Compost basics.md\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"d\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"e\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": [
+                "10 Garden/compost basics.md",
+                "Compost basics.md",
+                "Compost basics",
+                "/10 Garden/Compost basics.md",
+                "../10 Garden/Compost basics.md"
+            ]
+        },
+        {
+            "name": "a card of a published canvas stays and gives no item; a card of a canvas that is not published, of a name in .CANVAS and of a note in .MD is withheld",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Boards/Shed.canvas\"},{\"id\":\"b\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Boards/Draft board.canvas\"},{\"id\":\"c\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Boards/Wall.CANVAS\"},{\"id\":\"d\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"10 Garden/Plot notes.MD\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"file\": \"Boards/Shed.canvas\",\n      \"height\": 50,\n      \"id\": \"a\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"d\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": [
+                "Boards/Draft board.canvas",
+                "Boards/Wall.CANVAS",
+                "10 Garden/Plot notes.MD"
+            ]
+        },
+        {
+            "name": "the links of a text card follow the rules of a note: a note that is not published gives its item, a file under a guard and a canvas give none",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"See [[Seed list]] and [[Compost basics#Turning]].\\n![[plot.png]] and [the key](../Denied/key.png)\\n[[Secret plan]], [[Shed.canvas]], [[Costs]]\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"text\": \"See [[Seed list]] and [[Compost basics#Turning]].\\n![[plot.png]] and [the key](../Denied/key.png)\\n[[Secret plan]], [[Shed.canvas]], [[Costs]]\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [
+                {
+                    "link": "Compost basics",
+                    "path": "10 Garden/Compost basics.md"
+                },
+                {
+                    "link": "Seed list",
+                    "path": "10 Garden/Seed list.md"
+                }
+            ],
+            "attachments": [
+                {
+                    "link": "plot.png",
+                    "path": "Attachments/plot.png"
+                }
+            ],
+            "withheld": []
+        },
+        {
+            "name": "a text link and a card of the same file give one item; the item of the text comes first",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"![[Attachments/plot.png]] and [[10 Garden/Compost basics.md]]\"},{\"id\":\"b\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Attachments/plot.png\"},{\"id\":\"c\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"10 Garden/Compost basics.md\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"a\",\n      \"text\": \"![[Attachments/plot.png]] and [[10 Garden/Compost basics.md]]\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"file\": \"Attachments/plot.png\",\n      \"height\": 50,\n      \"id\": \"b\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"file\": \"10 Garden/Compost basics.md\",\n      \"height\": 50,\n      \"id\": \"c\",\n      \"type\": \"file\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [
+                {
+                    "link": "10 Garden/Compost basics.md",
+                    "path": "10 Garden/Compost basics.md"
+                }
+            ],
+            "attachments": [
+                {
+                    "link": "Attachments/plot.png",
+                    "path": "Attachments/plot.png"
+                }
+            ],
+            "withheld": []
+        },
+        {
+            "name": "a key that the allow list does not name is left out of every node and edge, also a key that names a file",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"t\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"Plain\",\"file\":\"Private/Plans.md\",\"styleAttributes\":{\"shape\":\"pill\"}},{\"id\":\"l\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\",\"url\":\"https://example.org/beds\",\"file\":\"Private/Costs.md\"},{\"id\":\"g\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"group\",\"file\":\"Private/Plans.md\",\"background\":\"Denied/key.png\",\"backgroundStyle\":\"cover\"},{\"id\":\"f\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Private/Plans.md\",\"text\":\"Private/Plans.md\",\"url\":\"Private/Plans.md\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"t\",\"toNode\":\"f\",\"fromEnd\":\"arrow\",\"toEnd\":\"none\",\"fromSide\":\"top\",\"toSide\":\"left\",\"label\":\"leads to\",\"color\":\"2\",\"path\":\"Private/Plans.md\"}]}",
+            "cleaned": "{\n  \"edges\": [\n    {\n      \"color\": \"2\",\n      \"fromEnd\": \"arrow\",\n      \"fromNode\": \"t\",\n      \"fromSide\": \"top\",\n      \"id\": \"e\",\n      \"label\": \"leads to\",\n      \"toEnd\": \"none\",\n      \"toNode\": \"f\",\n      \"toSide\": \"left\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Plain\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"l\",\n      \"type\": \"link\",\n      \"url\": \"https://example.org/beds\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": ["Private/Plans.md"]
+        },
+        {
+            "name": "a node of a plugin is left out whole, whatever its keys, and so are its edges",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"t\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"Kept\"},{\"id\":\"p\",\"type\":\"excalidraw\",\"x\":1.5,\"file\":\"Private/Plans.md\"},{\"type\":\"File\"}],\"edges\":[{\"id\":\"e1\",\"fromNode\":\"t\",\"toNode\":\"p\"},{\"id\":\"e2\",\"fromNode\":\"p\",\"toNode\":\"t\"},{\"id\":\"e3\",\"fromNode\":\"t\",\"toNode\":\"nothing\"},{\"id\":\"e4\",\"fromNode\":\"t\",\"toNode\":\"t\"}]}",
+            "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e4\",\n      \"toNode\": \"t\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Kept\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": []
+        },
+        {
+            "name": "an edge of a withheld card stays",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"t\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"Costs\"},{\"id\":\"f\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Private/Plans.md\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"t\",\"toNode\":\"f\",\"label\":\"the private plan\"}]}",
+            "cleaned": "{\n  \"edges\": [\n    {\n      \"fromNode\": \"t\",\n      \"id\": \"e\",\n      \"label\": \"the private plan\",\n      \"toNode\": \"f\"\n    }\n  ],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Costs\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"f\",\n      \"type\": \"withheld\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": ["Private/Plans.md"]
+        },
+        {
+            "name": "a text keeps a carriage return alone; a pair with a line feed becomes a line feed; labels keep theirs",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"t\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"one\\r\\ntwo\\rthree\\n\"},{\"id\":\"g\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"group\",\"label\":\"a\\r\\nb\"}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"one\\ntwo\\rthree\\n\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    },\n    {\n      \"height\": 50,\n      \"id\": \"g\",\n      \"label\": \"a\\r\\nb\",\n      \"type\": \"group\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": []
+        },
+        {
+            "name": "a whole number in another form is that number: 1.0, -0, 1e2",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"\",\"x\":1.0,\"y\":-0,\"width\":1e2,\"height\":9007199254740991}]}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 9007199254740991,\n      \"id\": \"t\",\n      \"text\": \"\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 1,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": []
+        },
+        {
+            "name": "an empty object is a canvas with no node and no edge",
+            "path": "Boards/Beds.canvas",
+            "text": "{}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": []\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": []
+        },
+        {
+            "name": "a canvas with spaces and line ends of Windows around its data",
+            "path": "Boards/Beds.canvas",
+            "text": "\r\n  {\"nodes\": [], \"edges\": []}\r\n",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": []\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": []
+        },
+        {
+            "name": "not JSON",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\": [",
+            "held": true
+        },
+        {
+            "name": "a byte order mark",
+            "path": "Boards/Beds.canvas",
+            "text": "﻿{\"nodes\": []}",
+            "held": true
+        },
+        {
+            "name": "bytes that are not UTF-8",
+            "path": "Boards/Beds.canvas",
+            "hex": "7b226e6f646573223a5b7b226964223a2280ff227d5d7d",
+            "held": true
+        },
+        {
+            "name": "a key two times in one object",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\": [], \"nodes\": []}",
+            "held": true
+        },
+        {
+            "name": "a list at the top",
+            "path": "Boards/Beds.canvas",
+            "text": "[]",
+            "held": true
+        },
+        {
+            "name": "a text at the top",
+            "path": "Boards/Beds.canvas",
+            "text": "\"canvas\"",
+            "held": true
+        },
+        {
+            "name": "nodes that are not a list",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\": {}}",
+            "held": true
+        },
+        {
+            "name": "edges that are null",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"edges\": null}",
+            "held": true
+        },
+        {
+            "name": "a node that is not an object",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[\"Private/Plans.md\"]}",
+            "held": true
+        },
+        {
+            "name": "a node with no type",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}]}",
+            "held": true
+        },
+        {
+            "name": "a node whose type is a number",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":1}]}",
+            "held": true
+        },
+        {
+            "name": "a place with a fraction",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":1.5,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"\"}]}",
+            "held": true
+        },
+        {
+            "name": "a size as a text",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":\"100\",\"height\":50,\"type\":\"text\",\"text\":\"\"}]}",
+            "held": true
+        },
+        {
+            "name": "a place too large for both languages",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"\",\"x\":9007199254740992,\"y\":0,\"width\":1,\"height\":1}]}",
+            "held": true
+        },
+        {
+            "name": "a node with no id",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"type\":\"group\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}]}",
+            "held": true
+        },
+        {
+            "name": "a color that is null",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"group\",\"color\":null}]}",
+            "held": true
+        },
+        {
+            "name": "a text card with no text",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\"}]}",
+            "held": true
+        },
+        {
+            "name": "a file card whose file is not a text",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":[\"Private/Plans.md\"]}]}",
+            "held": true
+        },
+        {
+            "name": "a subpath that is not a text",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"file\",\"file\":\"Attachments/plot.png\",\"subpath\":2}]}",
+            "held": true
+        },
+        {
+            "name": "a link card with no address",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"link\"}]}",
+            "held": true
+        },
+        {
+            "name": "a label of a group that is not a text",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"group\",\"label\":true}]}",
+            "held": true
+        },
+        {
+            "name": "an edge that is not an object",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[],\"edges\":[7]}",
+            "held": true
+        },
+        {
+            "name": "an edge with no toNode",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"a\"}]}",
+            "held": true
+        },
+        {
+            "name": "an edge with a side that JSON Canvas does not have",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"a\",\"fromSide\":\"middle\"}]}",
+            "held": true
+        },
+        {
+            "name": "an edge with an end that JSON Canvas does not have",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"a\",\"x\":0,\"y\":0,\"width\":100,\"height\":50,\"type\":\"text\",\"text\":\"\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"a\",\"toEnd\":\"circle\"}]}",
+            "held": true
+        },
+        {
+            "name": "an edge to no node whose label is not a text is held, as the form comes first",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[],\"edges\":[{\"id\":\"e\",\"fromNode\":\"x\",\"toNode\":\"y\",\"label\":3}]}",
+            "held": true
+        },
+        {
+            "name": "a card of a text outside ASCII and a key at the top that is not ASCII",
+            "path": "Boards/Beds.canvas",
+            "text": "{\"nodes\":[{\"id\":\"é\",\"type\":\"text\",\"text\":\"Café 🌱\",\"x\":0,\"y\":0,\"width\":1,\"height\":1}],\"été\":1}",
+            "cleaned": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 1,\n      \"id\": \"é\",\n      \"text\": \"Café 🌱\",\n      \"type\": \"text\",\n      \"width\": 1,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n",
+            "links": [],
+            "attachments": [],
+            "withheld": []
+        }
+    ]
+}

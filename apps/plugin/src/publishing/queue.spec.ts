@@ -699,8 +699,11 @@ describe('status of the fixture vault', () => {
         expect(queue.new.filter((path) => path.startsWith('80 Templates/'))).toEqual([])
         expect(queue.new.filter((path) => path.startsWith('90 Locked Shed/'))).toEqual([])
         expect(queue.new).not.toContain('10 Garden/Neighbour dispute.md')
-        // Only notes: no attachment, no canvas.
-        expect(queue.new.filter((path) => !path.endsWith('.md'))).toEqual([])
+        // Only notes and canvases: no attachment. A canvas is a candidate
+        // as a note is (R129, issue 161).
+        expect(queue.new.filter((path) => !path.endsWith('.md'))).toEqual([
+            '50 Field guide/Bed layout.canvas'
+        ])
     })
 
     test('writes nothing into the vault and into the copy of the content store, but the stored state of the device', async () => {

@@ -553,13 +553,15 @@ export function outcomeOfPlan(stored: StoredPlan): ToolOutcome {
             ...(stored.configurationFolders === undefined
                 ? {}
                 : { configurationFolders: stored.configurationFolders }),
+            heldCanvases: stored.heldCanvases,
             id: stored.id,
             listsNotRefreshed: stored.listsNotRefreshed,
             listsNotRefreshedReasons: stored.listsNotRefreshedReasons,
             liveQueries: stored.liveQueries,
             offline: stored.offline,
             plan: stored.plan,
-            tooLarge: stored.tooLarge
+            tooLarge: stored.tooLarge,
+            withheldCards: stored.withheldCards
         })
     }
 }

@@ -44,8 +44,10 @@ pub struct Fingerprints {
 #[serde(rename_all = "camelCase")]
 pub struct ManifestEntry {
     /// The aliases of the note that get a URL, each one time, in the order of
-    /// the code points.
-    pub aliases: Vec<String>,
+    /// the code points. The entry of a canvas has no such key (R129, issue
+    /// 161); the entry of a note always has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aliases: Option<Vec<String>>,
     /// The links of the note that lead to a file that is not a note, with the
     /// facts of the file, sorted by their link path.
     pub attachments: Vec<Attachment>,
@@ -151,6 +153,12 @@ pub fn is_note_path(path: &str) -> bool {
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
     let is_note = path.ends_with(".md");
     is_vault_path(path) && is_note
+}
+
+/// True when the path is the vault path of a note or of a canvas (R129, issue
+/// 161): the path of a manifest entry.
+pub fn is_entry_path(path: &str) -> bool {
+    is_note_path(path) || (is_vault_path(path) && crate::canvas::is_canvas_file(path))
 }
 
 /// True when the text has the form of the identity of a note: 16 hexadecimal
@@ -352,9 +360,24 @@ fn parse_manifest_entry(text: &str) -> Option<ManifestEntry> {
         "unpublished" => State::Unpublished,
         _ => return None,
     };
-    // Texts, each one time, in the order of the code points.
-    let aliases =
-        list_of("aliases").filter(|aliases| aliases.windows(2).all(|pair| pair[0] < pair[1]))?;
+    let path = text_of("path").filter(|path| is_entry_path(path))?;
+    // The entry of a canvas has no aliases, no note type and no original
+    // (R129, issue 161); the entry of a note always has its aliases: texts,
+    // each one time, in the order of the code points.
+    let aliases = if crate::canvas::is_canvas_file(&path) {
+        if entry.contains_key("aliases")
+            || entry.contains_key("noteType")
+            || entry.contains_key("original")
+        {
+            return None;
+        }
+        None
+    } else {
+        Some(
+            list_of("aliases")
+                .filter(|aliases| aliases.windows(2).all(|pair| pair[0] < pair[1]))?,
+        )
+    };
     // No key: the note has no type.
     let note_type = match entry.get("noteType") {
         None => None,
@@ -389,7 +412,7 @@ fn parse_manifest_entry(text: &str) -> Option<ManifestEntry> {
         links: link_list(entry.get("links")?)?,
         note_type,
         original,
-        path: text_of("path").filter(|path| is_note_path(path))?,
+        path,
         source_hash: text_of("sourceHash")?,
         state,
         update_held,

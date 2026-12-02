@@ -12,6 +12,10 @@ use crate::attachments::{
     Attachment, MAX_ATTACHMENT_SIZE, RemovedAttachment, TooLarge, key_of, removed_attachments,
 };
 use crate::canonical::to_canonical_json;
+use crate::canvas::{
+    CANVAS_CLEANING_VERSION, CANVASES_FOLDER, CanvasContext, clean_canvas, content_file_of,
+    is_canvas_file, read_canvas,
+};
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
 use crate::configuration::{CONFIGURATION_FILE, Configuration, is_vault_path, parse_configuration};
 use crate::device::{
@@ -351,6 +355,7 @@ fn is_store_path(path: &str) -> bool {
             || path == EDITS_FILE
             || path == WITHDRAWN_FILE
             || path.starts_with(&format!("{NOTES_FOLDER}/"))
+            || path.starts_with(&format!("{CANVASES_FOLDER}/"))
             || (path.starts_with(&format!("{MANIFEST_FOLDER}/")) && path.split('/').count() == 2))
 }
 
@@ -466,9 +471,27 @@ struct NoteTexts {
     attachments: Vec<Attachment>,
     note_type: Option<NoteType>,
     /// The fingerprint of the text (R108), and the properties that it leaves
-    /// out.
-    fingerprint: String,
+    /// out. A canvas has none (issue 163).
+    fingerprint: Option<String>,
     fingerprint_ignored: Vec<String>,
+}
+
+/// The withheld cards of one canvas of a plan (R129, D27).
+#[derive(Debug, Serialize)]
+struct WithheldCards {
+    /// The vault path of the canvas.
+    path: String,
+    /// The number of its withheld cards.
+    cards: usize,
+    /// The file of each withheld card, each one time, in the order of the code points.
+    files: Vec<String>,
+}
+
+/// A canvas that a plan holds: not JSON Canvas, or a note keeps its URL (issue 161).
+#[derive(Debug, Serialize)]
+struct HeldCanvas {
+    path: String,
+    reason: String,
 }
 
 /// A plan with everything that its publication needs.
@@ -491,6 +514,10 @@ struct Computed {
     /// The notes that the plan holds for the size limit of an attachment
     /// (issue 72).
     too_large: Vec<TooLarge>,
+    /// The withheld cards of each canvas of the plan (R129, D27).
+    withheld_cards: Vec<WithheldCards>,
+    /// The canvases that the plan holds (rule 9 of "The cleaned canvas").
+    held_canvases: Vec<HeldCanvas>,
     /// The hash of the configuration that the plan read, as the record holds
     /// it.
     configuration_hash: String,
@@ -513,26 +540,50 @@ fn record_for(
     // selection comes from the queue of the same scan.
     let selection = &selection_of(&scan);
     let (mut plan, too_large) = plan_with_sizes(&device.vault, &scan, selection)?;
+    // A canvas that is not JSON Canvas, or whose URL a note keeps, is held as
+    // a note above the size limit is (rule 9 of "The cleaned canvas").
+    let held_canvases =
+        held_canvases_of(device, &scan, plan.publish().iter().chain(plan.update()))?;
+    plan.without_held(&held_canvases.iter().map(|held| held.path.clone()).collect());
+    let published_after = published_after_plan(&scan, &plan);
     // The sources and the attachments of the notes to publish and to update
     // come first: guardedAttachments reads the entries after the plan.
-    let (read, open) = read_planned(device, &scan, &plan)?;
+    let (read, open) = read_planned(device, &scan, &plan, &published_after)?;
     // Before the question to the Starter Kit: a path of accept that the plan
     // does not name stops the plan (rule 8 of the selection).
     plan.set_guarded_attachments(guarded_attachments(device, &scan, &plan, selection, &open));
     refuse_accept(&plan, selection)?;
     // The published notes got their type in the scan. The new ones of the
     // plan get theirs in one more question.
-    // The candidates of the pairings get theirs in the same question (R66).
+    // The candidates of the pairings get theirs in the same question (R66). A
+    // canvas has no type.
     let mut question: Vec<String> = plan
         .publish()
         .iter()
         .chain(selection.pair().iter().map(|pairing| &pairing.to))
+        .filter(|path| !is_canvas_file(path))
         .cloned()
         .collect();
     sort_by_code_point(&mut question);
     let new_types = note_types_of(&device.note_types, &question)?;
     let mut texts = BTreeMap::new();
-    for (path, source, links, attachments, fingerprint) in read {
+    let mut withheld_cards = Vec::new();
+    for ReadNote {
+        path,
+        source,
+        links,
+        attachments,
+        fingerprint,
+        canvas,
+    } in read
+    {
+        if let Some(canvas) = canvas {
+            let (canvas_texts, withheld) =
+                canvas_texts_of(&path, source, links, attachments, canvas);
+            withheld_cards.extend(withheld);
+            texts.insert(path, canvas_texts);
+            continue;
+        }
         let cleaned = clean_note(&source);
         let note_type = new_types
             .get(&path)
@@ -552,24 +603,7 @@ fn record_for(
             },
         );
     }
-    // The map gives the notes in the order of their paths.
-    let notes = texts
-        .iter()
-        .map(|(path, texts)| {
-            let mut note = json!({
-                "aliases": texts.aliases.aliases,
-                "attachments": to_value(&texts.attachments)?,
-                "cleanedHash": content_hash(&texts.cleaned),
-                "links": to_value(&texts.links)?,
-                "path": path,
-                "sourceHash": content_hash(&texts.source),
-            });
-            if let Some(note_type) = &texts.note_type {
-                note["noteType"] = to_value(note_type)?;
-            }
-            Ok(note)
-        })
-        .collect::<Result<Vec<Value>, String>>()?;
+    let notes = record_notes(&texts)?;
     let record = canonical(&json!({
         "plan": to_value(&plan)?,
         "selection": to_value(selection)?,
@@ -589,6 +623,7 @@ fn record_for(
         published_attachments(&scan.manifest),
         attachments_after_plan(&scan.manifest, &plan, &planned).into_iter(),
     );
+    withheld_cards.sort_by(|one, two| one.path.cmp(&two.path));
     Ok(Computed {
         plan,
         attachments_removed,
@@ -598,17 +633,195 @@ fn record_for(
         selection: selection.clone(),
         texts,
         too_large,
+        withheld_cards,
+        held_canvases,
         configuration_hash,
     })
 }
 
+/// The notes and the canvases that are published after the plan: a card of a
+/// canvas shows only them (rule 5 of "The cleaned canvas").
+fn published_after_plan(scan: &Scan, plan: &PublicationPlan) -> BTreeSet<String> {
+    let leaving: BTreeSet<&String> = plan.forced_remove().iter().chain(plan.remove()).collect();
+    scan.manifest
+        .iter()
+        .filter(|(path, entry)| entry.state == State::Published && !leaving.contains(path))
+        .map(|(path, _)| path.clone())
+        .chain(plan.publish().iter().cloned())
+        .collect()
+}
+
+/// The notes of the state of a record. The map gives them in the order of
+/// their paths.
+fn record_notes(texts: &BTreeMap<String, NoteTexts>) -> Result<Vec<Value>, String> {
+    texts
+        .iter()
+        .map(|(path, texts)| {
+            let mut note = json!({
+                "attachments": to_value(&texts.attachments)?,
+                "cleanedHash": content_hash(&texts.cleaned),
+                "links": to_value(&texts.links)?,
+                "path": path,
+                "sourceHash": content_hash(&texts.source),
+            });
+            // A canvas has no aliases, and no type.
+            if !is_canvas_file(path) {
+                note["aliases"] = json!(texts.aliases.aliases);
+            }
+            if let Some(note_type) = &texts.note_type {
+                note["noteType"] = to_value(note_type)?;
+            }
+            Ok(note)
+        })
+        .collect()
+}
+
+/// The texts of a canvas of a plan, and its withheld cards when it has some
+/// (R129, D27): no aliases, no type, no fingerprint (issue 163).
+fn canvas_texts_of(
+    path: &str,
+    source: String,
+    links: Vec<NoteLink>,
+    attachments: Vec<Attachment>,
+    canvas: ReadCanvasNote,
+) -> (NoteTexts, Option<WithheldCards>) {
+    let withheld = (!canvas.withheld.is_empty()).then(|| WithheldCards {
+        path: path.to_owned(),
+        cards: canvas.withheld.len(),
+        // The set gives the files in the order of the code points.
+        files: canvas
+            .withheld
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect(),
+    });
+    let texts = NoteTexts {
+        aliases: Aliases::default(),
+        source,
+        cleaned: canvas.cleaned,
+        links,
+        attachments,
+        note_type: None,
+        fingerprint: None,
+        fingerprint_ignored: Vec::new(),
+    };
+    (texts, withheld)
+}
+
 /// A note of `publish` or `update` as the plan reads it: its path, its
 /// source, its links, its attachments and its fingerprint (R108).
-type ReadNote = (String, String, Vec<NoteLink>, Vec<Attachment>, String);
+struct ReadNote {
+    path: String,
+    source: String,
+    links: Vec<NoteLink>,
+    attachments: Vec<Attachment>,
+    /// `None` for a canvas.
+    fingerprint: Option<String>,
+    /// The cleaned canvas and the files of its withheld cards, for a canvas (R129).
+    canvas: Option<ReadCanvasNote>,
+}
+
+/// What the plan reads of a canvas more than of a note.
+struct ReadCanvasNote {
+    cleaned: String,
+    withheld: Vec<String>,
+}
 
 /// The hashes that each note of `publish` or `update` lists from a file under
 /// no guard, by its path.
 type OpenHashes = BTreeMap<String, BTreeSet<String>>;
+
+/// The canvases of a plan that it holds (rule 9 of "The cleaned canvas"): a
+/// canvas that is not JSON Canvas, or whose URL a note keeps (rule 6 of "The
+/// selection and the guards of a canvas"). Each with its reason, sorted by
+/// path.
+fn held_canvases_of<'a>(
+    device: &Device,
+    scan: &Scan,
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<Vec<HeldCanvas>, String> {
+    let mut held = Vec::new();
+    for path in paths.filter(|path| is_canvas_file(path)) {
+        let note = format!("{path}.md");
+        if scan.notes.contains_key(&note) || scan.is_published(&note) {
+            held.push(HeldCanvas {
+                path: path.clone(),
+                reason: format!("the note \"{note}\" has the same address, and keeps it"),
+            });
+            continue;
+        }
+        let bytes = device
+            .vault
+            .read_bytes(path)
+            .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
+        if let Some(Err(reason)) = bytes.as_deref().map(read_canvas) {
+            held.push(HeldCanvas {
+                path: path.clone(),
+                reason,
+            });
+        }
+    }
+    held.sort_by(|one, two| one.path.cmp(&two.path));
+    Ok(held)
+}
+
+/// Reads a canvas of a plan (R129, issue 161): its cleaned canvas, with its
+/// links, its attachments and its withheld cards. The plan held it already
+/// when it is not JSON Canvas.
+fn read_canvas_note(
+    device: &Device,
+    scan: &Scan,
+    path: &str,
+    published_after: &BTreeSet<String>,
+) -> Result<(ReadNote, BTreeSet<String>), String> {
+    let bytes = device
+        .vault
+        .read_bytes(path)
+        .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?
+        .ok_or_else(|| format!("\"{path}\" does not exist in the vault any more"))?;
+    let read = read_canvas(&bytes)
+        .map_err(|reason| format!("\"{path}\" cannot be published: {reason}"))?;
+    let files: BTreeSet<String> = scan
+        .notes
+        .keys()
+        .chain(scan.others.iter())
+        .cloned()
+        .collect();
+    let context = CanvasContext {
+        files: &files,
+        guarded: &scan.guarded,
+        published: published_after,
+        index: &scan.index,
+    };
+    let cleaned = clean_canvas(&read, path, &context);
+    let attachments = attachments_of(&cleaned.targets.files, &device.vault, &scan.files)?;
+    let open = attachments
+        .iter()
+        .filter(|attachment| {
+            !scan.is_guarded_file(&device.vault, &attachment.path, &attachment.hash)
+        })
+        .map(|attachment| attachment.hash.clone())
+        .collect();
+    // A canvas that is not held is JSON, so it is valid UTF-8.
+    let source = String::from_utf8(bytes)
+        .map_err(|_| format!("\"{path}\" cannot be published: the canvas is not JSON"))?;
+    Ok((
+        ReadNote {
+            path: path.to_owned(),
+            source,
+            links: cleaned.targets.links,
+            attachments,
+            fingerprint: None,
+            canvas: Some(ReadCanvasNote {
+                cleaned: cleaned.cleaned,
+                withheld: cleaned.withheld,
+            }),
+        },
+        open,
+    ))
+}
 
 /// Reads the notes to publish and to update, and gives with them, for each
 /// note, the hashes that it lists from a file under no guard (issue 108).
@@ -616,10 +829,17 @@ fn read_planned(
     device: &Device,
     scan: &Scan,
     plan: &PublicationPlan,
+    published_after: &BTreeSet<String>,
 ) -> Result<(Vec<ReadNote>, OpenHashes), String> {
     let mut read = Vec::new();
     let mut open = OpenHashes::new();
     for path in plan.publish().iter().chain(plan.update()) {
+        if is_canvas_file(path) {
+            let (note, hashes) = read_canvas_note(device, scan, path, published_after)?;
+            open.insert(path.clone(), hashes);
+            read.push(note);
+            continue;
+        }
         let text = device
             .vault
             .read(path)
@@ -640,13 +860,14 @@ fn read_planned(
         );
         // The fingerprint of the text, with the list of the configuration (R108).
         let fingerprint = fingerprint_of(&text, &scan.configuration.fingerprint_ignored_properties);
-        read.push((
-            path.clone(),
+        read.push(ReadNote {
+            path: path.clone(),
             source,
-            targets.links,
+            links: targets.links,
             attachments,
-            fingerprint,
-        ));
+            fingerprint: Some(fingerprint),
+            canvas: None,
+        });
     }
     Ok((read, open))
 }
@@ -814,6 +1035,8 @@ pub fn plan(device: &Device, selection: &Selection, run: &Run) -> Result<String,
         "offline": !computed.reached,
         "plan": to_value(&computed.plan)?,
         "tooLarge": to_value(&computed.too_large)?,
+        "withheldCards": to_value(&computed.withheld_cards)?,
+        "heldCanvases": to_value(&computed.held_canvases)?,
     });
     if let Some(folders) =
         folders_since_publication(device, &computed.scan.edits, &computed.configuration_hash)
@@ -1112,20 +1335,32 @@ fn entry_of(
     time: &str,
     original: Option<&Original>,
 ) -> ManifestEntry {
+    // The entry of a canvas has no aliases, no type, no original and no
+    // fingerprints until issue 163 (R129, issue 161).
+    let canvas = is_canvas_file(path);
     let cleaned_hash = content_hash(&texts.cleaned);
     let source_hash = content_hash(&texts.source);
+    let cleaning_version = if canvas {
+        CANVAS_CLEANING_VERSION
+    } else {
+        CLEANING_VERSION
+    };
+    let aliases = (!canvas).then(|| texts.aliases.aliases.clone());
+    let original = original.filter(|_| !canvas);
     // The fingerprint of the published text comes last (R108).
-    let fingerprints = Some(fingerprints_after(
-        before.and_then(|before| before.fingerprints.as_ref()),
-        &texts.fingerprint,
-        &texts.fingerprint_ignored,
-    ));
+    let fingerprints = texts.fingerprint.as_ref().map(|fingerprint| {
+        fingerprints_after(
+            before.and_then(|before| before.fingerprints.as_ref()),
+            fingerprint,
+            &texts.fingerprint_ignored,
+        )
+    });
     let Some(before) = before else {
         return ManifestEntry {
-            aliases: texts.aliases.aliases.clone(),
+            aliases,
             attachments: texts.attachments.clone(),
             cleaned_hash,
-            cleaning_version: CLEANING_VERSION,
+            cleaning_version,
             fingerprints,
             first_published: time.to_owned(),
             former_paths: Vec::new(),
@@ -1145,11 +1380,11 @@ fn entry_of(
     // the author did not edit the note (PUB-24, PUB-71).
     let edited = before.source_hash != source_hash;
     ManifestEntry {
-        aliases: texts.aliases.aliases.clone(),
+        aliases,
         attachments: texts.attachments.clone(),
         cleaned_hash,
-        cleaning_version: CLEANING_VERSION,
-        fingerprints,
+        cleaning_version,
+        fingerprints: fingerprints.or_else(|| before.fingerprints.clone()),
         last_published: if edited {
             time.to_owned()
         } else {
@@ -1190,7 +1425,7 @@ fn note_unit(
     Ok(Unit {
         files: vec![
             StoreFile {
-                path: format!("{NOTES_FOLDER}/{path}"),
+                path: content_file_of(path),
                 text: Some(texts.cleaned.clone()),
             },
             StoreFile {
@@ -1214,7 +1449,7 @@ fn removal_unit(path: &str, before: Option<&ManifestEntry>) -> Result<Unit, Stri
     Ok(Unit {
         files: vec![
             StoreFile {
-                path: format!("{NOTES_FOLDER}/{path}"),
+                path: content_file_of(path),
                 text: None,
             },
             StoreFile {
@@ -1601,7 +1836,7 @@ fn repair_storage(
 /// The two files of a note in the content store: its cleaned note and its
 /// manifest entry. A forced removal and a takedown remove both (PUB-84).
 fn files_of_note(path: &str, id: &str) -> [String; 2] {
-    [format!("{NOTES_FOLDER}/{path}"), manifest_file(id)]
+    [content_file_of(path), manifest_file(id)]
 }
 
 /// The keys of the attachments of the published entries of a manifest, with
@@ -1639,7 +1874,7 @@ fn store_paths_of(
         .cloned();
         if let Some(id) = id {
             paths.extend(files_of_note(&one.from, &id));
-            paths.insert(format!("{NOTES_FOLDER}/{}", one.to));
+            paths.insert(content_file_of(&one.to));
             ids.insert(one.to.as_str(), id);
         }
     }
@@ -1776,7 +2011,8 @@ fn correct_state(device: &Device, scan: &Scan, published: &BTreeSet<String>) -> 
         } else {
             !note.names_state
         };
-        if is_right {
+        // A canvas has no state property: the tool never writes into one (R129).
+        if is_right || is_canvas_file(path) {
             continue;
         }
         let mut warn = |message: String| {
@@ -1966,7 +2202,7 @@ fn apply_store_moves(
             .ok_or("the note has no manifest entry")?;
             manifest.insert(one.to.clone(), entry.clone());
             let text = if entry.state == State::Published {
-                let from = format!("{NOTES_FOLDER}/{}", one.from);
+                let from = content_file_of(&one.from);
                 Some(
                     device
                         .store
@@ -1990,7 +2226,7 @@ fn apply_store_moves(
     for (one, _, text) in &steps {
         if text.is_some() && !rewritten.contains(&one.from) {
             let removal = StoreFile {
-                path: format!("{NOTES_FOLDER}/{}", one.from),
+                path: content_file_of(&one.from),
                 text: None,
             };
             if journal.apply(&removal).map_err(|error| fail(one, error))? {
@@ -2006,7 +2242,7 @@ fn apply_store_moves(
             }];
             if let Some(text) = text.as_ref().filter(|_| keeps(one)) {
                 files.push(StoreFile {
-                    path: format!("{NOTES_FOLDER}/{}", one.to),
+                    path: content_file_of(&one.to),
                     text: Some(text.clone()),
                 });
             }
@@ -2250,6 +2486,8 @@ fn check_originals(
         .publish()
         .iter()
         .chain(current.plan.update())
+        // A canvas has no original on the main site (R129).
+        .filter(|path| !is_canvas_file(path))
         .map(|path| {
             let texts = current.texts.get(path);
             CheckedNote {
@@ -2600,7 +2838,9 @@ fn live_queries<'a>(
     texts: &BTreeMap<String, NoteTexts>,
     paths: impl Iterator<Item = &'a String>,
 ) -> Vec<String> {
+    // The rules of the frozen lists never read a canvas (R129, issue 161).
     let mut found: Vec<String> = paths
+        .filter(|path| !is_canvas_file(path))
         .filter(|path| {
             texts
                 .get(*path)
@@ -2624,6 +2864,7 @@ fn lists_not_refreshed<'a>(
     paths: impl Iterator<Item = &'a String>,
 ) -> Vec<String> {
     let mut found: Vec<String> = paths
+        .filter(|path| !is_canvas_file(path))
         .filter(|path| {
             texts
                 .get(*path)
@@ -3213,7 +3454,8 @@ fn remove_state(device: &Device, paths: &[String]) -> (Vec<String>, Vec<Value>) 
         }
     };
     for path in paths {
-        if in_deny_list(path, &configuration) {
+        // A canvas has no state property: the tool never writes into one (R129).
+        if in_deny_list(path, &configuration) || is_canvas_file(path) {
             continue;
         }
         let written = device.vault.read(path).and_then(|text| match text {
