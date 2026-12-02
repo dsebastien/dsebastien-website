@@ -9,6 +9,10 @@
    to the style sheet of every page (issue 153, R57). */
 @source not '../motion';
 
+/* The UI tests name classes in the HTML that they put into a page: those words would add rules
+   too (issue 167). */
+@source not '../../ui';
+
 /* The moves between two pages (issue 153, R127): both pages opt in to a view
    transition, a cross-fade of the page, and the title of a note page is a part
    of its own, as wide as its text, into which the title of the card that
