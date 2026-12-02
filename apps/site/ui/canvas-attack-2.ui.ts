@@ -61,7 +61,7 @@ const CASES: readonly (readonly [string, string, boolean?])[] = [
         'a flex box with a z-index (classes flex and z-50)',
         `<div class="flex"><span class="z-50" data-m="${FILL};width:100%">a</span></div>`
     ],
-    ['an opacity below 1', `<div data-m="${FILL};opacity:0.99;height:40px">a</div>`],
+    ['an opacity below 1', `<div data-m="${FILL};opacity:0.97;height:40px">a</div>`],
     [
         'an open details with the motion sheet',
         `<details open><summary>s</summary><div data-m="${FILL};height:40px">a</div></details>`,
@@ -99,7 +99,8 @@ test.describe('a card with a layer of its own in WebKit stays in its card', () =
                 for (let x = 0; x < rects.width; x += 2) {
                     const at =
                         (Math.round(y * scale) * size.width + Math.round(x * scale)) * size.channels
-                    if (data[at] !== 255 || data[at + 1] !== 0 || data[at + 2] !== 255) continue
+                    const [r = 0, g = 255, b = 0] = [data[at], data[at + 1], data[at + 2]]
+                    if (r < 240 || g > 15 || b < 240) continue
                     const inCard =
                         x >= rects.left - 1 &&
                         x <= rects.right + 1 &&
