@@ -249,7 +249,7 @@ describe('budgets of the page of a canvas (issue 165)', () => {
             read
         )
         console.warn(
-            `the zoom and the pan of a board, at its first use: ${String(check.measure.script)} B of script with Brotli`
+            `the zoom and the pan of a board, at its first use: ${String(check.measure.script)} B of script with Brotli (${check.measure.scriptFiles.join(', ')})`
         )
         expect(check.measure.script).toBeGreaterThan(0)
         for (const [name, page] of canvasChecks) {
@@ -260,9 +260,10 @@ describe('budgets of the page of a canvas (issue 165)', () => {
         }
         // The page loads it with one dynamic import.
         const pageScripts = await Promise.all(
-            (canvasChecks.values().next().value?.measure.scriptFiles ?? []).map((file) =>
-                readFile(join(dist, decodeURIComponent(file)), 'utf8')
-            )
+            (canvasChecks.values().next().value?.measure.scriptFiles ?? [])
+                // The files of the site: the analytics script is on another host.
+                .filter((file) => file.startsWith('/_astro/'))
+                .map((file) => readFile(join(dist, decodeURIComponent(file)), 'utf8'))
         )
         expect(pageScripts.some((text) => text.includes(`./${chunk ?? '-'}`))).toBe(true)
     })
