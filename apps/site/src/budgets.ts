@@ -89,6 +89,16 @@ export const GRAPH_BUDGET = {
 } as const
 
 /**
+ * The budget of the board of a canvas (R134, issue 167): the zoom and the pan,
+ * which load at the first use of a board and never with the page, with every
+ * file that the module imports, with Brotli. `page-budgets.spec.ts` checks it
+ * on the built fixture site.
+ */
+export const CANVAS_BUDGET = {
+    boardBrotli: 5_000
+} as const
+
+/**
  * The budgets of the motion of the site (issue 153, R127): the late style
  * sheet (`styles/motion.css`) and the script of the motion
  * (`motion/motion-bundle.ts`), both with Brotli. The loader of every page
