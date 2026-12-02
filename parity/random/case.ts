@@ -149,6 +149,8 @@ class Model {
     readonly journals = new Map<string, string>()
     /** The noindex folders (R114): an edit of the command line applies at once. */
     noindexFolders: string[] = []
+    /** The ignored paths, the guard of one canvas (R129, issue 162). */
+    ignoredPaths: string[] = []
     /** The texts that each note had, the oldest first: a device that lags behind writes one again (R108). */
     readonly history = new Map<string, FileContent[]>()
     /** The published notes that got an earlier text or another date: older than the published version, maybe. */
@@ -294,11 +296,12 @@ class Model {
         )
     }
 
-    /** True when a guard excludes the note: the deny list or the ignore property. */
+    /** True when a guard excludes the note: the deny list, the ignore property or the ignored paths. */
     guarded(path: string): boolean {
         const content = this.files.get(path)
         return (
             this.denyList.some((folder) => under(path, folder)) ||
+            this.ignoredPaths.includes(path) ||
             (typeof content === 'string' && IGNORED.test(content))
         )
     }
@@ -536,6 +539,20 @@ function guardEdit(random: Random, model: Model, time: string): Action {
         }
         return (action === 'ignore') !== model.guarded(path)
     }
+    // A canvas sometimes: its guard is the list of ignored paths (R129, issue 162).
+    const canvases = model.canvases()
+    if (
+        (action === 'ignore' || action === 'unignore') &&
+        canvases.length > 0 &&
+        model.canvasRandom.chance(0.3)
+    ) {
+        const path = model.canvasRandom.pick(canvases)
+        const listed = model.ignoredPaths.includes(path)
+        if (action === 'ignore' && !listed && !model.guarded(path) && !model.published.has(path)) {
+            model.ignoredPaths = [...model.ignoredPaths, path]
+        }
+        return { do: 'edit', why: `${action} ${path}`, action, path, time }
+    }
     const all = action === 'ignore' || action === 'unignore' ? notes : GUARD_FOLDERS
     const good = all.filter(fits)
     const path =
@@ -591,8 +608,11 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
         // A canvas (R129, issue 161): a new one, an edit, or a deletion.
         if (model.canvasRandom.chance(0.3)) {
             const canvases = model.canvases()
-            if (canvases.length > 0 && model.canvasRandom.chance(0.2)) {
-                const path = model.canvasRandom.pick(canvases)
+            // A canvas of the ignored paths stays: an entry that names no
+            // canvas refuses every run (issue 162).
+            const deletable = canvases.filter((path) => !model.ignoredPaths.includes(path))
+            if (deletable.length > 0 && model.canvasRandom.chance(0.2)) {
+                const path = model.canvasRandom.pick(deletable)
                 model.files.delete(path)
                 return { do: 'delete', why: `the author deletes ${path}`, paths: [path] }
             }
@@ -656,6 +676,15 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
             return undefined
         }
         const journaled = random.chance(0.8)
+        // Without a line, an entry of the ignored paths would name no canvas
+        // and refuse every run; with one, it moves (issue 162).
+        const listed = moved.filter((path) => model.ignoredPaths.includes(path))
+        if (listed.length > 0 && !journaled) {
+            return undefined
+        }
+        model.ignoredPaths = model.ignoredPaths.map((path) =>
+            under(path, from) ? `${to}${path.slice(from.length)}` : path
+        )
         const files: Record<string, FileContent> = {}
         for (const path of moved) {
             const target = `${to}${path.slice(from.length)}`
@@ -721,10 +750,18 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
         (folder) => folder !== SHED && notes.some((path) => under(path, folder))
     )
     const denyList = [SHED, ...random.some(folders, 0.3)]
-    if (JSON.stringify(denyList) === JSON.stringify(model.denyList)) {
+    // Sometimes canvases on the ignored paths (R129, issue 162).
+    const ignoredPaths = model.canvasRandom.chance(0.3)
+        ? model.canvasRandom.some(model.canvases(), 0.5)
+        : model.ignoredPaths
+    if (
+        JSON.stringify(denyList) === JSON.stringify(model.denyList) &&
+        JSON.stringify(ignoredPaths) === JSON.stringify(model.ignoredPaths)
+    ) {
         return undefined
     }
     model.denyList = denyList
+    model.ignoredPaths = ignoredPaths
     // The configuration of the other device has no noindex folders.
     model.noindexFolders = []
     // Sometimes the properties that the fingerprint leaves out too (R108).
@@ -734,7 +771,13 @@ function nextAction(random: Random, model: Model, time: string): Action | Move |
     return {
         do: 'store',
         why: 'another device changes the deny list',
-        files: { 'configuration.json': JSON.stringify({ denyList, ...ignored }) }
+        files: {
+            'configuration.json': JSON.stringify({
+                denyList,
+                ...ignored,
+                ...(ignoredPaths.length > 0 ? { ignoredPaths } : {})
+            })
+        }
     }
 }
 
