@@ -91,28 +91,194 @@ function isFootnotes(element: Element): boolean {
 }
 
 /**
+ * A class that gives an element a layer of its own in WebKit, once its
+ * prefixes (`md:`, `hover:`) and its `!` are taken away: a scroll box, a
+ * z-index, an opacity, an isolation, a filter, a backdrop filter, a blend, a
+ * `will-change`, a mask, columns, any arbitrary property (`[clip-path:...]`),
+ * and the classes of the site whose rules make one (a scroll box, a z-index,
+ * a clip, an animation of the opacity of the motion sheet).
+ */
+const LAYERED =
+    /^-?(?:overflow(?:-[xy])?-(?:auto|scroll)|z-.+|opacity-.+|isolate|filter(?:-none)?|blur(?:-.+)?|brightness-.+|contrast-.+|drop-shadow(?:-.+)?|grayscale(?:-.+)?|hue-rotate-.+|invert(?:-.+)?|saturate-.+|sepia(?:-.+)?|backdrop-.+|(?:mix|bg)-blend-.+|will-change-.+|mask-.+|columns-.+|\[.+\]|motion-in|motion-image|properties-json|graph-card|graph-results|reader-panel|section-bar|site-header|newsletter-bar|skip-link|rail)$/u
+
+function isLayered(name: string): boolean {
+    return LAYERED.test(name.replace(/^(?:[^:[\]]+:|\[[^\]]*\]:)*!?/u, '').replace(/!$/u, ''))
+}
+
+/** A text for screen readers only: it would take a place in the text or show. */
+function isHidden(classes: readonly string[]): boolean {
+    return classes.includes('sr-only') || classes.includes('visually-hidden')
+}
+
+const NO_BREAK = ' '
+
+/** A `br`, the end of a line of code on the board. */
+const BREAK: Element = { type: 'element', tagName: 'br', properties: {}, children: [] }
+
+/**
+ * A block of code on the board: a `div` with the look of a block of code and
+ * no scroll box, whose lines wrap. Each line ends with a `br`; a space at the
+ * start of a line or after a space is a no-break space, and a tab goes to the
+ * next stop of eight, so the code keeps its spaces and a long line breaks
+ * between two words (or in a long word: the text of a note may break one).
+ * The `code` element goes (it would get the look of code in a line); a token
+ * of the highlighter keeps a class of the site where one gives its look.
+ */
+function codeOnBoard(pre: Element): Element {
+    let column = 0
+    let previous = '\n'
+    const text = (value: string): ElementContent[] => {
+        const parts: ElementContent[] = []
+        let run = ''
+        for (const character of value.replaceAll('\r', '')) {
+            if (character === '\n') {
+                if (run !== '') parts.push({ type: 'text', value: run })
+                parts.push(structuredClone(BREAK))
+                run = ''
+                column = 0
+                previous = '\n'
+                continue
+            }
+            if (character === '\t') {
+                const width = 8 - (column % 8)
+                run += NO_BREAK.repeat(width)
+                column += width
+                previous = NO_BREAK
+                continue
+            }
+            const space = character === ' ' && (previous === '\n' || previous === ' ')
+            run += space ? NO_BREAK : character
+            previous = space ? ' ' : character
+            column += 1
+        }
+        if (run !== '') parts.push({ type: 'text', value: run })
+        return parts
+    }
+    const walk = (nodes: ElementContent[]): ElementContent[] =>
+        nodes.flatMap((node): ElementContent[] => {
+            if (node.type === 'text') return text(node.value)
+            if (node.type !== 'element') return [node]
+            delete node.properties['id']
+            node.children = walk(node.children)
+            if (node.tagName === 'code') return node.children
+            const classes = classesOf(node)
+            if (classes.includes('token')) {
+                const muted = ['comment', 'prolog', 'doctype', 'punctuation'].some((name) =>
+                    classes.includes(name)
+                )
+                const strong = ['keyword', 'builtin', 'important', 'function'].some((name) =>
+                    classes.includes(name)
+                )
+                node.properties['className'] = [
+                    ...classes,
+                    ...(muted ? ['text-muted'] : []),
+                    ...(strong ? ['font-semibold'] : [])
+                ]
+            }
+            return [node]
+        })
+    const children = walk(pre.children)
+    for (let last = children.at(-1); last?.type === 'element' && last.tagName === 'br';) {
+        children.pop()
+        last = children.at(-1)
+    }
+    return {
+        type: 'element',
+        tagName: 'div',
+        properties: {
+            ...pre.properties,
+            className: [
+                ...classesOf(pre).filter((name) => !isLayered(name)),
+                'rounded-card',
+                'border',
+                'border-border',
+                'bg-well',
+                'p-4',
+                'font-mono',
+                'text-base',
+                'text-primary'
+            ]
+        },
+        children
+    }
+}
+
+/** The length of a run of letters after which a cell of a table on the board may break. */
+const CELL_RUN = 10
+
+const LETTERS = new Intl.Segmenter()
+
+/** The text of a table on the board: a long word gets a place to break (`wbr`) every few letters. */
+function breakable(nodes: ElementContent[]): ElementContent[] {
+    return nodes.flatMap((node): ElementContent[] => {
+        if (node.type === 'element') {
+            node.children = breakable(node.children)
+            return [node]
+        }
+        if (node.type !== 'text') return [node]
+        const parts: ElementContent[] = []
+        for (const piece of node.value.split(/(\S+)/u)) {
+            if (piece === '') continue
+            if (piece.length <= CELL_RUN || /\s/u.test(piece)) {
+                parts.push({ type: 'text', value: piece })
+                continue
+            }
+            // Whole characters as a reader sees them: a break never splits one.
+            const letters = Array.from(LETTERS.segment(piece), (part) => part.segment)
+            for (let at = 0; at < letters.length; at += CELL_RUN) {
+                if (at > 0)
+                    parts.push({ type: 'element', tagName: 'wbr', properties: {}, children: [] })
+                parts.push({ type: 'text', value: letters.slice(at, at + CELL_RUN).join('') })
+            }
+        }
+        return parts
+    })
+}
+
+/**
  * The HTML of a card on the board, with no id. Nothing in it is positioned
  * (`components.css`, the rule of WebKit, point 9 of "The build" of the
  * canonical form), so the build leaves out of it what needs a position: the
  * play mark of a video card stays in the flow, under its still image, as on
  * a card with no image; the footnotes and a text for screen readers only
- * (`sr-only`) go, as they would show at the baseline or in the text. The
- * list holds them. Raw HTML with the classes of a position stays, static.
+ * (`sr-only`, `visually-hidden`) go, as they would show at the baseline or in
+ * the text. Raw HTML with the classes of a position stays, static. WebKit
+ * also draws an element with a layer of its own outside its card, and the
+ * main CSS file has no byte left (R133), so the build writes no such box
+ * there: a block of code is a box with no scroll whose lines wrap; a table
+ * clips (`overflow-hidden`, no layer) and its long words can break; a
+ * `details` and its `summary` are `div` elements, so the content shows and no
+ * animation of the opacity runs (the motion sheet); a class that makes a
+ * layer goes (`isLayered`). The list holds all of it.
  */
-function onBoard(html: string): string {
+export function onBoard(html: string): string {
     const tree = fromHtml(html, { fragment: true })
     const walk = (nodes: ElementContent[]): ElementContent[] =>
         nodes.flatMap((node): ElementContent[] => {
             if (node.type !== 'element') return [node]
             const classes = classesOf(node)
-            if (isFootnotes(node) || classes.includes('sr-only')) return []
+            if (isFootnotes(node) || isHidden(classes)) return []
             delete node.properties['id']
-            if (classes.includes('link-card-video')) {
-                node.properties['className'] = classes.filter(
-                    (name) => name !== 'link-card-with-image'
-                )
+            if (node.tagName === 'pre') return [codeOnBoard(node)]
+            const kept = classes.filter(
+                (name) =>
+                    !isLayered(name) &&
+                    !(name === 'link-card-with-image' && classes.includes('link-card-video'))
+            )
+            if (kept.length === 0) delete node.properties['className']
+            else if (kept.length !== classes.length) node.properties['className'] = kept
+            if (node.tagName === 'details' || node.tagName === 'summary') {
+                if (node.tagName === 'summary' && kept.length === 0) {
+                    node.properties['className'] = ['font-semibold']
+                }
+                node.tagName = 'div'
+                delete node.properties['open']
             }
             node.children = walk(node.children)
+            if (node.tagName === 'table') {
+                node.properties['className'] = [...kept, 'overflow-hidden']
+                node.children = breakable(node.children)
+            }
             return [node]
         })
     tree.children = walk(tree.children as ElementContent[])

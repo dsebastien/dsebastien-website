@@ -354,3 +354,98 @@ describe('a card of a published note on the board, where nothing is positioned (
         expect(selectAll('.absolute, .relative, .sticky, .fixed', board)).toHaveLength(4)
     })
 })
+
+// The second review of issue 167: WebKit draws an element of a card that has
+// a layer of its own (a scroll box, an opacity, a z-index, a filter...)
+// outside its card, and the main CSS file has no byte left. So the build
+// writes the board with no such box; the list keeps the HTML of the note.
+
+/** The text of an element, with the no-break spaces of the board as spaces. */
+function words(element: Element): string {
+    return toText(element).replaceAll(' ', ' ')
+}
+
+describe('a card of a published note on the board, where nothing has a layer (issue 167)', () => {
+    test('a block of code wraps on the board, line by line, with its spaces; the list keeps it', async () => {
+        const long = `plant(${'bean, '.repeat(60)}pea)`
+        const { board, list } = await noteCard(
+            `\`\`\`text\nrows:\n    north  bed\n\tsouth\n${long}\n\`\`\`\n`
+        )
+
+        expect(selectAll('pre', board)).toHaveLength(0)
+        expect(selectAll('code', board)).toHaveLength(0)
+        const [block] = selectAll('div.font-mono', board)
+        if (block === undefined) throw new Error('no block of code')
+        expect(selectAll('br', block)).toHaveLength(3)
+        expect(words(block)).toBe(`rows:\n    north  bed\n        south\n${long}`)
+        // A run of spaces and the start of a line keep their spaces; a single space between words can break.
+        expect(toText(block)).toContain('    north  bed')
+        expect(toText(block)).toContain('bean, bean')
+        expect(selectAll('pre', list)).toHaveLength(1)
+    })
+
+    test('a table has no scroll box on the board, and a long word can break; the list keeps it', async () => {
+        const word = 'Raspberrycanesandblackcurrants'
+        const { board, list } = await noteCard(
+            `| Bed | Plants |\n| --- | --- |\n| East | ${word} and leeks |\n`
+        )
+
+        const [table] = selectAll('table', board)
+        if (table === undefined) throw new Error('no table')
+        expect(table.properties['className']).toEqual(['overflow-hidden'])
+        expect(selectAll('wbr', table).length).toBeGreaterThan(0)
+        expect(toText(table)).toContain(`${word} and leeks`)
+        expect(selectAll('wbr', list)).toHaveLength(0)
+        expect(selectAll('table.overflow-hidden', list)).toHaveLength(0)
+    })
+
+    test('a folding block shows its content on the board with no details element', async () => {
+        const { board, list } = await noteCard(
+            '> [!tip]- Compost\n> Turn it weekly.\n\n<details><summary>Seeds</summary><p>Keep them dry.</p></details>\n'
+        )
+
+        expect(selectAll('details, summary', board)).toHaveLength(0)
+        expect(selectAll('.callout.callout-title, .callout .callout-title', board)).toHaveLength(1)
+        expect(selectAll('div.font-semibold', board)).toHaveLength(1)
+        for (const text of ['Compost', 'Turn it weekly.', 'Seeds', 'Keep them dry.'])
+            expect(toText(board)).toContain(text)
+        expect(selectAll('details', list)).toHaveLength(2)
+    })
+
+    test('raw HTML loses on the board the classes that make a layer, and keeps its text', async () => {
+        const layered = [
+            'overflow-y-auto',
+            'md:overflow-x-scroll',
+            'z-50',
+            '-z-10',
+            'hover:opacity-50',
+            'isolate',
+            'blur',
+            'sepia',
+            'filter',
+            'drop-shadow-lg',
+            'backdrop-blur-sm',
+            'mix-blend-multiply',
+            'bg-blend-darken',
+            'will-change-transform',
+            'mask-radial-from-50%',
+            'columns-2',
+            '[clip-path:inset(0)]',
+            'motion-in',
+            'properties-json',
+            'graph-card',
+            'skip-link'
+        ]
+        const { board, list } = await noteCard(
+            `<div class="flex ${layered.join(' ')} gap-2">Water <span class="visually-hidden">(a note for a reader)</span>the seedlings</div>\n`
+        )
+
+        const [box] = selectAll('div.flex', board)
+        if (box === undefined) throw new Error('no box')
+        expect(box.properties['className']).toEqual(['flex', 'gap-2'])
+        expect(toText(board)).toContain('Water the seedlings')
+        expect(toText(board)).not.toContain('a note for a reader')
+        expect(selectAll('.visually-hidden', list)).toHaveLength(1)
+        expect(selectAll('.z-50.isolate', list)).toHaveLength(1)
+    })
+})

@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import sharp from 'sharp'
+import { onBoard } from '../src/canvas/render.ts'
 
 // The second review of the board (issue 167): HTML that the build or the
 // author writes into a card with no position and no transform, but with a
@@ -7,6 +8,9 @@ import sharp from 'sharp'
 // a stacking context). Each part has a magenta fill, only so that the
 // screenshot finds it (set through the CSSOM, as the policy refuses a style attribute); the property under test comes from the CSS of the site
 // (a block of code, a table, a class of the site) or from the motion sheet.
+// The HTML goes into the card as the build writes it there (`onBoard()` of
+// `render.ts`): the build is where the board leaves such boxes out, as the
+// main CSS file has no byte left for a rule (R133).
 // `bun run ui canvas-attack-2` builds and serves the fixture site.
 
 const CANVAS: string = (() => {
@@ -66,6 +70,19 @@ const CASES: readonly (readonly [string, string, boolean?])[] = [
         'an open details with the motion sheet',
         `<details open><summary>s</summary><div data-m="${FILL};height:40px">a</div></details>`,
         true
+    ],
+    // Classes that the main CSS file holds and that make a layer in WebKit.
+    ['the class isolate', `<div class="isolate" data-m="${FILL};height:40px">a</div>`],
+    ['the class blur (a filter)', `<div class="blur" data-m="${FILL};height:40px">a</div>`],
+    ['the class sepia (a filter)', `<div class="sepia" data-m="${FILL};height:40px">a</div>`],
+    [
+        'the class properties-json (overflow-x auto)',
+        `<pre class="properties-json" data-m="${FILL}">${LONG}</pre><div class="properties-json" data-m="${FILL}">${LONG}</div>`
+    ],
+    [
+        'the class motion-in with the motion sheet',
+        `<div class="motion-in" data-m="${FILL};height:40px">a</div>`,
+        true
     ]
 ]
 
@@ -73,6 +90,7 @@ test.describe('a card with a layer of its own in WebKit stays in its card', () =
     for (const [name, html, motion] of CASES) {
         test(`${name}: nothing draws outside the card`, async ({ page }, info) => {
             await openBoard(page, info, motion === true)
+            const board = onBoard(html)
             await page.evaluate((html) => {
                 const first = document.querySelector('[data-cv-picture] foreignObject > div')
                 if (first === null) throw new Error('no card')
@@ -81,7 +99,7 @@ test.describe('a card with a layer of its own in WebKit stays in its card', () =
                 for (const element of first.querySelectorAll<HTMLElement>('[data-m]')) {
                     element.style.cssText = element.dataset['m'] ?? ''
                 }
-            }, html)
+            }, board)
             if (motion === true) await page.waitForTimeout(100)
             const rects = await page.evaluate(() => {
                 const card = document.querySelector('[data-cv-picture] foreignObject')
