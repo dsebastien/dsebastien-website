@@ -152,9 +152,13 @@ describe('a built site with chipped text cards (issue 175)', () => {
         const files = await outputFiles()
         const page = files.find((file) => file.name === `-/canvas/${CANVAS_ID}.html`)?.text ?? ''
         const markdown = files.find((file) => file.name === `-/md/${CANVAS_ID}.md`)?.text ?? ''
-        expect(page.split('data-canvas-chip').length - 1).toBe(Object.keys(CHIPPED).length)
-        expect(markdown.match(/^Not published$/gmu)).toHaveLength(Object.keys(CHIPPED).length)
+        // The chipped cards and the card COMMENTED: its comment line counts
+        // for nothing, so it is a chip too (point 3 of "The build").
+        const count = Object.keys(CHIPPED).length + 1
+        expect(page.split('data-canvas-chip').length - 1).toBe(count)
+        expect(markdown.match(/^Not published$/gmu)).toHaveLength(count)
         expect(markdown).toContain('- Not published -> Not published: EDGELABEL\n')
+        expect(markdown).toContain('- Not published -> Plain words\n')
     })
 
     test('no marker word, heading, alias, size or folder of a chipped card reaches any output file', async () => {
