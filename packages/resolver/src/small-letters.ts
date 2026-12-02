@@ -1,4 +1,4 @@
-import file from './small-letters.json'
+import file from './small-letters.json' with { type: 'json' }
 
 // The small letters of the canonical form (`documentation/Canonical Form.md`,
 // "Small letters", issue 73): one table that the TypeScript logic, the Rust
