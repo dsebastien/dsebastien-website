@@ -1312,6 +1312,18 @@
     outline: 2px solid var(--color-focus);
 }
 
+/* WebKit draws the HTML of a foreignObject that has a layer of its own (the
+   paint containment of the text of a note) at a wrong place, at the size of
+   the page (risk of D11, issue 167): on the board the picture contains the
+   paint of its cards instead, so the raw HTML of a card still stays in it. */
+.cv-board svg {
+    contain: paint;
+}
+
+.cv-board .note-text {
+    contain: none;
+}
+
 /* The quiet chip of a card that is not published (D6). */
 .cv-chip {
     fill: var(--color-well);

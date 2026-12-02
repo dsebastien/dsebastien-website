@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
+import { BUDGET_SAMPLE, FIXTURE_CANVASES } from '@dsebastien-website/testing'
 import { canonicalPath, folderPath, GRAPH_PATH } from '@dsebastien-website/resolver'
 import { startFixtureSite, type FixtureSite } from './fixture-site.ts'
 import { UI_CONTAINER_IMAGE } from './ui-container.ts'
@@ -83,7 +83,9 @@ try {
         folder: folderPath(LIST_FOLDER),
         backlinks: await backlinksPage(site),
         notFound: '/-/a-page-that-does-not-exist',
-        graph: GRAPH_PATH
+        graph: GRAPH_PATH,
+        // The page of a canvas, for the gestures of its board (issue 167): no page type of the screenshots.
+        canvas: canonicalPath(`${FIXTURE_CANVASES[0] ?? ''}.md`)
     }
     const run = Bun.spawn(['node', CLI, 'test', '--config', CONFIG, ...Bun.argv.slice(2)], {
         cwd: ROOT,

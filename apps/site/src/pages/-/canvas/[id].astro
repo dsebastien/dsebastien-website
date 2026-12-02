@@ -13,6 +13,8 @@ import { publishedSite } from '../../../published-site.ts'
 // and the list of its cards, not the board (`data-pagefind-body` on the
 // title and on the list, issue 173, D18), with the label "Canvas" in place
 // of a note type. It says noindex in a noindex folder only (R103).
+// Its script shows the bar of the board and loads the zoom and the pan at
+// the first use of the board, never with the page (issue 167, R57).
 
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
@@ -39,4 +41,8 @@ const html = await site.canvasPageOf(canvas.vaultPath)
         {canvas.title}
     </h1>
     <div data-canvas data-pagefind-meta={`type:${CANVAS_LABEL}`} set:html={html} />
+    <script>
+        import { startBoards } from '../../../canvas/board-loader.ts'
+        startBoards(document)
+    </script>
 </Page>

@@ -39,7 +39,7 @@ function page(canvas: Canvas = CANVAS): Element {
 
 describe('the page of a canvas, with no script (D11)', () => {
     test('the board is one SVG with the frame of the canvas, and every place is an attribute', () => {
-        const svgs = selectAll('svg', page())
+        const svgs = selectAll('svg:not([aria-hidden])', page())
 
         expect(svgs).toHaveLength(1)
         expect(svgs[0]?.properties['viewBox']).toBe('-68 -68 796 766')
@@ -152,9 +152,44 @@ describe('the images of the page of a canvas', () => {
 })
 
 describe('the links of the cards', () => {
-    test('the list holds every link of a card, as text of a note; the board none', () => {
-        expect(selectAll('[data-cv-board] a', page())).toHaveLength(0)
+    test('the list and the board hold every link of a card, as text of a note (issue 167)', () => {
+        expect(selectAll('[data-cv-board] [data-note-body] a', page())).toHaveLength(1)
         expect(selectAll('[data-cv-list] [data-note-body] a', page())).toHaveLength(1)
+    })
+})
+
+describe('the bar of the board (issue 167)', () => {
+    test('four buttons with names, hidden until the script shows them', () => {
+        const bars = selectAll('[data-cv-board] [data-cv-full] > [data-cv-controls]', page())
+        const names = selectAll('[data-cv-controls] button', page()).map(
+            (button) => button.properties['ariaLabel']
+        )
+
+        expect(bars).toHaveLength(1)
+        expect(bars[0]?.properties['hidden']).toBe(true)
+        expect(names).toEqual(['Zoom out', 'Zoom in', 'Show the whole canvas', 'Full screen'])
+        // The full screen is a toggle with one name (R122).
+        expect(
+            selectAll('[data-cv-fullscreen]', page()).map(
+                (button) => button.properties['ariaPressed']
+            )
+        ).toEqual(['false'])
+    })
+
+    test('a card on the board has no clip of its own, which WebKit would draw at a wrong place', () => {
+        const cards = selectAll('foreignObject > div', page())
+
+        expect(cards.length).toBeGreaterThan(0)
+        expect(
+            cards.every((card) => !String(card.properties['className']).includes('overflow'))
+        ).toBe(true)
+    })
+
+    test('the picture and its bar go full screen together, as a graph does', () => {
+        const full = selectAll('[data-cv-board] > [data-cv-full].local-graph-view', page())
+
+        expect(full).toHaveLength(1)
+        expect(selectAll('[data-cv-full] > svg[data-cv-picture]', page())).toHaveLength(1)
     })
 })
 
