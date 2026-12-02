@@ -1,0 +1,115 @@
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import sharp from 'sharp'
+
+// The second review of the board (issue 167): HTML that the build or the
+// author writes into a card with no position and no transform, but with a
+// box that WebKit gives a layer of its own (a scroll box, a clip, an opacity,
+// a stacking context). Each part has a magenta fill, only so that the
+// screenshot finds it; the property under test comes from the CSS of the site
+// (a block of code, a table, a class of the site) or from the motion sheet.
+// `bun run ui canvas-attack-2` builds and serves the fixture site.
+
+const CANVAS: string = (() => {
+    const pages: unknown = JSON.parse(process.env['UI_PAGES'] ?? '{}')
+    const path: unknown =
+        typeof pages === 'object' && pages !== null ? Reflect.get(pages, 'canvas') : undefined
+    if (typeof path !== 'string') throw new Error('UI_PAGES has no canvas page')
+    return path
+})()
+
+function isDesktop(info: TestInfo): boolean {
+    return info.project.name.endsWith('-desktop')
+}
+
+async function openBoard(page: Page, info: TestInfo, motion: boolean): Promise<void> {
+    await page.emulateMedia({
+        colorScheme: 'dark',
+        reducedMotion: motion ? 'no-preference' : 'reduce'
+    })
+    const answer = await page.goto(CANVAS, { waitUntil: 'load' })
+    expect([200, 304]).toContain(answer?.status())
+    if (!isDesktop(info)) await page.locator('label[for="cv-board"]').click()
+    await expect(page.locator('[data-cv-controls]').first()).toBeVisible()
+    await page.evaluate(() => {
+        window.scrollTo(0, 0)
+    })
+}
+
+const FILL = 'background:#f0f'
+const LONG = 'x'.repeat(400)
+
+/** Each case: a name, the HTML that goes into the first card, and motion. */
+const CASES: readonly (readonly [string, string, boolean?])[] = [
+    [
+        'a block of code with a long line (overflow-x of .note-text pre)',
+        `<pre style="${FILL}"><code>${LONG}</code></pre>`
+    ],
+    [
+        'a wide table (block, overflow-x of .note-text table)',
+        `<table style="${FILL}"><tbody><tr><td>${LONG}</td></tr></tbody></table>`
+    ],
+    ['the class truncate', `<p class="truncate" style="${FILL}">${LONG}</p>`],
+    [
+        'the class overflow-y-auto',
+        `<div class="overflow-y-auto" style="${FILL};height:40px"><p>a</p><p>b</p><p>c</p><p>d</p></div>`
+    ],
+    [
+        'the class line-clamp-2',
+        `<p class="line-clamp-2" style="${FILL}">${'word '.repeat(200)}</p>`
+    ],
+    [
+        'a flex box with a z-index (classes flex and z-50)',
+        `<div class="flex"><span class="z-50" style="${FILL};width:100%">a</span></div>`
+    ],
+    ['an opacity below 1', `<div style="${FILL};opacity:0.99;height:40px">a</div>`],
+    [
+        'an open details with the motion sheet',
+        `<details open><summary>s</summary><div style="${FILL};height:40px">a</div></details>`,
+        true
+    ]
+]
+
+test.describe('a card with a layer of its own in WebKit stays in its card', () => {
+    for (const [name, html, motion] of CASES) {
+        test(`${name}: nothing draws outside the card`, async ({ page }, info) => {
+            await openBoard(page, info, motion === true)
+            await page.evaluate((html) => {
+                const first = document.querySelector('[data-cv-picture] foreignObject > div')
+                if (first === null) throw new Error('no card')
+                first.insertAdjacentHTML('afterbegin', html)
+            }, html)
+            if (motion === true) await page.waitForTimeout(100)
+            const rects = await page.evaluate(() => {
+                const card = document.querySelector('[data-cv-picture] foreignObject')
+                if (card === null) throw new Error('no card')
+                const { left, top, right, bottom } = card.getBoundingClientRect()
+                return { left, top, right, bottom, width: innerWidth, height: innerHeight }
+            })
+            const { data, info: size } = await sharp(await page.screenshot({ animations: 'allow' }))
+                .raw()
+                .toBuffer({ resolveWithObject: true })
+            const scale = size.width / rects.width
+            let outside = 0
+            let inside = 0
+            for (let y = 0; y < rects.height; y += 2) {
+                for (let x = 0; x < rects.width; x += 2) {
+                    const at =
+                        (Math.round(y * scale) * size.width + Math.round(x * scale)) * size.channels
+                    if (data[at] !== 255 || data[at + 1] !== 0 || data[at + 2] !== 255) continue
+                    const inCard =
+                        x >= rects.left - 1 &&
+                        x <= rects.right + 1 &&
+                        y >= rects.top - 1 &&
+                        y <= rects.bottom + 1
+                    if (inCard) inside += 1
+                    else outside += 1
+                }
+            }
+            console.warn(
+                `ATTACK2 ${info.project.name} ${name}: outside ${String(outside)} inside ${String(inside)}`
+            )
+            expect(inside).toBeGreaterThan(0)
+            expect(outside).toBe(0)
+        })
+    }
+})
