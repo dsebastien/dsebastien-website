@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module'
 import { tagPath } from '@dsebastien-website/resolver'
 import { rehypePrism, unified as astroUnified } from '@astrojs/markdown-remark'
 import remarkObsidian from '@quartz-community/remark-obsidian'
@@ -16,6 +15,7 @@ import { FRAME_IDS, freeId, noteIds, type IdOfNote } from './anchors.ts'
 import { tagOfText } from '../tags.ts'
 import { BUILT_MARK, encode, MARK } from './mark.ts'
 import { VIDEO_HOSTS } from '../link-previews/video.ts'
+import sitePackage from '../../package.json' with { type: 'json' }
 
 // The markup of a note (BUILD-04, REN-01 to REN-15 of the spec, R50): what
 // the Markdown processor of Astro makes of the text of one note. Astro keeps
@@ -46,7 +46,9 @@ export const MARKUP_VERSION = 13
  * (a fix of the allow list, of the parser, of Pele) renders every note again.
  */
 const RENDERING_PACKAGES: Readonly<Record<string, string>> = (() => {
-    const manifest: unknown = createRequire(import.meta.url)('../../package.json')
+    // An import, not a `require` from the place of the module: the page of a
+    // canvas runs the processor inside the bundle of the build (issue 165).
+    const manifest: unknown = sitePackage
     const dependencies =
         typeof manifest === 'object' && manifest !== null && 'dependencies' in manifest
             ? (manifest.dependencies as Record<string, unknown>)

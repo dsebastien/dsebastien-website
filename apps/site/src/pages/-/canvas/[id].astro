@@ -1,0 +1,35 @@
+---
+import type { GetStaticPaths } from 'astro'
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
+import Page from '../../../layouts/Page.astro'
+import { fullTitle } from '../../../page-titles.ts'
+import { publishedSite } from '../../../published-site.ts'
+
+// The page of a published canvas, with no script (issue 165, R129): the
+// board and the list of its cards, from the cleaned canvas of the content
+// store, filtered again on the manifest of this build (`canvas/`). Its
+// address is the vault path with `.canvas` (D21). Until issue 173 puts it
+// into the search, the sitemaps and the lists, it says noindex, and it has
+// no `data-pagefind-body`, so the full-text index does not read it.
+
+export const getStaticPaths = (async () => {
+    const site = await publishedSite()
+    return site.canvases.map((canvas) => ({ params: { id: canvas.id }, props: { canvas, site } }))
+}) satisfies GetStaticPaths
+
+const { canvas, site } = Astro.props
+const html = await site.canvasPageOf(canvas.vaultPath)
+---
+
+<Page
+    title={fullTitle(canvas.title, 'Canvas')}
+    description={`The canvas ${canvas.title}: its cards, groups and edges, as a board and as a list.`}
+    path={canvas.path}
+    noindex
+>
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <h1 class='display text-3xl break-words sm:text-5xl' data-canvas-title>
+        {canvas.title}
+    </h1>
+    <div data-canvas set:html={html} />
+</Page>

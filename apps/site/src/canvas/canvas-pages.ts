@@ -1,0 +1,244 @@
+import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
+import { encode } from '../rendering/mark.ts'
+import { SitePages, type SiteNote, type SitePagesOptions } from '../rendering/page.ts'
+import {
+    readCleanedCanvas,
+    shownCanvas,
+    type Canvas,
+    type CanvasNode,
+    type FileNode
+} from './cleaned.ts'
+import { escaped, renderCanvas, type ShownCard } from './render.ts'
+
+// The pages of the canvases of a build (issue 165). The build reads each
+// stored cleaned canvas, filters it again on the manifest of this build (the
+// second guard, D5), and gives each card to the page step as a small note
+// of its own, so a link and an embed of a card go through the one resolver
+// (D12): a text card is its Markdown; a card of a whole note is the name of
+// the note as a link and the start of its text (D7); any other file card is
+// an embed of its file (a heading or a block of a note, an image, a player,
+// a link: D8, D23); a link card is a plain link (D9). Nothing here reads the
+// vault, and a card of a note that this build does not publish is a chip.
+
+/** The fewest characters of the start of a note on its card (D7). */
+export const CARD_TEXT_LIMIT = 500
+
+/** The characters of the start of a note that a card of this size holds: more for a large card. */
+export function cardTextLimit(card: { readonly width: number; readonly height: number }): number {
+    return Math.max(CARD_TEXT_LIMIT, Math.floor((card.width * card.height) / 200))
+}
+
+/** The text of a cleaned note without its properties. */
+function bodyOf(source: string): string {
+    const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/u.exec(source)
+    return match === null ? source : source.slice(match[0].length)
+}
+
+/**
+ * The start of a note for its card: its blocks while they fit the limit
+ * (the first one always), without a first H1, which the card shows as its
+ * title. A fenced block of code is one block.
+ */
+export function startOf(source: string, limit: number): { text: string; cut: boolean } {
+    const blocks: string[] = []
+    let current: string[] = []
+    let fence: string | undefined
+    for (const line of bodyOf(source).split('\n')) {
+        const opener = /^\s*(```+|~~~+)/u.exec(line)?.[1]
+        if (fence === undefined && opener !== undefined) fence = opener
+        else if (fence !== undefined && line.trim().startsWith(fence)) fence = undefined
+        if (fence === undefined && line.trim() === '' && current.length > 0) {
+            blocks.push(current.join('\n'))
+            current = []
+        } else if (line.trim() !== '' || fence !== undefined) {
+            current.push(line)
+        }
+    }
+    if (current.length > 0) blocks.push(current.join('\n'))
+    if (blocks[0] !== undefined && /^# /u.test(blocks[0]) && !blocks[0].includes('\n')) {
+        blocks.shift()
+    }
+    const kept: string[] = []
+    let size = 0
+    for (const block of blocks) {
+        if (kept.length > 0 && size + block.length > limit) break
+        kept.push(block)
+        size += block.length
+    }
+    return { text: kept.join('\n\n'), cut: kept.length < blocks.length }
+}
+
+/** What the build of the pages of the canvases needs. */
+export interface CanvasBuild {
+    readonly canvases: readonly PublishedCanvas[]
+    /** The published notes of this build: the manifest that the second guard reads. */
+    readonly notes: readonly PublishedNote[]
+    /** The notes of the page step of the note pages, with their markup and links. */
+    readonly siteNotes: readonly SiteNote[]
+    readonly options?: SitePagesOptions
+    /** The stored cleaned canvas of a published canvas. */
+    readStored(vaultPath: string): Promise<string>
+    /** The cleaned note of a published note. */
+    readNote(vaultPath: string): Promise<string>
+    /** The markup of a Markdown text, by the Markdown processor of the site. */
+    markup(text: string): Promise<string>
+}
+
+function nameOf(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1)
+}
+
+function hostOf(url: string): string {
+    try {
+        return new URL(url).host
+    } catch {
+        return url
+    }
+}
+
+/** The first heading of a note: its title when it is at its top. */
+function firstHeading(source: string): string | undefined {
+    return /^# (.+)$/mu.exec(bodyOf(source).trimStart())?.[1]?.trim()
+}
+
+/** The plain text of the first line of a text card: its title in the list and on the edges. */
+function firstLine(text: string): string {
+    const line = text.split('\n').find((one) => one.trim() !== '') ?? ''
+    return line
+        .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[.\]\s+)?|\d+[.)]\s+|>\s*)/u, '')
+        .replace(
+            /!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/gu,
+            (_all, target: string, label?: string) => label ?? target
+        )
+        .replace(/[*_`~=]/gu, '')
+        .trim()
+}
+
+/**
+ * The HTML of the page of each published canvas of a build (the board and
+ * the list), by its vault path.
+ */
+export async function canvasPagesOf(build: CanvasBuild): Promise<Map<string, string>> {
+    const notes = new Map(build.notes.map((note) => [note.vaultPath, note]))
+    const boards = new Map(build.canvases.map((canvas) => [canvas.vaultPath, canvas]))
+    const sources = new Map<string, string>()
+    const sourceOf = async (vaultPath: string): Promise<string> => {
+        const known = sources.get(vaultPath)
+        if (known !== undefined) return known
+        const source = await build.readNote(vaultPath)
+        sources.set(vaultPath, source)
+        return source
+    }
+    const keyOf = (canvas: PublishedCanvas, node: CanvasNode): string =>
+        `${canvas.vaultPath}#${node.id}`
+    const shown = new Map<string, Canvas>()
+    const cardNotes: SiteNote[] = []
+    const wholeNotes = new Set<string>()
+    for (const canvas of build.canvases) {
+        // The second guard (D5): a file card shows only when this build
+        // publishes its note or canvas, or has its file as an attachment of
+        // the canvas.
+        const attached = new Set(canvas.attachments.map((file) => file.link))
+        const read = shownCanvas(
+            readCleanedCanvas(await build.readStored(canvas.vaultPath), `the canvas ${canvas.id}`),
+            (file) => notes.has(file) || boards.has(file) || attached.has(file)
+        )
+        shown.set(canvas.vaultPath, read)
+        const files = new Map(canvas.attachments.map((file) => [file.link, file]))
+        for (const node of read.nodes) {
+            const key = keyOf(canvas, node)
+            if (node.type === 'text') {
+                cardNotes.push({
+                    vaultPath: key,
+                    path: canvas.path,
+                    markup: await build.markup(node.text),
+                    links: new Map(canvas.links.map((link) => [link.link, link.path])),
+                    files
+                })
+                continue
+            }
+            if (node.type !== 'file' || boards.has(node.file)) continue
+            const note = notes.get(node.file)
+            if (note !== undefined) {
+                const source = await sourceOf(note.vaultPath)
+                const heading = node.subpath?.slice(1)
+                if (heading === undefined || heading === firstHeading(source)) {
+                    // A card of a whole note (D7), or of the heading that is its title (D23).
+                    wholeNotes.add(key)
+                    cardNotes.push({
+                        vaultPath: key,
+                        path: note.path,
+                        markup: await build.markup(startOf(source, cardTextLimit(node)).text),
+                        links: new Map(note.links.map((link) => [link.link, link.path])),
+                        files: new Map(note.attachments.map((file) => [file.link, file]))
+                    })
+                    continue
+                }
+            }
+            // An embed of the file: the page step shows it by the rules of an embed in a note.
+            const fragment = node.subpath === undefined ? '' : node.subpath.slice(1)
+            cardNotes.push({
+                vaultPath: key,
+                path: canvas.path,
+                markup: `<note-link data-link="${encode(node.file)}"${
+                    fragment === '' ? '' : ` data-fragment="${encode(fragment)}"`
+                } data-embed="">${escaped(nameOf(node.file))}</note-link>`,
+                links: new Map(note === undefined ? [] : [[node.file, node.file]]),
+                files
+            })
+        }
+    }
+    const pages = new SitePages([...build.siteNotes, ...cardNotes], build.options)
+    const fileCard = (canvas: PublishedCanvas, node: FileNode): ShownCard => {
+        const key = keyOf(canvas, node)
+        const board = boards.get(node.file)
+        if (board !== undefined) {
+            // A board never holds a board (D8): a link to its page.
+            return {
+                title: board.title,
+                html: `<p><a href="${escaped(board.path)}">${escaped(board.title)}</a></p>`
+            }
+        }
+        const note = notes.get(node.file)
+        if (note !== undefined) {
+            const fragment = node.subpath?.slice(1)
+            const whole = wholeNotes.has(key)
+            const title =
+                whole || fragment === undefined ? note.title : `${note.title} > ${fragment}`
+            const href = whole ? note.path : pages.linkOf(key, node.file, fragment ?? '')
+            const link =
+                href === undefined
+                    ? escaped(title)
+                    : `<a href="${escaped(href)}">${escaped(title)}</a>`
+            return { title, html: `<p class="font-semibold">${link}</p>${pages.render(key)}` }
+        }
+        return { title: nameOf(node.file), html: pages.render(key) }
+    }
+    const result = new Map<string, string>()
+    for (const canvas of build.canvases) {
+        const read = shown.get(canvas.vaultPath)
+        if (read === undefined) continue
+        result.set(
+            canvas.vaultPath,
+            renderCanvas(read, {
+                title: canvas.title,
+                cardOf: (node) => {
+                    if (node.type === 'text') {
+                        return {
+                            title: firstLine(node.text),
+                            html: pages.render(keyOf(canvas, node))
+                        }
+                    }
+                    if (node.type === 'link') {
+                        return {
+                            title: hostOf(node.url),
+                            html: `<p><a href="${escaped(node.url)}" rel="noopener">${escaped(hostOf(node.url))}</a></p><p class="text-xs text-muted break-words">${escaped(node.url)}</p>`
+                        }
+                    }
+                    return fileCard(canvas, node)
+                }
+            })
+        )
+    }
+    return result
+}

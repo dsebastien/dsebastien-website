@@ -8,7 +8,10 @@ import {
     readCleanedNote,
     readNoindexFolders,
     readPublication,
+    readStoredCanvas,
+    type PublishedCanvas,
     type PublishedNote,
+    type RemovedCanvas,
     type RemovedNote
 } from './content-store.ts'
 import { noteDescription, uniqueDescriptions, writtenDescription } from './descriptions.ts'
@@ -47,7 +50,9 @@ import { RelatedNotes, STUB_WORDS, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
 import type { LinkPreview, PreviewTarget } from './link-previews/previews.ts'
-import { SitePages, type NoteCard } from './rendering/page.ts'
+import { canvasPagesOf } from './canvas/canvas-pages.ts'
+import { markdownProcessor } from './rendering/markup.ts'
+import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
 import { resolverMapFor } from './site-files.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
@@ -88,6 +93,12 @@ export interface PublishedSite {
      * of the site reads them.
      */
     readonly removed: readonly RemovedNote[]
+    /** The published canvases, in the order of their paths (issue 165). */
+    readonly canvases: readonly PublishedCanvas[]
+    /** The canvases that the author unpublished: the resolver map gives their addresses the gone page. */
+    readonly removedCanvases: readonly RemovedCanvas[]
+    /** The HTML of the board and the list of a published canvas (issue 165). */
+    canvasPageOf(vaultPath: string): Promise<string>
     /** The pages of the notes, and the link index of the build. */
     readonly pages: SitePages
     /** The properties of a published note. */
@@ -167,7 +178,7 @@ export interface GraphNeighbor {
 
 async function read(): Promise<PublishedSite> {
     const entries = new Map((await getCollection('notes')).map((entry) => [entry.id, entry]))
-    const { notes, removed, importRun } = await readPublication()
+    const { notes, removed, canvases, removedCanvases, importRun } = await readPublication()
     // The store catalog, read one time per build (BUILD-06, CAT-01).
     const catalog = await storeCatalog()
     const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
@@ -233,29 +244,32 @@ async function read(): Promise<PublishedSite> {
         const description = writtenDescription(properties.get(vaultPath) ?? {})
         return { title: header.heading, ...(description === undefined ? {} : { description }) }
     }
-    const pages = new SitePages(
-        notes.map((note) => {
-            const entry = entries.get(note.vaultPath)
-            if (entry === undefined) {
-                throw new Error(`the content store has no cleaned note for "${note.vaultPath}"`)
-            }
-            if (entry.rendered === undefined) {
-                throw new Error(`the note "${note.vaultPath}" has no markup`)
-            }
-            // The pages of this build (BUILD-05): the markup of each note, which
-            // Astro keeps between two builds, with its links and its embeds in
-            // the state of this build.
-            return {
-                vaultPath: note.vaultPath,
-                path: note.path,
-                markup: entry.rendered.html,
-                links: new Map(note.links.map((link) => [link.link, link.path])),
-                files: new Map(note.attachments.map((file) => [file.link, file])),
-                propertyLinks: propertyLinksOf(properties.get(note.vaultPath) ?? {})
-            }
-        }),
-        { addressOf, previewOf: (target) => shown.previewOf?.(target), noteCardOf }
-    )
+    const siteNotes: SiteNote[] = notes.map((note) => {
+        const entry = entries.get(note.vaultPath)
+        if (entry === undefined) {
+            throw new Error(`the content store has no cleaned note for "${note.vaultPath}"`)
+        }
+        if (entry.rendered === undefined) {
+            throw new Error(`the note "${note.vaultPath}" has no markup`)
+        }
+        // The pages of this build (BUILD-05): the markup of each note, which
+        // Astro keeps between two builds, with its links and its embeds in
+        // the state of this build.
+        return {
+            vaultPath: note.vaultPath,
+            path: note.path,
+            markup: entry.rendered.html,
+            links: new Map(note.links.map((link) => [link.link, link.path])),
+            files: new Map(note.attachments.map((file) => [file.link, file])),
+            propertyLinks: propertyLinksOf(properties.get(note.vaultPath) ?? {})
+        }
+    })
+    const pageOptions: SitePagesOptions = {
+        addressOf,
+        previewOf: (target) => shown.previewOf?.(target),
+        noteCardOf
+    }
+    const pages = new SitePages(siteNotes, pageOptions)
     shown.previewOf = await buildPreviews(pages.cardTargets())
     // The signals of each note for search engines (IDX-11 to IDX-14, R85, R103).
     const signalsOfNote = (note: PublishedNote): NoteSignals =>
@@ -351,7 +365,8 @@ async function read(): Promise<PublishedSite> {
         notes.filter((note) => pages.backlinks(note.vaultPath).length > BACKLINKS_ON_PAGE),
         draftLists,
         removed,
-        llmsIndexPaths
+        llmsIndexPaths,
+        { published: canvases, removed: removedCanvases }
     )
     const titles = uniqueTitles(
         notes.map((note) => {
@@ -534,9 +549,33 @@ async function read(): Promise<PublishedSite> {
                 why: item.why
             }
         })
+    // The pages of the canvases (issue 165), made at the first question.
+    let canvasPages: Promise<Map<string, string>> | undefined
     return {
         notes,
         removed,
+        canvases,
+        removedCanvases,
+        canvasPageOf: async (vaultPath) => {
+            canvasPages ??= markdownProcessor()
+                .createRenderer({ syntaxHighlight: false })
+                .then((renderer) =>
+                    canvasPagesOf({
+                        canvases,
+                        notes,
+                        siteNotes,
+                        options: pageOptions,
+                        readStored: readStoredCanvas,
+                        readNote: readCleanedNote,
+                        markup: async (text) => (await renderer.render(text)).code
+                    })
+                )
+            const html = (await canvasPages).get(vaultPath)
+            if (html === undefined) {
+                throw new Error(`"${vaultPath}" is not a published canvas`)
+            }
+            return html
+        },
         pages,
         propertiesOf: (vaultPath) => {
             noteOf(vaultPath)

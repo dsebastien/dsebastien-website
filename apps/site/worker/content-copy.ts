@@ -9,7 +9,7 @@ import {
     UNSEALED_FILE
 } from '../../plugin/src/publishing/seal.ts'
 import { parseWithdrawn, WITHDRAWN_FILE } from '../../plugin/src/publishing/withdrawn.ts'
-import { publishedNotesOf } from '../src/content-store.ts'
+import { publishedCanvasesOf, publishedNotesOf } from '../src/content-store.ts'
 
 // The copy of the content store on the machine that deploys (issue 32), as
 // git sees it. A release is built from a copy that is clean and at the last
@@ -892,12 +892,12 @@ export async function releaseAttachmentKeys(
         store,
         paths.map((path) => `${revision}:${path}`)
     )
-    const notes = publishedNotesOf(
-        paths.map((path, index) => ({
-            file: path.slice('manifest/'.length),
-            text: texts[index] ?? ''
-        }))
-    )
+    const files = paths.map((path, index) => ({
+        file: path.slice('manifest/'.length),
+        text: texts[index] ?? ''
+    }))
+    // The attachments of the cards of a canvas too (issue 165).
+    const notes = [...publishedNotesOf(files), ...publishedCanvasesOf(files)]
     return [...new Set(notes.flatMap((note) => note.attachments.map((item) => item.key)))].sort()
 }
 

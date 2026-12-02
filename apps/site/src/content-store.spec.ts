@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { attachmentPath } from '@dsebastien-website/resolver'
 import { rejectionOf } from '@dsebastien-website/testing'
 import {
     readImportRun,
@@ -194,15 +195,16 @@ describe('published notes of a content store', () => {
         ])
     })
 
-    // Issue 161: the tool writes the entry of a canvas into the one manifest.
-    // The build has no page for it yet, so it leaves the entry out of every
-    // output, in any form of the entry (forward only): no note, no gone
-    // address, no attachment, no import run.
-    test('leave out the entry of a canvas, published or not, in any form (issue 161)', async () => {
+    // Issue 165: the entry of a canvas gives the page of the canvas and its
+    // gone address, apart from the notes: no note, no import run. The build
+    // reads the keys that the page uses; a key that a later tool adds stops
+    // no build (forward only).
+    test('read the entry of a canvas apart from the notes (issue 165)', async () => {
         await contentStore({
             'a.json': { ...ENTRY, id: 'aaaaaaaaaaaaaaaa', path: 'Welcome.md' },
             'b.json': {
                 ...ENTRY,
+                aliases: undefined,
                 id: 'bbbbbbbbbbbbbbbb',
                 path: '10 Garden/Bed layout.canvas',
                 firstPublished: '2030-01-01T08:00:00Z',
@@ -213,7 +215,8 @@ describe('published notes of a content store', () => {
                         path: 'Attachments/plot.png',
                         size: 4
                     }
-                ]
+                ],
+                somethingNew: true
             },
             'c.json': {
                 id: 'cccccccccccccccc',
@@ -221,16 +224,52 @@ describe('published notes of a content store', () => {
                 state: 'unpublished',
                 formerPaths: ['Shed.canvas'],
                 somethingNew: true
-            },
-            'd.json': { path: 'Welcome.canvas' }
+            }
         })
 
-        const { notes, removed, importRun } = await readPublication()
+        const { notes, removed, canvases, removedCanvases, importRun } = await readPublication()
 
         expect(notes.map((note) => note.vaultPath)).toEqual(['Welcome.md'])
-        expect(notes.flatMap((note) => note.attachments)).toEqual([])
         expect(removed).toEqual([])
+        expect(canvases).toEqual([
+            {
+                id: 'bbbbbbbbbbbbbbbb',
+                vaultPath: '10 Garden/Bed layout.canvas',
+                resolverPath: '10 Garden/Bed layout.canvas.md',
+                path: '/10+Garden/Bed+layout.canvas',
+                file: '-/canvas/bbbbbbbbbbbbbbbb.html',
+                formerPaths: [],
+                title: 'Bed layout',
+                firstPublished: '2030-01-01T08:00:00Z',
+                lastPublished: '2031-04-01T08:00:00Z',
+                links: [],
+                attachments: [
+                    {
+                        link: 'Attachments/plot.png',
+                        key: 'b'.repeat(64),
+                        url: attachmentPath(`sha256:${'b'.repeat(64)}`, 'Attachments/plot.png'),
+                        name: 'plot.png'
+                    }
+                ]
+            }
+        ])
+        expect(removedCanvases).toEqual([
+            { resolverPath: 'Old boards/Shed.canvas.md', formerPaths: ['Shed.canvas.md'] }
+        ])
         expect(importRun).toBe('2031-04-01T08:00:00Z')
+    })
+
+    test.each([
+        ['no state', { path: 'Welcome.canvas' }],
+        ['no identity', { ...ENTRY, path: 'Welcome.canvas', id: 'x' }],
+        [
+            'a former path of a note',
+            { ...ENTRY, id: 'bbbbbbbbbbbbbbbb', path: 'A.canvas', formerPaths: ['B.md'] }
+        ]
+    ])('stop at the entry of a canvas with %s', async (_name, entry) => {
+        await contentStore({ 'b.json': entry })
+
+        expect(readPublication()).rejects.toThrow('manifest/b.json is not a manifest entry')
     })
 
     test('read an entry with the fingerprints of its published texts as any other entry (issue 74)', async () => {

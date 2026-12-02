@@ -12,6 +12,13 @@ export const FIXTURES = fileURLToPath(new URL('../../../fixtures', import.meta.u
 /** The fixture vault: invented notes only. A test never writes into it. */
 export const FIXTURE_VAULT = join(FIXTURES, 'vault')
 
+/**
+ * The canvases of the fixture vault whose page a site test builds (issue
+ * 165). The queue lists no canvas until issue 164: a test selects them by
+ * their paths.
+ */
+export const FIXTURE_CANVASES: readonly string[] = ['50 Field guide/Garden board.canvas']
+
 /** The invented configuration of the publishing tool for the fixture vault. */
 export const FIXTURE_CONFIGURATION = join(FIXTURES, 'configuration.json')
 

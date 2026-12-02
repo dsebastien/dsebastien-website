@@ -55,24 +55,94 @@ const EMBED_FILE = '-/note/f3d234b38903bb02.html'
 const CANVAS = '50 Field guide/Bed layout.canvas'
 const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
 /**
- * The entries of two canvases that a later tool writes (issue 161): one
- * published, with its cleaned canvas and an attachment, one unpublished. The
- * build has no page for a canvas yet, so no output names them.
+ * The entries of two canvases (issues 161 and 165): one published, with its
+ * cleaned canvas and an attachment, one unpublished. The stored cleaned
+ * canvas is stale on purpose: it still names a note that a takedown took out
+ * of the manifest (the fixture note `Compost basics`), a note that the
+ * manifest never had, a file that is no attachment of the canvas and a link
+ * card with user information. The build filters it again on its manifest
+ * (D5, the second guard): each of those cards is a chip, and no output holds
+ * a path, a heading, a title or a text of them.
  */
 const CANVAS_ID = 'c0ffee00c0ffee00'
 const OLD_CANVAS_ID = 'c0ffee00c0ffee01'
+const CANVAS_PAGE = '/50+Field+guide/Bed+layout.canvas'
 const CANVAS_TEXT = 'A text card of the cleaned canvas, invented'
 const CANVAS_IMAGE_KEY = 'e'.repeat(64)
-/** The marks of the canvases that no output may hold. */
+const CANVAS_IMAGE = 'Attachments/plot-of-the-board.png'
+const CANVAS_IMAGE_URL = `/-/attachments/${CANVAS_IMAGE_KEY}/plot-of-the-board.png`
+/** The cleaned canvas of the store, stale: it names what this build does not publish. */
+const STORED_CANVAS = {
+    edges: [
+        { fromNode: 'text', id: 'e1', label: 'feeds the beds', toNode: 'compost' },
+        { fromNode: 'plan', id: 'e2', toNode: 'secret', toSide: 'left' }
+    ],
+    nodes: [
+        {
+            height: 600,
+            id: 'group',
+            label: 'North of the plot',
+            type: 'group',
+            width: 1300,
+            x: -40,
+            y: -60
+        },
+        { height: 120, id: 'text', text: CANVAS_TEXT, type: 'text', width: 300, x: 0, y: 0 },
+        {
+            file: '10 Garden/Compost basics.md',
+            height: 200,
+            id: 'compost',
+            subpath: '#Compost basics',
+            type: 'file',
+            width: 300,
+            x: 400,
+            y: 0
+        },
+        { file: PLAN, height: 200, id: 'plan', type: 'file', width: 300, x: 0, y: 300 },
+        {
+            file: '10 Garden/Private shed plan.md',
+            height: 200,
+            id: 'secret',
+            subpath: '#Costs of the shed',
+            type: 'file',
+            width: 300,
+            x: 400,
+            y: 300
+        },
+        { file: CANVAS_IMAGE, height: 200, id: 'image', type: 'file', width: 300, x: 800, y: 0 },
+        {
+            file: 'Attachments/secret-map-of-the-shed.png',
+            height: 200,
+            id: 'map',
+            type: 'file',
+            width: 300,
+            x: 800,
+            y: 300
+        },
+        {
+            height: 80,
+            id: 'link',
+            type: 'link',
+            url: 'https://gardener:hunter2@example.org/shed',
+            width: 300,
+            x: 0,
+            y: 700
+        }
+    ]
+}
+/** The marks that no output may hold: the bytes of the canvas of the vault, and the cards that this build does not publish. */
 const CANVAS_MARKS = [
     CANVAS_KEY,
     'North bed',
     '10 Garden/Compost basics',
-    CANVAS_ID,
-    OLD_CANVAS_ID,
-    CANVAS_TEXT,
-    CANVAS_IMAGE_KEY,
-    'plot-of-the-board.png'
+    'A heap needs green matter',
+    'wrung sponge',
+    'Private shed plan',
+    'Costs of the shed',
+    'secret-map-of-the-shed',
+    'hunter2',
+    'gardener:',
+    OLD_CANVAS_ID
 ]
 
 let stores: TestStores | undefined
@@ -140,9 +210,11 @@ beforeAll(async () => {
         attachments: [
             {
                 hash: `sha256:${CANVAS_IMAGE_KEY}`,
-                link: 'Attachments/plot-of-the-board.png',
-                path: 'Attachments/plot-of-the-board.png',
-                size: 4
+                height: 12,
+                link: CANVAS_IMAGE,
+                path: CANVAS_IMAGE,
+                size: 4,
+                width: 16
             }
         ],
         cleanedHash: `sha256:${'1'.repeat(64)}`,
@@ -151,7 +223,7 @@ beforeAll(async () => {
         formerPaths: [],
         id: CANVAS_ID,
         lastPublished: TIME,
-        links: [{ link: 'Attachments/plot-of-the-board.png', path: PLAN }],
+        links: [],
         path: CANVAS,
         sourceHash: `sha256:${'2'.repeat(64)}`,
         state: 'published'
@@ -169,7 +241,7 @@ beforeAll(async () => {
     await mkdir(join(contentStore, 'canvases', '50 Field guide'), { recursive: true })
     await writeFile(
         join(contentStore, 'canvases', CANVAS),
-        `${JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: CANVAS_TEXT, x: 0, y: 0, width: 1, height: 1 }] })}
+        `${JSON.stringify(STORED_CANVAS)}
 `
     )
     await writeFile(join(stores.attachmentStorage, CANVAS_IMAGE_KEY), 'plot')
@@ -244,49 +316,12 @@ describe('build of notes with attachments', () => {
         expect(html).not.toContain('/-/attachments/')
     })
 
-    test('names the canvas in no output and gives no address that ends in .canvas', async () => {
-        const files = (await readdir(outputPath(), { recursive: true })).map((file) =>
-            file.replaceAll('\\', '/')
-        )
-        expect(files.filter((file) => file.toLowerCase().includes('canvas'))).toEqual([])
-        const texts = files.filter((file) =>
-            /\.(?:html|md|txt|json|xml|js|css|webmanifest)$/u.test(file)
-        )
-        expect(texts.length).toBeGreaterThan(0)
-        const naming: string[] = []
-        for (const file of texts) {
-            const text = await readOutput(file)
-            // The key of the canvas, the text of its text card and the vault
-            // path of the note on its file card: only the bytes of the canvas
-            // hold them.
-            for (const mark of CANVAS_MARKS) {
-                if (text.includes(mark)) {
-                    naming.push(`${file}: ${mark}`)
-                }
-            }
-            // An address: a link, a source, a place of a sitemap, the
-            // destination of a Markdown link, or a hashed path.
-            if (
-                /(?:href|src)="[^"]*\.canvas"|<loc>[^<]*\.canvas<\/loc>|\]\([^)]*\.canvas\)|\/-\/attachments\/[^\s"')]*\.canvas/iu.test(
-                    text
-                )
-            ) {
-                naming.push(`${file}: an address that ends in .canvas`)
-            }
-        }
-        expect(naming).toEqual([])
-        const map = JSON.parse(await readOutput('-/resolver-map.json')) as Record<string, unknown>
-        const addresses = Object.values(map).flatMap((part) =>
-            typeof part === 'object' && part !== null ? Object.keys(part) : []
-        )
-        expect(addresses.length).toBeGreaterThan(0)
-        expect(addresses.filter((address) => address.toLowerCase().endsWith('.canvas'))).toEqual([])
-    })
-
-    // Review of issue 160: every file of the output, also the binary ones.
-    // The search index of Pagefind is compressed: each file is searched as it
-    // is and, when it is gzip, decoded too.
-    test('names the canvas in no byte of any output file, the compressed search index included', async () => {
+    // Issue 165, the second guard (D5): every output file, also the binary
+    // ones; the search index of Pagefind is compressed: each file is searched
+    // as it is and, when it is gzip, decoded too. The raw canvas is never an
+    // attachment (issue 160), and the cards of the stale store that this
+    // build does not publish leave nothing.
+    test('holds no byte of the raw canvas and nothing of a card that this build does not publish, the compressed search index included', async () => {
         const files = (await readdir(outputPath(), { recursive: true, withFileTypes: true }))
             .filter((entry) => entry.isFile())
             .map((entry) => join(entry.parentPath, entry.name))
@@ -307,16 +342,27 @@ describe('build of notes with attachments', () => {
                         naming.push(`${file}: ${mark}`)
                     }
                 }
-                // The bundled scripts of the libraries name `this.canvas`: not a file.
-                const content = !file.replaceAll('\\', '/').includes('/_astro/')
-                const rest = text.replace(/Bed layout\.canvas/gu, '')
-                if (content && /\.canva(?:s|%73)(?=["'<)\s?#]|$)/iu.test(rest)) {
-                    naming.push(`${file}: a name that ends in .canvas`)
+                // No hashed path of a canvas: a canvas is no attachment.
+                if (/\/-\/attachments\/[^\s"')]*\.canva(?:s|%73)/iu.test(text)) {
+                    naming.push(`${file}: a hashed path of a canvas`)
                 }
             }
         }
         expect(decoded).toBeGreaterThan(0)
         expect(naming).toEqual([])
+    }, 60_000)
+
+    test('shows the page of the canvas with its cards, and a chip for each card that this build does not publish', async () => {
+        const html = await readOutput(`-/canvas/${CANVAS_ID}.html`)
+
+        expect(html).toContain(CANVAS_TEXT)
+        expect(html).toContain('North of the plot')
+        expect(html).toContain('feeds the beds')
+        expect(html).toContain(`<img src="${CANVAS_IMAGE_URL}"`)
+        expect(html).toContain('href="/10+Garden/Garden+plan"')
+        // The compost note, the private note, the map and the link card: four chips on the board.
+        expect(html.match(/data-canvas-chip/gu)).toHaveLength(4)
+        expect(html).not.toContain('"withheld"')
     })
 
     test('writes the hashed path of each attachment into the resolver map, and no file into the output', async () => {
@@ -326,7 +372,9 @@ describe('build of notes with attachments', () => {
         expect(map.attachments).toEqual({
             [IMAGE_URL]: IMAGE_KEY,
             [ODD_URL]: ODD_KEY,
-            [VIDEO_URL]: VIDEO_KEY
+            [VIDEO_URL]: VIDEO_KEY,
+            // The image of a file card of the canvas (issue 165).
+            [CANVAS_IMAGE_URL]: CANVAS_IMAGE_KEY
         })
         const files = await readdir(outputPath(), { recursive: true })
         expect(
@@ -417,11 +465,12 @@ describe('plain local server of attachments', () => {
     })
 })
 
-// Issue 161, acceptance 1: a deployed site and Worker read a content store
-// with the entry of a canvas and its cleaned canvas, and no output names it.
-// The Worker is the one of the host (`createWorker`), on the static files of
-// this build, with the attachment storage of the test.
-describe('a site and a Worker with the entry of a canvas (issue 161)', () => {
+// Issues 161 and 165: a deployed site and Worker read a content store with
+// the entry of a canvas and its stale cleaned canvas. The Worker is the one
+// of the host (`createWorker`), on the static files of this build, with the
+// attachment storage of the test. The page of the canvas is the only answer
+// with canvas data, and it holds nothing that the build does not publish.
+describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', () => {
     /** The Worker on the output of the build: a file by the exact path of its name, 404 else. */
     function worker(): (request: Request) => Promise<Response> {
         const files: StaticFiles = {
@@ -440,46 +489,81 @@ describe('a site and a Worker with the entry of a canvas (issue 161)', () => {
         return (request) => host.fetch(request, { ASSETS: files })
     }
 
-    async function expectNothingOfTheCanvas(paths: readonly string[]): Promise<void> {
+    async function answers(
+        path: string
+    ): Promise<{ accept: string; status: number; type: string | null; body: string }[]> {
         const ask = worker()
-        for (const path of paths) {
-            for (const accept of ['text/html', 'text/markdown', '*/*']) {
-                const response = await ask(
-                    new Request(`https://notes.example.org${path}`, { headers: { accept } })
-                )
-                expect(response.status, `${path} ${accept}`).toBe(404)
-                const body = await response.text()
-                for (const mark of [...CANVAS_MARKS, '"nodes"', '"withheld"']) {
-                    expect(body, `${path} ${accept}`).not.toContain(mark)
-                }
-            }
+        const result = []
+        for (const accept of ['text/html', 'text/markdown', '*/*']) {
+            const response = await ask(
+                new Request(`https://notes.example.org${path}`, { headers: { accept } })
+            )
+            result.push({
+                accept,
+                status: response.status,
+                type: response.headers.get('content-type'),
+                body: await response.text()
+            })
+        }
+        return result
+    }
+
+    function expectNoMark(body: string, where: string): void {
+        for (const mark of [...CANVAS_MARKS, '"nodes"', '"withheld"', '"fromNode"']) {
+            expect(body, where).not.toContain(mark)
         }
     }
 
-    test('the Worker gives no canvas data at the address of a canvas', async () => {
-        await expectNothingOfTheCanvas([
-            '/50+Field+guide/Bed+layout.canvas',
-            '/50%20Field%20guide/Bed%20layout.canvas',
-            '/50+field+guide/bed+layout.canvas',
-            '/Bed+layout.canvas',
-            '/50+Field+guide/Old+layout.canvas',
-            '/-/md/50+Field+guide/Bed+layout.canvas.md',
-            `/-/note/${CANVAS_ID}.html`,
-            `/-/md/${CANVAS_ID}.md`
-        ])
+    test('the address of the canvas gives its page, in HTML for every Accept header', async () => {
+        for (const answer of await answers(CANVAS_PAGE)) {
+            expect(answer.status, answer.accept).toBe(200)
+            expect(answer.type, answer.accept).toStartWith('text/html')
+            expect(answer.body).toContain(CANVAS_TEXT)
+            expectNoMark(answer.body, answer.accept)
+        }
     })
 
-    test('the Worker gives nothing for canvases/', async () => {
-        await expectNothingOfTheCanvas([
+    test('the variants of the address lead to the page; the unpublished canvas is gone', async () => {
+        for (const path of [
+            '/50%20Field%20guide/Bed%20layout.canvas',
+            '/50+field+guide/bed+layout.canvas',
+            '/Bed+layout.canvas'
+        ]) {
+            for (const answer of await answers(path)) {
+                expect(answer.status, `${path} ${answer.accept}`).toBe(301)
+                expectNoMark(answer.body, path)
+            }
+        }
+        for (const answer of await answers('/50+Field+guide/Old+layout.canvas')) {
+            expect(answer.status, answer.accept).toBe(410)
+            expectNoMark(answer.body, answer.accept)
+        }
+    })
+
+    test('no other address gives canvas data: no Markdown form, no file of the store, no file of a note', async () => {
+        for (const path of [
+            '/-/md/50+Field+guide/Bed+layout.canvas.md',
+            `/-/note/${CANVAS_ID}.html`,
+            `/-/md/${CANVAS_ID}.md`,
+            `/-/canvas/${CANVAS_ID}.json`,
             '/canvases/50%20Field%20guide/Bed%20layout.canvas',
             '/canvases/50+Field+guide/Bed+layout.canvas',
             '/canvases/',
-            '/canvases'
-        ])
+            '/canvases',
+            `/-/attachments/${CANVAS_KEY}/Bed%20layout.canvas`,
+            '/-/attachments/' + 'f'.repeat(64) + '/secret-map-of-the-shed.png'
+        ]) {
+            for (const answer of await answers(path)) {
+                expect(answer.status, `${path} ${answer.accept}`).toBe(404)
+                expect(answer.body, path).not.toContain(CANVAS_TEXT)
+                expectNoMark(answer.body, path)
+            }
+        }
     })
 
     test('the search index holds no path, no id and no card text of the canvas', async () => {
-        // The title index and the full-text index of Pagefind (gzip).
+        // The title index and the full-text index of Pagefind (gzip): the
+        // page of a canvas is not in the search until issue 173.
         const search = join(outputPath(), ...SEARCH_PATH.split('/').filter((part) => part !== ''))
         const index = (await readdir(search, { recursive: true, withFileTypes: true }))
             .filter((entry) => entry.isFile() && !/\.(?:js|css)$/u.test(entry.name))
@@ -491,11 +575,10 @@ describe('a site and a Worker with the entry of a canvas (issue 161)', () => {
                 bytes[0] === 0x1f && bytes[1] === 0x8b ? Bun.gunzipSync(bytes) : bytes
             )
             read += 1
-            // The note that embeds the canvas writes its name as its own
-            // text (`Bed layout.canvas`): the path and the id of the entry
-            // never.
             for (const mark of [
                 ...CANVAS_MARKS,
+                CANVAS_ID,
+                CANVAS_TEXT,
                 'Old layout.canvas',
                 '50 Field guide/Bed layout'
             ]) {

@@ -213,6 +213,11 @@
             "files": ["10 Garden/🌱 Seedlings.md", "10 Garden/～ Pond.md"]
         },
         {
+            "id": "canvas-page",
+            "covers": "Issue 165: an invented canvas with a card of each kind (text with Markdown and links, a note, a heading of a note, the title heading of a note, an image, a PDF, a link, an empty card that edges meet at, a card on an image), two groups, edges with labels, sides, both ends and colors (presets and hexadecimal), and a card of a note in a deny list folder, which is a chip on its page.",
+            "files": ["50 Field guide/Garden board.canvas"]
+        },
+        {
             "id": "markdown-forms",
             "covers": "The corpus of the Markdown forms of issue 12 (issue 26): one note per form, the notes and the files that they link to or embed. fixtures/markdown-forms.json gives the checks of each form.",
             "files": [

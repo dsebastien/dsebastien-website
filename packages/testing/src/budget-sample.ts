@@ -35,6 +35,92 @@ export const BUDGET_SAMPLE = {
     letters: `${BUDGET_SAMPLE_FOLDER}/Note with other letters.md`
 } as const
 
+/**
+ * The canvas whose page the budgets measure (issue 165): about 60 cards of a
+ * realistic board (text cards, some long, cards of notes, images, links, two
+ * cards of a note that is not published), in six groups, with edges.
+ */
+export const BUDGET_SAMPLE_CANVAS = `${BUDGET_SAMPLE_FOLDER}/Sample board.canvas`
+
+/** The canvas of the budget sample: its JSON text. */
+function sampleBoard(random: Random, targets: readonly string[]): string {
+    const nodes: Record<string, unknown>[] = []
+    const edges: Record<string, unknown>[] = []
+    for (let group = 0; group < 6; group += 1) {
+        const left = (group % 3) * 1400
+        const top = Math.floor(group / 3) * 1500
+        nodes.push({
+            id: `group-${String(group)}`,
+            type: 'group',
+            label: sentence(random).slice(0, 40),
+            x: left,
+            y: top,
+            width: 1300,
+            height: 1400
+        })
+        for (let card = 0; card < 10; card += 1) {
+            const id = `card-${String(group)}-${String(card)}`
+            const box = {
+                x: left + 40 + (card % 3) * 420,
+                y: top + 60 + Math.floor(card / 3) * 330,
+                width: 380,
+                height: card % 4 === 0 ? 300 : 200
+            }
+            const kind = card % 10
+            if (kind === 9 && group < 2) {
+                nodes.push({ id, type: 'file', file: 'Private/Not published plan.md', ...box })
+            } else if (kind === 8) {
+                nodes.push({
+                    id,
+                    type: 'file',
+                    file: `${BUDGET_SAMPLE_FOLDER}/Files/media-${String(1 + (group % 3))}.jpg`,
+                    ...box
+                })
+            } else if (kind === 7 || kind === 6) {
+                nodes.push({
+                    id,
+                    type: 'file',
+                    file: `${BUDGET_SAMPLE_FOLDER}/Targets/${targets[group * 10 + card] ?? 'Sample target 0'}.md`,
+                    ...box
+                })
+            } else if (kind === 5) {
+                nodes.push({
+                    id,
+                    type: 'link',
+                    url: `https://example.org/${String(group)}/${String(card)}`,
+                    ...box
+                })
+            } else {
+                const long = kind === 0
+                const text = long
+                    ? `## ${sentence(random).slice(0, 30)}
+
+${paragraph(random, [targets[card] ?? 'Sample target 0'])}
+
+${paragraph(random)}`
+                    : paragraph(random)
+                nodes.push({
+                    id,
+                    type: 'text',
+                    text,
+                    ...box,
+                    ...(card % 5 === 1 ? { color: String(1 + (card % 6)) } : {})
+                })
+            }
+            if (card > 0) {
+                edges.push({
+                    id: `edge-${String(group)}-${String(card)}`,
+                    fromNode: `card-${String(group)}-${String(card - 1)}`,
+                    toNode: id,
+                    ...(card % 3 === 0 ? { label: sentence(random).slice(0, 20) } : {})
+                })
+            }
+        }
+    }
+    return `${JSON.stringify({ nodes, edges }, null, '	')}
+`
+}
+
 /** The number of notes that link to the hub note. */
 export const BUDGET_SAMPLE_BACKLINKS = 489
 
@@ -389,4 +475,6 @@ export async function writeBudgetSample(vault: string, seed = 25): Promise<void>
             await samplePhoto(1200, 700, 80_000, seed + 10 + index)
         )
     }
+    // A stream of its own, so the notes above keep their bytes.
+    await write(BUDGET_SAMPLE_CANVAS.slice(folder), sampleBoard(new Random(seed + 100), targets))
 }

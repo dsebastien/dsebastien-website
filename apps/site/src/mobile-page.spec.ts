@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
 import {
     BUDGET_SAMPLE,
+    BUDGET_SAMPLE_CANVAS,
+    FIXTURE_CANVASES,
     FIXTURE_NOTE_TYPES,
     FIXTURE_STORE_CATALOG,
     copyFixtureVault,
@@ -75,7 +77,10 @@ beforeAll(async () => {
         attachmentStorage: stores.attachmentStorage
     })
     const queue = await status(device)
-    const planned = await plan(device, { include: queue.new })
+    // The canvases by their paths: the queue lists no canvas (issue 164).
+    const planned = await plan(device, {
+        include: [...queue.new, ...FIXTURE_CANVASES, BUDGET_SAMPLE_CANVAS]
+    })
     await publish(device, planned.id, {
         time: '2031-05-01T00:00:00Z',
         device: 'phone-shed',
@@ -204,6 +209,9 @@ async function pagesToCheck(page: Page): Promise<{ name: string; path: string }[
         { name: 'recent list', path: recentPath('updated', 1) },
         { name: 'search', path: `${SEARCH_PATH}?q=garden` },
         { name: 'graph', path: GRAPH_PATH },
+        // The page of a canvas (issue 165): a board wider than a phone.
+        { name: 'canvas', path: canonicalPath(`${FIXTURE_CANVASES[0] ?? ''}.md`) },
+        { name: 'canvas of the budget sample', path: canonicalPath(`${BUDGET_SAMPLE_CANVAS}.md`) },
         { name: 'not found (404)', path: '/no/such/page' },
         { name: 'gone (410)', path: GONE }
     ]

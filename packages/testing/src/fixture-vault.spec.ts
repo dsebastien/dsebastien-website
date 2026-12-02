@@ -551,6 +551,26 @@ describe('first set of notes (spec 18.4)', () => {
             const bytes = await Bun.file(join(FIXTURE_VAULT, image.path)).bytes()
             expect(new DataView(bytes.buffer).getUint32(16)).toBeGreaterThanOrEqual(2400)
         },
+        'canvas-page': async (notes) => {
+            // A canvas of JSON Canvas 1.0 with every kind of card, groups and
+            // colored edges, and a card of a note under the deny list.
+            for (const note of take(notes, 1)) {
+                const canvas = JSON.parse(
+                    await Bun.file(join(FIXTURE_VAULT, note.path)).text()
+                ) as {
+                    nodes: { type: string; file?: string; text?: string; color?: string }[]
+                    edges: { label?: string; color?: string }[]
+                }
+                const kinds = new Set(canvas.nodes.map((node) => node.type))
+                expect([...kinds].sort()).toEqual(['file', 'group', 'link', 'text'])
+                expect(canvas.nodes.some((node) => node.file?.startsWith('90 Locked Shed/'))).toBe(
+                    true
+                )
+                expect(canvas.nodes.some((node) => node.text === '')).toBe(true)
+                expect(canvas.edges.some((edge) => edge.color?.startsWith('#'))).toBe(true)
+                expect(canvas.edges.some((edge) => edge.label !== undefined)).toBe(true)
+            }
+        },
         'root-note': (notes) => {
             expect(notes.map((note) => note.folder)).toEqual([''])
         },

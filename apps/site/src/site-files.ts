@@ -18,7 +18,7 @@ import {
     type SiteFolder,
     type SiteNote
 } from '@dsebastien-website/resolver'
-import type { PublishedNote, RemovedNote } from './content-store.ts'
+import type { PublishedCanvas, PublishedNote, RemovedCanvas, RemovedNote } from './content-store.ts'
 import type { NoteList } from './generated-pages.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { LLMS_PATH } from './llms.ts'
@@ -50,9 +50,12 @@ export function choiceId(paths: readonly string[]): string {
  */
 export function siteFilesOf(
     notes: readonly PublishedNote[],
-    llmsIndexes: readonly string[] = []
+    llmsIndexes: readonly string[] = [],
+    canvases: readonly PublishedCanvas[] = []
 ): SiteFiles {
     const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
+    // A canvas is read as the note of its address (`<path>.canvas.md`, D21).
+    const canvasFiles = new Map(canvases.map((canvas) => [canvas.resolverPath, canvas.file]))
     const noteOf = (path: string): PublishedNote => {
         const note = byPath.get(path)
         if (note === undefined) {
@@ -75,7 +78,7 @@ export function siteFilesOf(
             [SERVICE_WORKER_PATH]: { file: SERVICE_WORKER_PATH.slice(1), type: 'worker' },
             [MANIFEST_PATH]: { file: MANIFEST_PATH.slice(1), type: 'manifest' }
         },
-        page: (path) => noteOf(path).file,
+        page: (path) => canvasFiles.get(path) ?? noteOf(path).file,
         markdown: (path) => noteOf(path).markdownFile,
         folder: (path) => `-/folder/${folderId(path)}.html`,
         choice: (paths) => `-/choice/${choiceId(paths)}.html`
@@ -147,16 +150,21 @@ export const GRAPH_FILE = '-/graph.html'
  * @param withBacklinksPage the notes that have a page with every backlink
  * @param lists the type hubs and the tag pages
  * @param llmsIndexes the paths of the indexes for agents (issue 10)
+ * @param canvases the published and the unpublished canvases (issue 165)
  */
 export function resolverMapFor(
     notes: readonly PublishedNote[],
     withBacklinksPage: readonly PublishedNote[] = [],
     lists: readonly NoteList[] = [],
     removed: readonly RemovedNote[] = [],
-    llmsIndexes: readonly string[] = []
+    llmsIndexes: readonly string[] = [],
+    canvases: {
+        readonly published: readonly PublishedCanvas[]
+        readonly removed: readonly RemovedCanvas[]
+    } = { published: [], removed: [] }
 ): ResolverMap {
     const attachments: Record<string, string> = {}
-    for (const note of notes) {
+    for (const note of [...notes, ...canvases.published]) {
         for (const file of note.attachments) {
             attachments[file.url] = file.key
         }
@@ -176,13 +184,25 @@ export function resolverMapFor(
     }
     return resolverMapOf(
         siteNotesOf(notes),
-        siteFilesOf(notes, llmsIndexes),
+        siteFilesOf(notes, llmsIndexes, canvases.published),
         attachments,
         generated,
-        removed.map((note) => ({
-            path: note.vaultPath,
-            aliases: note.aliases,
-            formerPaths: note.formerPaths
+        [
+            ...removed.map((note) => ({
+                path: note.vaultPath,
+                aliases: note.aliases,
+                formerPaths: note.formerPaths
+            })),
+            ...canvases.removed.map((canvas) => ({
+                path: canvas.resolverPath,
+                aliases: [],
+                formerPaths: canvas.formerPaths
+            }))
+        ],
+        canvases.published.map((canvas) => ({
+            path: canvas.resolverPath,
+            aliases: [],
+            formerPaths: canvas.formerPaths
         }))
     )
 }

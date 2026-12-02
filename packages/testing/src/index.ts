@@ -1,5 +1,6 @@
 export {
     FIXTURES,
+    FIXTURE_CANVASES,
     FIXTURE_CATALOG,
     FIXTURE_CONFIGURATION,
     FIXTURE_NOTE_TYPES,
@@ -29,6 +30,7 @@ export {
 export {
     BUDGET_SAMPLE,
     BUDGET_SAMPLE_BACKLINKS,
+    BUDGET_SAMPLE_CANVAS,
     BUDGET_SAMPLE_FOLDER,
     samplePhoto,
     samplePng,
