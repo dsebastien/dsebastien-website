@@ -68,7 +68,7 @@ export function parseConfiguration(text: string | undefined): Configuration {
         throw new ConfigurationError(`${CONFIGURATION_FILE} is not JSON`)
     }
     const object = isRecord(value) ? value : {}
-    refuseNearKeys(Object.keys(object))
+    refuseUnknownKeys(Object.keys(object))
     const denyList = foldersOf(object['denyList'], 'deny list')
     // An optional list (R103), but a wrong one is never read as an empty one.
     const noindexFolders =
@@ -99,53 +99,19 @@ export class ConfigurationError extends Error {
     }
 }
 
-/** The fold of a key: small ASCII letters, no `_` and no `-`, and one `s` at its end left out. */
-function foldOfKey(key: string): string {
-    const folded = key.replace(/[A-Z]/gu, (letter) => letter.toLowerCase()).replace(/[_-]/gu, '')
-    return folded.endsWith('s') ? folded.slice(0, -1) : folded
-}
-
-/** True when the two texts of ASCII are one edit apart or less (Levenshtein). */
-function withinOneEdit(one: string, two: string): boolean {
-    if (Math.abs(one.length - two.length) > 1) {
-        return false
-    }
-    let row = Array.from({ length: two.length + 1 }, (_, index) => index)
-    for (let at = 1; at <= one.length; at++) {
-        const next = [at]
-        for (let to = 1; to <= two.length; to++) {
-            const cost = one[at - 1] === two[to - 1] ? 0 : 1
-            next.push(
-                Math.min((row[to] ?? 0) + 1, (next[to - 1] ?? 0) + 1, (row[to - 1] ?? 0) + cost)
-            )
-        }
-        row = next
-    }
-    return (row[two.length] ?? 2) <= 1
-}
-
 /**
- * Stops on a key that is close to a key of the tool but is not it, or that
- * holds a character outside U+0020 to U+007E (rule 8 of the configuration):
- * a guard under a near name would read as no list. Every other key is kept.
+ * Stops on a key at the top of the file that the tool does not know (rule 8
+ * of the configuration): the file of the guards, so such a key can be a guard
+ * that this version would not apply, such as a near name of `ignoredPaths`.
+ * The first such key in the order of the code points gives the message.
  */
-function refuseNearKeys(keys: readonly string[]): void {
-    for (const key of sortByCodePoint([...keys])) {
-        if (KNOWN_KEYS.includes(key)) {
-            continue
-        }
-        if (!/^[ -~]*$/u.test(key)) {
-            throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: a key holds a character outside U+0020 to U+007E, which no key of the configuration has`
-            )
-        }
-        const near = KNOWN_KEYS.find((known) => withinOneEdit(foldOfKey(key), foldOfKey(known)))
-        if (near !== undefined) {
-            throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: the key "${key}" is not a key of the configuration, but it is close to "${near}": a guard under another name guards nothing. Write "${near}", or give the key a name that is not close to a key of the tool`,
-                `${CONFIGURATION_FILE}: a key is close to a key of the configuration`
-            )
-        }
+function refuseUnknownKeys(keys: readonly string[]): void {
+    const unknown = sortByCodePoint(keys.filter((key) => !KNOWN_KEYS.includes(key)))[0]
+    if (unknown !== undefined) {
+        throw new ConfigurationError(
+            `${CONFIGURATION_FILE}: the key "${unknown}" is not a key of this version of the tool, and a key that the tool does not know can be a guard that it would not apply. Correct the key, or update the tool`,
+            `${CONFIGURATION_FILE}: a key is not a key of this version of the tool`
+        )
     }
 }
 

@@ -829,7 +829,7 @@ describe('the reads and the configuration of an edit', () => {
     }, 60_000)
 
     test.each([['1.0'], ['1e3'], ['-2.5E-1'], ['-0'], ['-0.0'], ['9007199254740992']])(
-        'a configuration with the number %s stops a deny, and writes nothing',
+        'a configuration with the number %s in a key that the tool does not know stops a deny, and writes nothing',
         async (number) => {
             await using stores = await makeTestStores()
             const { copy, device } = await setUp(
@@ -839,28 +839,41 @@ describe('the reads and the configuration of an edit', () => {
 
             expect(
                 await rejectionOf(edit(device, { action: 'deny', path: 'Private' }, AGENT))
-            ).toContain('is not a whole number')
+            ).toContain('the key "version" is not a key of this version of the tool')
             expect(await textOf(join(copy, 'edits.json'))).toBeNull()
         },
         60_000
     )
 
-    test('a deny keeps every other key of the configuration, in the canonical form', async () => {
+    test('a deny keeps the other keys of the configuration, in the canonical form', async () => {
         await using stores = await makeTestStores()
-        const { device } = await setUp(stores, '{"version": 2, "denyList": ["Locked"], "a": "b"}')
+        const { device } = await setUp(
+            stores,
+            '{"noindexFolders": ["Notes"], "denyList": ["Locked"], "fingerprintIgnoredProperties": ["updated"]}'
+        )
 
         await edit(device, { action: 'deny', path: 'Private' }, AGENT)
 
         expect(await inStore(stores, 'configuration.json')).toBe(
-            '{\n  "a": "b",\n  "denyList": [\n    "Locked",\n    "Private"\n  ],\n  "version": 2\n}\n'
+            '{\n  "denyList": [\n    "Locked",\n    "Private"\n  ],\n  "fingerprintIgnoredProperties": [\n    "updated"\n  ],\n  "noindexFolders": [\n    "Notes"\n  ]\n}\n'
         )
+    }, 60_000)
+
+    test('a key that the tool does not know stops an edit, and writes nothing (issue 162)', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores, '{"version": 2, "denyList": ["Locked"]}')
+
+        expect(
+            await rejectionOf(edit(device, { action: 'deny', path: 'Private' }, AGENT))
+        ).toContain('the key "version" is not a key of this version of the tool')
+        expect(await textOf(join(copy, 'edits.json'))).toBeNull()
     }, 60_000)
 })
 
 describe('the edits of the noindex folders (R114)', () => {
-    const NOINDEX = '{"denyList": ["Locked"], "version": 2}'
+    const NOINDEX = '{"denyList": ["Locked"], "fingerprintIgnoredProperties": ["updated"]}'
 
-    test('a noindex of an agent applies at once, and keeps every other key of the configuration', async () => {
+    test('a noindex of an agent applies at once, and keeps the other keys of the configuration', async () => {
         await using stores = await makeTestStores()
         const { copy, device } = await setUp(stores, NOINDEX)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
@@ -870,7 +883,7 @@ describe('the edits of the noindex folders (R114)', () => {
         expect(event).toMatchObject({ action: 'noindex', path: 'Notes', state: 'applied' })
         expect(event.removes).toBeUndefined()
         expect(await inStore(stores, 'configuration.json')).toBe(
-            '{\n  "denyList": [\n    "Locked"\n  ],\n  "noindexFolders": [\n    "Notes"\n  ],\n  "version": 2\n}\n'
+            '{\n  "denyList": [\n    "Locked"\n  ],\n  "fingerprintIgnoredProperties": [\n    "updated"\n  ],\n  "noindexFolders": [\n    "Notes"\n  ]\n}\n'
         )
         const seal = await sealOfCommit(copy)
         expect(await git(copy, 'log', '-1', '--format=%B')).toBe(
@@ -922,7 +935,7 @@ describe('the edits of the noindex folders (R114)', () => {
         ['noindex', AGENT],
         ['index', PROGRAM]
     ] as const)(
-        'a configuration with an inexact number stops a %s, and writes nothing',
+        'a configuration with a number in a key that the tool does not know stops a %s, and writes nothing',
         async (action, run) => {
             await using stores = await makeTestStores()
             const { copy, device } = await setUp(
@@ -931,8 +944,9 @@ describe('the edits of the noindex folders (R114)', () => {
             )
             const path = action === 'noindex' ? 'Notes' : 'Mixed'
 
+            // The key stops it before the number (issue 162).
             expect(await rejectionOf(edit(device, { action, path }, run))).toContain(
-                'is not a whole number'
+                'the key "version" is not a key of this version of the tool'
             )
             expect(await textOf(join(copy, 'edits.json'))).toBeNull()
         },
@@ -1475,14 +1489,19 @@ describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
         expect((await status(device)).new).toContain('Notes/Public.md')
     }, 60_000)
 
-    test('a confirmed ignore with a number that the two implementations write in other forms applies nothing', async () => {
+    test('an ignore of a canvas with a key that the tool does not know applies nothing', async () => {
         await using stores = await makeTestStores()
-        const { vault, device } = await setUp(stores, '{"denyList": ["Locked"], "extra": 1.0}')
+        const { vault, copy, device } = await setUp(
+            stores,
+            '{"denyList": ["Locked"], "extra": 1.0}'
+        )
         await writeFiles(vault, { [BOARD]: CANVAS })
 
         expect(await rejectionOf(edit(device, { action: 'ignore', path: BOARD }, AGENT))).toContain(
-            'has the number 1.0'
+            'the key "extra" is not a key of this version of the tool'
         )
-        expect((await guards(device)).ignoredPaths).toEqual([])
+        expect(await textOf(join(copy, 'edits.json'))).toBeNull()
+        // The guards command stops on it too: the agent reads the message.
+        expect(await rejectionOf(guards(device))).toContain('the key "extra"')
     }, 60_000)
 })
