@@ -17147,6 +17147,220 @@
                     }
                 }
             ]
+        },
+        {
+            "name": "a line of the journal for a canvas moves its entry of the ignored paths, so a renamed canvas stays under its guard, and a rename that no line holds stops every run (R129, issue 163)",
+            "denyList": ["Locked"],
+            "vault": {
+                "Boards/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Shed\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Hut.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Hut\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Barn.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Barn\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Pond.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Pond\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Well.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Well\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Kiln.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Kiln\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Oven.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Oven\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Locked/Note.md": "Locked\n",
+                "Keep.md": "Keep\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "one canvas goes live",
+                    "selection": {
+                        "include": ["Boards/Shed.canvas"]
+                    },
+                    "time": "2031-08-05T07:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": ["Boards/Shed.canvas"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author puts the live canvas and six others on the list by hand, on another device",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\",\n    \"Boards/Hut.canvas\",\n    \"Boards/Barn.canvas\",\n    \"Boards/Pond.canvas\",\n    \"Boards/Well.canvas\",\n    \"Boards/Kiln.canvas\",\n    \"Boards/Oven.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes the oven, so the kiln can take its name",
+                    "paths": ["Boards/Oven.canvas"]
+                },
+                {
+                    "do": "write",
+                    "why": "renames in Obsidian: the live canvas and the hut to another folder, the barn into a folder of the deny list, the pond and the well swap their names through a third name, and the kiln takes the name of the oven, which is an entry of the list",
+                    "files": {
+                        "Plans/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Shed\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        "Plans/Hut.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Hut\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        "Locked/Barn.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Barn\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        "Boards/Pond.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Well\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        "Boards/Well.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Pond\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        "Boards/Oven.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Kiln\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000ac.jsonl": "{\"from\":\"Boards/Shed.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Plans/Shed.canvas\"}\n{\"from\":\"Boards/Hut.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Plans/Hut.canvas\"}\n{\"from\":\"Boards/Barn.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Locked/Barn.canvas\"}\n{\"from\":\"Boards/Pond.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Boards/Swap.canvas\"}\n{\"from\":\"Boards/Well.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Boards/Pond.canvas\"}\n{\"from\":\"Boards/Swap.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Boards/Well.canvas\"}\n{\"from\":\"Boards/Kiln.canvas\",\"kind\":\"note\",\"time\":\"2031-08-05T08:00:00Z\",\"to\":\"Boards/Oven.canvas\"}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the old files are gone",
+                    "paths": [
+                        "Boards/Shed.canvas",
+                        "Boards/Hut.canvas",
+                        "Boards/Barn.canvas",
+                        "Boards/Kiln.canvas"
+                    ]
+                },
+                {
+                    "do": "plan",
+                    "why": "the live canvas moved under its guard: it stays at its old path and is a forced removal; no run stops",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "edits": [],
+                        "forcedRemove": ["Boards/Shed.canvas"],
+                        "move": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "guardedAttachments": []
+                    },
+                    "configurationChanged": true
+                },
+                {
+                    "do": "plan",
+                    "why": "the live canvas at its new path is under the guard",
+                    "selection": {
+                        "include": ["Plans/Shed.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Plans/Shed.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "plan",
+                    "why": "the hut, renamed while it is not published, is under the guard",
+                    "selection": {
+                        "include": ["Plans/Hut.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Plans/Hut.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "plan",
+                    "why": "the pond after the swap is under the guard",
+                    "selection": {
+                        "include": ["Boards/Pond.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Pond.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "plan",
+                    "why": "the well after the swap is under the guard",
+                    "selection": {
+                        "include": ["Boards/Well.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Well.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "plan",
+                    "why": "the kiln at the name of the oven is under the guard",
+                    "selection": {
+                        "include": ["Boards/Oven.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Oven.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "publish",
+                    "why": "the author names the live canvas: it leaves the content store, and the publication writes the list after the moves",
+                    "selection": {
+                        "include": [],
+                        "accept": ["Boards/Shed.canvas"]
+                    },
+                    "time": "2031-08-05T09:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": ["Boards/Shed.canvas"],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "each entry at its place, the new path in the place of the old one, the two swapped names once each, and the name of the oven once",
+                    "vault": {},
+                    "store": {
+                        "canvases/Boards/Shed.canvas": null,
+                        "canvases/Plans/Shed.canvas": null,
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Plans/Shed.canvas\",\n    \"Plans/Hut.canvas\",\n    \"Locked/Barn.canvas\",\n    \"Boards/Pond.canvas\",\n    \"Boards/Well.canvas\",\n    \"Boards/Oven.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "the line is read, and the list of the file keeps the guard",
+                    "selection": {
+                        "include": ["Plans/Hut.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Plans/Hut.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "write",
+                    "why": "the hut is renamed outside Obsidian: no line of a journal",
+                    "files": {
+                        "Sheds/Hut.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Hut\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "its old file is gone",
+                    "paths": ["Plans/Hut.canvas"]
+                },
+                {
+                    "do": "plan",
+                    "why": "the entry names no canvas: every run stops, so nothing of the hut can leave the vault",
+                    "selection": {
+                        "include": []
+                    },
+                    "refused": true,
+                    "says": "the ignored paths name \"Plans/Hut.canvas\", which is not a canvas of the vault, with exactly that name"
+                },
+                {
+                    "do": "plan",
+                    "why": "the hut at its new path cannot be selected either",
+                    "selection": {
+                        "include": ["Sheds/Hut.canvas"]
+                    },
+                    "refused": true,
+                    "says": "the ignored paths name \"Plans/Hut.canvas\", which is not a canvas of the vault, with exactly that name"
+                },
+                {
+                    "do": "status",
+                    "why": "the status stops too",
+                    "refused": true,
+                    "says": "the ignored paths name \"Plans/Hut.canvas\", which is not a canvas of the vault, with exactly that name"
+                }
+            ]
         }
     ]
 }

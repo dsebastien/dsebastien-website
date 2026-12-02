@@ -62,7 +62,14 @@ type Step =
           readonly time: string
           readonly refused?: string
       }
-    | { readonly do: 'rename'; readonly from: string; readonly to: string; readonly time: string }
+    | {
+          readonly do: 'rename'
+          readonly from: string
+          readonly to: string
+          readonly time: string
+          /** `note` for one canvas (issue 163); a folder by default. */
+          readonly kind?: 'note'
+      }
     | { readonly do: 'guards' }
 
 interface Tool {
@@ -231,9 +238,11 @@ async function run(toolOf: (vault: string, copy: string) => Tool, steps: readonl
             await mkdir(dirname(join(vault, step.to)), { recursive: true })
             await rename(join(vault, step.from), join(vault, step.to))
             await mkdir(dirname(join(vault, JOURNAL)), { recursive: true })
+            const before = await readFile(join(vault, JOURNAL), 'utf8').catch(() => '')
+            const kind = step.kind ?? 'folder'
             await writeFile(
                 join(vault, JOURNAL),
-                `${JSON.stringify({ from: step.from, kind: 'folder', time: step.time, to: step.to })}\n`
+                `${before}${JSON.stringify({ from: step.from, kind, time: step.time, to: step.to })}\n`
             )
         }
     }
@@ -429,5 +438,69 @@ describe('parity of the list of ignored paths (issue 162)', () => {
             Object.keys(outcome.store).some((name) => name.includes('Café')),
             'no file of the canvas on the list'
         ).toBe(false)
+    })
+})
+
+describe('parity of the list of ignored paths after a line of a canvas (issue 163)', () => {
+    test('renamed while published, swapped with an open canvas, moved into a folder of the deny list', async () => {
+        const MOVED = 'Atk/Moved/Shed plan.canvas'
+        const LOCKED = '90 Locked Shed/Shed plan.canvas'
+        const SWAP = 'Cafe board/Swap.canvas'
+        const line = (from: string, to: string): Step => ({
+            do: 'rename',
+            kind: 'note',
+            from,
+            to,
+            time: '2031-09-06T08:00:00Z'
+        })
+        const outcome = await bothSides([
+            LIVE,
+            listOf([SHED, CAFE]),
+            line(SHED, MOVED),
+            // The canvas on the list and the open, published one swap their names.
+            line(CAFE, SWAP),
+            line(OPEN, CAFE),
+            line(SWAP, OPEN),
+            {
+                do: 'publish',
+                include: [MOVED],
+                time: '2031-09-06T09:00:00Z',
+                refused: 'is on the ignored paths of the configuration'
+            },
+            {
+                do: 'publish',
+                include: [CAFE],
+                time: '2031-09-06T09:01:00Z',
+                refused: 'is on the ignored paths of the configuration'
+            },
+            {
+                do: 'publish',
+                include: [],
+                accept: [OPEN, SHED],
+                time: '2031-09-06T10:00:00Z'
+            },
+            line(MOVED, LOCKED),
+            { do: 'publish', include: [], time: '2031-09-06T11:00:00Z' },
+            { do: 'guards' }
+        ])
+
+        expect(JSON.parse(outcome.outcomes[3] ?? '{}')).toMatchObject({
+            forcedRemove: [OPEN, SHED],
+            move: []
+        })
+        expect(JSON.parse(outcome.store['configuration.json'] ?? '{}')).toEqual({
+            denyList: DENIED,
+            ignoredPaths: [LOCKED, CAFE, OPEN]
+        })
+        for (const name of Object.keys(outcome.store)) {
+            expect(name.startsWith('canvases/'), name).toBe(false)
+        }
+        for (const [name, text] of Object.entries(outcome.store)) {
+            expect(text, name).not.toContain(SECRET)
+            if (name !== 'configuration.json' && name !== 'edits.json') {
+                expect(text, name).not.toContain('Shed plan')
+                expect(text, name).not.toContain('Café')
+            }
+        }
     })
 })

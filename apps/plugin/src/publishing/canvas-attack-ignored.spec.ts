@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
     copyFixtureVault,
@@ -289,5 +289,144 @@ describe('the near keys, second look', () => {
         expect(() =>
             parseConfiguration('{"denyList":[],"ignoredPaths":[],"x":{"IgnoredPath":1}}')
         ).toThrow()
+    })
+})
+
+// Issue 163: a line of the journal for a canvas moves its entry of the list,
+// so a renamed canvas stays under its guard and no run stops.
+const JOURNAL = '.obsidian/plugins/dsebastien-vault-publish/renames/00000000000000cd.jsonl'
+const BARN = 'Atk/Barn plan.canvas'
+
+/** A rename in Obsidian: the file moves, and the journal of the device gets its line. */
+async function renameCanvas(vault: string, from: string, to: string): Promise<void> {
+    const text = await readFile(join(vault, from), 'utf8')
+    await mkdir(dirname(join(vault, to)), { recursive: true })
+    await writeFile(join(vault, to), text)
+    await rm(join(vault, from))
+    const file = join(vault, JOURNAL)
+    await mkdir(dirname(file), { recursive: true })
+    const before = await readFile(file, 'utf8').catch(() => '')
+    const line = { from, kind: 'note', time: '2031-05-01T09:00:00Z', to }
+    await writeFile(file, `${before}${JSON.stringify(line)}\n`)
+}
+
+async function messageOf(run: Promise<unknown>): Promise<string> {
+    try {
+        await run
+        return ''
+    } catch (error) {
+        return error instanceof Error ? error.message : 'failed'
+    }
+}
+
+/** The list of the configuration of the content store. */
+async function listOf(copy: string): Promise<unknown> {
+    return (
+        JSON.parse((await filesOf(copy)).get('configuration.json') ?? '{}') as Record<
+            string,
+            unknown
+        >
+    )['ignoredPaths']
+}
+
+describe('the list of ignored paths follows a rename of a canvas (issue 163)', () => {
+    test('a canvas on the list renamed while it is published stays under its guard and leaves the store', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores)
+        await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
+        await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
+        const moved = 'Atk/Moved/Shed plan.canvas'
+        await renameCanvas(vault, SHED, moved)
+
+        const planned = await plan(device, { include: [], accept: [SHED] })
+        expect(planned.plan.forcedRemove).toEqual([SHED])
+        expect(planned.plan.move).toEqual([])
+        expect(await messageOf(plan(device, { include: [moved] }))).toContain(
+            `"${moved}" is on the ignored paths of the configuration`
+        )
+        await publish(device, planned.id, LATER)
+
+        const store = await filesOf(copy)
+        expect(await listOf(copy)).toEqual([moved])
+        for (const [name, text] of store) {
+            if (name === 'configuration.json' || name === 'edits.json') {
+                continue
+            }
+            expect(text, name).not.toContain(SECRET)
+            expect(text, name).not.toContain('Shed plan')
+        }
+    })
+
+    test('a canvas on the list renamed while it is not published, then into a folder of the deny list', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores)
+        await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
+        const moved = 'Atk/Moved/Shed plan.canvas'
+        await renameCanvas(vault, SHED, moved)
+        expect(await messageOf(plan(device, { include: [moved] }))).toContain(
+            `"${moved}" is on the ignored paths of the configuration`
+        )
+        const locked = '90 Locked Shed/Shed plan.canvas'
+        await renameCanvas(vault, moved, locked)
+
+        await publish(device, (await plan(device, { include: [COMPOST] })).id, LATER)
+
+        expect(await listOf(copy)).toEqual([locked])
+        expect([...(await filesOf(copy)).keys()].some((name) => name.includes('Shed plan'))).toBe(
+            false
+        )
+    })
+
+    test('two canvases on the list that swap their names stay under their guards, each one time', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores, {
+            [SHED]: SHED_TEXT,
+            [BARN]: SHED_TEXT
+        })
+        await configure(copy, { denyList: DENY, ignoredPaths: [SHED, BARN] })
+        const swap = 'Atk/Swap.canvas'
+        await renameCanvas(vault, SHED, swap)
+        await renameCanvas(vault, BARN, SHED)
+        await renameCanvas(vault, swap, BARN)
+
+        for (const path of [SHED, BARN]) {
+            expect(await messageOf(plan(device, { include: [path] }))).toContain(
+                `"${path}" is on the ignored paths of the configuration`
+            )
+        }
+        await publish(device, (await plan(device, { include: [COMPOST] })).id, LATER)
+        expect(await listOf(copy)).toEqual([SHED, BARN])
+    })
+
+    test('a rename onto a path that is already on the list gives no second entry', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores, {
+            [SHED]: SHED_TEXT,
+            [BARN]: SHED_TEXT
+        })
+        await configure(copy, { denyList: DENY, ignoredPaths: [SHED, BARN] })
+        await rm(join(vault, BARN))
+        await renameCanvas(vault, SHED, BARN)
+
+        await publish(device, (await plan(device, { include: [COMPOST] })).id, LATER)
+
+        expect(await listOf(copy)).toEqual([BARN])
+    })
+
+    test('a rename that no line of a journal holds stops every run: nothing of the canvas leaves the vault', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, device } = await setUp(stores)
+        await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
+        const moved = 'Atk/Moved/Shed plan.canvas'
+        await mkdir(join(vault, 'Atk/Moved'), { recursive: true })
+        await writeFile(join(vault, moved), SHED_TEXT)
+        await rm(join(vault, SHED))
+
+        const unnamed = `the ignored paths name "${SHED}", which is not a canvas of the vault`
+        expect(await messageOf(plan(device, { include: [] }))).toContain(unnamed)
+        expect(await messageOf(plan(device, { include: [moved] }))).toContain(unnamed)
+        expect([...(await filesOf(copy)).keys()].some((name) => name.includes('Shed plan'))).toBe(
+            false
+        )
     })
 })

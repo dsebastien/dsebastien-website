@@ -471,3 +471,144 @@ fn a_note_of_the_plan_that_the_run_leaves_out_is_not_shown_by_a_canvas_of_the_sa
             .contains("Compost")
     );
 }
+
+// Issue 163: a line of the journal for a canvas moves its entry of the list
+// of ignored paths, so a renamed canvas stays under its guard.
+
+const DENY: [&str; 2] = ["80 Templates", "90 Locked Shed"];
+const SHED: &str = "Atk/Shed plan.canvas";
+const BARN: &str = "Atk/Barn plan.canvas";
+const SECRET: &str = "Shed secret words";
+
+fn guarded(paths: &[&str]) -> Setup {
+    let files: Vec<(&str, String)> = paths
+        .iter()
+        .map(|path| (*path, board(&[text_card("t", SECRET)])))
+        .collect();
+    set_up(&files)
+}
+
+impl Setup {
+    /// The author writes the list by hand: a sealed commit, pushed.
+    fn configure(&self, ignored: &[&str]) {
+        let value = json!({ "denyList": DENY, "ignoredPaths": ignored });
+        fs::write(self.copy.join("configuration.json"), value.to_string())
+            .expect("the configuration is written");
+        let copy = text(&self.copy);
+        support::git(&["-C", copy, "add", "--", "configuration.json"]);
+        support::git(&["-C", copy, "commit", "--quiet", "--message", "By hand"]);
+        support::git(&["-C", copy, "push", "--quiet", "origin", "HEAD:main"]);
+    }
+
+    /// A rename in Obsidian: the file moves, and the journal gets its line.
+    fn rename_canvas(&self, from: &str, to: &str) {
+        self.move_file(from, to);
+        self.journal_line(from, to, 2);
+    }
+
+    fn refused_with(&self, selection: &[String], says: &str) {
+        let output = self.try_plan(selection);
+        assert!(!output.status.success(), "the plan must stop");
+        assert!(errors_of(&output).contains(says), "{}", errors_of(&output));
+    }
+
+    fn on_the_list(&self, path: &str) {
+        self.refused_with(
+            &include(&[path]),
+            &format!("\"{path}\" is on the ignored paths of the configuration"),
+        );
+    }
+
+    fn ignored_paths(&self) -> Value {
+        let stored = fs::read_to_string(self.copy.join("configuration.json")).expect("a text");
+        serde_json::from_str::<Value>(&stored).expect("JSON")["ignoredPaths"].clone()
+    }
+
+    /// No file of the content store names or holds the canvas.
+    fn holds_nothing_of_the_shed(&self) {
+        for name in files_of(&self.copy) {
+            assert!(!name.contains("Shed plan"), "{name}");
+            if name != "configuration.json" && name != "edits.json" {
+                let stored = fs::read_to_string(self.copy.join(&name)).unwrap_or_default();
+                assert!(!stored.contains(SECRET), "{name}");
+                assert!(!stored.contains("Shed plan"), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_canvas_on_the_list_renamed_while_it_is_published_stays_under_its_guard() {
+    let setup = guarded(&[SHED]);
+    setup.publish(&include(&[SHED, COMPOST]), 1);
+    setup.configure(&[SHED]);
+    let moved = "Atk/Moved/Shed plan.canvas";
+    setup.rename_canvas(SHED, moved);
+
+    setup.on_the_list(moved);
+    let mut selection = vec![format!("--accept={SHED}")];
+    selection.extend(include(&[]));
+    let (planned, _) = setup.publish(&selection, 3);
+
+    assert_eq!(planned["plan"]["forcedRemove"], json!([SHED]));
+    assert_eq!(planned["plan"]["move"], json!([]));
+    assert_eq!(setup.ignored_paths(), json!([moved]));
+    setup.holds_nothing_of_the_shed();
+}
+
+#[test]
+fn a_canvas_on_the_list_renamed_while_it_is_not_published_then_into_a_denied_folder() {
+    let setup = guarded(&[SHED]);
+    setup.configure(&[SHED]);
+    let moved = "Atk/Moved/Shed plan.canvas";
+    setup.rename_canvas(SHED, moved);
+    setup.on_the_list(moved);
+    let locked = "90 Locked Shed/Shed plan.canvas";
+    setup.rename_canvas(moved, locked);
+
+    setup.publish(&include(&[COMPOST]), 3);
+
+    assert_eq!(setup.ignored_paths(), json!([locked]));
+    setup.holds_nothing_of_the_shed();
+}
+
+#[test]
+fn two_canvases_on_the_list_that_swap_their_names_stay_under_their_guards() {
+    let setup = guarded(&[SHED, BARN]);
+    setup.configure(&[SHED, BARN]);
+    let swap = "Atk/Swap.canvas";
+    setup.rename_canvas(SHED, swap);
+    setup.rename_canvas(BARN, SHED);
+    setup.rename_canvas(swap, BARN);
+
+    setup.on_the_list(SHED);
+    setup.on_the_list(BARN);
+    setup.publish(&include(&[COMPOST]), 3);
+
+    assert_eq!(setup.ignored_paths(), json!([SHED, BARN]));
+}
+
+#[test]
+fn a_rename_onto_a_path_that_is_already_on_the_list_gives_no_second_entry() {
+    let setup = guarded(&[SHED, BARN]);
+    setup.configure(&[SHED, BARN]);
+    fs::remove_file(setup.vault.join(BARN)).expect("the file is deleted");
+    setup.rename_canvas(SHED, BARN);
+
+    setup.publish(&include(&[COMPOST]), 3);
+
+    assert_eq!(setup.ignored_paths(), json!([BARN]));
+}
+
+#[test]
+fn a_rename_that_no_line_holds_stops_every_run() {
+    let setup = guarded(&[SHED]);
+    setup.configure(&[SHED]);
+    let moved = "Atk/Moved/Shed plan.canvas";
+    setup.move_file(SHED, moved);
+
+    let unnamed = format!("the ignored paths name \"{SHED}\", which is not a canvas of the vault");
+    setup.refused_with(&[], &unnamed);
+    setup.refused_with(&include(&[moved]), &unnamed);
+    setup.holds_nothing_of_the_shed();
+}
