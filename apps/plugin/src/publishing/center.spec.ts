@@ -23,7 +23,7 @@ import {
     progressText,
     lastKnownText
 } from './center.ts'
-import type { Choices } from './center.ts'
+import type { Choices, Row } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
 import { plan, status } from './tool.ts'
 import {
@@ -32,7 +32,7 @@ import {
     makeContentStoreCopy,
     makeTestStores
 } from '@dsebastien-website/testing'
-import type { PublicationQueue } from './queue.ts'
+import type { PublicationQueue, QueueLists } from './queue.ts'
 
 // The model of the publication center (issue 39, R67): what the ticks of the
 // author select, what the publish button counts, the rows of the four lists,
@@ -379,10 +379,11 @@ describe('the ticks of the shown rows', () => {
             'Private/Moved in.md'
         ]
         const unticked = setTicks(QUEUE, NO_CHOICES, paths, false)
+        // A shown technical update unticks the one line of them all (R132).
         expect(selectionOf(QUEUE, unticked)).toEqual({
             accept: [],
             include: [],
-            hold: ['Garden/Edited.md'],
+            hold: ['Garden/Edited.md', 'Garden/Linked.md'],
             remove: [],
             pair: []
         })
@@ -396,24 +397,220 @@ describe('the ticks of the shown rows', () => {
     })
 })
 
-describe('the note beside the ticks of the shown rows (issue 154)', () => {
-    test('counts the rows that the buttons change, and the rows that they leave, by reason', () => {
-        const paired = pairByHand(NO_CHOICES, 'Garden/Gone.md', 'Garden/Renamed outside.md')
-        const rows = rowsOf(QUEUE, NO_CHOICES)
-        expect(bulkScope(rows.changed)).toEqual({ changes: 1, technical: 1, own: 0, locked: 0 })
-        expect(bulkScope(rows.toRemove)).toEqual({ changes: 0, technical: 0, own: 1, locked: 2 })
-        expect(bulkScope(rowsOf(QUEUE, paired).new)).toEqual({
-            changes: 1,
-            technical: 0,
-            own: 0,
-            locked: 1
-        })
-        expect(bulkText(bulkScope(rows.new))).toBeUndefined()
-        expect(bulkText(bulkScope(rows.toRemove))).toBe(
-            'These buttons act on 0 of the shown notes. 1 needs a tick of its own. 2 are locked (a forced removal or a pairing).'
+describe('the two select buttons act on everything in Changed (R132)', () => {
+    const CHANGED = queueOf({
+        changed: ['A/Edited.md', 'A/Linked.md', 'A/Moved.md', 'B/Edited.md', 'B/Linked.md'],
+        technicalUpdates: ['A/Linked.md', 'B/Linked.md'],
+        movedEdited: ['A/Moved.md'],
+        renamed: [{ from: 'Old.md', to: 'A/Moved.md' }]
+    })
+    const changedRows = (choices: Choices): Row[] => rowsOf(CHANGED, choices).changed
+    const pathsOf = (rows: readonly Row[]): string[] => rows.map((one) => one.path)
+    const inA = { text: '', folder: 'A' }
+    const inB = { text: 'edited', folder: 'B' }
+
+    test('unselect shown leaves nothing selected, the technical updates and a ticked moved note included', () => {
+        const moved = toggleRow(CHANGED, NO_CHOICES, 'A/Moved.md')
+        expect(summaryOf(changedRows(moved), changedRows(moved)).selected).toBe(5)
+        const unticked = setTicks(CHANGED, moved, pathsOf(changedRows(moved)), false)
+        expect(unticked.holdTechnical).toBe(true)
+        expect(changedRows(unticked).filter((one) => one.ticked)).toEqual([])
+        expect(summaryOf(changedRows(unticked), changedRows(unticked)).selected).toBe(0)
+        // The move itself is not a tick (R67): only the texts wait.
+        expect(planOfChoices(CHANGED, unticked, [], []).update).toEqual([])
+    })
+
+    test('unselect shown holds the technical updates when one of them is shown', () => {
+        const shownA = pathsOf(filterRows(changedRows(NO_CHOICES), inA))
+        const unticked = setTicks(CHANGED, NO_CHOICES, shownA, false)
+        expect(unticked.holdTechnical).toBe(true)
+        expect(selectionOf(CHANGED, unticked).hold).toEqual([
+            'A/Edited.md',
+            'A/Linked.md',
+            'B/Linked.md'
+        ])
+        // No technical update is shown: the line does not move.
+        const shownB = pathsOf(filterRows(changedRows(NO_CHOICES), inB))
+        const edited = setTicks(CHANGED, NO_CHOICES, shownB, false)
+        expect(edited.holdTechnical).toBe(false)
+        expect(selectionOf(CHANGED, edited).hold).toEqual(['B/Edited.md'])
+    })
+
+    test('select shown ticks the technical updates only when every one of them is shown', () => {
+        const none = setTicks(CHANGED, NO_CHOICES, pathsOf(changedRows(NO_CHOICES)), false)
+        const all = setTicks(CHANGED, none, pathsOf(changedRows(none)), true)
+        expect(all.holdTechnical).toBe(false)
+        expect(changedRows(all).map((one) => [one.path, one.ticked])).toEqual([
+            ['A/Edited.md', true],
+            ['A/Linked.md', true],
+            // A moved note whose text changed waits for a tick of its own (R67).
+            ['A/Moved.md', false],
+            ['B/Edited.md', true],
+            ['B/Linked.md', true]
+        ])
+        // The filter hides a technical update: the line stays unticked.
+        const some = setTicks(CHANGED, none, pathsOf(filterRows(changedRows(none), inA)), true)
+        expect(some.holdTechnical).toBe(true)
+        expect(selectionOf(CHANGED, some).hold).toEqual([
+            'A/Linked.md',
+            'B/Edited.md',
+            'B/Linked.md'
+        ])
+    })
+
+    test('the technical updates of the list are the rows of their group: a marked one does not count', () => {
+        const none = setTicks(CHANGED, NO_CHOICES, pathsOf(changedRows(NO_CHOICES)), false)
+        const marked = markUnpublish(CHANGED, none, 'B/Linked.md')
+        const all = setTicks(CHANGED, marked, pathsOf(filterRows(changedRows(marked), inA)), true)
+        expect(all.holdTechnical).toBe(false)
+        expect(selectionOf(CHANGED, all).remove).toEqual(['B/Linked.md'])
+    })
+
+    test('the buttons used three times in a row give the same ticks, with and without a filter', () => {
+        for (const filter of [{ text: '', folder: '' }, inA, inB]) {
+            let choices = NO_CHOICES
+            const results: ReturnType<typeof selectionOf>[] = []
+            for (let round = 0; round < 3; round += 1) {
+                for (const ticked of [false, true]) {
+                    choices = setTicks(
+                        CHANGED,
+                        choices,
+                        pathsOf(filterRows(changedRows(choices), filter)),
+                        ticked
+                    )
+                    results.push(selectionOf(CHANGED, choices))
+                }
+            }
+            expect(results.slice(2)).toEqual([...results.slice(0, 2), ...results.slice(0, 2)])
+        }
+    })
+})
+
+describe('the note beside the ticks of the shown rows (issue 154, R132)', () => {
+    const CHANGED = queueOf({
+        changed: ['A/Edited.md', 'A/Linked.md', 'A/Moved.md', 'B/Linked.md'],
+        technicalUpdates: ['A/Linked.md', 'B/Linked.md'],
+        movedEdited: ['A/Moved.md'],
+        renamed: [{ from: 'Old.md', to: 'A/Moved.md' }]
+    })
+    const inA = { text: '', folder: 'A' }
+
+    /** The shown rows that a button really leaves: unticked after "select shown", ticked after "unselect shown". */
+    function left(
+        queue: QueueLists,
+        choices: Choices,
+        shown: readonly Row[],
+        ticked: boolean
+    ): string[] {
+        const paths = shown.map((one) => one.path)
+        const after = rowsOf(queue, setTicks(queue, choices, paths, ticked))
+        const byPath = new Map(
+            [...after.new, ...after.changed, ...after.toRemove].map((one) => [one.path, one])
         )
-        expect(bulkText({ changes: 1200, technical: 3, own: 2, locked: 0 })).toBe(
-            'These buttons act on 1,200 of the shown notes. 3 technical updates follow the line "Technical updates" below. 2 need a tick of their own.'
+        return paths.filter((path) => {
+            const found = byPath.get(path)
+            return found !== undefined && found.ticked !== ticked
+        })
+    }
+
+    function counted(scope: { own: number; technical: number; locked: number }): number {
+        return scope.own + scope.technical + scope.locked
+    }
+
+    test('names only the shown rows that a button leaves, by button and reason', () => {
+        const rows = rowsOf(CHANGED, NO_CHOICES).changed
+        expect(bulkScope(rows, rows)).toEqual({
+            select: { own: 1, technical: 0, locked: 0 },
+            unselect: { own: 0, technical: 0, locked: 0 },
+            technicalTotal: 2,
+            technicalHidden: 0
+        })
+        expect(bulkText(bulkScope(rows, rows))).toBe(
+            'Select shown leaves 1 note that needs a tick of its own.'
+        )
+        // The moved note is ticked: both buttons change every shown row.
+        const moved = rowsOf(CHANGED, toggleRow(CHANGED, NO_CHOICES, 'A/Moved.md')).changed
+        expect(bulkText(bulkScope(moved, moved))).toBeUndefined()
+    })
+
+    test('says why select shown leaves the technical updates when the filter hides some', () => {
+        const rows = rowsOf(CHANGED, toggleTechnical(NO_CHOICES)).changed
+        const shown = filterRows(rows, inA)
+        expect(bulkScope(rows, shown)).toEqual({
+            select: { own: 1, technical: 1, locked: 0 },
+            unselect: { own: 0, technical: 0, locked: 0 },
+            technicalTotal: 2,
+            technicalHidden: 1
+        })
+        expect(bulkText(bulkScope(rows, shown))).toBe(
+            'Select shown leaves 1 note that needs a tick of its own. Select shown leaves the 2 technical updates, because the filter hides 1 of them.'
+        )
+        // The line is ticked: select shown leaves no technical update.
+        const ticked = rowsOf(CHANGED, NO_CHOICES).changed
+        expect(bulkScope(ticked, filterRows(ticked, inA)).select.technical).toBe(0)
+    })
+
+    test('names the locked rows and the ticked notes missing from this vault in New and To remove', () => {
+        const rows = rowsOf(QUEUE, NO_CHOICES)
+        expect(bulkText(bulkScope(rows.new, rows.new))).toBeUndefined()
+        expect(bulkText(bulkScope(rows.toRemove, rows.toRemove))).toBe(
+            'Select shown leaves 1 note that needs a tick of its own. Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
+        )
+        const gone = rowsOf(QUEUE, toggleRow(QUEUE, NO_CHOICES, 'Garden/Gone.md')).toRemove
+        expect(bulkText(bulkScope(gone, gone))).toBe(
+            'Unselect shown leaves 1 note that needs a tick of its own. Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
+        )
+        const paired = rowsOf(
+            QUEUE,
+            pairByHand(NO_CHOICES, 'Garden/Gone.md', 'Garden/Renamed outside.md')
+        ).new
+        expect(bulkText(bulkScope(paired, paired))).toBe(
+            'Unselect shown leaves 1 note that is locked (a forced removal or a pairing).'
+        )
+    })
+
+    test('counts what the buttons really leave, for every list, filter and state', () => {
+        const states: [QueueLists, Choices][] = [
+            [CHANGED, NO_CHOICES],
+            [CHANGED, toggleTechnical(NO_CHOICES)],
+            [CHANGED, toggleRow(CHANGED, NO_CHOICES, 'A/Moved.md')],
+            [QUEUE, NO_CHOICES],
+            [QUEUE, toggleRow(QUEUE, NO_CHOICES, 'Garden/Gone.md')],
+            [QUEUE, markUnpublish(QUEUE, NO_CHOICES, 'Garden/Stable.md')],
+            [QUEUE, pairByHand(NO_CHOICES, 'Garden/Gone.md', 'Garden/Renamed outside.md')]
+        ]
+        const filters = [{ text: '', folder: '' }, inA, { text: 'gone', folder: '' }]
+        for (const [queue, choices] of states) {
+            const all = rowsOf(queue, choices)
+            for (const list of ['new', 'changed', 'toRemove'] as const) {
+                for (const filter of filters) {
+                    const shown = filterRows(all[list], filter)
+                    const scope = bulkScope(all[list], shown)
+                    expect({ list, filter, select: counted(scope.select) }).toEqual({
+                        list,
+                        filter,
+                        select: left(queue, choices, shown, true).length
+                    })
+                    expect({ list, filter, unselect: counted(scope.unselect) }).toEqual({
+                        list,
+                        filter,
+                        unselect: left(queue, choices, shown, false).length
+                    })
+                }
+            }
+        }
+    })
+
+    test('writes large counts with separators', () => {
+        expect(
+            bulkText({
+                select: { own: 1200, technical: 3, locked: 0 },
+                unselect: { own: 0, technical: 0, locked: 2 },
+                technicalTotal: 1500,
+                technicalHidden: 1497
+            })
+        ).toBe(
+            'Select shown leaves 1,200 notes that need a tick of their own. Select shown leaves the 1,500 technical updates, because the filter hides 1,497 of them. Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
         )
     })
 })
