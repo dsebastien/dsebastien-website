@@ -3533,4 +3533,25 @@ describe('the canvases in the publication center until issue 164 (issue 163)', (
         expect(center.state.error).toContain('A canvas moved')
         expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
     }, 120_000)
+    test('a canvas that moved does not stop the forced removal of a note under a guard', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withCanvases(stores, true)
+        const locked = '90 Locked Shed/Compost basics.md'
+        await rename(join(vault, SECOND), join(vault, locked))
+        const file = join(vault, JOURNAL)
+        await writeFile(
+            file,
+            (await readFile(file, 'utf8')) +
+                `{"from":"${SECOND}","kind":"note","time":"2031-03-04T08:00:00Z","to":"${locked}"}
+`
+        )
+        await center.check()
+
+        await center.publish()
+
+        // The note under the guard must leave the store, whatever else waits.
+        const names = [...(await canvasesOf(copy)).values()].join()
+        expect(center.state.error ?? '').not.toContain('A canvas moved')
+        expect(names).not.toContain('Compost basics')
+    }, 120_000)
 })

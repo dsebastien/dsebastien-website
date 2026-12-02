@@ -378,6 +378,26 @@ describe('an unpublished canvas', () => {
         expect(await ofCanvases(copy)).not.toContain('Compost')
     })
 
+    test('an image that only the unpublished canvas used is withdrawn, and the lists come back', async () => {
+        await using stores = await makeTestStores()
+        const { copy, device } = await setUp(stores, {
+            [BOARD]: board([card('a', COMPOST), card('i', 'Attachments/garden-plan.png')])
+        })
+        await run(device, { include: [BOARD, COMPOST] }, 1)
+        expect(await readdir(stores.attachmentStorage, { recursive: true })).not.toEqual([])
+
+        await unpublish(device, [BOARD], at(2))
+        await run(device, {}, 3)
+
+        expect(await readdir(stores.attachmentStorage, { recursive: true })).toEqual([])
+        expect(await ofCanvases(copy)).not.toContain('garden-plan')
+
+        await run(device, { include: [BOARD] }, 4)
+        const body = await ofCanvases(copy)
+        expect(body).toContain('garden-plan.png')
+        expect(body).toContain('Compost basics.md')
+    })
+
     test('a taken down canvas keeps no path of a note that leaves after it', async () => {
         await using stores = await makeTestStores()
         const { copy, device } = await setUp(stores, {
