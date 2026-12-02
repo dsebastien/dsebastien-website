@@ -378,3 +378,143 @@ describe('what the hostile canvases give', () => {
         expect(record.held).not.toContain('Atk/odd j.canvas')
     })
 })
+
+describe('parity of link cards and of the rewrite after a removal', () => {
+    const urls = [
+        'https://example.org/a',
+        'HTTP://example.org',
+        'Https://example.org',
+        ' https://example.org',
+        'https://example.org ',
+        'https://exa\tmple.org',
+        'https://exa\nmple.org',
+        'https://exa\u0000mple.org',
+        'https://exa\u0085mple.org',
+        'https://exa\u00a0mple.org',
+        'https://exa\u2028mple.org',
+        'https://exa\u007fmple.org',
+        'http:/x',
+        'http:x',
+        '//host/x',
+        'http://',
+        'https://',
+        'https://user:pass@host.example/x',
+        'https://example.org/\u00e9\ud83d\ude00',
+        `https://example.org/${'a'.repeat(100_000)}`,
+        'obsidian://open?file=Greenhouse',
+        'file:///x'
+    ]
+    const nodes = urls
+        .map(
+            (url, i) => `{"id":"l${String(i)}","type":"link","url":${JSON.stringify(url)},${base}}`
+        )
+        .join(',')
+
+    const sequence = async (
+        tool: Tool,
+        removal: 'unpublish' | 'takedown' | 'guard' | 'none'
+    ): Promise<Record<string, string>> => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        await mkdir(join(vault, 'Atk'), { recursive: true })
+        await writeFile(join(vault, 'Atk/links.canvas'), canvas(nodes))
+        const cards = [COMPOST, COMPOST, 'Attachments/garden-plan.png'].map(
+            (file, i) =>
+                `{"id":"f${String(i)}","type":"file","file":"${file}","subpath":"#${HIDDEN}",${base}}`
+        )
+        await writeFile(join(vault, 'Atk/cards.canvas'), canvas(cards.join(',')))
+        await tool(vault, copy, ['Atk/links.canvas', 'Atk/cards.canvas', COMPOST], TIME)
+        const device = nodeDevice({
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            vault,
+            contentStore: copy,
+            attachmentStorage: storageOf(copy)
+        })
+        const run = { time: LATER, device: DEVICE, face: 'command-line' } as const
+        if (removal === 'unpublish') {
+            await unpublish(device, [COMPOST], run)
+        } else if (removal === 'takedown') {
+            await takedown(device, [COMPOST], run)
+        } else if (removal === 'guard') {
+            await rename(join(vault, COMPOST), join(vault, '90 Locked Shed', 'Compost basics.md'))
+            await publish(device, (await plan(device, { include: [], accept: [COMPOST] })).id, run)
+        }
+        return await storeOf(copy)
+    }
+
+    // The removals run through the command line program for the Rust side.
+    const rustRemoval = async (
+        removal: 'unpublish' | 'takedown' | 'guard'
+    ): Promise<Record<string, string>> => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        await mkdir(join(vault, 'Atk'), { recursive: true })
+        await writeFile(join(vault, 'Atk/links.canvas'), canvas(nodes))
+        const cards = [COMPOST, COMPOST, 'Attachments/garden-plan.png'].map(
+            (file, i) =>
+                `{"id":"f${String(i)}","type":"file","file":"${file}","subpath":"#${HIDDEN}",${base}}`
+        )
+        await writeFile(join(vault, 'Atk/cards.canvas'), canvas(cards.join(',')))
+        await viaRust(vault, copy, ['Atk/links.canvas', 'Atk/cards.canvas', COMPOST], TIME)
+        const places = ['--vault', vault, '--content-store', copy]
+        const tail = [
+            '--attachment-storage',
+            storageOf(copy),
+            '--no-deploy',
+            '--time',
+            LATER,
+            '--device',
+            DEVICE
+        ]
+        if (removal === 'guard') {
+            await rename(join(vault, COMPOST), join(vault, '90 Locked Shed', 'Compost basics.md'))
+            const planned = await runRustProgram(program, [
+                'plan',
+                ...places,
+                `--accept=${COMPOST}`
+            ])
+            const id = (JSON.parse(new TextDecoder().decode(planned.stdout)) as { id: string }).id
+            const done = await runRustProgram(program, [
+                'publish',
+                ...places,
+                ...tail,
+                '--plan',
+                id
+            ])
+            expect(done.exitCode, done.stderr).toBe(0)
+        } else {
+            const done = await runRustProgram(program, [
+                removal,
+                ...places,
+                ...tail,
+                `--path=${COMPOST}`
+            ])
+            expect(done.exitCode, done.stderr).toBe(0)
+        }
+        return await storeOf(copy)
+    }
+
+    for (const removal of ['none', 'unpublish', 'takedown', 'guard'] as const) {
+        test(`both sides write the same store: ${removal}`, async () => {
+            const ts = await sequence(viaTypeScript, removal)
+            const rs =
+                removal === 'none' ? await sequence(viaRust, 'none') : await rustRemoval(removal)
+            expect(Object.keys(rs).sort()).toEqual(Object.keys(ts).sort())
+            for (const [name, text] of Object.entries(ts)) {
+                expect(rs[name], name).toBe(text)
+            }
+            const canvasText = Object.entries(ts)
+                .filter(([name]) => name.startsWith('canvases/'))
+                .map(([, text]) => text)
+                .join('')
+            expect(canvasText).not.toContain('Greenhouse')
+            expect(canvasText).not.toContain('obsidian://')
+            expect(canvasText).not.toContain('file:///')
+            if (removal !== 'none') {
+                expect(canvasText).not.toContain('Compost basics')
+            }
+        })
+    }
+})
