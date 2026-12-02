@@ -1196,6 +1196,7 @@ describe('the decisions of the author', () => {
         expect(await guards(device)).toEqual({
             denyList: ['Locked'],
             edits: [proposal, rejected],
+            ignoredPaths: [],
             noindexFolders: [],
             proposals: []
         })
@@ -1368,5 +1369,120 @@ describe('the withdrawn keys of the content store', () => {
         expect(await rejectionOf(status(device))).toContain(
             'are not the files of its last commit: withdrawn.json'
         )
+    }, 60_000)
+})
+
+describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
+    const BOARD = 'Boards/Shed plan.canvas'
+    const CANVAS =
+        '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
+
+    test('an ignore of a published canvas is a proposal, and its confirmation takes the canvas off the site at the next publication', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(
+            stores,
+            '{"denyList": ["Locked"], "noindexFolders": ["Mixed"]}'
+        )
+        await writeFiles(vault, { [BOARD]: CANVAS })
+        await publishNotes(device, [BOARD], '2031-06-01T08:00:00Z')
+
+        const proposal = await edit(device, { action: 'ignore', path: BOARD }, AGENT)
+
+        expect(proposal).toMatchObject({ state: 'proposed', removes: [BOARD] })
+        expect((await guards(device)).ignoredPaths).toEqual([])
+        expect(await reviewProposal(device, proposal.id)).toMatchObject({
+            removes: [BOARD],
+            affects: []
+        })
+        // A dialog that showed another list applies nothing.
+        expect(
+            await rejectionOf(
+                confirmProposal(
+                    device,
+                    { proposal: proposal.id, removes: [], affects: [], opens: [] },
+                    AUTHOR
+                )
+            )
+        ).toContain('changed since the dialog showed them')
+        expect((await guards(device)).ignoredPaths).toEqual([])
+        const confirmed = await confirmProposal(
+            device,
+            { proposal: proposal.id, removes: [BOARD], affects: [], opens: [] },
+            AUTHOR
+        )
+        expect(confirmed).toMatchObject({ state: 'confirmed', removes: [BOARD] })
+        // Every other key stays, in the canonical form.
+        expect(await inStore(stores, 'configuration.json')).toBe(
+            `{\n  "denyList": [\n    "Locked"\n  ],\n  "ignoredPaths": [\n    "${BOARD}"\n  ],\n  "noindexFolders": [\n    "Mixed"\n  ]\n}\n`
+        )
+        const next = await plan(device, { include: [] })
+        expect(next.plan.forcedRemove).toEqual([BOARD])
+        await publish(device, next.id, { ...AUTHOR, time: '2031-06-01T11:00:00Z' })
+        expect(await inStore(stores, `canvases/${BOARD}`)).toBeNull()
+    }, 60_000)
+
+    test('an unignore of a canvas waits for the author, and its confirmation makes the canvas a candidate again', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(
+            stores,
+            `{"denyList": ["Locked"], "ignoredPaths": ["${BOARD}"]}`
+        )
+        await writeFiles(vault, { [BOARD]: CANVAS })
+        expect(await rejectionOf(plan(device, { include: [BOARD] }))).toContain(
+            'is on the ignored paths of the configuration'
+        )
+
+        const proposal = await edit(device, { action: 'unignore', path: BOARD }, AGENT)
+
+        expect(proposal.state).toBe('proposed')
+        expect((await guards(device)).ignoredPaths).toEqual([BOARD])
+        expect(await rejectionOf(plan(device, { include: [BOARD] }))).toContain(
+            'is on the ignored paths of the configuration'
+        )
+        await confirmProposal(
+            device,
+            { proposal: proposal.id, removes: [], affects: [], opens: [] },
+            AUTHOR
+        )
+        // The last unignore leaves an empty list.
+        expect(await inStore(stores, 'configuration.json')).toBe(
+            '{\n  "denyList": [\n    "Locked"\n  ],\n  "ignoredPaths": []\n}\n'
+        )
+        expect((await plan(device, { include: [BOARD] })).plan.publish).toEqual([BOARD])
+    }, 60_000)
+
+    test('an unignore of an entry that names no canvas is how the list that stops every run is corrected', async () => {
+        await using stores = await makeTestStores()
+        const { device } = await setUp(
+            stores,
+            '{"denyList": ["Locked"], "ignoredPaths": ["Boards/Gone.canvas"]}'
+        )
+        expect(await rejectionOf(status(device))).toContain(
+            'the ignored paths name "Boards/Gone.canvas", which is not a canvas of the vault'
+        )
+
+        const proposal = await edit(
+            device,
+            { action: 'unignore', path: 'Boards/Gone.canvas' },
+            AGENT
+        )
+        await confirmProposal(
+            device,
+            { proposal: proposal.id, removes: [], affects: [], opens: [] },
+            AUTHOR
+        )
+
+        expect((await status(device)).new).toContain('Notes/Public.md')
+    }, 60_000)
+
+    test('a confirmed ignore with a number that the two implementations write in other forms applies nothing', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores, '{"denyList": ["Locked"], "extra": 1.0}')
+        await writeFiles(vault, { [BOARD]: CANVAS })
+
+        expect(await rejectionOf(edit(device, { action: 'ignore', path: BOARD }, AGENT))).toContain(
+            'has the number 1.0'
+        )
+        expect((await guards(device)).ignoredPaths).toEqual([])
     }, 60_000)
 })

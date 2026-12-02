@@ -26,7 +26,10 @@ use crate::names::{
 };
 use crate::note_types::{NoteType, StarterKit, note_types_of};
 use crate::originals::{PostProperties, post_from, post_properties_of};
-use crate::renames::{Fold, JournalState, RenameWarning, fold_moves, former_paths_after};
+use crate::renames::{
+    Fold, JournalLine, JournalState, RenameWarning, fold_moves, former_paths_after,
+    ignored_paths_after_moves,
+};
 use crate::small_letters::guard_name;
 
 /// A move of a manifest entry: from its path to its new path.
@@ -182,8 +185,12 @@ pub struct Scan {
     pub queue: PublicationQueue,
     /// Every note of the scan, by its vault path.
     pub notes: BTreeMap<String, ScannedNote>,
-    /// The notes of the scan that the ignore property excludes.
+    /// The notes of the scan that the ignore property excludes, and the
+    /// canvases on the ignored paths (R129).
     pub ignored: BTreeSet<String>,
+    /// The list `ignoredPaths` after the moves of the new lines of the
+    /// journals (R129).
+    pub ignored_paths: IgnoredPaths,
     /// The files of the scan and of the folders of the deny list, by their
     /// names: what a link is resolved against.
     pub index: LinkIndex,
@@ -548,6 +555,41 @@ pub struct VaultRead {
     others: Vec<String>,
     denied: Vec<String>,
     denied_file_names: BTreeSet<String>,
+    ignored_paths: IgnoredPaths,
+}
+
+/// The list of ignored paths after the moves of the journals (R129).
+#[derive(Clone, Debug, Default)]
+pub struct IgnoredPaths {
+    /// The list after the moves: the list of the guards of this scan, which a
+    /// publication writes when it is not the list of the file.
+    pub after: Vec<String>,
+    /// Its entries that name no canvas of the vault (rule 7 of the
+    /// configuration).
+    pub unnamed: Vec<String>,
+}
+
+/// The guard of a canvas (R129): the list of ignored paths after the moves
+/// of the journals, the canvases of the scan that it excludes, and its
+/// entries that name no canvas of the scan and no file of a folder of the
+/// deny list, with exactly that name.
+fn ignored_canvases(
+    list: &[String],
+    lines: &[JournalLine],
+    notes: &BTreeMap<String, ScannedNote>,
+    denied: &[String],
+) -> (IgnoredPaths, BTreeSet<String>) {
+    let listed = |path: &str| {
+        (is_canvas_file(path) && notes.contains_key(path)) || denied.iter().any(|one| one == path)
+    };
+    let after = ignored_paths_after_moves(list, lines, listed);
+    let excluded = after
+        .iter()
+        .filter(|path| notes.contains_key(*path))
+        .cloned()
+        .collect();
+    let unnamed = after.iter().filter(|path| !listed(path)).cloned().collect();
+    (IgnoredPaths { after, unnamed }, excluded)
 }
 
 /// Reads the vault one time for these guards.
@@ -566,7 +608,7 @@ fn read_vault(
     let (scanned, others) = scan_vault(vault, configuration)?;
     let ScannedNotes {
         notes,
-        ignored,
+        mut ignored,
         link_paths,
         canvases,
     } = read_notes(vault, scanned, configuration, &published_paths)?;
@@ -575,6 +617,13 @@ fn read_vault(
     // are candidates too, by their paths alone, and such a target gives no
     // item.
     let (denied, denied_file_names) = scan_denied(vault, configuration)?;
+    let (ignored_paths, excluded) = ignored_canvases(
+        &configuration.ignored_paths,
+        &journals.lines,
+        &notes,
+        &denied,
+    );
+    ignored.extend(excluded);
     Ok(VaultRead {
         notes,
         ignored,
@@ -583,6 +632,7 @@ fn read_vault(
         others,
         denied,
         denied_file_names,
+        ignored_paths,
     })
 }
 
@@ -609,9 +659,17 @@ impl VaultRead {
         &self,
         change: GuardChange,
         listed: Option<(Vec<String>, BTreeSet<String>)>,
+        lines: &[JournalLine],
     ) -> Self {
         let mut read = self.clone();
         match change {
+            GuardChange::Ignore(path) if is_canvas_file(path) => {
+                // The canvas goes on the list of ignored paths, which the
+                // moves of the journals read as the other entries (R129).
+                let (_, excluded) =
+                    ignored_canvases(&[path.to_owned()], lines, &read.notes, &read.denied);
+                read.ignored.extend(excluded);
+            }
             GuardChange::Ignore(path) => {
                 if read.notes.contains_key(path) {
                     read.ignored.insert(path.to_owned());
@@ -678,7 +736,7 @@ pub fn compute_guard_queues(
         GuardChange::Ignore(_) => None,
     };
     let read = read_vault(vault, entries, &journals, configuration)?;
-    let edited = read.changed(change, listed);
+    let edited = read.changed(change, listed, &journals.lines);
     let mut changed = configuration.clone();
     if let GuardChange::Deny(folder) = change {
         changed.deny_list.push(folder.to_owned());
@@ -905,6 +963,7 @@ fn queue_of(
         others,
         denied,
         denied_file_names,
+        ignored_paths,
     } = read;
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
@@ -994,8 +1053,7 @@ fn queue_of(
     queue.moved_edited = hold_moved_edited(&moves.applied, &queue.changed, &notes, &mut manifest);
     let released = release_held(&moves.applied, &notes, &mut manifest);
     queue.renamed = moves.applied;
-    let mut rename_warnings = journals.warnings.clone();
-    rename_warnings.extend(moves.warnings);
+    let rename_warnings = [journals.warnings.clone(), moves.warnings].concat();
     Ok(Scan {
         queue,
         notes,
@@ -1012,6 +1070,7 @@ fn queue_of(
         journals,
         rename_warnings,
         configuration,
+        ignored_paths,
         edits: EditLog::default(),
         note_types,
     })

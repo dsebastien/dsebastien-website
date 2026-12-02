@@ -581,6 +581,59 @@ pub fn former_paths_after(
     kept
 }
 
+/// The path after the lines, in their order: a line `folder` moves a path
+/// below its `from`, and every other line moves a path that is its `from`.
+fn moved_path(path: &str, lines: &[JournalLine]) -> String {
+    let mut moved = path.to_owned();
+    for line in lines {
+        if line.folder {
+            if let Some(rest) = moved
+                .strip_prefix(line.from.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                moved = format!("{}/{rest}", line.to);
+            }
+        } else if moved == line.from {
+            moved.clone_from(&line.to);
+        }
+    }
+    moved
+}
+
+/// The list `ignoredPaths` after the new lines of the journals (section "The
+/// ignored paths and the rename journal", R129): an entry that moved from
+/// `E` to `M` is at `M` when the vault has a canvas there, and stays at `E`
+/// when the vault has one there or at neither path. A guard only grows. Each
+/// entry keeps its place, and an entry that is already on the list before it
+/// is left out.
+pub fn ignored_paths_after_moves(
+    list: &[String],
+    lines: &[JournalLine],
+    has_canvas: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut after: Vec<String> = Vec::new();
+    let mut add = |path: &str| {
+        if !after.iter().any(|one| one == path) {
+            after.push(path.to_owned());
+        }
+    };
+    for entry in list {
+        let moved = moved_path(entry, lines);
+        if moved == *entry {
+            add(entry);
+            continue;
+        }
+        let at_new = has_canvas(&moved);
+        if has_canvas(entry) || !at_new {
+            add(entry);
+        }
+        if at_new {
+            add(&moved);
+        }
+    }
+    after
+}
+
 /// The new path that the journals give to a folder of the deny list that is
 /// not in the vault (PUB-91): every valid line, in the order of the moves,
 /// moves that folder or a folder above it. `None` when no line moves it.

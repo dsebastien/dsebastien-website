@@ -202,6 +202,11 @@ fn reason_out_of_queue(path: &str, scan: &Scan) -> String {
         return "is in a folder of the deny list".to_owned();
     }
     if scan.ignored.contains(path) {
+        // A canvas has no properties: its guard is the list of ignored paths
+        // (R129).
+        if is_canvas_file(path) {
+            return "is on the ignored paths of the configuration".to_owned();
+        }
         return format!("has the {IGNORE_PROPERTY} property");
     }
     "does not exist in the vault as a note. A symbolic link and a name that starts with a dot are not part of the vault"

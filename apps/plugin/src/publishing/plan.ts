@@ -168,7 +168,10 @@ function reasonOutOfQueue(path: string, scan: Scan): string {
         return 'is in a folder of the deny list'
     }
     if (scan.ignored.has(path)) {
-        return `has the ${IGNORE_PROPERTY} property`
+        // A canvas has no properties: its guard is the list of ignored paths (R129).
+        return isCanvasFile(path)
+            ? 'is on the ignored paths of the configuration'
+            : `has the ${IGNORE_PROPERTY} property`
     }
     return 'does not exist in the vault as a note. A symbolic link and a name that starts with a dot are not part of the vault'
 }

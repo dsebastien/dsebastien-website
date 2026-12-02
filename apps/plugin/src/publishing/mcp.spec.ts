@@ -292,11 +292,12 @@ describe('the output of the tools of the guards (issue 42)', () => {
             outcomeOfGuards({
                 denyList: ['Private'],
                 edits: [event],
+                ignoredPaths: ['Boards/Shed.canvas'],
                 noindexFolders: ['Archive'],
                 proposals: []
             })
         ).toEqual({
-            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
+            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "ignoredPaths": [\n    "Boards/Shed.canvas"\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
         })
     })
 

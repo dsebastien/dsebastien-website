@@ -31,6 +31,12 @@ export interface Configuration {
      * `updated`.
      */
     readonly fingerprintIgnoredProperties: readonly string[]
+    /**
+     * The list of ignored vault paths (R129): the guard of a canvas, which
+     * has no properties. Each entry ends in `.canvas`, one time, in the
+     * order of the file. No key: an empty list.
+     */
+    readonly ignoredPaths: readonly string[]
 }
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
@@ -51,7 +57,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
         return {
             denyList: [],
             noindexFolders: [],
-            fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
+            fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES,
+            ignoredPaths: []
         }
     }
     let value: unknown
@@ -70,7 +77,42 @@ export function parseConfiguration(text: string | undefined): Configuration {
         'fingerprintIgnoredProperties' in object
             ? propertyNamesOf(object['fingerprintIgnoredProperties'])
             : DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
-    return { denyList, noindexFolders, fingerprintIgnoredProperties }
+    // An optional list (R129), read to fail closed: a wrong one stops every run.
+    const ignoredPaths = 'ignoredPaths' in object ? canvasesOf(object['ignoredPaths']) : []
+    return { denyList, noindexFolders, fingerprintIgnoredProperties, ignoredPaths }
+}
+
+/**
+ * The canvases of the list `ignoredPaths`, or an error (rule 6 of the
+ * configuration): each entry, in its order, must be a vault path, end in
+ * `.canvas` and be on the list one time.
+ */
+function canvasesOf(list: unknown): readonly string[] {
+    if (
+        !Array.isArray(list) ||
+        !list.every((path: unknown): path is string => typeof path === 'string')
+    ) {
+        throw new Error(`${CONFIGURATION_FILE}: the ignored paths must be a list of canvases`)
+    }
+    const seen = new Set<string>()
+    for (const path of list) {
+        if (!isVaultPath(path)) {
+            throw new Error(
+                `${CONFIGURATION_FILE}: the ignored paths entry "${path}" is not a vault path. Write a canvas as "Folder/Board.canvas"`
+            )
+        }
+        // A note has its own guard; any other entry would guard nothing.
+        if (!path.endsWith('.canvas')) {
+            throw new Error(
+                `${CONFIGURATION_FILE}: the ignored paths entry "${path}" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property`
+            )
+        }
+        if (seen.has(path)) {
+            throw new Error(`${CONFIGURATION_FILE}: the ignored paths name "${path}" two times`)
+        }
+        seen.add(path)
+    }
+    return list
 }
 
 /** The text with the small letters of ASCII in the place of the capital ones, and every other character as it is. */
