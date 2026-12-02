@@ -1325,14 +1325,16 @@
    also draws outside the card: a block of code has no scroll box and wraps, a
    table clips, a details element is a div (no animation of the opacity), and
    a class of a scroll box, a z-index, an opacity, an isolation, a filter, a
-   blend, a will-change, a mask or columns goes. Not held: an opacity that a
-   script sets, and the fade of a lazy image by the motion script. */
+   blend, a will-change, a mask or columns goes. The opacity of every element
+   of a card is 1: also one that a script sets, and the fade of a lazy image
+   by the motion script, which shows at once on the board. */
 .cv-board foreignObject * {
     contain: none;
     position: static !important;
     translate: none !important;
     rotate: none !important;
     scale: none !important;
+    opacity: 1 !important;
 }
 
 .cv-board foreignObject :not(svg svg *) {

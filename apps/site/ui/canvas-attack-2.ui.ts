@@ -80,6 +80,12 @@ const CASES: readonly (readonly [string, string, boolean?])[] = [
         `<pre class="properties-json" data-m="${FILL}">${LONG}</pre><div class="properties-json" data-m="${FILL}">${LONG}</div>`
     ],
     [
+        // The motion script adds `motion-image` to a lazy image out of view: the page adds it here.
+        'an image that the motion script fades in (motion-image)',
+        `<img alt="a" data-c="motion-image" data-m="${FILL};display:block;width:120px;height:40px">`,
+        true
+    ],
+    [
         'the class motion-in with the motion sheet',
         `<div class="motion-in" data-m="${FILL};height:40px">a</div>`,
         true
@@ -98,6 +104,8 @@ test.describe('a card with a layer of its own in WebKit stays in its card', () =
                 // The policy of the pages refuses a style attribute: the marker goes through the CSSOM.
                 for (const element of first.querySelectorAll<HTMLElement>('[data-m]')) {
                     element.style.cssText = element.dataset['m'] ?? ''
+                    const added = element.dataset['c']
+                    if (added !== undefined) element.classList.add(added)
                 }
             }, board)
             if (motion === true) await page.waitForTimeout(100)
