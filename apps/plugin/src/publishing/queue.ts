@@ -35,7 +35,7 @@ import { postFrom } from './originals.ts'
 import type { PostProperties } from './originals.ts'
 import { BYTES_LIMIT, eachInPool, mapInPool, mapWithinWeight } from './pool.ts'
 import type { NoteTypes, Vault } from './ports.ts'
-import { foldMoves, formerPathsAfter } from './renames.ts'
+import { foldMoves, formerPathsAfter, ignoredPathsAfterMoves } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
 import { noteFactsOf } from './stored-state.ts'
 import type { CheckRecords, NoteFacts } from './stored-state.ts'
@@ -169,7 +169,7 @@ export interface Scan {
     readonly queue: QueueLists
     /** Every note of the scan, by its vault path. */
     readonly notes: ReadonlyMap<string, ScannedNote>
-    /** The notes of the scan that the ignore property excludes. */
+    /** The notes of the scan that the ignore property excludes, and the canvases on the ignored paths (R129). */
     readonly ignored: ReadonlySet<string>
     /** The files of the scan and of the folders of the deny list, by their names: what a link is resolved against. */
     readonly index: LinkIndex
@@ -224,6 +224,14 @@ export interface Scan {
     /** The warnings of the journals and of the moves, for the report. */
     readonly renameWarnings: readonly RenameWarning[]
     readonly configuration: Configuration
+    /**
+     * The list `ignoredPaths` after the moves of the new lines of the
+     * journals (R129): the list of the guards of this scan, which a
+     * publication writes when it is not the list of the file.
+     */
+    readonly ignoredPaths: readonly string[]
+    /** The entries of `ignoredPaths` after the moves that name no canvas of the vault (rule 7 of the configuration). */
+    readonly unnamedIgnoredPaths: readonly string[]
     /** The log of the edits of the guards that the scan read (R69): a plan shows its new events. */
     readonly edits: EditsLog
     /** The note type of each published note that the scan found and that no guard excludes, when it has one. */
@@ -595,6 +603,20 @@ export async function computeQueue(input: {
         input.vault,
         input.configuration
     )
+    // The guard of a canvas (R129): the list of ignored paths, after the
+    // moves of the journals. An entry names a canvas of the scan or a file
+    // of a folder of the deny list, with exactly that name.
+    const listed = new Set([...[...notes.keys()].filter(isCanvasFile), ...denied])
+    const ignoredPaths = ignoredPathsAfterMoves(
+        input.configuration.ignoredPaths,
+        input.journals.lines,
+        (path) => listed.has(path)
+    )
+    for (const path of ignoredPaths) {
+        if (notes.has(path)) {
+            ignored.add(path)
+        }
+    }
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
     const twins = obsidianTwins([...notes.keys(), ...scanned.others, ...denied])
@@ -988,6 +1010,8 @@ export async function computeQueue(input: {
         journals: input.journals,
         renameWarnings: [...input.journals.warnings, ...moves.warnings],
         configuration: input.configuration,
+        ignoredPaths,
+        unnamedIgnoredPaths: ignoredPaths.filter((path) => !listed.has(path)),
         edits: input.edits,
         noteTypes,
         publicationReaders,

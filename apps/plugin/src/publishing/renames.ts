@@ -422,6 +422,60 @@ export function formerPathsAfter(
 }
 
 /**
+ * The path after the lines, in their order: a line `folder` moves a path
+ * below its `from`, and every other line moves a path that is its `from`.
+ */
+function movedPath(path: string, lines: readonly JournalLine[]): string {
+    let moved = path
+    for (const line of lines) {
+        if (line.kind === 'folder') {
+            if (moved.startsWith(`${line.from}/`)) {
+                moved = `${line.to}/${moved.slice(line.from.length + 1)}`
+            }
+        } else if (moved === line.from) {
+            moved = line.to
+        }
+    }
+    return moved
+}
+
+/**
+ * The list `ignoredPaths` after the new lines of the journals (section "The
+ * ignored paths and the rename journal", R129): an entry that moved from `E`
+ * to `M` is at `M` when the vault has a canvas there, and stays at `E` when
+ * the vault has one there or at neither path. A guard only grows. Each
+ * entry keeps its place, and an entry that is already on the list before it
+ * is left out.
+ */
+export function ignoredPathsAfterMoves(
+    list: readonly string[],
+    lines: readonly JournalLine[],
+    hasCanvas: (path: string) => boolean
+): string[] {
+    const after: string[] = []
+    const add = (path: string): void => {
+        if (!after.includes(path)) {
+            after.push(path)
+        }
+    }
+    for (const entry of list) {
+        const moved = movedPath(entry, lines)
+        if (moved === entry) {
+            add(entry)
+            continue
+        }
+        const atNew = hasCanvas(moved)
+        if (hasCanvas(entry) || !atNew) {
+            add(entry)
+        }
+        if (atNew) {
+            add(moved)
+        }
+    }
+    return after
+}
+
+/**
  * The new path that the journals give to a folder of the deny list that is
  * not in the vault (PUB-91): every valid line, in the order of the moves,
  * moves that folder or a folder above it. `undefined` when no line moves it.

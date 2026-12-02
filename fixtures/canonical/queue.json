@@ -11040,6 +11040,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -11506,6 +11507,7 @@
                                 "id": "956359ea1ea6f305"
                             }
                         ],
+                        "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": [
                             {
@@ -11625,6 +11627,7 @@
                     "guards": {
                         "denyList": ["Locked", "Private", "Mixed"],
                         "edits": [],
+                        "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": [
                             {
@@ -11688,6 +11691,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -11851,6 +11855,7 @@
                                 "id": "452e1a09da04854a"
                             }
                         ],
+                        "ignoredPaths": [],
                         "noindexFolders": ["Archive"],
                         "proposals": [
                             {
@@ -16100,6 +16105,640 @@
                         "manifest/8c16137bb49f0bf0.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:281ed66eceb63cb968dffcf2fe810530c88e3037cddacc2666ced29ba38e6520\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:c5b12ef5475074e290e00185687f2d88ca531a1434bd6afe6a424a2b31e4fc04\"\n    ],\n    \"ignoredProperties\": [\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"8c16137bb49f0bf0\",\n  \"lastPublished\": \"2031-06-04T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Pear.md\",\n  \"sourceHash\": \"sha256:281ed66eceb63cb968dffcf2fe810530c88e3037cddacc2666ced29ba38e6520\",\n  \"state\": \"published\"\n}\n",
                         "manifest/b86d0af3896f6ee1.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:9c4b96584c5623a352f0c4d7d92df1e0d2b5b12e2cc27b5276e7b5cc6a8bd913\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"b86d0af3896f6ee1\",\n  \"lastPublished\": \"2031-06-03T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Plum.md\",\n  \"sourceHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"state\": \"published\"\n}\n"
                     }
+                }
+            ]
+        },
+        {
+            "name": "a canvas on the ignored paths is never published, and a published one leaves by a forced removal that an agent must accept (R129, issue 162)",
+            "denyList": [],
+            "vault": {
+                "Boards/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Open.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Keep.md": "Keep\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "two canvases go live",
+                    "selection": {
+                        "include": ["Boards/Open.canvas", "Boards/Shed.canvas"]
+                    },
+                    "time": "2031-08-01T07:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": ["Boards/Open.canvas", "Boards/Shed.canvas"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author puts one canvas on the ignored paths by hand, on another device",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "the canvas on the list is a forced removal of every plan, whatever is selected",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "edits": [],
+                        "forcedRemove": ["Boards/Shed.canvas"],
+                        "move": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "guardedAttachments": []
+                    },
+                    "configurationChanged": true
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan that includes it is refused: it waits for its removal",
+                    "selection": {
+                        "include": ["Boards/Shed.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Shed.canvas\" is published and waits for its removal"
+                },
+                {
+                    "do": "publish",
+                    "why": "an agent cannot take the canvas away unless the author named it",
+                    "selection": {
+                        "include": []
+                    },
+                    "time": "2031-08-01T08:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "accept does not name"
+                },
+                {
+                    "do": "publish",
+                    "why": "the author names the canvas in the request: it leaves the content store",
+                    "selection": {
+                        "include": [],
+                        "accept": ["Boards/Shed.canvas"]
+                    },
+                    "time": "2031-08-01T09:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": ["Boards/Shed.canvas"],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "nothing of the canvas on the list is left in the content store; the other stays",
+                    "vault": {},
+                    "store": {
+                        "canvases/Boards/Shed.canvas": null,
+                        "canvases/Boards/Open.canvas": "{\n  \"edges\": [],\n  \"nodes\": [\n    {\n      \"height\": 50,\n      \"id\": \"t\",\n      \"text\": \"Seeds\",\n      \"type\": \"text\",\n      \"width\": 100,\n      \"x\": 0,\n      \"y\": 0\n    }\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "it is no candidate after its removal either",
+                    "selection": {
+                        "include": ["Boards/Shed.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Shed.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "unpublish",
+                    "why": "the other canvas is unpublished: its entry stays, with the state unpublished",
+                    "paths": ["Boards/Open.canvas"],
+                    "time": "2031-08-01T10:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": ["Boards/Open.canvas"],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author puts the unpublished canvas on the list too",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\",\n    \"Boards/Open.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "an unpublished canvas that comes under the guard leaves the content store with its entry (R64)",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "edits": [],
+                        "forcedRemove": ["Boards/Open.canvas"],
+                        "move": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "guardedAttachments": []
+                    },
+                    "configurationChanged": true
+                }
+            ]
+        },
+        {
+            "name": "the ignored paths are read strictly, and an entry must name a canvas of the vault with exactly that name (R129, issue 162)",
+            "denyList": ["Locked"],
+            "vault": {
+                "Boards/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Café.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Locked/Key.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Keep.md": "Keep\n"
+            },
+            "steps": [
+                {
+                    "do": "store",
+                    "why": "an entry in another letter case",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"boards/shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "it names no canvas, so it would guard nothing: every run stops",
+                    "refused": true,
+                    "says": "the ignored paths name \"boards/shed.canvas\", which is not a canvas of the vault, with exactly that name"
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan stops too",
+                    "selection": {
+                        "include": ["Keep.md"]
+                    },
+                    "refused": true,
+                    "says": "the ignored paths name \"boards/shed.canvas\""
+                },
+                {
+                    "do": "guards",
+                    "why": "the guards command reads the list that stops every run",
+                    "guards": {
+                        "denyList": ["Locked"],
+                        "edits": [],
+                        "ignoredPaths": ["boards/shed.canvas"],
+                        "noindexFolders": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "an entry in the decomposed Unicode form of a canvas whose name is in the composed form",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Boards/Café.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "another form names no canvas",
+                    "refused": true,
+                    "says": "which is not a canvas of the vault"
+                },
+                {
+                    "do": "store",
+                    "why": "the path of a note",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Keep.md\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "a note is guarded by its property, never by the list",
+                    "refused": true,
+                    "says": "configuration.json: the ignored paths entry \"Keep.md\" is not a canvas"
+                },
+                {
+                    "do": "store",
+                    "why": "a folder",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Boards\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "a folder is not a canvas",
+                    "refused": true,
+                    "says": "configuration.json: the ignored paths entry \"Boards\" is not a canvas"
+                },
+                {
+                    "do": "store",
+                    "why": "a path with ./ at its start",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"./Boards/Shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "it is not a vault path",
+                    "refused": true,
+                    "says": "configuration.json: the ignored paths entry \"./Boards/Shed.canvas\" is not a vault path"
+                },
+                {
+                    "do": "store",
+                    "why": "a list that is not a list",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": \"Boards/Shed.canvas\"\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan stops",
+                    "selection": {
+                        "include": ["Keep.md"]
+                    },
+                    "refused": true,
+                    "says": "configuration.json: the ignored paths must be a list of canvases"
+                },
+                {
+                    "do": "store",
+                    "why": "a canvas two times",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\",\n    \"Boards/Shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "a duplicate is refused",
+                    "refused": true,
+                    "says": "configuration.json: the ignored paths name \"Boards/Shed.canvas\" two times"
+                },
+                {
+                    "do": "store",
+                    "why": "a canvas in a folder of the deny list, and one of the scan",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Locked/Key.canvas\",\n    \"Boards/Shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "both name a file of the vault: the run goes on, and nothing of them is published",
+                    "selection": {
+                        "include": ["Keep.md"]
+                    },
+                    "time": "2031-08-02T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Keep.md"],
+                        "published": ["Keep.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes the canvas of the list",
+                    "paths": ["Boards/Shed.canvas"]
+                },
+                {
+                    "do": "status",
+                    "why": "its entry names no canvas any more: every run stops until the list is corrected",
+                    "refused": true,
+                    "says": "the ignored paths name \"Boards/Shed.canvas\""
+                }
+            ]
+        },
+        {
+            "name": "a rename journal moves an entry of the ignored paths, and the publication writes the list after the moves (R129, issue 162)",
+            "denyList": [],
+            "vault": {
+                "Boards/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Barn.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Keep.md": "Keep\n"
+            },
+            "steps": [
+                {
+                    "do": "store",
+                    "why": "two canvases on the list",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\",\n    \"Boards/Barn.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "a note goes live",
+                    "selection": {
+                        "include": ["Keep.md"]
+                    },
+                    "time": "2031-08-03T07:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Keep.md"],
+                        "published": ["Keep.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "the folder is renamed; this device has the new files, and a new canvas took the old name of the barn",
+                    "files": {
+                        "Plans/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        "Plans/Barn.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Boards\",\"kind\":\"folder\",\"time\":\"2031-08-03T08:00:00Z\",\"to\":\"Plans\"}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the old file of the shed is gone",
+                    "paths": ["Boards/Shed.canvas"]
+                },
+                {
+                    "do": "plan",
+                    "why": "the guard follows the canvas to its new path",
+                    "selection": {
+                        "include": ["Plans/Shed.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Plans/Shed.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "plan",
+                    "why": "the canvas at the old path of the barn stays under the guard too: a guard only grows",
+                    "selection": {
+                        "include": ["Boards/Barn.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Barn.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "plan",
+                    "why": "the moved barn is under the guard",
+                    "selection": {
+                        "include": ["Plans/Barn.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Plans/Barn.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "publish",
+                    "why": "a publication reads the line and writes the list after the moves in its commit",
+                    "selection": {
+                        "include": []
+                    },
+                    "time": "2031-08-03T09:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "each entry at its place, the new path in the place of the old one",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [],\n  \"ignoredPaths\": [\n    \"Plans/Shed.canvas\",\n    \"Boards/Barn.canvas\",\n    \"Plans/Barn.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "the line is read, and the list of the file keeps the guard",
+                    "selection": {
+                        "include": ["Plans/Shed.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Plans/Shed.canvas\" is on the ignored paths of the configuration"
+                },
+                {
+                    "do": "guards",
+                    "why": "the guards command gives the list of the file",
+                    "guards": {
+                        "denyList": [],
+                        "edits": [],
+                        "ignoredPaths": [
+                            "Plans/Shed.canvas",
+                            "Boards/Barn.canvas",
+                            "Plans/Barn.canvas"
+                        ],
+                        "noindexFolders": [],
+                        "proposals": []
+                    }
+                }
+            ]
+        },
+        {
+            "name": "an ignore of a canvas puts it on the ignored paths: at once when it takes nothing away, else as a proposal; an unignore is always a proposal (R129, issue 162)",
+            "denyList": ["Locked"],
+            "vault": {
+                "Boards/Shed.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Open.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Locked/Key.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Seeds\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Keep.md": "Keep\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "a canvas goes live",
+                    "selection": {
+                        "include": ["Boards/Open.canvas"]
+                    },
+                    "time": "2031-08-04T07:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": ["Boards/Open.canvas"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a canvas that is not published: the ignore applies at once",
+                    "action": "ignore",
+                    "path": "Boards/Shed.canvas",
+                    "time": "2031-08-04T08:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "ignore",
+                        "device": "garden-shed",
+                        "face": "mcp-server",
+                        "path": "Boards/Shed.canvas",
+                        "state": "applied",
+                        "time": "2031-08-04T08:00:00Z",
+                        "id": "fb97f4c3653fbd4b"
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the canvas is at the end of the list of the file, which gets the key",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a published canvas: the ignore would take its entry away, so it is a proposal",
+                    "action": "ignore",
+                    "path": "Boards/Open.canvas",
+                    "time": "2031-08-04T09:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "ignore",
+                        "device": "garden-shed",
+                        "face": "mcp-server",
+                        "path": "Boards/Open.canvas",
+                        "removes": ["Boards/Open.canvas"],
+                        "state": "proposed",
+                        "time": "2031-08-04T09:00:00Z",
+                        "id": "0eedefdfebb482d2"
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "a proposal does not change the list",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"ignoredPaths\": [\n    \"Boards/Shed.canvas\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a canvas that is already on the list",
+                    "action": "ignore",
+                    "path": "Boards/Shed.canvas",
+                    "time": "2031-08-04T10:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "\"Boards/Shed.canvas\" is already on the ignored paths"
+                },
+                {
+                    "do": "edit",
+                    "why": "another letter case names no canvas",
+                    "action": "ignore",
+                    "path": "boards/open.canvas",
+                    "time": "2031-08-04T10:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "there is no canvas at \"boards/open.canvas\" in the vault"
+                },
+                {
+                    "do": "edit",
+                    "why": "a canvas in a folder of the deny list",
+                    "action": "ignore",
+                    "path": "Locked/Key.canvas",
+                    "time": "2031-08-04T10:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "\"Locked/Key.canvas\" is in a folder of the deny list"
+                },
+                {
+                    "do": "edit",
+                    "why": "a name that ends in .canvas in capital letters is no canvas",
+                    "action": "ignore",
+                    "path": "Boards/Shed.CANVAS",
+                    "time": "2031-08-04T10:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "is not a note or a canvas"
+                },
+                {
+                    "do": "edit",
+                    "why": "the same proposal again",
+                    "action": "ignore",
+                    "path": "Boards/Open.canvas",
+                    "time": "2031-08-04T10:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "there is already an open proposal to ignore \"Boards/Open.canvas\""
+                },
+                {
+                    "do": "edit",
+                    "why": "an unignore is always a proposal, also from the command line",
+                    "action": "unignore",
+                    "path": "Boards/Shed.canvas",
+                    "time": "2031-08-04T11:00:00Z",
+                    "face": "command-line",
+                    "event": {
+                        "action": "unignore",
+                        "device": "garden-shed",
+                        "face": "command-line",
+                        "path": "Boards/Shed.canvas",
+                        "state": "proposed",
+                        "time": "2031-08-04T11:00:00Z",
+                        "id": "507ebb42295e840d"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "an unignore of a path that is not on the list",
+                    "action": "unignore",
+                    "path": "Boards/Open.canvas",
+                    "time": "2031-08-04T11:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "\"Boards/Open.canvas\" is not an entry of the ignored paths"
+                },
+                {
+                    "do": "plan",
+                    "why": "the canvas on the list is no candidate while the unignore waits for the author",
+                    "selection": {
+                        "include": ["Boards/Shed.canvas"]
+                    },
+                    "refused": true,
+                    "says": "\"Boards/Shed.canvas\" is on the ignored paths of the configuration"
                 }
             ]
         }

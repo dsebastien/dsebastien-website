@@ -1,5 +1,5 @@
 {
-    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders` and `fingerprintIgnoredProperties` are what a valid text gives (no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse.",
+    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties` and `ignoredPaths` are what a valid text gives (no `ignoredPaths`: an empty list, R129) (no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse.",
     "cases": [
         {
             "name": "no file",
@@ -117,6 +117,122 @@
             "name": "a wrong deny list comes before wrong properties of the fingerprint",
             "text": "{\"denyList\": 3, \"fingerprintIgnoredProperties\": 3}",
             "error": "configuration.json: the deny list must be a list of folders"
+        },
+        {
+            "name": "the ignored paths of two canvases, in their order",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Shed plan.canvas\", \"Attic.canvas\"]}",
+            "denyList": [],
+            "noindexFolders": [],
+            "ignoredPaths": ["Boards/Shed plan.canvas", "Attic.canvas"]
+        },
+        {
+            "name": "an empty list of ignored paths",
+            "text": "{\"denyList\": [], \"ignoredPaths\": []}",
+            "denyList": [],
+            "noindexFolders": [],
+            "ignoredPaths": []
+        },
+        {
+            "name": "an ignored path keeps its letter case and its Unicode form as written",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Café.canvas\", \"Boards/CAFÉ 2.canvas\"]}",
+            "denyList": [],
+            "noindexFolders": [],
+            "ignoredPaths": ["Boards/Café.canvas", "Boards/CAFÉ 2.canvas"]
+        },
+        {
+            "name": "ignored paths that are not a list",
+            "text": "{\"denyList\": [], \"ignoredPaths\": \"Attic.canvas\"}",
+            "error": "configuration.json: the ignored paths must be a list of canvases"
+        },
+        {
+            "name": "ignored paths as null",
+            "text": "{\"denyList\": [], \"ignoredPaths\": null}",
+            "error": "configuration.json: the ignored paths must be a list of canvases"
+        },
+        {
+            "name": "ignored paths as an object",
+            "text": "{\"denyList\": [], \"ignoredPaths\": {\"Attic.canvas\": true}}",
+            "error": "configuration.json: the ignored paths must be a list of canvases"
+        },
+        {
+            "name": "an ignored path that is not a text",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Attic.canvas\", 3]}",
+            "error": "configuration.json: the ignored paths must be a list of canvases"
+        },
+        {
+            "name": "an empty ignored path",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"\"]}",
+            "error": "configuration.json: the ignored paths entry \"\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "an ignored path that leaves the vault",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"../Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths entry \"../Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "an ignored path with a dot part",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"./Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths entry \"./Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "an ignored path with a slash at its start",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"/Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths entry \"/Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "an ignored path with two slashes",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards//Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards//Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "an ignored path with a backslash",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards\\\\Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards\\Attic.canvas\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "the ignored path of a note",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.md\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.md\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+        },
+        {
+            "name": "the ignored path of a folder",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+        },
+        {
+            "name": "an ignored path that ends in .canvas in capital letters",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.CANVAS\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.CANVAS\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+        },
+        {
+            "name": "an ignored path with a space at its end",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.canvas \"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.canvas \" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+        },
+        {
+            "name": "an ignored path with a slash at its end",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.canvas/\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.canvas/\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+        },
+        {
+            "name": "an ignored path that is on the list two times",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Attic.canvas\", \"Boards/Shed.canvas\", \"Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths name \"Attic.canvas\" two times"
+        },
+        {
+            "name": "the first wrong entry in the order of the list gives the message",
+            "text": "{\"denyList\": [], \"ignoredPaths\": [\"Boards/Attic.md\", \"../Attic.canvas\"]}",
+            "error": "configuration.json: the ignored paths entry \"Boards/Attic.md\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+        },
+        {
+            "name": "a wrong deny list comes before wrong ignored paths",
+            "text": "{\"denyList\": 3, \"ignoredPaths\": 3}",
+            "error": "configuration.json: the deny list must be a list of folders"
+        },
+        {
+            "name": "wrong properties of the fingerprint come before wrong ignored paths",
+            "text": "{\"denyList\": [], \"fingerprintIgnoredProperties\": 3, \"ignoredPaths\": 3}",
+            "error": "configuration.json: the fingerprint ignored properties must be a list of property names"
         },
         {
             "name": "a text that is not JSON",

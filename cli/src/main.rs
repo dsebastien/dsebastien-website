@@ -408,9 +408,11 @@ enum Command {
         edit: EditArguments,
     },
 
-    /// Sets the `publish_ignore` property of a note: the note can never be
-    /// published. It applies at once, with the property written into the
-    /// note, when it takes no manifest entry away, as the next publication
+    /// Sets the `publish_ignore` property of a note, or puts a canvas (a path
+    /// that ends in `.canvas`) on the ignored paths of the configuration
+    /// (R129): the note or the canvas can never be published. It applies at
+    /// once, with the property written into the note or the canvas written
+    /// into `configuration.json`, when it takes no manifest entry away, as the next publication
     /// counts it (with the moves of the rename journals). Else it is a
     /// proposal, with the entries that would leave the content store
     /// (`removes`), which only the author confirms, in the view of the
@@ -422,7 +424,8 @@ enum Command {
         edit: EditArguments,
     },
 
-    /// Proposes to remove the `publish_ignore` property of a note. It never
+    /// Proposes to remove the `publish_ignore` property of a note, or a canvas
+    /// from the ignored paths of the configuration (R129). It never
     /// applies at once: only the author confirms it, in the view of the
     /// plugin. The proposal is logged in `edits.json` of the content store, in
     /// one commit that is pushed. It writes the event (`edit`).

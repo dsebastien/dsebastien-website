@@ -207,6 +207,14 @@ fn read_state(device: &Device, fetch: Fetch) -> Result<DeviceState, String> {
         configuration,
         &device.note_types,
     )?;
+    // An entry of the ignored paths that names no canvas of the vault, with
+    // exactly that name, would leave a guard that guards nothing (rule 7 of
+    // the configuration, R129).
+    if let Some(unnamed) = scan.ignored_paths.unnamed.first() {
+        return Err(format!(
+            "the ignored paths name \"{unnamed}\", which is not a canvas of the vault, with exactly that name (letter case and Unicode form). No publication is possible until the list is corrected"
+        ));
+    }
     scan.queue.behind = behind;
     scan.queue.proposals = edits.open_proposals();
     scan.edits = edits;
@@ -1714,6 +1722,30 @@ fn correct_after_push(
 struct RunFacts<'a> {
     originals: &'a BTreeMap<String, CheckResult>,
     rewrites: &'a [CanvasRewrite],
+    /// The configuration with the ignored paths after the moves, when they
+    /// moved (R129).
+    configuration: Option<&'a str>,
+}
+
+/// The configuration that a publication writes when the new lines of the
+/// rename journals moved an entry of the ignored paths (section "The ignored
+/// paths and the rename journal", R129): the list after the moves, every
+/// other key kept. `None` when the list did not move.
+fn moved_configuration(device: &Device, scan: &Scan) -> Result<Option<String>, String> {
+    if scan.ignored_paths.after == scan.configuration.ignored_paths {
+        return Ok(None);
+    }
+    let text = configuration_text(device)?;
+    // TypeScript cannot tell 1.0 from 1 (rule 8 of the edits of the guards).
+    refuse_inexact_numbers(&text)?;
+    let mut value = parse_json(&text).map_err(|_| format!("{CONFIGURATION_FILE} is not JSON"))?;
+    let Some(object) = value.as_object_mut() else {
+        return Err(format!("{CONFIGURATION_FILE} is not an object"));
+    };
+    object.insert("ignoredPaths".to_owned(), json!(scan.ignored_paths.after));
+    canonical(&value).map(Some).map_err(|error| {
+        format!("{CONFIGURATION_FILE} cannot be written in the canonical form: {error}")
+    })
 }
 
 /// Writes the stored canvases that showed a note or a file that the run takes
@@ -1741,21 +1773,26 @@ fn apply_rewrites(
     Ok(())
 }
 
+/// The paths of the journal, the stored canvases to rewrite, and the
+/// configuration with the moved ignored paths (R129).
+type JournalPaths = (Vec<String>, Vec<CanvasRewrite>, Option<String>);
+
 /// The paths of the content store that the journal of a publication names:
 /// the paths of its plan, and `withdrawn.json` when the plan has one, or
 /// when the withdrawn keys change: a plan with no note still writes them
 /// (issue 120).
-fn journal_paths(
-    device: &Device,
-    current: &Computed,
-    run: &Run,
-) -> Result<(Vec<String>, Vec<CanvasRewrite>), String> {
+fn journal_paths(device: &Device, current: &Computed, run: &Run) -> Result<JournalPaths, String> {
     let rewrites = publication_rewrites(device, current)?;
+    // Before the first write: a number of rule 8 stops it (R129).
+    let configuration = moved_configuration(device, &current.scan)?;
     let mut paths = store_paths_of(
         &current.plan,
         &current.scan,
         run.time,
-        &current.configuration_hash,
+        &configuration
+            .as_deref()
+            .map_or_else(|| current.configuration_hash.clone(), content_hash),
+        configuration.is_some(),
     );
     // The stored canvases that show a note or a file that the run takes away
     // (section "The stored canvases after a removal").
@@ -1771,7 +1808,7 @@ fn journal_paths(
         paths.push(WITHDRAWN_FILE.to_owned());
         paths.sort();
     }
-    Ok((paths, rewrites))
+    Ok((paths, rewrites, configuration))
 }
 
 /// True when a name has the form of a file of the attachment storage: a key,
@@ -2042,8 +2079,13 @@ fn store_paths_of(
     scan: &Scan,
     time: &str,
     configuration_hash: &str,
+    configuration_moved: bool,
 ) -> Vec<String> {
     let mut paths = BTreeSet::new();
+    // The rename journals moved an entry of the ignored paths (R129).
+    if configuration_moved {
+        paths.insert(CONFIGURATION_FILE.to_owned());
+    }
     // The entry of a pairing is still at its old path in the scan.
     let mut ids: BTreeMap<&str, String> = scan
         .manifest
@@ -2454,13 +2496,9 @@ fn write_markers(
     journal: &mut Backup,
     computed: &Computed,
     commits: bool,
+    facts: &RunFacts,
 ) -> Result<Vec<String>, String> {
-    let Computed {
-        plan,
-        scan,
-        configuration_hash,
-        ..
-    } = computed;
+    let Computed { plan, scan, .. } = computed;
     let mut changed = Vec::new();
     if scan.journals.read {
         let file = StoreFile {
@@ -2471,12 +2509,27 @@ fn write_markers(
             changed.push(file.path);
         }
     }
+    // The ignored paths that the journals moved, in the same commit (R129):
+    // a rename never takes a canvas out of its guard.
+    let configuration_hash = match facts.configuration {
+        Some(text) => {
+            let file = StoreFile {
+                path: CONFIGURATION_FILE.to_owned(),
+                text: Some(text.to_owned()),
+            };
+            if journal.apply(&file)? {
+                changed.push(file.path);
+            }
+            content_hash(text)
+        }
+        None => computed.configuration_hash.clone(),
+    };
     // A log with no hash of the configuration yet gets one only with a
     // commit that the publication makes anyway (issue 108).
     let commits = commits || !changed.is_empty();
-    if let Some(log) = scan
-        .edits
-        .after_publication(plan.edits().len(), configuration_hash, commits)
+    if let Some(log) =
+        scan.edits
+            .after_publication(plan.edits().len(), &configuration_hash, commits)
     {
         let file = StoreFile {
             path: EDITS_FILE.to_owned(),
@@ -2534,10 +2587,6 @@ fn write_all(
     commit: &Commit,
     facts: &RunFacts,
 ) -> Result<Written, String> {
-    let RunFacts {
-        originals,
-        rewrites,
-    } = facts;
     let Computed {
         plan, scan, texts, ..
     } = computed;
@@ -2562,7 +2611,7 @@ fn write_all(
     for path in plan.forced_remove() {
         manifest.remove(path);
     }
-    apply_rewrites(journal, rewrites, &mut manifest, &mut paths)?;
+    apply_rewrites(journal, facts.rewrites, &mut manifest, &mut paths)?;
     // The entries after the moves: each unit of a note starts from its entry.
     let moved = manifest.clone();
     let mut failed = Vec::new();
@@ -2597,7 +2646,7 @@ fn write_all(
     for path in plan.publish() {
         if apply(
             path,
-            note_unit(path, texts, moved.get(path), run.time, originals),
+            note_unit(path, texts, moved.get(path), run.time, facts.originals),
         )? {
             done.published.push(path.clone());
         }
@@ -2605,7 +2654,7 @@ fn write_all(
     for path in plan.update() {
         if apply(
             path,
-            note_unit(path, texts, moved.get(path), run.time, originals),
+            note_unit(path, texts, moved.get(path), run.time, facts.originals),
         )? {
             done.updated.push(path.clone());
         }
@@ -2615,7 +2664,7 @@ fn write_all(
             done.removed.push(path.clone());
         }
     }
-    paths.extend(write_markers(journal, computed, !paths.is_empty())?);
+    paths.extend(write_markers(journal, computed, !paths.is_empty(), facts)?);
     paths.extend(write_withdrawn(device, journal, computed, &manifest)?);
     // Each path one time, in the order of the writes.
     let mut seen = BTreeSet::new();
@@ -2640,7 +2689,7 @@ fn write_all(
     failed.sort_by(|one: &Value, two: &Value| one["path"].as_str().cmp(&two["path"].as_str()));
     Ok(Written {
         failed,
-        originals_not_verified: not_verified(&done, originals),
+        originals_not_verified: not_verified(&done, facts.originals),
         published: done.published,
         updated: done.updated,
         removed: done.removed,
@@ -2891,12 +2940,13 @@ fn apply_current(
     refuse_unaccepted(current, run)?;
     // The journal comes before the first write into the copy: a run that
     // stops halfway is put back by the next one.
-    let (paths, rewrites) = journal_paths(device, current, run)?;
+    let (paths, rewrites, configuration) = journal_paths(device, current, run)?;
     // The posts are checked before the first write (PUB-100).
     let originals = check_originals(device, current, run.time);
     let facts = RunFacts {
         originals: &originals,
         rewrites: &rewrites,
+        configuration: configuration.as_deref(),
     };
     let head = device.store.head();
     own_lock()?;
@@ -3721,6 +3771,7 @@ pub fn guards(device: &Device) -> Result<String, String> {
     canonical(&json!({
         "denyList": configuration.deny_list,
         "edits": events_of(log.since())?,
+        "ignoredPaths": configuration.ignored_paths,
         "noindexFolders": configuration.noindex_folders,
         "proposals": events_of(&log.open_proposals())?,
     }))
@@ -3808,6 +3859,8 @@ fn edit_locked(
     refuse_unsealed_state(device)?;
     let (TakenAway { removes, affects }, note) = check_edit(device, &context, action, path)?;
     let applies = !is_always_proposed(action, run.face) && removes.is_empty() && affects.is_empty();
+    // An ignore of a canvas puts it on the list of ignored paths (R129).
+    let canvas = action == "ignore" && is_canvas_file(path);
     let event = Event::new(EventFacts {
         action,
         path,
@@ -3820,7 +3873,7 @@ fn edit_locked(
     })?;
     let mut files = Vec::new();
     let mut log = context.log.clone();
-    if applies && (action == "deny" || is_noindex_edit(action)) {
+    if applies && (action == "deny" || is_noindex_edit(action) || canvas) {
         // A list keeps its order: a folder goes at its end, and an index
         // removes the entry. Every other key of the file stays (rule 8).
         if action == "index" {
@@ -3831,6 +3884,13 @@ fn edit_locked(
         if action == "deny" {
             if let Some(list) = value.get_mut("denyList").and_then(Value::as_array_mut) {
                 list.push(json!(path));
+            }
+        } else if canvas {
+            // A file without the key gets it (rule 8).
+            if let Some(object) = value.as_object_mut() {
+                let mut paths = context.configuration.ignored_paths.clone();
+                paths.push(path.to_owned());
+                object.insert("ignoredPaths".to_owned(), json!(paths));
             }
         } else if let Some(object) = value.as_object_mut() {
             let mut folders = context.configuration.noindex_folders.clone();
@@ -4103,6 +4163,9 @@ fn taken_away(
         device,
         &Configuration {
             deny_list,
+            // The guard of a canvas (R129). An entry that names no canvas
+            // does not stop an edit: an edit is how the agent corrects it.
+            ignored_paths: context.configuration.ignored_paths.clone(),
             ..Configuration::default()
         },
         change,
@@ -4263,6 +4326,10 @@ fn check_edit(
         "index" if !noindexed => {
             return Err(format!("\"{path}\" is not an entry of the noindex folders"));
         }
+        // The guard of a canvas is the list of ignored paths (R129).
+        "ignore" | "unignore" if is_canvas_file(path) => {
+            check_canvas(device, context, action, path)?;
+        }
         "ignore" | "unignore" => note = Some(check_note(device, context, action, path)?),
         _ => {}
     }
@@ -4279,6 +4346,57 @@ fn check_edit(
     Ok((taken_away(device, context, action, path)?, note))
 }
 
+/// Checks an edit of the list of ignored paths for a canvas (rule 3, R129).
+/// An `ignore` needs a canvas of the scan at exactly that path, outside the
+/// folders of the deny list and not on the list after the moves of the
+/// journals; an `unignore` needs an entry of the list of the file.
+fn check_canvas(
+    device: &Device,
+    context: &EditContext,
+    action: &str,
+    path: &str,
+) -> Result<(), String> {
+    let ignored_paths = &context.configuration.ignored_paths;
+    if action == "unignore" {
+        if !ignored_paths.iter().any(|one| one == path) {
+            return Err(format!("\"{path}\" is not an entry of the ignored paths"));
+        }
+        return Ok(());
+    }
+    if in_deny_list(path, &context.configuration) {
+        return Err(format!(
+            "\"{path}\" is in a folder of the deny list, which guards it already"
+        ));
+    }
+    let deny_list = context
+        .configuration
+        .deny_list
+        .iter()
+        .filter(|folder| device.vault.has_folder(folder))
+        .cloned()
+        .collect();
+    let (now, _) = guard_queues(
+        device,
+        &Configuration {
+            deny_list,
+            ignored_paths: ignored_paths.clone(),
+            ..Configuration::default()
+        },
+        GuardChange::Ignore(path),
+    )?;
+    if !now.notes.contains_key(path) {
+        return Err(format!(
+            "there is no canvas at \"{path}\" in the vault, with exactly that path (letter case and Unicode form)"
+        ));
+    }
+    if now.ignored_paths.after.iter().any(|one| one == path) {
+        return Err(format!("\"{path}\" is already on the ignored paths"));
+    }
+    // Before the open proposals: the configuration must be written again
+    // with the same bytes in both implementations (rule 8).
+    refuse_inexact_numbers(&context.text)
+}
+
 /// Checks an edit of the ignore property of a note (rule 3), and gives its
 /// text and its text after the write (rule 9).
 fn check_note(
@@ -4292,7 +4410,7 @@ fn check_note(
     let is_note = path.ends_with(".md");
     if !is_note {
         return Err(format!(
-            "\"{path}\" is not a note: its name does not end in .md"
+            "\"{path}\" is not a note or a canvas: its name does not end in .md or in .canvas"
         ));
     }
     // The tool never reads or writes a file in a folder of the deny list.

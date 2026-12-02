@@ -20,6 +20,10 @@ pub struct Configuration {
     /// one time, in the order of the code points. No key: `created` and
     /// `updated`.
     pub fingerprint_ignored_properties: Vec<String>,
+    /// The list of ignored vault paths (R129): the guard of a canvas, which
+    /// has no properties. Each entry ends in `.canvas`, one time, in the
+    /// order of the file. No key: an empty list.
+    pub ignored_paths: Vec<String>,
 }
 
 /// The properties that the fingerprint of a note leaves out when the
@@ -36,6 +40,7 @@ impl Default for Configuration {
             fingerprint_ignored_properties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
                 .map(str::to_owned)
                 .to_vec(),
+            ignored_paths: Vec::new(),
         }
     }
 }
@@ -83,11 +88,50 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
             Some(names) => property_names_of(names)?,
             None => Configuration::default().fingerprint_ignored_properties,
         };
+    // An optional list (R129), read to fail closed: a wrong one stops every
+    // run.
+    let ignored_paths = match object.and_then(|object| object.get("ignoredPaths")) {
+        Some(list) => canvases_of(list)?,
+        None => Vec::new(),
+    };
     Ok(Configuration {
         deny_list,
         noindex_folders,
         fingerprint_ignored_properties,
+        ignored_paths,
     })
+}
+
+/// The canvases of the list `ignoredPaths`, or an error (rule 6 of the
+/// configuration): each entry, in its order, must be a vault path, end in
+/// `.canvas` and be on the list one time.
+fn canvases_of(list: &Value) -> Result<Vec<String>, String> {
+    let not_a_list =
+        || format!("{CONFIGURATION_FILE}: the ignored paths must be a list of canvases");
+    let mut paths = Vec::new();
+    for entry in list.as_array().ok_or_else(not_a_list)? {
+        paths.push(entry.as_str().ok_or_else(not_a_list)?.to_owned());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for path in &paths {
+        if !is_vault_path(path) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the ignored paths entry \"{path}\" is not a vault path. Write a canvas as \"Folder/Board.canvas\""
+            ));
+        }
+        // A note has its own guard; any other entry would guard nothing.
+        if !path.ends_with(".canvas") {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the ignored paths entry \"{path}\" is not a canvas: its name does not end in .canvas. A note is guarded by its publish_ignore property"
+            ));
+        }
+        if !seen.insert(path.as_str()) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the ignored paths name \"{path}\" two times"
+            ));
+        }
+    }
+    Ok(paths)
 }
 
 /// The names of the list `fingerprintIgnoredProperties`, in the small ASCII
@@ -174,6 +218,17 @@ mod tests {
                 "{}",
                 case["name"]
             );
+            // No key: an empty list (R129).
+            let paths: Vec<String> =
+                case["ignoredPaths"]
+                    .as_array()
+                    .map_or_else(Vec::new, |paths| {
+                        paths
+                            .iter()
+                            .map(|path| path.as_str().expect("an ignored path").to_owned())
+                            .collect()
+                    });
+            assert_eq!(configuration.ignored_paths, paths, "{}", case["name"]);
         }
     }
 }

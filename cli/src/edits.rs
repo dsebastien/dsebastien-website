@@ -355,10 +355,12 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     }
     // Letter case is never ignored in the logic.
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
-    let is_note = path.ends_with(".md");
+    let is_note = path.ends_with(".md") || path.ends_with(".canvas");
+    // An ignore and an unignore guard a note, or a canvas by the list of
+    // ignored paths (R129).
     if !is_vault_path(path) || (names_a_note(action) && !is_note) {
         return Err(wrong(
-            "has a path that is not the vault path of a folder or of a note",
+            "has a path that is not the vault path of a folder, of a note or of a canvas",
         ));
     }
     if !FACES.contains(&face) {

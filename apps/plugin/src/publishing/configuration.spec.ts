@@ -16,6 +16,7 @@ interface Cases {
         denyList?: string[]
         noindexFolders?: string[]
         fingerprintIgnoredProperties?: string[]
+        ignoredPaths?: string[]
         error?: string
     }[]
 }
@@ -38,8 +39,17 @@ describe('the configuration of the content store', () => {
             fingerprintIgnoredProperties: entry.fingerprintIgnoredProperties ?? [
                 'created',
                 'updated'
-            ]
+            ],
+            // No key: an empty list (R129).
+            ignoredPaths: entry.ignoredPaths ?? []
         })
+    })
+
+    test('the shared file has valid and refused texts of the ignored paths (R129)', () => {
+        expect(cases.cases.filter((entry) => (entry.ignoredPaths ?? []).length > 0)).not.toEqual([])
+        expect(
+            cases.cases.filter((entry) => entry.error?.includes('ignored paths') === true).length
+        ).toBeGreaterThan(10)
     })
 
     test('the shared file has valid and refused texts of the noindex folders', () => {

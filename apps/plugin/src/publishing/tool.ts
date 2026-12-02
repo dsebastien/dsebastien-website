@@ -290,6 +290,22 @@ async function readConfiguration(
     return { configuration, hash: contentHash(text) }
 }
 
+/**
+ * Stops when an entry of the ignored paths, after the moves of the journals,
+ * names no canvas of the vault with exactly that name (rule 7 of the
+ * configuration, R129): another letter case, another Unicode form or a
+ * deleted canvas would leave a guard that guards nothing.
+ */
+function refuseUnnamedIgnoredPaths(scan: Scan): Scan {
+    const [unnamed] = scan.unnamedIgnoredPaths
+    if (unnamed !== undefined) {
+        throw new Error(
+            `the ignored paths name "${unnamed}", which is not a canvas of the vault, with exactly that name (letter case and Unicode form). No publication is possible until the list is corrected`
+        )
+    }
+    return scan
+}
+
 /** The settings of the content store that the view shows (R114): the deny list and the noindex folders. */
 export interface StoreSettings {
     readonly denyList: readonly string[]
@@ -398,16 +414,18 @@ async function readState(
             : { state: stored.state, origin: stored.records.place.origin }
     )
     return {
-        scan: await computeQueue({
-            vault: device.vault,
-            manifest,
-            journals,
-            configuration,
-            noteTypes: device.noteTypes,
-            edits,
-            ...(progress === undefined ? {} : { progress }),
-            ...(stored === undefined ? {} : { records: stored.records })
-        }),
+        scan: refuseUnnamedIgnoredPaths(
+            await computeQueue({
+                vault: device.vault,
+                manifest,
+                journals,
+                configuration,
+                noteTypes: device.noteTypes,
+                edits,
+                ...(progress === undefined ? {} : { progress }),
+                ...(stored === undefined ? {} : { records: stored.records })
+            })
+        ),
         configurationHash: hash,
         renamesHash: renames === undefined ? 'none' : contentHash(renames),
         manifestHash,
@@ -2242,9 +2260,14 @@ function storePathsOf(
     plan: PublicationPlan,
     scan: Scan,
     time: string,
-    configurationHash: string
+    configurationHash: string,
+    configurationMoved: boolean
 ): string[] {
     const paths = new Set<string>()
+    // The rename journals moved an entry of the ignored paths (R129).
+    if (configurationMoved) {
+        paths.add(CONFIGURATION_FILE)
+    }
     // The entry of a move of a journal is at its new path in the scan, and
     // the entry of a pairing is still at its old path.
     const ids = new Map([...scan.manifest].map(([path, entry]) => [path, entry.id]))
@@ -2278,6 +2301,21 @@ function storePathsOf(
         paths.add(EDITS_FILE)
     }
     return sortByCodePoint([...paths])
+}
+
+/**
+ * The configuration that a publication writes when the new lines of the
+ * rename journals moved an entry of the ignored paths (section "The ignored
+ * paths and the rename journal", R129): the list after the moves, every
+ * other key kept. `undefined` when the list did not move.
+ */
+async function movedConfiguration(device: Device, scan: Scan): Promise<string | undefined> {
+    const before = scan.configuration.ignoredPaths
+    const after = scan.ignoredPaths
+    if (after.length === before.length && after.every((path, index) => path === before[index])) {
+        return undefined
+    }
+    return configurationWith(await configurationText(device), 'ignoredPaths', after)
 }
 
 /** What the writes of a plan did. */
@@ -2324,6 +2362,8 @@ async function writeAll(
         readonly originals: ReadonlyMap<string, CheckResult>
         /** The stored canvases that the run rewrites. */
         readonly rewrites: readonly CanvasRewrite[]
+        /** The configuration with the ignored paths after the moves, when they moved (R129). */
+        readonly configuration: string | undefined
     }
 ): Promise<Written> {
     const { scan, texts } = computed
@@ -2559,6 +2599,14 @@ async function writeAll(
             written.push(RENAMES_FILE)
         }
     }
+    // The ignored paths that the journals moved, in the same commit (R129):
+    // a rename never takes a canvas out of its guard.
+    if (
+        run.configuration !== undefined &&
+        (await journal.apply({ path: CONFIGURATION_FILE, text: run.configuration }))
+    ) {
+        written.push(CONFIGURATION_FILE)
+    }
     // The events that the plan showed are marked as shown, in the same
     // commit, so the next plan shows only the newer ones (R69), and the hash
     // of the configuration is kept, so the next plan shows a change by hand
@@ -2566,7 +2614,9 @@ async function writeAll(
     const log = logAfterPublication(
         scan.edits,
         lists.edits.length,
-        computed.configurationHash,
+        run.configuration === undefined
+            ? computed.configurationHash
+            : contentHash(run.configuration),
         written.length > 0
     )
     if (log !== undefined) {
@@ -3177,8 +3227,16 @@ async function applyCurrent(
     // The stored canvases that show a note or a file that the run takes away
     // (section "The stored canvases after a removal").
     const rewrites = await publicationRewrites(device, current)
+    // Before the first write: a number of rule 8 stops it (R129).
+    const configuration = await movedConfiguration(device, scan)
     const planned = sortByCodePoint([
-        ...storePathsOf(current.plan, scan, run.time, current.configurationHash),
+        ...storePathsOf(
+            current.plan,
+            scan,
+            run.time,
+            configuration === undefined ? current.configurationHash : contentHash(configuration),
+            configuration !== undefined
+        ),
         ...rewrites.flatMap((rewrite) => [
             contentFileOf(rewrite.path),
             manifestFile(rewrite.entry.id)
@@ -3232,7 +3290,8 @@ async function applyCurrent(
             plan: id,
             ownLock,
             originals,
-            rewrites
+            rewrites,
+            configuration
         })
     } catch (error) {
         // Another run took the copy: this run touches nothing of it any more,
@@ -3315,6 +3374,8 @@ export type GuardsReport = {
     readonly denyList: readonly string[]
     /** The events since the last publication, as the plan shows them. */
     readonly edits: readonly EditEvent[]
+    /** The ignored paths of the configuration, in their order, as the file has them (R129). */
+    readonly ignoredPaths: readonly string[]
     /** The noindex folders of the configuration, in their order (R103, R114). */
     readonly noindexFolders: readonly string[]
     /** The open proposals, as the queue shows them. */
@@ -3338,6 +3399,7 @@ export async function guards(given: Device): Promise<GuardsReport> {
     return {
         denyList: configuration.denyList,
         edits: eventsSince(log),
+        ignoredPaths: configuration.ignoredPaths,
         noindexFolders: configuration.noindexFolders,
         proposals: openProposals(log)
     }
@@ -3486,10 +3548,14 @@ type NoteForm = { readonly path: string; readonly text: string }
 async function scansOfOneRead(
     device: Device,
     log: EditsLog,
-    fingerprintIgnoredProperties: readonly string[]
+    configuration: Configuration
 ): Promise<{
     readonly vault: Device['vault']
-    readonly scan: (denyList: readonly string[], note?: NoteForm) => Promise<Scan>
+    readonly scan: (
+        denyList: readonly string[],
+        note?: NoteForm,
+        ignoredPaths?: readonly string[]
+    ) => Promise<Scan>
 }> {
     const vault = oneRead(device.vault)
     const journals = await readJournals(
@@ -3497,7 +3563,11 @@ async function scansOfOneRead(
         parseMarkers(await device.store.read(RENAMES_FILE))
     )
     const manifest = await readManifest(device.store)
-    const scan = async (denyList: readonly string[], note?: NoteForm): Promise<Scan> => {
+    const scan = async (
+        denyList: readonly string[],
+        note?: NoteForm,
+        ignoredPaths: readonly string[] = configuration.ignoredPaths
+    ): Promise<Scan> => {
         const present: string[] = []
         for (const folder of denyList) {
             if (await vault.hasFolder(folder)) {
@@ -3520,7 +3590,10 @@ async function scansOfOneRead(
                 denyList: present,
                 noindexFolders: [],
                 // The list of the configuration: the queue reads it (R108).
-                fingerprintIgnoredProperties
+                fingerprintIgnoredProperties: configuration.fingerprintIgnoredProperties,
+                // The guard of a canvas (R129). An entry that names no canvas
+                // does not stop an edit: an edit is how the agent corrects it.
+                ignoredPaths
             },
             noteTypes: NO_NOTE_TYPES,
             edits: log
@@ -3574,16 +3647,22 @@ async function takenAway(
 async function editLists(
     device: Device,
     context: EditContext,
-    applied: { readonly denyList: readonly string[]; readonly note?: NoteForm }
+    applied: {
+        readonly denyList: readonly string[]
+        readonly note?: NoteForm
+        /** For an `ignore` of a canvas: the list `ignoredPaths` with the canvas (R129). */
+        readonly ignoredPaths?: readonly string[]
+    }
 ): Promise<{ removes: string[]; affects: string[] }> {
-    const { scan } = await scansOfOneRead(
-        device,
-        context.log,
-        context.configuration.fingerprintIgnoredProperties
-    )
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
     const before = await scan(context.configuration.denyList)
-    const after = await scan(applied.denyList, applied.note)
-    return await takenAway(before, after, applied.note === undefined)
+    const after = await scan(applied.denyList, applied.note, applied.ignoredPaths)
+    // An ignore guards a note or a canvas, not a file.
+    return await takenAway(
+        before,
+        after,
+        applied.note === undefined && applied.ignoredPaths === undefined
+    )
 }
 
 /**
@@ -3601,11 +3680,7 @@ async function allowOpens(
     inside: string[]
     linkingCandidates: string[]
 }> {
-    const { vault, scan } = await scansOfOneRead(
-        device,
-        context.log,
-        context.configuration.fingerprintIgnoredProperties
-    )
+    const { vault, scan } = await scansOfOneRead(device, context.log, context.configuration)
     const before = await scan(context.configuration.denyList)
     const after = await scan(context.configuration.denyList.filter((one) => one !== folder))
     const forced = forcedRemovals(after)
@@ -3749,6 +3824,8 @@ async function checkEdit(
         if (!context.configuration.noindexFolders.includes(path)) {
             throw new Error(`"${path}" is not an entry of the noindex folders`)
         }
+    } else if (isCanvasFile(path)) {
+        await checkCanvasEdit(device, context, action, path)
     } else {
         checked = {
             removes: [],
@@ -3769,6 +3846,12 @@ async function checkEdit(
     if (action === 'deny') {
         return await editLists(device, context, { denyList: [...denyList, path] })
     }
+    if (action === 'ignore' && isCanvasFile(path)) {
+        return await editLists(device, context, {
+            denyList,
+            ignoredPaths: [...context.configuration.ignoredPaths, path]
+        })
+    }
     if (action === 'ignore' && checked.note !== undefined) {
         const { removes } = await editLists(device, context, {
             denyList,
@@ -3779,6 +3862,43 @@ async function checkEdit(
     return checked
 }
 
+/**
+ * Checks an edit of the list of ignored paths for a canvas (rule 3, R129).
+ * An `ignore` needs a canvas of the scan at exactly that path, outside the
+ * folders of the deny list and not on the list after the moves of the
+ * journals; an `unignore` needs an entry of the list of the file.
+ */
+async function checkCanvasEdit(
+    device: Device,
+    context: EditContext,
+    action: 'ignore' | 'unignore',
+    path: string
+): Promise<void> {
+    const { ignoredPaths } = context.configuration
+    if (action === 'unignore') {
+        if (!ignoredPaths.includes(path)) {
+            throw new Error(`"${path}" is not an entry of the ignored paths`)
+        }
+        return
+    }
+    if (guardOfPath(path, context.configuration) !== undefined) {
+        throw new Error(`"${path}" is in a folder of the deny list, which guards it already`)
+    }
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const now = await scan(context.configuration.denyList)
+    if (!now.notes.has(path)) {
+        throw new Error(
+            `there is no canvas at "${path}" in the vault, with exactly that path (letter case and Unicode form)`
+        )
+    }
+    if (now.ignoredPaths.includes(path)) {
+        throw new Error(`"${path}" is already on the ignored paths`)
+    }
+    // Before the open proposals: the configuration must be written again
+    // with the same bytes in both implementations (rule 8).
+    refuseInexactNumbers(context.configurationText)
+}
+
 /** Checks an edit of the ignore property of a note. The result is the text of the note and its text after the write. */
 async function checkNoteEdit(
     device: Device,
@@ -3787,7 +3907,9 @@ async function checkNoteEdit(
     path: string
 ): Promise<{ before: string; after: string }> {
     if (!path.endsWith('.md')) {
-        throw new Error(`"${path}" is not a note: its name does not end in .md`)
+        throw new Error(
+            `"${path}" is not a note or a canvas: its name does not end in .md or in .canvas`
+        )
     }
     if (guardOfPath(path, context.configuration) !== undefined) {
         throw new Error(
@@ -3832,7 +3954,7 @@ async function checkNoteEdit(
 /** The configuration with another list of folders, in the canonical form, with every other key of the file kept. */
 function configurationWith(
     text: string,
-    key: 'denyList' | 'noindexFolders',
+    key: 'denyList' | 'noindexFolders' | 'ignoredPaths',
     folders: readonly string[]
 ): string {
     // Also for an allow: TypeScript cannot tell 1.0 from 1 (rule 8).
@@ -3989,7 +4111,17 @@ function configurationAfter(context: EditContext, event: EditEvent): string | un
             )
         case 'ignore':
         case 'unignore':
-            return undefined
+            // The guard of a canvas is the list of ignored paths (R129).
+            if (!isCanvasFile(event.path)) {
+                return undefined
+            }
+            return configurationWith(
+                context.configurationText,
+                'ignoredPaths',
+                event.action === 'ignore'
+                    ? [...context.configuration.ignoredPaths, event.path]
+                    : context.configuration.ignoredPaths.filter((one) => one !== event.path)
+            )
     }
 }
 

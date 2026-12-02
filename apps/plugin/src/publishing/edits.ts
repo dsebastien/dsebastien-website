@@ -35,7 +35,7 @@ export type EditEvent = {
     readonly face: Face
     /** 16 small hexadecimal digits of the SHA-256 of the event without `id`, in the canonical form. */
     readonly id: string
-    /** The folder (`deny`, `allow`, `noindex`, `index`) or the vault path of the note (`ignore`, `unignore`). */
+    /** The folder (`deny`, `allow`, `noindex`, `index`) or the vault path of the note or of the canvas (`ignore`, `unignore`). */
     readonly path: string
     /** For `confirmed` and `rejected`: the id of the proposal. */
     readonly proposal?: string
@@ -86,7 +86,7 @@ export function isNoindexEdit(action: EditAction): boolean {
     return action === 'noindex' || action === 'index'
 }
 
-/** True for an edit of a note (the ignore property), false for an edit of the deny list. */
+/** True for an edit of the guard of one file: the ignore property of a note, or the ignored paths for a canvas (R129). */
 export function isNoteEdit(action: EditAction): boolean {
     return action === 'ignore' || action === 'unignore'
 }
@@ -294,8 +294,12 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     }
     const edit = action as EditAction
     const status = state as EditState
-    if (!isVaultPath(path) || (isNoteEdit(edit) && !path.endsWith('.md'))) {
-        return refuse('has a path that is not the vault path of a folder or of a note')
+    // An ignore and an unignore guard a note, or a canvas by the list of ignored paths (R129).
+    if (
+        !isVaultPath(path) ||
+        (isNoteEdit(edit) && !path.endsWith('.md') && !path.endsWith('.canvas'))
+    ) {
+        return refuse('has a path that is not the vault path of a folder, of a note or of a canvas')
     }
     if (!isFace(face)) {
         return refuse(`has the face "${face}", which is not a face of the tool`)

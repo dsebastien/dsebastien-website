@@ -164,7 +164,7 @@
         {
             "name": "guards",
             "title": "Read the guards",
-            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, which stops every publication. It changes nothing.",
+            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the ignored paths of canvases (ignoredPaths), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -221,14 +221,14 @@
         },
         {
             "name": "ignore",
-            "title": "Ignore a note",
-            "description": "Sets the publish_ignore property of a note, as the ignore command of the command line program does: the note can never be published. It applies at once only when the next publication would take no manifest entry away (also the entry of a note that a rename journal moved to this path). Else it is stored as a proposal, with the entries in removes, and only the author can confirm it, in Obsidian. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied or proposed.",
+            "title": "Ignore a note or a canvas",
+            "description": "Sets the publish_ignore property of a note, or puts a canvas (a path that ends in .canvas) on the ignored paths of the configuration (ignoredPaths), as the ignore command of the command line program does: the note or the canvas can never be published. It applies at once only when the next publication would take no manifest entry away (also the entry of a note that a rename journal moved to this path). Else it is stored as a proposal, with the entries in removes, and only the author can confirm it, in Obsidian. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied or proposed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "The vault path of the note."
+                        "description": "The vault path of the note or of the canvas."
                     }
                 },
                 "required": ["path"],
@@ -243,14 +243,14 @@
         },
         {
             "name": "unignore",
-            "title": "Stop ignoring a note",
-            "description": "Proposes to remove the publish_ignore property of a note, as the unignore command of the command line program does. It never applies at once: it is stored as a proposal, logged in the content store and pushed, and only the author can confirm it, in Obsidian. It gives the event (edit), whose state is proposed. The note is then a candidate, which a plan publishes only when include names it.",
+            "title": "Stop ignoring a note or a canvas",
+            "description": "Proposes to remove the publish_ignore property of a note, or a canvas from the ignored paths, as the unignore command of the command line program does. It never applies at once: it is stored as a proposal, logged in the content store and pushed, and only the author can confirm it, in Obsidian. It gives the event (edit), whose state is proposed. The note or the canvas is then a candidate, which a plan publishes only when include names it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "The vault path of the note."
+                        "description": "The vault path of the note or of the canvas."
                     }
                 },
                 "required": ["path"],
