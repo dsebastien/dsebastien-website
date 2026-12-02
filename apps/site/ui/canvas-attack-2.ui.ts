@@ -5,7 +5,7 @@ import sharp from 'sharp'
 // author writes into a card with no position and no transform, but with a
 // box that WebKit gives a layer of its own (a scroll box, a clip, an opacity,
 // a stacking context). Each part has a magenta fill, only so that the
-// screenshot finds it; the property under test comes from the CSS of the site
+// screenshot finds it (set through the CSSOM, as the policy refuses a style attribute); the property under test comes from the CSS of the site
 // (a block of code, a table, a class of the site) or from the motion sheet.
 // `bun run ui canvas-attack-2` builds and serves the fixture site.
 
@@ -42,29 +42,29 @@ const LONG = 'x'.repeat(400)
 const CASES: readonly (readonly [string, string, boolean?])[] = [
     [
         'a block of code with a long line (overflow-x of .note-text pre)',
-        `<pre style="${FILL}"><code>${LONG}</code></pre>`
+        `<pre data-m="${FILL}"><code>${LONG}</code></pre>`
     ],
     [
         'a wide table (block, overflow-x of .note-text table)',
-        `<table style="${FILL}"><tbody><tr><td>${LONG}</td></tr></tbody></table>`
+        `<table data-m="${FILL}"><tbody><tr><td>${LONG}</td></tr></tbody></table>`
     ],
-    ['the class truncate', `<p class="truncate" style="${FILL}">${LONG}</p>`],
+    ['the class truncate', `<p class="truncate" data-m="${FILL}">${LONG}</p>`],
     [
         'the class overflow-y-auto',
-        `<div class="overflow-y-auto" style="${FILL};height:40px"><p>a</p><p>b</p><p>c</p><p>d</p></div>`
+        `<div class="overflow-y-auto" data-m="${FILL};height:40px"><p>a</p><p>b</p><p>c</p><p>d</p></div>`
     ],
     [
         'the class line-clamp-2',
-        `<p class="line-clamp-2" style="${FILL}">${'word '.repeat(200)}</p>`
+        `<p class="line-clamp-2" data-m="${FILL}">${'word '.repeat(200)}</p>`
     ],
     [
         'a flex box with a z-index (classes flex and z-50)',
-        `<div class="flex"><span class="z-50" style="${FILL};width:100%">a</span></div>`
+        `<div class="flex"><span class="z-50" data-m="${FILL};width:100%">a</span></div>`
     ],
-    ['an opacity below 1', `<div style="${FILL};opacity:0.99;height:40px">a</div>`],
+    ['an opacity below 1', `<div data-m="${FILL};opacity:0.99;height:40px">a</div>`],
     [
         'an open details with the motion sheet',
-        `<details open><summary>s</summary><div style="${FILL};height:40px">a</div></details>`,
+        `<details open><summary>s</summary><div data-m="${FILL};height:40px">a</div></details>`,
         true
     ]
 ]
@@ -77,6 +77,10 @@ test.describe('a card with a layer of its own in WebKit stays in its card', () =
                 const first = document.querySelector('[data-cv-picture] foreignObject > div')
                 if (first === null) throw new Error('no card')
                 first.insertAdjacentHTML('afterbegin', html)
+                // The policy of the pages refuses a style attribute: the marker goes through the CSSOM.
+                for (const element of first.querySelectorAll<HTMLElement>('[data-m]')) {
+                    element.style.cssText = element.dataset['m'] ?? ''
+                }
             }, html)
             if (motion === true) await page.waitForTimeout(100)
             const rects = await page.evaluate(() => {
