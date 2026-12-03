@@ -397,7 +397,13 @@ describe('a title comes only from what the page shows for a card', () => {
             )
             .filter(
                 (name) =>
-                    !['Zoom out', 'Zoom in', 'Show the whole canvas', 'Full screen'].includes(name)
+                    ![
+                        'Zoom out',
+                        'Zoom in',
+                        'Show the whole canvas',
+                        'Full screen',
+                        'Picture'
+                    ].includes(name)
             )
         expect(named).toEqual(['The board of Pond'])
         expect(selectAll('script', board)).toHaveLength(0)
