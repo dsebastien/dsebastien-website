@@ -184,6 +184,46 @@ describe('the pictures of the canvas (issue 170, D29)', () => {
         // The board itself did not load.
         expect(loads).toBe(0)
     })
+
+    // After the attack review: a script that failed to load once says so,
+    // and the next press loads it again; a press while it loads loads nothing more.
+    test('a script of the pictures that failed to load says so, and the next press tries again', async () => {
+        const started: Element[] = []
+        let pictureLoads = 0
+        Object.defineProperty(window, 'matchMedia', {
+            value: (query: string) => ({ matches: query === '(any-hover: hover)', media: query })
+        })
+        startBoards(
+            document,
+            () => new Promise(() => undefined),
+            () => {
+                pictureLoads += 1
+                return pictureLoads === 1
+                    ? Promise.reject(new Error('the network dropped'))
+                    : Promise.resolve((figure: HTMLElement) => {
+                          started.push(figure)
+                      })
+            }
+        )
+        const opener = document.querySelector<HTMLElement>('[data-cv-pictures]')
+        const line = document.querySelector('[data-cv-status]')
+        const turns = async (): Promise<void> => {
+            for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+        }
+
+        opener?.click()
+        opener?.click()
+        expect(pictureLoads).toBe(1)
+        await turns()
+        expect(line?.textContent).toBe('The picture could not be made. Try again.')
+        expect(started).toEqual([])
+        opener?.click()
+        expect(pictureLoads).toBe(2)
+        await turns()
+        expect(started).toEqual([document.querySelector('[data-cv-board]') as Element])
+        opener?.click()
+        expect(pictureLoads).toBe(2)
+    })
 })
 
 describe('a board that enters the page after the script ran (issue 166)', () => {

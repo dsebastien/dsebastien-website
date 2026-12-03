@@ -47,18 +47,24 @@ export function pngSize(canvas: Size, limits: PngLimits): PngSize {
     return { scale, width: side(canvas.width), height: side(canvas.height), small: scale < 0.5 }
 }
 
-/** What an export did, for the line under the bar. `missing`: the images that the page could not read. */
+/**
+ * What an export did, for the line under the bar. `missing`: the images of
+ * other sites, which the page cannot read; `lost`: the images of this site
+ * that failed or did not answer in time.
+ */
 export type Outcome =
     | {
           readonly kind: 'copied-png' | 'downloaded-png'
           readonly size: PngSize
           readonly missing: number
+          readonly lost?: number
       }
     | {
           readonly kind: 'copied-svg' | 'copied-svg-source' | 'downloaded-svg'
           readonly missing: number
+          readonly lost?: number
       }
-    | { readonly kind: 'no-clipboard' | 'copy-refused'; readonly format: Format }
+    | { readonly kind: 'no-clipboard' | 'no-copy' | 'copy-refused'; readonly format: Format }
     | { readonly kind: 'too-large' | 'failed' }
 
 function count(value: number): string {
@@ -71,8 +77,9 @@ function made(outcome: Outcome): string {
         case 'downloaded-png': {
             const done = outcome.kind === 'copied-png' ? 'Copied' : 'Downloaded'
             const size = `${count(outcome.size.width)} × ${count(outcome.size.height)} px`
+            const percent = Math.round(outcome.size.scale * 100)
             return outcome.size.small
-                ? `${done} as PNG (${size}), at ${String(Math.round(outcome.size.scale * 100))} percent of the size of the canvas: this browser cannot make a larger picture, and the text may be too small to read. The SVG keeps every detail.`
+                ? `${done} as PNG (${size}), at ${percent > 0 ? String(percent) : 'less than 1'} percent of the size of the canvas: this browser cannot make a larger picture, and the text may be too small to read. The SVG keeps every detail.`
                 : `${done} as PNG (${size}).`
         }
         case 'copied-svg':
@@ -83,6 +90,8 @@ function made(outcome: Outcome): string {
             return 'Downloaded as SVG.'
         case 'no-clipboard':
             return `This browser cannot copy a picture from this page (it needs a secure address). Use Download ${outcome.format.toUpperCase()}.`
+        case 'no-copy':
+            return `This browser cannot copy a picture. Use Download ${outcome.format.toUpperCase()}.`
         case 'copy-refused':
             return `The browser refused the copy. Use Download ${outcome.format.toUpperCase()}.`
         case 'too-large':
@@ -95,13 +104,20 @@ function made(outcome: Outcome): string {
 /** The message of an export: what the reader has now, or why not and what to do. */
 export function messageOf(outcome: Outcome): string {
     const missing = 'missing' in outcome ? outcome.missing : 0
-    const left =
+    const lost = 'missing' in outcome ? (outcome.lost ?? 0) : 0
+    const other =
         missing === 0
             ? ''
             : missing === 1
               ? ' One image of another site is not in the picture: this page cannot read it.'
               : ` ${String(missing)} images of other sites are not in the picture: this page cannot read them.`
-    return made(outcome) + left
+    const own =
+        lost === 0
+            ? ''
+            : lost === 1
+              ? ' One image of this site did not load and is not in the picture.'
+              : ` ${String(lost)} images of this site did not load and are not in the picture.`
+    return made(outcome) + other + own
 }
 
 /** A text without the characters that a file name and XML 1.0 refuse. */
@@ -111,18 +127,25 @@ function printable(text: string): string {
 }
 
 const GRAPHEMES = new Intl.Segmenter()
+const BYTES = new TextEncoder()
 
 /** The name of the file of a download: the name of the canvas, made safe for the systems of the readers. */
 export function fileName(title: string, format: Format): string {
+    // The format characters (marks of direction, invisible ones) go, but the joiners.
     const safe = printable(title.replace(/\s+/gu, ' '))
+        .replace(/(?![‌‍])\p{Cf}/gu, '')
         .replace(/[\\/:*?"<>|]/gu, ' ')
         .replace(/\s+/gu, ' ')
         .replace(/^[\s.]+|[\s.]+$/gu, '')
-    const cut = Array.from(GRAPHEMES.segment(safe), (part) => part.segment)
-        .slice(0, 100)
-        .join('')
-        .replace(/[\s.]+$/u, '')
-    const device = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(cut)
+    // At most 100 graphemes and 200 bytes of UTF-8, cut between two graphemes.
+    let cut = ''
+    let count = 0
+    for (const { segment } of GRAPHEMES.segment(safe)) {
+        if (++count > 100 || BYTES.encode(cut + segment).length > 200) break
+        cut += segment
+    }
+    cut = cut.replace(/[\s.]+$/u, '')
+    const device = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/iu.test(cut)
     return `${cut === '' || device ? 'canvas' : cut}.${format}`
 }
 

@@ -931,23 +931,70 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
 
     // FAILS on f0527ba6: from the far view (the board as the page opens), an
     // image of a card has never loaded (the HTML of the cards is hidden, so the
-    // lazy image waits), and the picture has it at the size of an image that
-    // is not there (16 by 12 units), where the page near shows it across its card.
-    test('an image card of the fixture board is in the picture at the size that the page shows near', async () => {
-        const { context, page } = await opened(FIXTURE_CANVASES[0] ?? '')
-        try {
-            await openChoices(page)
-            const svg = (await take(page, 'Download SVG')).bytes.toString('utf8')
-            const widths = [...svg.matchAll(/<image [^>]*width="([\d.]+)"/gu)].map((match) =>
-                Number(match[1])
-            )
-            console.warn(`the images of the fixture board, from far: ${JSON.stringify(widths)}`)
-            // The photo card is 320 units wide, with 16 units of padding on each side.
-            expect(widths.some((width) => width > 200)).toBe(true)
-        } finally {
-            await context.close()
+    // lazy image waits); an image whose size the HTML does not say then has no
+    // size, and the picture leaves it out, where the page near shows it.
+    //
+    // Changed in the correction: the first expectation was a width above 200
+    // units ("across its card"), but the image of the fixture board is a file
+    // of 16 by 12 px, and the page shows it near at 16 by 12 units (a card of
+    // an image is an embed of its file, at its size); with the width and the
+    // height in its HTML, the old export drew it at that size too. The test now
+    // takes those two attributes away and compares the picture with the page
+    // near, for the fixture board and the hostile board (an SVG image).
+    test('each image of a card is in the picture at the size that the page shows near', async () => {
+        for (const path of [FIXTURE_CANVASES[0] ?? '', HOSTILE]) {
+            const { context, page } = await opened(path)
+            try {
+                await page.evaluate(() => {
+                    for (const image of document.querySelectorAll('[data-cv-picture] img')) {
+                        image.removeAttribute('width')
+                        image.removeAttribute('height')
+                    }
+                })
+                await openChoices(page)
+                const svg = (await take(page, 'Download SVG')).bytes.toString('utf8')
+                const pictured = [...svg.matchAll(/<image [^>]*width="([\d.]+)"/gu)].map((match) =>
+                    Math.round(Number(match[1]))
+                )
+                // The page near: each image of this site loaded, then measured in units.
+                const near = await page.evaluate(async () => {
+                    const images = [
+                        ...document.querySelectorAll<HTMLImageElement>('[data-cv-picture] img')
+                    ].filter((image) => new URL(image.src).origin === location.origin)
+                    await Promise.all(
+                        images.map((image) => {
+                            image.loading = 'eager'
+                            return image.decode().catch(() => undefined)
+                        })
+                    )
+                    const sides = [...document.querySelectorAll('[data-cv-near]')]
+                    for (const side of sides) side.setAttribute('display', 'inline')
+                    const widths = images
+                        .filter((image) => image.naturalWidth > 0)
+                        .map((image) => {
+                            const box = image.closest('foreignObject') as SVGForeignObjectElement
+                            const ratio =
+                                box.width.baseVal.value / box.getBoundingClientRect().width
+                            return Math.round(image.getBoundingClientRect().width * ratio)
+                        })
+                    for (const side of sides) side.setAttribute('display', 'none')
+                    return widths
+                })
+                console.warn(
+                    `${path}: the picture ${JSON.stringify(pictured)}, the page near ${JSON.stringify(near)}`
+                )
+                expect(near.length).toBeGreaterThan(0)
+                for (const width of near) {
+                    expect(
+                        pictured.some((each) => Math.abs(each - width) <= 1),
+                        String(width)
+                    ).toBe(true)
+                }
+            } finally {
+                await context.close()
+            }
         }
-    }, 120_000)
+    }, 180_000)
 
     test('the limits: cards far apart, on a desktop and with a coarse pointer', async () => {
         for (const options of [

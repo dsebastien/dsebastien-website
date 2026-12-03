@@ -77,8 +77,9 @@ describe('the name of a downloaded file, with hostile canvas names', () => {
         const name = fileName('Bean row '.repeat(34), 'png')
         expect(Array.from(new Intl.Segmenter().segment(name)).length).toBeLessThanOrEqual(104)
         expect(name.endsWith(' .png')).toBe(false)
+        // After the review: at most 200 bytes of UTF-8 too, so 50 emoji of 4 bytes.
         const emoji = fileName('\u{1F331}'.repeat(300), 'svg')
-        expect(emoji).toBe(`${'\u{1F331}'.repeat(100)}.svg`)
+        expect(emoji).toBe(`${'\u{1F331}'.repeat(50)}.svg`)
         expect(emoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u)
     })
 

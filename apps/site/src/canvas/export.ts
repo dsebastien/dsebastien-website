@@ -214,16 +214,21 @@ async function fitted(blob: Blob, width: number, height: number): Promise<string
     return surface.toDataURL('image/jpeg', 0.85)
 }
 
-/** One picture in the making: its parts, and the images that the page could not read. */
+/** One picture in the making: its parts, and the images of other sites and of this site that are not in it. */
 interface Making {
     readonly parts: (string | Promise<string>)[]
     missing: number
+    lost: number
 }
+
+/** The time that an image has to load, and its file to be read (a reading). */
+const WAIT = 10_000
 
 /**
  * An image of the page as data inside the picture, so that the file loads
  * nothing; an image that the page cannot read (of another site: the policy
- * lets it read the site only) is a dashed frame, and counts as missing.
+ * lets it read the site only), and one of this site that did not load or
+ * answer in time, is a dashed frame, and is counted apart.
  */
 function imageOf(
     making: Making,
@@ -231,14 +236,20 @@ function imageOf(
     width: number,
     height: number,
     written: (data: string) => string,
-    frame: string
+    frame: string,
+    loaded = true
 ): void {
+    const own = new URL(address, location.href).origin === location.origin
     making.parts.push(
-        fetch(address)
+        (loaded
+            ? fetch(address, { signal: AbortSignal.timeout(WAIT) })
+            : Promise.reject(new Error(address))
+        )
             .then((answer) => (answer.ok ? answer.blob() : Promise.reject(new Error(address))))
             .then((blob) => fitted(blob, width, height))
             .then(written, () => {
-                making.missing += 1
+                if (own) making.lost += 1
+                else making.missing += 1
                 return frame
             })
     )
@@ -418,7 +429,9 @@ function cardContent(making: Making, card: Element, box: SVGForeignObjectElement
     /** An image of a card, as data inside the picture. */
     const image = (element: HTMLImageElement): void => {
         const at = element.getBoundingClientRect()
-        if (at.width === 0 || at.height === 0) return
+        // An image that did not load is counted, also with no size.
+        const loaded = element.naturalWidth > 0
+        if (loaded && (at.width === 0 || at.height === 0)) return
         const fit = getComputedStyle(element).objectFit === 'cover' ? 'slice' : 'meet'
         imageOf(
             making,
@@ -436,7 +449,8 @@ function cardContent(making: Making, card: Element, box: SVGForeignObjectElement
                 'fill': 'none',
                 ...painted('stroke', getComputedStyle(element).color, 0.4),
                 'stroke-dasharray': '6 4'
-            })
+            }),
+            loaded
         )
     }
 
@@ -565,7 +579,10 @@ async function fontRules(): Promise<string> {
         if (!used.has(family) || address === undefined || !/U\+0{0,4}-0{0,2}FF\b/iu.test(text))
             continue
         try {
-            const data = await dataOf(await (await fetch(new URL(address, base))).blob())
+            const answer = await fetch(new URL(address, base), {
+                signal: AbortSignal.timeout(WAIT)
+            })
+            const data = await dataOf(await answer.blob())
             written.push(text.replace(/url\([^)]+\)/u, `url(${data})`))
         } catch {
             // Without the font, the picture takes a font of the system.
@@ -578,7 +595,7 @@ async function fontRules(): Promise<string> {
 async function pictureOf(
     figure: HTMLElement,
     withFonts: boolean
-): Promise<{ svg: string; width: number; height: number; missing: number }> {
+): Promise<{ svg: string; width: number; height: number; missing: number; lost: number }> {
     const picture = figure.querySelector<SVGSVGElement>('[data-cv-picture]')
     const [left = 0, top = 0, width = 0, height = 0] = (
         picture?.getAttribute('data-cv-frame') ?? ''
@@ -592,19 +609,31 @@ async function pictureOf(
     ) {
         throw new Error('the board does not show')
     }
+    // Every image of the board loads now: an image of a card loads lazily, and
+    // the far view hides it. Each one has a time limit, so an export always ends.
+    await Promise.all(
+        [...picture.querySelectorAll('img')].map((image) => {
+            image.loading = 'eager'
+            return Promise.race([
+                image.decode().catch(() => undefined),
+                new Promise((done) => setTimeout(done, WAIT))
+            ])
+        })
+    )
+    // The ground: the color of the page that the reader sees behind the board.
+    let under: Element | null = picture
+    let ground: ReturnType<typeof paint>
+    while (under !== null && !(ground = paint(getComputedStyle(under).backgroundColor))) {
+        under = under.parentElement
+    }
     const title = document.querySelector('[data-canvas-title]')?.textContent.trim() ?? ''
     const making: Making = {
         parts: [
             tag('title', {}, xml(title)),
-            tag('rect', {
-                x: left,
-                y: top,
-                width,
-                height,
-                ...painted('fill', getComputedStyle(document.body).backgroundColor)
-            })
+            tag('rect', { x: left, y: top, width, height, fill: (ground ?? paint('white'))?.color })
         ],
-        missing: 0
+        missing: 0,
+        lost: 0
     }
     // Near for the time of this task: the text of the cards, which the reader
     // sees near (D22); the attributes are put back before the screen draws.
@@ -670,9 +699,13 @@ async function pictureOf(
         ),
         width,
         height,
-        missing: making.missing
+        missing: making.missing,
+        lost: making.lost
     }
 }
+
+/** The failure of a PNG whose size the browser cannot draw. */
+const LARGE = new Error('too large')
 
 /** The PNG of the picture, at a size that the browser can draw. */
 async function pngOf(svg: string, size: PngSize): Promise<Blob> {
@@ -681,12 +714,12 @@ async function pngOf(svg: string, size: PngSize): Promise<Blob> {
     surface.width = size.width
     surface.height = size.height
     const context = surface.getContext('2d')
-    if (context === null) throw new Error('no surface')
+    if (context === null) throw LARGE
     context.drawImage(image, 0, 0, size.width, size.height)
     const blob = await new Promise<Blob | null>((made) => {
         surface.toBlob(made, 'image/png')
     })
-    if (blob === null) throw new Error('too large')
+    if (blob === null) throw LARGE
     return blob
 }
 
@@ -708,37 +741,44 @@ async function exported(figure: HTMLElement, way: Way, format: Format): Promise<
     const limits = pngLimits(matchMedia('(pointer: coarse)').matches)
     let size: PngSize | undefined
     let missing = 0
+    let lost = 0
     /** The file of the picture. A PNG that the browser cannot draw is "too large". */
     const file = async (): Promise<Blob> => {
         const picture = await pictureOf(figure, format === 'png')
         missing = picture.missing
+        lost = picture.lost
         if (format === 'svg') return new Blob([picture.svg], { type: 'image/svg+xml' })
         size = pngSize(picture, limits)
         return pngOf(picture.svg, size)
     }
     const done = (copied: boolean): Outcome =>
         format === 'svg' || size === undefined
-            ? { kind: copied ? 'copied-svg' : 'downloaded-svg', missing }
-            : { kind: copied ? 'copied-png' : 'downloaded-png', size, missing }
+            ? { kind: copied ? 'copied-svg' : 'downloaded-svg', missing, lost }
+            : { kind: copied ? 'copied-png' : 'downloaded-png', size, missing, lost }
+    // "Too large" only when the size is the cause.
+    const failed = (error: unknown): Outcome => ({
+        kind: error === LARGE ? 'too-large' : 'failed'
+    })
     if (way === 'download') {
         try {
             download(
                 await file(),
                 fileName(document.querySelector('[data-canvas-title]')?.textContent ?? '', format)
             )
-        } catch {
-            return { kind: format === 'png' ? 'too-large' : 'failed' }
+        } catch (error) {
+            return failed(error)
         }
         return done(false)
     }
     // A copy needs the clipboard of a secure page (https, or this machine).
+    if (!isSecureContext) return { kind: 'no-clipboard', format }
     if (!('clipboard' in navigator) || typeof ClipboardItem === 'undefined') {
-        return { kind: 'no-clipboard', format }
+        return { kind: 'no-copy', format }
     }
     // The picture is given as a promise, inside the press of the reader: Safari asks for that.
-    const state = { made: true }
+    const state: { error?: unknown } = {}
     const blob = file().catch((error: unknown) => {
-        state.made = false
+        state.error = error
         throw error
     })
     try {
@@ -757,10 +797,9 @@ async function exported(figure: HTMLElement, way: Way, format: Format): Promise<
             return done(true)
         }
         await navigator.clipboard.write([new ClipboardItem({ 'text/plain': source })])
-        return { kind: 'copied-svg-source', missing }
+        return { kind: 'copied-svg-source', missing, lost }
     } catch {
-        if (state.made) return { kind: 'copy-refused', format }
-        return { kind: format === 'png' ? 'too-large' : 'failed' }
+        return 'error' in state ? failed(state.error) : { kind: 'copy-refused', format }
     }
 }
 
@@ -771,7 +810,7 @@ async function exported(figure: HTMLElement, way: Way, format: Format): Promise<
  * loaded this module, opens them.
  */
 export function startExport(figure: HTMLElement): void {
-    const button = figure.querySelector('[data-cv-pictures]')
+    const button = figure.querySelector<HTMLElement>('[data-cv-pictures]')
     const menu = figure.querySelector<HTMLElement>('[data-cv-menu]')
     const line = figure.querySelector('[data-cv-status]')
     if (button === null || menu === null || line === null) return
@@ -782,6 +821,14 @@ export function startExport(figure: HTMLElement): void {
     button.addEventListener('click', () => {
         open(menu.hidden)
     })
+    // Escape closes the choices, and the focus goes back to their button.
+    const escape = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return
+        open(false)
+        button.focus()
+    }
+    button.addEventListener('keydown', escape)
+    menu.addEventListener('keydown', escape)
     let busy = false
     for (const choice of menu.querySelectorAll<HTMLButtonElement>('[data-cv-export]')) {
         choice.disabled = false

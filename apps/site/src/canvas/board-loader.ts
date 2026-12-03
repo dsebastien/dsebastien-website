@@ -109,16 +109,26 @@ export function startBoards(
             },
             { signal: early.signal }
         )
-        // The pictures of the canvas (issue 170): their script loads at the first press of their button.
-        figure.querySelector('[data-cv-pictures]')?.addEventListener(
-            'click',
-            () => {
-                void pictures().then((startExport) => {
+        // The pictures of the canvas (issue 170): their script loads at the first press of their
+        // button; when it fails to load, the line says so and the next press tries again.
+        const opener = figure.querySelector('[data-cv-pictures]')
+        let loading = false
+        const press = (): void => {
+            if (loading) return
+            loading = true
+            pictures().then(
+                (startExport) => {
+                    opener?.removeEventListener('click', press)
                     startExport(figure)
-                })
-            },
-            { once: true }
-        )
+                },
+                () => {
+                    loading = false
+                    const line = figure.querySelector('[data-cv-status]')
+                    if (line) line.textContent = 'The picture could not be made. Try again.'
+                }
+            )
+        }
+        opener?.addEventListener('click', press)
         // A screen with no hover gets no hover listener (R95): there a finger
         // gives no sign before it touches, so the module loads when the board
         // comes into view, and the first pinch finds it ready.

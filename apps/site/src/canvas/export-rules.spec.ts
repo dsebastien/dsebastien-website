@@ -104,6 +104,33 @@ describe('the messages (point 12 of the canonical form)', () => {
             'Copied as PNG (3,752 × 2,112 px). 3 images of other sites are not in the picture: this page cannot read them.'
         )
     })
+
+    // After the attack review: an image of this site that failed or did not
+    // answer in time is not "an image of another site".
+    test('the images of this site that are left out are counted apart', () => {
+        expect(messageOf({ kind: 'downloaded-svg', missing: 0, lost: 1 })).toBe(
+            'Downloaded as SVG. One image of this site did not load and is not in the picture.'
+        )
+        expect(messageOf({ kind: 'downloaded-png', size: sharp, missing: 1, lost: 2 })).toBe(
+            'Downloaded as PNG (3,752 × 2,112 px). One image of another site is not in the picture: this page cannot read it. 2 images of this site did not load and are not in the picture.'
+        )
+    })
+
+    test('a secure page of a browser that copies no picture: the message does not blame the address', () => {
+        expect(messageOf({ kind: 'no-copy', format: 'png' })).toBe(
+            'This browser cannot copy a picture. Use Download PNG.'
+        )
+        expect(messageOf({ kind: 'no-copy', format: 'svg' })).toBe(
+            'This browser cannot copy a picture. Use Download SVG.'
+        )
+    })
+
+    test('a scale that rounds to 0 percent is less than 1 percent', () => {
+        const tiny = { scale: 0.004, width: 16_384, height: 3, small: true }
+        expect(messageOf({ kind: 'copied-png', size: tiny, missing: 0 })).toBe(
+            'Copied as PNG (16,384 × 3 px), at less than 1 percent of the size of the canvas: this browser cannot make a larger picture, and the text may be too small to read. The SVG keeps every detail.'
+        )
+    })
 })
 
 describe('the name of a downloaded file', () => {
@@ -124,6 +151,14 @@ describe('the name of a downloaded file', () => {
             expect(fileName(name, 'png'), name).toBe('canvas.png')
         }
         expect(fileName('Console', 'png')).toBe('Console.png')
+    })
+
+    test('a name is at most 200 bytes of UTF-8, cut between two characters as a reader sees them', () => {
+        expect(fileName('\u{1F331}'.repeat(300), 'svg')).toBe(`${'\u{1F331}'.repeat(50)}.svg`)
+        const farmer = '\u{1F469}\u200D\u{1F33E}'
+        // 95 letters of 2 bytes are 190 bytes, and a farmer of 11 bytes would pass 200: it goes whole.
+        expect(fileName(`${'é'.repeat(95)}${farmer}${farmer}`, 'png')).toBe(`${'é'.repeat(95)}.png`)
+        expect(fileName(`${'é'.repeat(94)}${farmer}`, 'png')).toBe(`${'é'.repeat(94)}${farmer}.png`)
     })
 
     test('a long name keeps its first 100 characters as a reader sees them', () => {

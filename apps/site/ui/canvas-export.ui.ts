@@ -32,15 +32,23 @@ for (const mode of ['dark', 'light'] as const) {
             expect(svg.name).toBe('Garden board.svg')
             await expect(page.locator(STATUS)).toHaveText('Downloaded as SVG.')
             checkSvg(svg.bytes.toString('utf8'))
-            // The ground of the picture is the ground of the page, in its mode.
+            // The ground of the picture is the ground of the page behind the board, in its
+            // mode: the first background that shows from the board up, as six digits.
             const ground = await page.evaluate(() => {
                 const scratch = document.createElement('canvas').getContext('2d')
                 if (scratch === null) return ''
-                scratch.fillStyle = getComputedStyle(document.body).backgroundColor
-                return scratch.fillStyle
+                let element: Element | null = document.querySelector('[data-cv-picture]')
+                while (element !== null) {
+                    scratch.fillStyle = '#000000'
+                    scratch.fillStyle = getComputedStyle(element).backgroundColor
+                    if (!/^rgba\(.*, 0\)$/u.test(scratch.fillStyle)) return scratch.fillStyle
+                    element = element.parentElement
+                }
+                return '#ffffff'
             })
-            const fill = /<rect [^>]*fill="(#[0-9a-f]{6})"/u.exec(svg.bytes.toString('utf8'))?.[1]
-            if (ground.startsWith('#')) expect(fill).toBe(ground)
+            expect(ground).toMatch(/^#[0-9a-f]{6}$/u)
+            const fill = /<rect [^>]*fill="([^"]*)"/u.exec(svg.bytes.toString('utf8'))?.[1]
+            expect(fill).toBe(ground)
 
             const png = await downloaded(page, 'Download PNG')
             const frame = await frameOf(page)

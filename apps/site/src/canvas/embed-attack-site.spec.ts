@@ -265,9 +265,34 @@ describe('attack 2: the embed shows what the page of the canvas shows from far, 
             'tabindex',
             // The skip link and the bar of the page of a canvas (issue 168).
             'Skip the board',
-            'cv-bar'
+            'cv-bar',
+            // The pictures of the page of a canvas (issue 170).
+            'data-cv-pictures',
+            'data-cv-menu',
+            'data-cv-status',
+            'Copy as PNG'
         ]) {
             expect(html).not.toContain(mark)
+        }
+    })
+
+    // Issue 170: an embed has no menu of the pictures, and its note page loads no
+    // script of the pictures (no script of the page names the file of that script).
+    test('the note page of an embed names no script of the pictures', async () => {
+        const chunk = (await outputFiles()).find((file) =>
+            /^_astro\/export\.[\w-]+\.js$/u.test(file.name)
+        )
+        expect(chunk).toBeDefined()
+        const name = chunk?.name.slice('_astro/'.length) ?? '-'
+        const page = await pageOf(canonicalPath(`${FOLDER}/Loop back.md`))
+        expect(page).toContain('data-cv-embed')
+        expect(page).not.toContain(name)
+        const scripts = [...page.matchAll(/<script[^>]* src="\/(_astro\/[^"]+)"/gu)].map(
+            (match) => match[1]
+        )
+        expect(scripts.length).toBeGreaterThan(0)
+        for (const file of await outputFiles()) {
+            if (scripts.includes(file.name)) expect(file.text, file.name).not.toContain(name)
         }
     })
 })
