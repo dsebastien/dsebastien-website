@@ -26,7 +26,9 @@ import { httpsMainSite, requestWith } from '../apps/plugin/src/publishing/node/m
 // or the real host after the switch), at the canonical path of each note. It
 // only reads, with `GET`. It prints one line per note for which the two
 // sites do not name the same URL, and ends with the code 1 when there is
-// one.
+// one. A note with no post URL whose page names itself is no mismatch
+// (issue 193): the check prints such notes after the mismatches, and they do
+// not change the code.
 
 const { values } = parseArgs({
     options: {
@@ -59,6 +61,7 @@ for (const note of published) {
     notes.push({
         vaultPath: note.vaultPath,
         pageUrl: `${base ?? SITE_ORIGIN}${note.path}`,
+        canonicalUrl: `${SITE_ORIGIN}${note.path}`,
         file: note.file,
         ...(post === undefined ? {} : { post })
     })
@@ -78,10 +81,20 @@ const notesPage = async (note: OriginalNote): Promise<string> => {
 }
 
 const findings = await originalFindings(notes, notesPage, httpsMainSite())
-for (const finding of findings) {
+const mismatches = findings.filter((finding) => finding.kind === 'mismatch')
+const withoutPost = findings.filter((finding) => finding.kind === 'no-post')
+for (const finding of mismatches) {
     console.error(`${finding.path}: ${finding.message}`)
 }
+if (withoutPost.length > 0) {
+    console.error(
+        `Notes with no post on the main site (${String(withoutPost.length)}): the page of each names itself. No mismatch.`
+    )
+    for (const finding of withoutPost) {
+        console.error(`  ${finding.path}`)
+    }
+}
 console.error(
-    `${String(notes.length)} notes that also exist on the main site, ${String(findings.length)} where the two sites do not name the same URL`
+    `${String(notes.length)} notes that also exist on the main site, ${String(mismatches.length)} where the two sites do not name the same URL, ${String(withoutPost.length)} with no post`
 )
-process.exit(findings.length === 0 ? 0 : 1)
+process.exit(mismatches.length === 0 ? 0 : 1)

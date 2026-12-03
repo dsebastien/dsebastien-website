@@ -15,7 +15,13 @@ function head(canonical: string): string {
 }
 
 function note(options: Partial<OriginalNote> = {}): OriginalNote {
-    return { vaultPath: 'Writing/A post.md', pageUrl: PAGE, post: POST, ...options }
+    return {
+        vaultPath: 'Writing/A post.md',
+        pageUrl: PAGE,
+        canonicalUrl: PAGE,
+        post: POST,
+        ...options
+    }
 }
 
 /** The main site of a test: the page of each URL, or no answer. */
@@ -66,12 +72,75 @@ describe('the check of the originals between the two sites', () => {
         expect(findings[0]?.message).toContain('no network')
     })
 
-    test('lists a note without a post URL, and asks the main site nothing for it', async () => {
+    test('a finding of a note with a post URL is a mismatch', async () => {
+        const { site } = mainSite(SELF)
+        const findings = await originalFindings([note()], () => Promise.resolve(head(PAGE)), site)
+        expect(findings.map((finding) => finding.kind)).toEqual(['mismatch'])
+    })
+
+    test('lists a note without a post URL apart when its page names itself, and asks the main site nothing for it', async () => {
         const { site, asked } = mainSite(SELF)
         const { post: _post, ...without } = note()
         const findings = await originalFindings([without], () => Promise.resolve(head(PAGE)), site)
-        expect(findings[0]?.message).toContain('no post URL')
+        expect(findings).toEqual([
+            {
+                path: 'Writing/A post.md',
+                kind: 'no-post',
+                message: 'the note has no post URL: the notes page names itself'
+            }
+        ])
         expect(asked).toEqual([])
+    })
+
+    test('a note without a post URL names itself also when the page is read from another host', async () => {
+        const { site } = mainSite(SELF)
+        const { post: _post, ...without } = note({
+            pageUrl: 'https://preview.example/Writing/A+post'
+        })
+        const findings = await originalFindings([without], () => Promise.resolve(head(PAGE)), site)
+        expect(findings.map((finding) => finding.kind)).toEqual(['no-post'])
+    })
+
+    test('a note without a post URL whose page names another URL is a mismatch', async () => {
+        const { site, asked } = mainSite(SELF)
+        const { post: _post, ...without } = note()
+        const findings = await originalFindings([without], () => Promise.resolve(head(POST)), site)
+        expect(findings.map((finding) => finding.kind)).toEqual(['mismatch'])
+        expect(findings[0]?.message).toContain('no post URL')
+        expect(findings[0]?.message).toContain(`names ${POST}, not itself (${PAGE})`)
+        expect(asked).toEqual([])
+    })
+
+    test('a note without a post URL whose page names no URL, or two, is a mismatch', async () => {
+        const { site } = mainSite(SELF)
+        const { post: _post, ...without } = note()
+        const none = await originalFindings(
+            [without],
+            () => Promise.resolve('<html><head></head></html>'),
+            site
+        )
+        expect(none.map((finding) => finding.kind)).toEqual(['mismatch'])
+        expect(none[0]?.message).toContain('names nothing')
+        const two = await originalFindings(
+            [without],
+            () =>
+                Promise.resolve(
+                    `<html><head><link rel="canonical" href="${PAGE}"><link rel="canonical" href="${POST}"></head></html>`
+                ),
+            site
+        )
+        expect(two.map((finding) => finding.kind)).toEqual(['mismatch'])
+    })
+
+    test('a note without a post URL whose page cannot be read is a mismatch', async () => {
+        const { site } = mainSite(SELF)
+        const { post: _post, ...without } = note()
+        const findings = await originalFindings(
+            [without],
+            () => Promise.reject(new Error('it answers 500')),
+            site
+        )
+        expect(findings.map((finding) => finding.kind)).toEqual(['mismatch'])
     })
 
     test('lists a notes page that cannot be read', async () => {
