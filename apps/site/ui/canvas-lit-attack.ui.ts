@@ -556,9 +556,11 @@ test.describe('attack 6: the bytes at the first use of a board (review of issue 
                 .join(', ')}`
         )
         // The decision of the author (R134): the selection is a part of the module of the
-        // board, with no request of its own, and the whole is at most 6,000 bytes.
+        // board, with no request of its own: two requests at the first use. The limit of 6,000
+        // bytes is checked on the build (`page-budgets.spec.ts`); the sum that is printed here
+        // also follows the import of the pictures, which load at the press of their button.
         expect([...sizes.keys()].filter((name) => /[/]lit[.]/u.test(name))).toEqual([])
-        expect(sum).toBeLessThanOrEqual(6_000)
+        expect(first).toHaveLength(2)
         expect(sum).toBeGreaterThan(0)
     })
 })
