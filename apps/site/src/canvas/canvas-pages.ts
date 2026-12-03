@@ -360,6 +360,9 @@ function embedOf(html: string): string {
         nodes.flatMap((node): ElementContent[] => {
             if (node.type !== 'element') return [node]
             if (node.properties['dataCvNear'] !== undefined) return []
+            // No list and no script in a note: nothing for the selection (issue 176).
+            delete node.properties['ariaDescribedBy']
+            delete node.properties['dataCvEnds']
             node.children = far(node.children)
             return [node]
         })

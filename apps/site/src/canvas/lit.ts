@@ -3,21 +3,26 @@
 // the board (`board.ts`) imports this one when it starts, after the page
 // shows, so its bytes are apart from the budget of the board.
 //
-// - The focus on a card selects it, and so does a click on it (a click on a
-//   card also flies to it, `board.ts`). Escape, when the board takes it to
-//   show the whole canvas, takes the selection away too; `0` keeps it. In the
-//   full screen, Escape is for the full screen only.
-// - A pointer over a card lights it while it stays there, and only on a
-//   screen with a hover: a screen with none gets no hover listener (R95).
+// - The focus on a card or in it (a link of its text) selects the card, so the
+//   element with the focus is never under a veil, and so does a click on it (a
+//   click on a card also flies to it, `board.ts`). Escape, when the board
+//   takes it to show the whole canvas, takes the selection away too; `0` keeps
+//   it. In the full screen, Escape is for the full screen only.
+// - A pointer over a card lights it while it stays there, and only while the
+//   screen has a hover: the listeners follow the change of the media, so a
+//   screen with none has no hover listener (R95).
 //
 // The selected card, its edges and the cards that they reach keep their
 // colors; the rest is dimmed with paint that makes no layer (the rule of
 // WebKit, point 9): no opacity and no filter on a card or in its HTML. The
 // line of a dimmed card (the `rect` that is a child of the card, drawn over
-// its `foreignObject`) gets the fill of the page with an opacity of its fill,
-// a veil over the text of the card, and a faint stroke; a dimmed edge gets a
-// faint stroke and fill. No label is dimmed: the titles from far (drawn over
-// the line), the labels of the edges and of the groups, and the chip of a
+// its `foreignObject`) is a veil over the text of the card: the fill of the
+// page (`var(--color-background)`, so a change of the mode or of the design
+// repaints it with no script) with an opacity of its fill, and a faint
+// stroke. The line takes no pointer, so a click or a tap reaches the text
+// under the veil (a link of a dimmed card opens). A dimmed edge gets a faint
+// stroke and fill. No label is dimmed: the titles from far (drawn over the
+// line), the labels of the edges and of the groups, and the chip of a
 // withheld card stay as they are, and so do the frames of the groups. An
 // edge names its two ends by their numbers among the cards of the board
 // (`data-cv-ends`, `-1` for an end that is no card): nothing of a withheld
@@ -33,7 +38,7 @@ const CARD = '[data-cv-card]'
  * Lights `card` with its edges and its neighbors in `picture`, and dims the
  * rest; with no card, the whole board shows as it is.
  */
-function light(window: Window, picture: Element, card: Element | null): void {
+function light(picture: Element, card: Element | null): void {
     const cards = [...picture.querySelectorAll(CARD)]
     const near = new Set([card])
     for (const edge of picture.querySelectorAll('[data-cv-ends]')) {
@@ -47,12 +52,12 @@ function light(window: Window, picture: Element, card: Element | null): void {
             edge.parentElement?.setAttribute(name, on ? '1' : FAINT)
         }
     }
-    const page = window.getComputedStyle(picture.ownerDocument.documentElement).backgroundColor
     for (const one of cards) {
         const dim = !near.has(one) && card !== null
-        const line = one.querySelector(':scope > rect')
-        line?.setAttribute('fill', dim ? page : 'none')
+        const line = one.querySelector<SVGElement>(':scope > rect')
+        line?.style.setProperty('fill', dim ? 'var(--color-background)' : null)
         line?.setAttribute('fill-opacity', VEIL)
+        line?.setAttribute('pointer-events', 'none')
         line?.setAttribute('stroke-opacity', dim ? FAINT : '1')
     }
 }
@@ -64,11 +69,11 @@ export function startLight(picture: Element): void {
     let selected: Element | null = null
     const select = (card: Element | null): void => {
         selected = card
-        light(window, picture, card)
+        light(picture, card)
     }
     picture.addEventListener('focusin', (event) => {
-        const target = event.target as Element
-        if (target.matches(CARD)) select(target)
+        const card = (event.target as Element).closest(CARD)
+        if (card !== null) select(card)
     })
     picture.addEventListener('click', (event) => {
         const target = event.target as Element
@@ -83,13 +88,22 @@ export function startLight(picture: Element): void {
     })
     // A card that took the focus while this module loaded (the click that started the board).
     const focused = picture.ownerDocument.activeElement
-    if (focused?.matches(CARD) === true && picture.contains(focused)) select(focused)
-    if (window.matchMedia('(any-hover: hover)').matches) {
-        picture.addEventListener('pointerover', (event) => {
-            light(window, picture, (event.target as Element).closest(CARD) ?? selected)
-        })
-        picture.addEventListener('pointerleave', () => {
-            light(window, picture, selected)
-        })
+    const card = focused === null ? null : picture.contains(focused) ? focused.closest(CARD) : null
+    if (card !== null) select(card)
+    // A pointer over a card, only while the screen has a hover (R95): a mouse can come and go.
+    const over = (event: Event): void => {
+        light(picture, (event.target as Element).closest(CARD) ?? selected)
     }
+    const leave = (): void => {
+        light(picture, selected)
+    }
+    const hover = window.matchMedia('(any-hover: hover)')
+    const follow = (): void => {
+        const way = hover.matches ? 'addEventListener' : 'removeEventListener'
+        picture[way]('pointerover', over)
+        picture[way]('pointerleave', leave)
+        leave()
+    }
+    hover.addEventListener('change', follow)
+    if (hover.matches) follow()
 }

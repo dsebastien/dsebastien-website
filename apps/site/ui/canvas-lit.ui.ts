@@ -63,7 +63,7 @@ async function litState(page: Page): Promise<Lit> {
             const line = card.querySelector(':scope > rect')
             return (
                 line?.getAttribute('stroke-opacity') === '.2' &&
-                line.getAttribute('fill') !== 'none'
+                getComputedStyle(line).fill !== 'none'
             )
         }
         const edges = [...(picture?.querySelectorAll('[data-canvas-edge]') ?? [])].map(
@@ -371,7 +371,8 @@ test.describe('a selected card is lit with its edges and its neighbors (issue 17
                     const picture = document.querySelector('[data-cv-picture]')
                     const lit = [...(picture?.querySelectorAll('[data-cv-card]') ?? [])].filter(
                         (card) =>
-                            card.querySelector(':scope > rect')?.getAttribute('fill') === 'none'
+                            card.querySelector(':scope > rect')?.getAttribute('stroke-opacity') !==
+                            '.2'
                     )
                     const result: Record<string, number> = {}
                     // A hexadecimal color of the author is his own: the line keeps it (point 6).
