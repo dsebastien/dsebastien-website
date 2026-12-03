@@ -312,7 +312,13 @@ describe('attack 3: every way to write the link', () => {
     test('an embed in a callout, a table cell, a quote, a footnote, a heading or bold text in a list item is never inside an element that holds text only', async () => {
         const places = await bodyOf('Places')
         const embeds = selectAll('[data-cv-embed]', places)
-        expect(embeds).toHaveLength(6)
+        // Point 11: in a callout, a quote, a table cell and a footnote it is
+        // the board; in a heading and in bold text, a link to the page.
+        expect(embeds).toHaveLength(4)
+        expect(selectAll('h2 a, strong a', places).map((node) => node.properties['href'])).toEqual([
+            INNER_PAGE,
+            INNER_PAGE
+        ])
         const phrasing =
             /^(?:p|h[1-6]|span|strong|em|b|i|a|label|sup|sub|code|mark|del|s|q|small)$/u
         const wrong: string[] = []

@@ -566,7 +566,7 @@ describe('links and embeds of a canvas (issue 166, D16)', () => {
                 '<p>Before<br>\n<note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link>\nafter</p>'
             )
         ).render('Self.md')
-        expect(html).toBe(`<p>Before</p>${EMBED('e1-')}<p>
+        expect(html).toBe(`<p>Before</p>${EMBED('e1.')}<p>
 after</p>`)
     })
 
@@ -574,7 +574,7 @@ after</p>`)
         const mark =
             '<p><note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link></p>'
         const html = pages(note('Self.md', `${mark}${mark}`)).render('Self.md')
-        expect(html).toBe(`${EMBED('e1-')}${EMBED('e2-')}`)
+        expect(html).toBe(`${EMBED('e1.')}${EMBED('e2.')}`)
     })
 
     test('a canvas that the build does not show, and a link without the option, are plain text', () => {
@@ -638,6 +638,49 @@ after</p>`)
         const html = pages(...chain).render('N0.md')
         expect(html.match(/data-cv-embed/gu)).toHaveLength(EMBED_DEPTH - 1)
         expect(html).toContain('<a href="/Beds.canvas">Beds.canvas</a>')
+    })
+
+    // After the attack review of issue 166: HTML allows no block (a div and
+    // an svg) in an element that holds text only.
+    test('an embed in an element that holds text only is a link to the page; in a block it is the board', () => {
+        const mark = '<note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link>'
+        const link = '<a href="/Beds.canvas">Beds.canvas</a>'
+        const html = pages(
+            note(
+                'Self.md',
+                `<h2 id="look">Look ${mark}</h2><ul><li><strong>${mark}</strong></li><li>${mark}</li></ul><p>A <em>${mark}</em> here</p><blockquote>${mark}</blockquote><table><thead><tr><th>${mark}</th></tr></thead><tbody><tr><td>${mark}</td></tr></tbody></table>`
+            )
+        ).render('Self.md')
+        expect(html).toBe(
+            `<h2 id="look">Look ${link}</h2><ul><li><strong>${link}</strong></li><li>${EMBED('e1.')}</li></ul><p>A <em>${link}</em> here</p><blockquote>${EMBED('e2.')}</blockquote><table><thead><tr><th>${link}</th></tr></thead><tbody><tr><td>${EMBED('e3.')}</td></tr></tbody></table>`
+        )
+    })
+
+    test('no heading takes the id of a board: its ids hold a full stop, which no heading id has', () => {
+        const html = pages(
+            note(
+                'Self.md',
+                '<h2 id="e1-cv-bg-1">e1-cv-bg-1</h2><p><note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link></p>'
+            )
+        ).render('Self.md')
+        const ids = [...html.matchAll(/\sid="([^"]*)"/gu)].map((match) => match[1])
+        expect(ids).toEqual(['e1-cv-bg-1', 'e1.cv-bg-1'])
+    })
+
+    test('the outline and the count of own words read no word of a board', () => {
+        const mark = '<note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link>'
+        const site = pages(
+            note(
+                'Self.md',
+                `<h2 id="a">A ${mark}</h2><ul><li>One two ${mark}</li></ul><h2 id="b">B</h2><h2 id="c">C</h2>`
+            )
+        )
+        expect(site.page('Self.md').outline?.map((item) => item.text)).toEqual([
+            'A Beds.canvas',
+            'B',
+            'C'
+        ])
+        expect(site.ownWords('Self.md')).toBe(2)
     })
 
     test('a link of a property to a published canvas leads to its page', () => {

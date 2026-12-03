@@ -6,6 +6,7 @@ import { toText } from 'hast-util-to-text'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { isDroppedInline } from './rendering/dropped.ts'
+import { isOutsideText, textPartOf } from './rendering/outside-text.ts'
 import { SITE_NAME } from './site.ts'
 
 // The description of a page (IDX-05, IDX-04, IDX-06, decision R61): the
@@ -171,7 +172,7 @@ export function plainTextOf(html: string): string {
             if (node.type !== 'element' && node.type !== 'root') continue
             if (node.type === 'element' && isSkipped(node)) continue
             if (node.type === 'element' && (node.tagName === 'p' || node.tagName === 'li')) {
-                texts.push(toText(node, { whitespace: 'normal' }))
+                texts.push(toText(textPartOf(node), { whitespace: 'normal' }))
                 continue
             }
             walk(node.children)
@@ -184,9 +185,12 @@ export function plainTextOf(html: string): string {
         .join(' ')
 }
 
-/** Parts of a body that are no running text: code, diagrams, math, scripts. */
+/** Parts of a body that are no running text: code, diagrams, math, scripts, the board of an embed of a canvas. */
 function isSkipped(element: Element): boolean {
-    return ['pre', 'svg', 'math', 'script', 'style', 'template', 'nav'].includes(element.tagName)
+    return (
+        ['pre', 'svg', 'math', 'script', 'style', 'template', 'nav'].includes(element.tagName) ||
+        isOutsideText(element)
+    )
 }
 
 /** The characters of a text as a reader sees them: an emoji of several code points, a flag or a letter with its accent is one. */

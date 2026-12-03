@@ -290,6 +290,18 @@ describe('the text of a body', () => {
             )
         ).toBe('One two. three')
     })
+
+    // Issue 166: the board of an embed of a canvas is no text of the note, in
+    // a list item, a quote or a footnote too.
+    test('reads no word of the board of an embed of a canvas, wherever it stands', () => {
+        const board =
+            '<div class="rounded-card" data-cv-embed data-pagefind-ignore><svg><g data-cv-far><text>Lilies</text></g><text>Not published</text></svg><div><a href="/Pond.canvas">Open the canvas</a></div></div>'
+        expect(
+            plainTextOf(
+                `<ul><li>A pond ${board}</li></ul><blockquote>${board}</blockquote><p>The end.</p><section data-footnotes><ol><li><p>Note ${board}</p></li></ol></section>`
+            )
+        ).toBe('A pond The end. Note')
+    })
 })
 
 describe('the descriptions of the notes', () => {

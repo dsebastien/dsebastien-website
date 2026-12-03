@@ -6,6 +6,7 @@ import { LinkIndex } from '../../../plugin/src/publishing/links.ts'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { link, plainText } from '../llms.ts'
 import { decode, encode, MARK } from '../rendering/mark.ts'
+import { isOutsideText } from '../rendering/outside-text.ts'
 import {
     SitePages,
     isImageName,
@@ -191,7 +192,12 @@ function shownName(html: string): string {
                 continue
             }
             if (node.type !== 'element') continue
-            if (UNSEEN.has(node.tagName) || node.properties['hidden'] !== undefined) continue
+            if (
+                UNSEEN.has(node.tagName) ||
+                node.properties['hidden'] !== undefined ||
+                isOutsideText(node)
+            )
+                continue
             if (node.tagName === 'br') {
                 lines.push('')
             } else if (node.tagName === 'img') {
@@ -351,7 +357,7 @@ function embedOf(html: string): string {
     find(tree.children)
     if (picture === undefined) return ''
     const far = (nodes: ElementContent[]): ElementContent[] =>
-        nodes.flatMap((node) => {
+        nodes.flatMap((node): ElementContent[] => {
             if (node.type !== 'element') return [node]
             if (node.properties['dataCvNear'] !== undefined) return []
             node.children = far(node.children)

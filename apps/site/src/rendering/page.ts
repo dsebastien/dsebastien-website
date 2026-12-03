@@ -9,6 +9,7 @@ import type { PropertyLink } from '../properties.ts'
 import { headingFor, type Heading } from './anchors.ts'
 import { linkContextsOf, type LinkContext } from './backlinks.ts'
 import { decode, MARK } from './mark.ts'
+import { CANVAS_EMBED, isOutsideText, textPartOf } from './outside-text.ts'
 
 // The page step (BUILD-04, BUILD-05, REN-01, REN-04 of the spec): the markup
 // of a note, which Astro keeps between two builds, with each mark resolved in
@@ -233,7 +234,8 @@ function headingText(element: Element): string {
         nodes
             .filter(
                 (node) =>
-                    node.type !== 'element' || node.properties['dataFootnoteRef'] === undefined
+                    !isOutsideText(node) &&
+                    (node.type !== 'element' || node.properties['dataFootnoteRef'] === undefined)
             )
             .map((node) =>
                 node.type === 'element' ? { ...node, children: withoutMarks(node.children) } : node
@@ -298,7 +300,7 @@ function headingsOf(tree: Root): Heading[] {
             const level = /^h([1-6])$/u.exec(node.tagName)
             const id = node.properties['id']
             if (level !== null && typeof id === 'string') {
-                headings.push({ depth: Number(level[1]), text: toText(node), id })
+                headings.push({ depth: Number(level[1]), text: toText(textPartOf(node)), id })
             }
             visit(node.children)
         }
@@ -405,10 +407,40 @@ function withOwnLinks(nodes: ElementContent[], path: string): ElementContent[] {
     return nodes
 }
 
+/**
+ * The elements that hold text only (phrasing content): an embed of a canvas
+ * in one of them is a link to its page, never its board (issue 166). A
+ * paragraph is not one: the page step cuts it around a block.
+ */
+const TEXT_ONLY: ReadonlySet<string> = new Set([
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'a',
+    'b',
+    'strong',
+    'i',
+    'em',
+    'mark',
+    'del',
+    's',
+    'sup',
+    'sub',
+    'small',
+    'q',
+    'code',
+    'span',
+    'label',
+    'th'
+])
+
 /** True for what a paragraph cannot hold: an embed of a note or of a canvas, or a block of cards. */
 function isBlock(node: ElementContent): boolean {
     if (node.type !== 'element' || node.tagName !== 'div') return false
-    if (node.properties['dataCvEmbed'] !== undefined) return true
+    if (node.properties[CANVAS_EMBED] !== undefined) return true
     const classes = node.properties['className']
     return (
         Array.isArray(classes) && (classes.includes('note-embed') || classes.includes('link-cards'))
@@ -732,6 +764,7 @@ export class SitePages {
                 } else if (node.type === 'element') {
                     const skipped =
                         NOT_OWN_WORDS.has(node.tagName) ||
+                        isOutsideText(node) ||
                         (node.tagName === MARK.link && node.properties['dataEmbed'] !== undefined)
                     if (!skipped) visit(node.children)
                 }
@@ -837,21 +870,31 @@ export class SitePages {
         return id === undefined ? '' : `#${encodeURIComponent(id)}`
     }
 
+    /**
+     * The page step over nodes of a note. `inline` is true inside an element
+     * that holds text only (`TEXT_ONLY`), where an embed of a canvas is a link.
+     */
     #transform(
         nodes: ElementContent[],
         note: ReadNote,
-        stack: readonly string[]
+        stack: readonly string[],
+        inline = false
     ): ElementContent[] {
         const result: ElementContent[] = []
         for (const node of nodes) {
             if (node.type !== 'element') {
                 result.push(node)
             } else if (node.tagName === MARK.link) {
-                result.push(...this.#link(node, note, stack))
+                result.push(...this.#link(node, note, stack, inline))
             } else if (node.tagName === MARK.cards) {
                 result.push(...this.#cards(node, note))
             } else {
-                node.children = this.#transform(node.children, note, stack)
+                node.children = this.#transform(
+                    node.children,
+                    note,
+                    stack,
+                    inline || TEXT_ONLY.has(node.tagName)
+                )
                 result.push(...(node.tagName === 'p' ? cutAround(node) : [node]))
             }
         }
@@ -859,9 +902,14 @@ export class SitePages {
     }
 
     /** What a link mark of a note becomes. */
-    #link(mark: Element, note: ReadNote, stack: readonly string[]): ElementContent[] {
+    #link(
+        mark: Element,
+        note: ReadNote,
+        stack: readonly string[],
+        inline: boolean
+    ): ElementContent[] {
         const shown = toText(mark)
-        const inner = this.#transform(mark.children, note, stack)
+        const inner = this.#transform(mark.children, note, stack, true)
         if (mark.properties['dataAddress'] !== undefined) {
             // A raw link of the note to an address of the site (issue 98).
             const address = decode(mark.properties['dataAddress'])
@@ -893,7 +941,7 @@ export class SitePages {
                 vaultPath === undefined ? this.#canvasOf(note.vaultPath, linkPath) : undefined
             if (canvas !== undefined) {
                 return [
-                    embed && canvas.board !== undefined && stack.length < EMBED_DEPTH
+                    embed && canvas.board !== undefined && stack.length < EMBED_DEPTH && !inline
                         ? this.#board(canvas.board, canvas.path)
                         : make('a', { href: canvas.path }, inner)
                 ]
@@ -959,14 +1007,14 @@ export class SitePages {
         )
         const picture: ElementContent[] = []
         if (svg !== undefined) {
-            withPrefix(svg, `e${String((this.#embeds += 1))}-`)
+            withPrefix(svg, `e${String((this.#embeds += 1))}.`)
             picture.push(svg)
         }
         return make(
             'div',
             {
                 className: ['rounded-card', 'border', 'border-border'],
-                dataCvEmbed: true,
+                [CANVAS_EMBED]: true,
                 dataPagefindIgnore: true
             },
             [
