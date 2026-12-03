@@ -143,7 +143,12 @@ describe('the address of a card (issue 177)', () => {
         ])
         // The places of the addresses: one for each mark, and no address two times.
         const places = idsOf(root, '[data-cv-list] span[id]').map(String)
-        expect(places.toSorted()).toEqual(marks.filter((mark) => mark !== '').toSorted())
+        expect(places.toSorted()).toEqual(
+            marks
+                .filter((mark) => mark !== '')
+                .map(String)
+                .toSorted()
+        )
         expect(renderCanvas(canvas, { title: 'Beds', cardOf })).not.toContain('onerror=alert')
     })
 
