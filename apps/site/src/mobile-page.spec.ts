@@ -171,8 +171,28 @@ async function phone(
     return context
 }
 
+/**
+ * Uses the board of a canvas as a phone does (issue 176, R95): chooses the
+ * board, taps a card, and waits until the module of the board and the module
+ * of the selection run, so that the watch of the hover listeners sees them.
+ */
+async function useBoard(page: Page): Promise<void> {
+    await page.locator('label[for="cv-board"]').tap()
+    await page.locator('[data-cv-picture]').scrollIntoViewIfNeeded()
+    await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
+    const card = await page.locator('[data-cv-picture] [data-cv-card]').first().boundingBox()
+    if (card === null) throw new Error('no card on the board')
+    await page.touchscreen.tap(card.x + card.width / 2, card.y + card.height / 2)
+    await page
+        .locator('[data-cv-card] > rect[stroke-opacity]')
+        .first()
+        .waitFor({ state: 'attached' })
+}
+
 /** The pages of every page type, found from the home page and from the notes. */
-async function pagesToCheck(page: Page): Promise<{ name: string; path: string }[]> {
+async function pagesToCheck(
+    page: Page
+): Promise<{ name: string; path: string; use?: (page: Page) => Promise<void> }[]> {
     const hrefOf = async (path: string, selector: string): Promise<string> => {
         await page.goto(path)
         const href = await page.locator(selector).first().getAttribute('href')
@@ -212,6 +232,12 @@ async function pagesToCheck(page: Page): Promise<{ name: string; path: string }[
         // The page of a canvas (issue 165): a board wider than a phone.
         { name: 'canvas', path: canonicalPath(`${FIXTURE_CANVASES[0] ?? ''}.md`) },
         { name: 'canvas of the budget sample', path: canonicalPath(`${BUDGET_SAMPLE_CANVAS}.md`) },
+        // The board in use: the module of the board and of the selection run (R95, issue 176).
+        {
+            name: 'canvas board in use',
+            path: canonicalPath(`${FIXTURE_CANVASES[0] ?? ''}.md`),
+            use: useBoard
+        },
         { name: 'not found (404)', path: '/no/such/page' },
         { name: 'gone (410)', path: GONE }
     ]
@@ -316,8 +342,9 @@ describe('the mobile rules (issue 91)', () => {
                 try {
                     const page = await context.newPage()
                     const failures: string[] = []
-                    for (const { name, path } of await pagesToCheck(page)) {
+                    for (const { name, path, use } of await pagesToCheck(page)) {
                         await visit(page, path)
+                        await use?.(page)
                         expect(
                             await page.evaluate(() => document.documentElement.dataset['theme'])
                         ).toBe(mode)
@@ -343,8 +370,9 @@ describe('the mobile rules (issue 91)', () => {
         try {
             const page = await context.newPage()
             const failures: string[] = []
-            for (const { name, path } of await pagesToCheck(page)) {
+            for (const { name, path, use } of await pagesToCheck(page)) {
                 await visit(page, path)
+                await use?.(page)
                 expect(await page.locator('link[data-motion]').count(), name).toBe(0)
                 await openFolds(page)
                 for (const finding of await check(page)) {

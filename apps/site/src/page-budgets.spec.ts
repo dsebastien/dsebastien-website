@@ -332,6 +332,50 @@ describe('budgets of the page of a canvas (issue 165)', () => {
         const text = await readFile(join(dist, '_astro', board ?? '-'), 'utf8')
         expect(text).toContain(`./${chunk ?? '-'}`)
     })
+
+    // Issue 176 (R134 as it counts): what a reader loads at the first use of a
+    // board, the module of the board with every file that it imports, static
+    // or dynamic. Printed only: the author decides between a higher limit with
+    // everything in the module of the board, and the second module.
+    test('the first use of a board: the module of the board with all its imports, printed', async () => {
+        const dist = outDir ?? ''
+        const files = await readdir(join(dist, '_astro'))
+        const board = files.find((name) => /^board\.[\w-]+\.js$/u.test(name))
+        expect(board).toBeDefined()
+        const sizes = new Map<string, number>()
+        const queue = [board ?? '-']
+        while (queue.length > 0) {
+            const name = queue.shift() ?? ''
+            if (sizes.has(name)) continue
+            const body = await readFile(join(dist, '_astro', name))
+            sizes.set(name, brotliSize(body))
+            // Every import of the board; of the files that it imports, the static ones only
+            // (the pictures of issue 170 load at the press of their button, not here).
+            const imports =
+                name === board
+                    ? /["'`]\.\/([\w.-]+\.js)["'`]/gu
+                    : /from\s*["'`]\.\/([\w.-]+\.js)["'`]/gu
+            for (const match of body.toString('utf8').matchAll(imports)) {
+                queue.push(match[1] ?? '')
+            }
+        }
+        const sum = [...sizes.values()].reduce((total, size) => total + size, 0)
+        // The files that the page loaded already are no new request.
+        const loaded = new Set(
+            (canvasChecks.values().next().value?.measure.scriptFiles ?? []).map((file) =>
+                file.replace(/^\/_astro\//u, '')
+            )
+        )
+        const requests = [...sizes.keys()].filter((name) => !loaded.has(name))
+        console.warn(
+            `the first use of a board (R134 as it counts): ${String(sum)} B with Brotli in ${String(sizes.size)} files, ${String(requests.length)} new requests (${[
+                ...sizes
+            ]
+                .map(([name, size]) => `${name} ${String(size)}`)
+                .join(', ')})`
+        )
+        expect(sum).toBeGreaterThan(0)
+    })
 })
 
 describe('budgets of the note page', () => {
