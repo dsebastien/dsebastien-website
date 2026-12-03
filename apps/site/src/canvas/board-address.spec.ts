@@ -91,7 +91,9 @@ function dimmed(picture: Element): string[] {
 /** The view of a board after a click on a card, at an address with no fragment. */
 function clickedView(address: string): string | null {
     const { window, picture } = started(PAGE)
-    cardOf(picture, address).dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    cardOf(picture, address).dispatchEvent(
+        new (window as unknown as typeof globalThis).MouseEvent('click', { bubbles: true })
+    )
     return picture.getAttribute('viewBox')
 }
 
@@ -150,12 +152,18 @@ describe('the address follows the selection (issue 177)', () => {
         const { window: page, picture } = started(`${PAGE}?from=x`)
         const steps = page.history.length
 
-        cardOf(picture, 'card-b2').dispatchEvent(new page.MouseEvent('click', { bubbles: true }))
+        cardOf(picture, 'card-b2').dispatchEvent(
+            new (page as unknown as typeof globalThis).MouseEvent('click', { bubbles: true })
+        )
         expect(page.location.href).toBe(`${PAGE}?from=x#card-b2`)
         ;(cardOf(picture, 'card-c3') as unknown as HTMLElement).focus()
         expect(page.location.hash).toBe('#card-c3')
         cardOf(picture, 'card-c3').dispatchEvent(
-            new page.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+            new (page as unknown as typeof globalThis).KeyboardEvent('keydown', {
+                key: 'Escape',
+                bubbles: true,
+                cancelable: true
+            })
         )
         expect(page.location.href).toBe(`${PAGE}?from=x`)
         expect(page.history.length).toBe(steps)
@@ -165,7 +173,9 @@ describe('the address follows the selection (issue 177)', () => {
         const { window: page, picture } = started(`${PAGE}#card-a1`)
 
         cardOf(picture, 'card-c3').dispatchEvent(
-            new page.PointerEvent('pointerover', { bubbles: true })
+            new (page as unknown as typeof globalThis).PointerEvent('pointerover', {
+                bubbles: true
+            })
         )
         expect(page.location.hash).toBe('#card-a1')
     })
@@ -174,11 +184,11 @@ describe('the address follows the selection (issue 177)', () => {
         const { window: page, picture } = started(`${PAGE}#card-a1`)
 
         picture.setAttribute('data-cv-plain', '')
-        picture.dispatchEvent(new page.Event('cv-plain'))
+        picture.dispatchEvent(new (page as unknown as typeof globalThis).Event('cv-plain'))
         expect(dimmed(picture)).toEqual([])
         expect(page.location.hash).toBe('#card-a1')
         picture.removeAttribute('data-cv-plain')
-        picture.dispatchEvent(new page.Event('cv-plain'))
+        picture.dispatchEvent(new (page as unknown as typeof globalThis).Event('cv-plain'))
         expect(dimmed(picture)).toEqual(['card-c3'])
         expect(page.location.hash).toBe('#card-a1')
     })
