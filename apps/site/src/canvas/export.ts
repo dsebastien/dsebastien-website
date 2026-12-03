@@ -642,6 +642,11 @@ async function pictureOf(
     for (const side of sides) {
         side.setAttribute('display', side.hasAttribute('data-cv-near') ? 'inline' : 'none')
     }
+    // The selection of a card (issue 176) is a state of the page, not of the
+    // canvas: no veil and no faint line in the picture, put back after it.
+    const dimmed = [...picture.querySelectorAll<SVGElement>('[stroke-opacity]')]
+    const looks = dimmed.map((one) => one.getAttribute('style'))
+    for (const one of dimmed) one.style.cssText = 'stroke-opacity:1;fill-opacity:1'
     try {
         let cards = 0
         for (const layer of picture.children) {
@@ -677,6 +682,9 @@ async function pictureOf(
             making.parts.push('</g>', shape(layer.querySelector(':scope > rect')))
         }
     } finally {
+        dimmed.forEach((one, index) => {
+            one.style.cssText = looks[index] ?? ''
+        })
         sides.forEach((side, index) => {
             const before = kept[index]
             if (before === null || before === undefined) side.removeAttribute('display')

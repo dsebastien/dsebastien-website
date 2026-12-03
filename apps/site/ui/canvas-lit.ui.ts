@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import sharp from 'sharp'
 import type { Canvas } from '../src/canvas/cleaned.ts'
 import { renderCanvas } from '../src/canvas/render.ts'
+import { downloaded, openBoard as openPictures, openChoices } from './canvas-pictures.ts'
 
 // A selected card lit with its edges and its neighbors (issue 176, D30 (a),
 // R122), with real events in Chromium, WebKit and Firefox, at the phone and
@@ -501,4 +502,30 @@ test.describe('a canvas of 400 cards (issue 176)', () => {
         expect(state.edges.lit).toBe(2)
         expect(state.edges.dim).toBe(380 - 1)
     })
+})
+
+// Issue 170 with 176: the picture of a canvas is the canvas, not a state of the page. A
+// selection that dims the other cards changes nothing of the picture, and stays on the board.
+test('a selection does not change the picture of the canvas, and stays on the board', async ({
+    page
+}, info) => {
+    test.skip(!isDesktop(info), 'the downloads: the desktop size')
+    await openPictures(page, info, 'dark')
+    await openChoices(page)
+    const before = (await downloaded(page, 'Download SVG')).bytes.toString('utf8')
+    // `North corner` has no edge: every other card and every edge is dimmed.
+    await page.locator(PICTURE).scrollIntoViewIfNeeded()
+    await page.locator(PICTURE).hover()
+    await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
+    await card(page, 'North corner').focus()
+    await page.mouse.move(1, 1)
+    await expect.poll(async () => (await litState(page)).dim.length).toBeGreaterThan(0)
+    const dim = (await litState(page)).dim.length
+    const button = page.getByRole('button', { name: 'Picture' })
+    if ((await button.getAttribute('aria-expanded')) !== 'true') await openChoices(page)
+    const after = (await downloaded(page, 'Download SVG')).bytes.toString('utf8')
+    expect(after).not.toMatch(/(?:stroke|fill)-opacity="0?\.[28]"/u)
+    expect(after).toBe(before)
+    await page.mouse.move(1, 1)
+    expect((await litState(page)).dim).toHaveLength(dim)
 })
