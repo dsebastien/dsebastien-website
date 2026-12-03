@@ -10,7 +10,7 @@ import {
     xml
 } from './export-rules.ts'
 
-// The rules of the picture of a canvas (issue 170, D29, point 11 of "The
+// The rules of the picture of a canvas (issue 170, D29, point 12 of "The
 // build" of the canonical form): plain values, no DOM. Invented names only.
 
 describe('the size of the PNG (D29 point 4)', () => {
@@ -57,7 +57,7 @@ describe('the size of the PNG (D29 point 4)', () => {
     })
 })
 
-describe('the messages (point 11 of the canonical form)', () => {
+describe('the messages (point 12 of the canonical form)', () => {
     const sharp = { scale: 2, width: 3752, height: 2112, small: false }
     const small = { scale: 0.408, width: 4898, height: 3265, small: true }
 

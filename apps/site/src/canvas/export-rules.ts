@@ -1,5 +1,5 @@
 // The rules of the picture of a canvas that a reader copies or downloads
-// (issue 170, D29, point 11 of "The build" of the canonical form). Plain
+// (issue 170, D29, point 12 of "The build" of the canonical form). Plain
 // values, no DOM: `export.ts` reads the board and writes the picture with them.
 
 export type Format = 'png' | 'svg'

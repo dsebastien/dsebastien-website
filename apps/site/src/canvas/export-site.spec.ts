@@ -20,7 +20,7 @@ import { startServer, type Server } from '../../server/serve.ts'
 import { pngLimits, pngSize } from './export-rules.ts'
 
 // The pictures of a canvas on a built site, in Chrome (issue 170, D29, point
-// 11 of "The build" of the canonical form), as a reviewer attacks them: the
+// 12 of "The build" of the canonical form), as a reviewer attacks them: the
 // fixture vault is published with its canvases and an invented canvas of
 // 12,000 units made at run time, and a stale cleaned canvas is written into
 // the store by hand, whose cards and group name a note in a folder of the deny

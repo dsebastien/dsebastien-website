@@ -16,7 +16,7 @@ import {
 } from './export-rules.ts'
 
 // The picture of a whole canvas, to copy or to download (issue 170, D29,
-// point 11 of "The build" of the canonical form). The script of the page
+// point 12 of "The build" of the canonical form). The script of the page
 // (`board-loader.ts`) loads this module at the first press of the button of
 // the pictures; it takes the button and the four choices.
 //
