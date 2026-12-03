@@ -3,7 +3,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUDGET_SAMPLE, FIXTURE_CANVASES } from '@dsebastien-website/testing'
 import { canonicalPath, folderPath, GRAPH_PATH } from '@dsebastien-website/resolver'
-import { GROUP_IMAGE_CANVAS, startFixtureSite, type FixtureSite } from './fixture-site.ts'
+import {
+    GROUP_IMAGE_CANVAS,
+    VIDEO_CANVAS,
+    startFixtureSite,
+    type FixtureSite
+} from './fixture-site.ts'
 import { UI_CONTAINER_IMAGE } from './ui-container.ts'
 
 // The UI tests of the site (issue 92): Playwright opens the built fixture site
@@ -87,7 +92,9 @@ try {
         // The page of a canvas, for the gestures of its board (issue 167): no page type of the screenshots.
         canvas: canonicalPath(`${FIXTURE_CANVASES[0] ?? ''}.md`),
         // A canvas with an image behind its groups (issue 179).
-        canvasImages: canonicalPath(`${GROUP_IMAGE_CANVAS}.md`)
+        canvasImages: canonicalPath(`${GROUP_IMAGE_CANVAS}.md`),
+        // A canvas with link cards of a video (issue 169).
+        canvasVideos: canonicalPath(`${VIDEO_CANVAS}.md`)
     }
     const run = Bun.spawn(['node', CLI, 'test', '--config', CONFIG, ...Bun.argv.slice(2)], {
         cwd: ROOT,

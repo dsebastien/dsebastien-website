@@ -7,6 +7,7 @@ import {
     GROUP_IMAGE_CANVAS,
     MOVED_NOTE,
     TAKEN_DOWN_NOTE,
+    VIDEO_CANVAS,
     startFixtureSite,
     type FixtureSite
 } from './fixture-site.ts'
@@ -65,6 +66,7 @@ try {
     for (const path of [
         ...FIXTURE_CANVASES,
         GROUP_IMAGE_CANVAS,
+        VIDEO_CANVAS,
         ...(values.sample ? [BUDGET_SAMPLE_CANVAS] : [])
     ]) {
         console.error(`  a canvas: ${site.url}${canonicalPath(`${path}.md`)}`)

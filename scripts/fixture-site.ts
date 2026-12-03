@@ -46,6 +46,12 @@ export const MOVED_NOTE = { from: '10 Garden/Wormery.md', to: '10 Garden/Compost
  */
 export const GROUP_IMAGE_CANVAS = '50 Field guide/Shade map.canvas'
 
+/**
+ * The invented canvas with link cards of a video (issue 169), for the UI
+ * tests: the site tests and their budgets build only `FIXTURE_CANVASES`.
+ */
+export const VIDEO_CANVAS = '50 Field guide/Video wall.canvas'
+
 /** The invented note that a takedown removes, with its sound file (URL-28). */
 export const TAKEN_DOWN_NOTE = '50 Field guide/Embeds/Embed of a sound.md'
 
@@ -130,6 +136,7 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
                 ...queue.new,
                 ...FIXTURE_CANVASES,
                 GROUP_IMAGE_CANVAS,
+                VIDEO_CANVAS,
                 ...(options.sample ? [BUDGET_SAMPLE_CANVAS] : [])
             ]
         })
