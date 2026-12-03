@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import sharp from 'sharp'
 import { onBoard } from '../src/canvas/render.ts'
+import { nearCard } from './canvas-near.ts'
 
 // The second review of the board (issue 167): HTML that the build or the
 // author writes into a card with no position and no transform, but with a
@@ -34,15 +35,8 @@ async function openBoard(page: Page, info: TestInfo, motion: boolean): Promise<v
     expect([200, 304]).toContain(answer?.status())
     if (!isDesktop(info)) await page.locator('label[for="cv-board"]').click()
     await expect(page.locator('[data-cv-controls]').first()).toBeVisible()
-    // The text of the cards, as the script shows it near (issue 168): the static board is far.
-    await page.evaluate(() => {
-        for (const text of document.querySelectorAll('[data-cv-picture] [data-cv-near]')) {
-            text.setAttribute('display', 'inline')
-        }
-    })
-    await page.evaluate(() => {
-        window.scrollTo(0, 0)
-    })
+    // Near (issue 168): the text of the first card shows, as a reader sees it.
+    await nearCard(page, info)
 }
 
 const FILL = 'background:#f0f'

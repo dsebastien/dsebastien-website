@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import sharp from 'sharp'
+import { nearCard } from './canvas-near.ts'
 
 // The attacks on the board of a canvas page (issue 167): raw HTML of a card
 // that tries to leave its card (the paint containment moved to the picture),
@@ -31,12 +32,6 @@ async function openBoard(page: Page, info: TestInfo, path = CANVAS): Promise<voi
     expect([200, 304]).toContain(answer?.status())
     if (!isDesktop(info)) await page.locator('label[for="cv-board"]').click()
     await expect(page.locator('[data-cv-controls]').first()).toBeVisible()
-    // The text of the cards, as the script shows it near (issue 168): the static board is far.
-    await page.evaluate(() => {
-        for (const text of document.querySelectorAll('[data-cv-picture] [data-cv-near]')) {
-            text.setAttribute('display', 'inline')
-        }
-    })
 }
 
 async function viewBox(page: Page, index = 0): Promise<number[]> {
@@ -67,18 +62,19 @@ test.describe('raw HTML of a card on the board (the paint containment of the pic
     for (const [name, css, kind] of ATTACKS) {
         test(`${name}: nothing draws outside the card`, async ({ page }, info) => {
             await openBoard(page, info)
-            await page.evaluate(() => {
-                window.scrollTo(0, 0)
-            })
+            // Near (issue 168): the text of the first card shows, as a reader sees it.
+            await nearCard(page, info)
             await page.evaluate(
                 ([css, kind]) => {
                     const first = document.querySelector('[data-cv-picture] foreignObject > div')
                     if (first === null) throw new Error('no card')
+                    // At the start of the card: near, the top of the card is in view.
                     const make = (tag: string, parent: Element): HTMLElement => {
                         const element = document.createElement(tag)
                         element.style.cssText = `background:#f0f;${css ?? ''}`
                         element.textContent = 'x'
-                        parent.append(element)
+                        if (parent === first) parent.prepend(element)
+                        else parent.append(element)
                         return element
                     }
                     if (kind === 'details') {
@@ -87,7 +83,7 @@ test.describe('raw HTML of a card on the board (the paint containment of the pic
                         const summary = document.createElement('summary')
                         summary.textContent = 'open'
                         details.append(summary)
-                        first.append(details)
+                        first.prepend(details)
                         make('div', details)
                     } else if (kind === 'img') {
                         const image = make('img', first)
@@ -150,6 +146,8 @@ test.describe('raw HTML of a card on the board (the paint containment of the pic
             console.warn(
                 `ATTACK ${info.project.name} ${name}: outside the board ${String(outside)} over the rest of the board ${String(overCards)} inside ${String(inside)}`
             )
+            // The attack is drawn: the card shows (near), and its part with it.
+            expect(inside).toBeGreaterThan(0)
             expect(outside).toBe(0)
             expect(overCards).toBe(0)
         })
@@ -161,6 +159,7 @@ test.describe('a transform in a card (point 9 of "The build" of the canonical fo
         page
     }, info) => {
         await openBoard(page, info)
+        await nearCard(page, info)
         const styles = await page.evaluate(() => {
             const card = document.querySelector('[data-cv-picture] foreignObject > div')
             if (card === null) throw new Error('no card')
@@ -186,6 +185,7 @@ test.describe('a transform in a card (point 9 of "The build" of the canonical fo
             const drawn = square.getBoundingClientRect()
             const unit = frame.width / 10
             return {
+                drawn: frame.width,
                 box: [style.transform, style.rotate, style.position],
                 svg: getComputedStyle(svg).transform,
                 square: [
@@ -195,6 +195,8 @@ test.describe('a transform in a card (point 9 of "The build" of the canonical fo
                 ]
             }
         })
+        // The SVG is drawn (near): its place on the screen is real.
+        expect(styles.drawn).toBeGreaterThan(0)
         expect(styles.box).toEqual(['none', 'none', 'static'])
         expect(styles.svg).toBe('none')
         // Moved by its transform (3, 4), and not turned by its rotate (a turned square is wider).

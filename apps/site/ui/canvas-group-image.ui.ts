@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import sharp from 'sharp'
+import { nearCard } from './canvas-near.ts'
 
 // The image behind a group of a canvas (issue 179, D10), in a real browser:
 // the board of the fixture canvas `Shade map.canvas` has an image behind
@@ -7,7 +8,12 @@ import sharp from 'sharp'
 // is in a deny list folder. Two screenshots of the board, with and without
 // the images, give the pixels that the images draw: each image draws inside
 // the box of its group and nowhere else, and under the cards, whose text
-// still shows. No image snapshot: the test counts pixels.
+// still shows. No image snapshot: the test counts pixels. The board is
+// looked at twice (issue 168, D22): far, its first view, where a card is its
+// title and its line and has no body, so the image shows inside the box of a
+// card, and each image draws inside its group; then near, after a flight to
+// a card of the first group as a reader makes it, where the text of a card
+// shows on its body, over the image.
 // `bun run ui canvas-group-image` builds and serves the fixture site.
 
 const CANVAS: string = (() => {
@@ -55,27 +61,15 @@ async function shot(page: Page): Promise<{ data: Buffer; width: number; channels
     return { data, width: info.width, channels: info.channels }
 }
 
-test('the image behind a group draws inside its group and under its cards', async ({
-    page
-}, info) => {
-    await openBoard(page, info)
-    // The three groups with a published image; the image of the deny list folder is not there.
-    const images = page.locator(`${PICTURE} ${IMAGE}`)
-    await expect(images).toHaveCount(3)
-    const answers = await page.evaluate(async () => {
-        const hrefs = [...document.querySelectorAll('[data-cv-picture] pattern image')].map(
-            (image) => image.getAttribute('href') ?? ''
-        )
-        return Promise.all(
-            hrefs.map(async (href) => {
-                const answer = await fetch(href)
-                return `${String(answer.status)} ${answer.headers.get('content-type') ?? ''}`
-            })
-        )
-    })
-    expect(answers).toHaveLength(3)
-    for (const answer of answers) expect(answer).toMatch(/^200 image\//u)
-
+/** What the images draw on the screen: two screenshots of the board, with and without them. */
+async function imagePixels(page: Page): Promise<{
+    outside: number
+    underCards: number
+    drawn: number[]
+    open: number[]
+    cards: number
+    text: number | undefined
+}> {
     const shown = await shot(page)
     await page.evaluate((selector) => {
         for (const rect of document.querySelectorAll(selector)) {
@@ -83,6 +77,9 @@ test('the image behind a group draws inside its group and under its cards', asyn
         }
     }, `${PICTURE} ${IMAGE}`)
     const hidden = await shot(page)
+    await page.evaluate((selector) => {
+        for (const rect of document.querySelectorAll(selector)) rect.removeAttribute('visibility')
+    }, `${PICTURE} ${IMAGE}`)
     const boxes = await page.evaluate((selector) => {
         const box = (element: Element): Box => {
             const { left, top, right, bottom } = element.getBoundingClientRect()
@@ -93,15 +90,18 @@ test('the image behind a group draws inside its group and under its cards', asyn
         return {
             picture: box(picture),
             groups: [...picture.querySelectorAll(selector)].map(box),
-            cards: [...picture.querySelectorAll('foreignObject')].map((card) => {
-                const body = card.firstElementChild
-                // The rounded corners of a card are in the units of the canvas.
-                const scale =
-                    card.getBoundingClientRect().width / Number(card.getAttribute('width'))
-                const radius =
-                    body === null ? 0 : parseFloat(getComputedStyle(body).borderTopLeftRadius)
-                return { ...box(card), radius: (Number.isNaN(radius) ? 0 : radius) * scale }
-            }),
+            // The cards that show their text (near); far, a card has no body.
+            cards: [...picture.querySelectorAll('foreignObject')]
+                .filter((card) => card.getAttribute('display') !== 'none')
+                .map((card) => {
+                    const body = card.firstElementChild
+                    // The rounded corners of a card are in the units of the canvas.
+                    const scale =
+                        card.getBoundingClientRect().width / Number(card.getAttribute('width'))
+                    const radius =
+                        body === null ? 0 : parseFloat(getComputedStyle(body).borderTopLeftRadius)
+                    return { ...box(card), radius: (Number.isNaN(radius) ? 0 : radius) * scale }
+                }),
             width: innerWidth,
             height: innerHeight
         }
@@ -156,29 +156,89 @@ test('the image behind a group draws inside its group and under its cards', asyn
             if (changed) drawn[group] = (drawn[group] ?? 0) + 1
         }
     }
-    console.warn(
-        `GROUP-IMAGE ${info.project.name}: outside ${String(outside)} under cards ${String(underCards)} drawn ${drawn.join('/')} of ${open.join('/')}`
-    )
-    expect(outside, 'an image draws outside the box of its group').toBe(0)
-    expect(underCards, 'an image draws over a card').toBe(0)
-    for (const [index, count] of drawn.entries()) {
-        // `ratio` shows the whole wide image: a band of the box, part of it under a card.
-        expect(count, `group ${String(index)}`).toBeGreaterThan((open[index] ?? 0) * 0.05)
-    }
 
-    // A card over an image still shows its text: the first card of the cover group.
+    // A card over an image still shows its text: the first shown card of the cover group.
     const card = boxes.cards.find((box) =>
         within(boxes.groups[0] ?? { left: 0, top: 0, right: 0, bottom: 0 }, box.left, box.top, -2)
     )
-    expect(card).toBeDefined()
-    if (card === undefined) return
-    const fill = pixel(shown, card.right - 4, card.bottom - 4)
-    let text = 0
-    for (let y = Math.ceil(card.top + 3); y <= card.bottom - 3; y += 1) {
-        for (let x = Math.ceil(card.left + 3); x <= card.right - 3; x += 1) {
-            if (x > right || y > bottom) continue
-            if (distance(pixel(shown, x, y), fill) > 60) text += 1
+    let text: number | undefined
+    if (card !== undefined) {
+        const fill = pixel(shown, card.right - 4, card.bottom - 4)
+        text = 0
+        for (let y = Math.ceil(card.top + 3); y <= card.bottom - 3; y += 1) {
+            for (let x = Math.ceil(card.left + 3); x <= card.right - 3; x += 1) {
+                if (x > right || y > bottom || x < left || y < top) continue
+                if (distance(pixel(shown, x, y), fill) > 60) text += 1
+            }
         }
     }
-    expect(text, 'the text of the card').toBeGreaterThan(0)
+    return { outside, underCards, drawn, open, cards: boxes.cards.length, text }
+}
+
+test('the image behind a group draws inside its group and under its cards', async ({
+    page
+}, info) => {
+    await openBoard(page, info)
+    // The three groups with a published image; the image of the deny list folder is not there.
+    const images = page.locator(`${PICTURE} ${IMAGE}`)
+    await expect(images).toHaveCount(3)
+    const answers = await page.evaluate(async () => {
+        const hrefs = [...document.querySelectorAll('[data-cv-picture] pattern image')].map(
+            (image) => image.getAttribute('href') ?? ''
+        )
+        return Promise.all(
+            hrefs.map(async (href) => {
+                const answer = await fetch(href)
+                return `${String(answer.status)} ${answer.headers.get('content-type') ?? ''}`
+            })
+        )
+    })
+    expect(answers).toHaveLength(3)
+    for (const answer of answers) expect(answer).toMatch(/^200 image\//u)
+
+    // Far, the first view: the whole board, each image inside its group.
+    const far = await imagePixels(page)
+    console.warn(
+        `GROUP-IMAGE far ${info.project.name}: outside ${String(far.outside)} drawn ${far.drawn.join('/')} of ${far.open.join('/')}`
+    )
+    expect(far.outside, 'an image draws outside the box of its group').toBe(0)
+    for (const [index, count] of far.drawn.entries()) {
+        // `ratio` shows the whole wide image: a band of the box, part of it under a card.
+        expect(count, `group ${String(index)}`).toBeGreaterThan((far.open[index] ?? 0) * 0.05)
+    }
+
+    // Near: a flight to the first card of the cover group, as a reader makes it.
+    const index = await page.evaluate((selector) => {
+        const group = document.querySelector(selector)
+        if (group === null) throw new Error('no image')
+        const number = (element: Element, name: string): number =>
+            Number(element.getAttribute(name))
+        const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((name) =>
+            number(group, name)
+        )
+        return [...document.querySelectorAll('[data-cv-picture] [data-cv-card]')].findIndex(
+            (card) => {
+                const line = card.querySelector(':scope > rect')
+                if (line === null) return false
+                const middleX = number(line, 'x') + number(line, 'width') / 2
+                const middleY = number(line, 'y') + number(line, 'height') / 2
+                return (
+                    middleX >= (x ?? 0) &&
+                    middleX <= (x ?? 0) + (width ?? 0) &&
+                    middleY >= (y ?? 0) &&
+                    middleY <= (y ?? 0) + (height ?? 0)
+                )
+            }
+        )
+    }, `${PICTURE} ${IMAGE}`)
+    expect(index, 'a card in the cover group').toBeGreaterThanOrEqual(0)
+    await nearCard(page, info, page.locator(`${PICTURE} [data-cv-card]`).nth(index))
+    const near = await imagePixels(page)
+    console.warn(
+        `GROUP-IMAGE near ${info.project.name}: outside ${String(near.outside)} under cards ${String(near.underCards)} cards ${String(near.cards)} text ${String(near.text)}`
+    )
+    expect(near.cards, 'the cards show their text near').toBeGreaterThan(0)
+    expect(near.outside, 'an image draws outside the box of its group').toBe(0)
+    expect(near.underCards, 'an image draws over a card').toBe(0)
+    expect(near.text, 'the text of the card').toBeGreaterThan(0)
 })

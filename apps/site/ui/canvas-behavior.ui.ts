@@ -75,13 +75,25 @@ async function nearCard(page: Page, info: TestInfo): Promise<void> {
 /** A point of the screen over the board, on what `kind` names, found from the page. */
 async function pointOn(
     page: Page,
-    kind: 'ground' | 'card' | 'link'
+    kind: 'ground' | 'far card' | 'card' | 'link'
 ): Promise<{ x: number; y: number }> {
     const point = await page.evaluate((kind) => {
         const picture = document.querySelector('[data-cv-picture]')
         if (picture === null) return undefined
         const inView = (x: number, y: number): boolean =>
             x > 0 && y > 0 && x < innerWidth && y < innerHeight
+        if (kind === 'far card') {
+            // The middle of a card in the far view (its title), that nothing covers.
+            for (const far of picture.querySelectorAll('[data-cv-card] > [data-cv-far]')) {
+                const box = far.getBoundingClientRect()
+                const x = box.left + box.width / 2
+                const y = box.top + box.height / 2
+                if (!inView(x, y)) continue
+                const hit = document.elementFromPoint(x, y)
+                if (hit !== null && far.contains(hit)) return { x, y }
+            }
+            return undefined
+        }
         if (kind !== 'ground') {
             // The middle of a part of a link, or of a paragraph of a card, that nothing covers.
             const parts =
@@ -363,8 +375,9 @@ test.describe('the board with a mouse (issue 167)', () => {
     }, info) => {
         await openBoard(page, info)
         const start = page.url()
-        for (const kind of ['ground', 'card', 'link'] as const) {
-            // From far the ground; near (issue 168) a card and its link.
+        for (const kind of ['ground', 'far card', 'card', 'link'] as const) {
+            // From far the ground and a card (its title); near (issue 168) a card and its link.
+            if (kind === 'far card') await live(page)
             if (kind === 'card') await nearCard(page, info)
             const before = await viewBox(page)
             await drag(page, await pointOn(page, kind), -40, -20)
@@ -372,6 +385,8 @@ test.describe('the board with a mouse (issue 167)', () => {
                 .poll(async () => (await viewBox(page))[0], kind)
                 .toBeGreaterThan(before[0] ?? 0)
             expect((await viewBox(page))[1], kind).toBeGreaterThan(before[1] ?? 0)
+            // A drag moves and keeps the scale: the release on a card flies nowhere.
+            expect((await viewBox(page))[2], kind).toBeCloseTo(before[2] ?? 0, 3)
             // No text is selected, and the drag from a link opened nothing.
             expect(await page.evaluate(() => getSelection()?.toString() ?? ''), kind).toBe('')
             expect(page.url(), kind).toBe(start)
