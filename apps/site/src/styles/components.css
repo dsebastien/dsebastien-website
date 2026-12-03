@@ -1300,6 +1300,15 @@
     }
 }
 
+/* With no script, an address of a card (issue 177) shows the list too, at the
+   item of the card; the radio button "Board" still wins. With a script the
+   board flies to the card and the list stays hidden. */
+@media (scripting: none) {
+    .cv-list:has(:target) {
+        display: block;
+    }
+}
+
 #cv-board:checked ~ .cv-board,
 #cv-list:checked ~ .cv-list {
     display: block;
