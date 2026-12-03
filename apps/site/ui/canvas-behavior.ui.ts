@@ -390,8 +390,8 @@ test.describe('the board with a mouse (issue 167)', () => {
             // No text is selected, and the drag from a link opened nothing.
             expect(await page.evaluate(() => getSelection()?.toString() ?? ''), kind).toBe('')
             // A press on a card selects it, and the address follows the selection (issue 177):
-            // only the fragment may change.
-            expect(page.url().split('#')[0], kind).toBe(start)
+            // only the fragment of a card may come.
+            expect(page.url().replace(/#card-[\w-]{1,64}$/u, ''), kind).toBe(start)
         }
         // The drag gave the board the focus (a link of a card that the press took keeps it).
         expect(
