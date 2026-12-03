@@ -347,7 +347,8 @@ describe('the refresh after a run asks only the notes whose list can change (R13
     /** Links in which `PLAIN` links to these files, and every target resolves to the seed library. */
     const linksTo = (...targets: string[]): NoteLinks => ({
         resolve: () => SEEDS,
-        linksOf: (path) => new Set(path === PLAIN ? targets : [])
+        linksOf: (path) => new Set(path === PLAIN ? targets : []),
+        tagsOf: () => new Set(['#garden'])
     })
 
     test('a note whose list cannot change is left out, and counted', async () => {

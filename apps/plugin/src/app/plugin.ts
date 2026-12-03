@@ -1,5 +1,6 @@
 import { hostname } from 'node:os'
 import {
+    getAllTags,
     MarkdownView,
     Modal,
     normalizePath,
@@ -168,14 +169,19 @@ export class VaultPublishPlugin extends Plugin {
             stat: (path) => this.#statOf(path),
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
-            // The links of the metadata cache: the refresh after a run asks
-            // only the notes whose list can change (R131).
+            // The links and the tags of the metadata cache: the refresh after
+            // a run asks only the notes whose list can change (R131).
             links: () =>
-                obsidianLinks(this.app.metadataCache, (path) => {
-                    // A twin has no links that Obsidian knows for sure (issue 114).
-                    const target = noteTarget(path, this.center.state.obsidianNames)
-                    return target.kind === 'open' ? target.path : undefined
-                }),
+                obsidianLinks(
+                    this.app.metadataCache,
+                    (path) => {
+                        // A twin has no links that Obsidian knows for sure (issue 114).
+                        const target = noteTarget(path, this.center.state.obsidianNames)
+                        return target.kind === 'open' ? target.path : undefined
+                    },
+                    // The tags of the properties and of the text.
+                    (metadata) => getAllTags(metadata)
+                ),
             // The mark of an owed refresh of the lists, kept across a restart (R131).
             owedRefresh: {
                 load: () => loadRefreshOwed(this.app),

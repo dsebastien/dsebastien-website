@@ -2593,7 +2593,9 @@ describe('the refresh of the frozen lists after a run in the publication center 
         // The note that the run publishes links to the seed library only.
         const links: NoteLinks = {
             resolve: (link) => (link === 'Seed library' ? SEEDS : OTHER),
-            linksOf: (path) => new Set(path === NOTE ? [SEEDS] : [])
+            linksOf: (path) => new Set(path === NOTE ? [SEEDS] : []),
+            // Every written note carries the tag of the queries.
+            tagsOf: () => new Set(['#garden'])
         }
         const { center, asked, vault } = await setUpAfter(stores, [], { links })
         await writeFile(join(vault, SEED_LIST), query('Seed library'))
@@ -2620,7 +2622,11 @@ describe('the refresh of the frozen lists after a run in the publication center 
     describe('the mark of an owed refresh (R131)', () => {
         const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
         // No written note links to the note that the query of SEED_LIST names.
-        const links: NoteLinks = { resolve: () => '10 Garden/Other.md', linksOf: () => new Set() }
+        const links: NoteLinks = {
+            resolve: () => '10 Garden/Other.md',
+            linksOf: () => new Set(),
+            tagsOf: () => new Set(['#garden'])
+        }
         const OWED_TEXT =
             'An earlier refresh after a run did not run to its end, so every note was asked.'
 
@@ -2759,7 +2765,8 @@ describe('the refresh of the frozen lists after a run in the publication center 
         const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
         const links: NoteLinks = {
             resolve: () => '10 Garden/Other.md',
-            linksOf: (path) => (path === NOTE ? undefined : new Set())
+            linksOf: (path) => (path === NOTE ? undefined : new Set()),
+            tagsOf: () => new Set(['#garden'])
         }
         const { center, asked, vault } = await setUpAfter(stores, [], { links })
         await writeFile(

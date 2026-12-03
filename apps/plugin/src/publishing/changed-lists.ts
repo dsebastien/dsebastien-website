@@ -3,13 +3,22 @@ import { refreshLinesOf } from './frozen.ts'
 // The notes whose list can change after a run (decision R131, issue 186):
 // rule 11 of "The frozen lists of a note". The refresh after a run (R84) asks
 // the serializer only about them. A strict reader recognizes one safe shape
-// of a query, a `FROM` that is a conjunction with a link `[[X]]`, and sends
-// everything else to "ask": the rule fails to the side of a refresh. In the
-// plugin only, outside the parity rule (PUB-101).
+// of a query, a `FROM` that is a conjunction with a plain tag or a link
+// (`[[X]]`, or the self link `[[]]`), and sends everything else to "ask": the
+// rule fails to the side of a refresh. In the plugin only, outside the parity
+// rule (PUB-101).
 
-/** What the refresh reads in a line of a query: the links of its `FROM`, or "ask". */
+/**
+ * What the refresh reads in a line of a query: the link targets and the
+ * plain tags of its `FROM` (`''` for the self link `[[]]`), or "ask".
+ */
 export type QueryShape =
-    { readonly kind: 'linked'; readonly targets: readonly string[] } | { readonly kind: 'ask' }
+    | {
+          readonly kind: 'narrowed'
+          readonly links: readonly string[]
+          readonly tags: readonly string[]
+      }
+    | { readonly kind: 'ask' }
 
 const ASK: QueryShape = { kind: 'ask' }
 
@@ -30,21 +39,78 @@ function wordPattern(names: string): RegExp {
 const KIND = new RegExp(`^(?:LIST|TABLE|TASK)(?!${WORD})`, 'iu')
 const FROM = wordPattern('FROM')
 const TAIL_START = new RegExp(`^(?:WHERE|SORT|LIMIT)(?!${WORD})`, 'iu')
-/** A term of a safe `FROM`: a tag, or a link with no heading, block or alias. */
-const TERM = /#[\p{L}\p{N}_/-]+|\[\[([^[\]|#^]+)\]\]/uy
+const TAG = '#[\\p{L}\\p{N}_/-]+'
+/** A plain tag, or a link with no heading, block or alias, or the self link `[[]]`. */
+const PLAIN = new RegExp(`(${TAG})|\\[\\[([^[\\]|#^]*)\\]\\]`, 'uy')
+/** A negated tag: `!` or `-` right before a tag. */
+const NEGATED = new RegExp(`[!-]${TAG}`, 'uy')
+/** A group of tags joined by `OR` in parentheses. */
+const GROUP = new RegExp(`\\(\\s*${TAG}(?:\\s+OR\\s+${TAG})*\\s*\\)`, 'iuy')
 const AND = /\s+AND\s+/iuy
 /** The words outside the `FROM` that make a query unsafe: another clause, or a read of another note. */
 const UNSAFE_WORDS = wordPattern('FROM|FLATTEN|GROUP|this|outlinks|inlinks')
 const UNSAFE_CALLS = new RegExp(`(?<!${WORD})(?:link|elink|embed|meta|outgoing)\\s*\\(`, 'iu')
 
 /**
- * True when the part of a query outside its `FROM` reads no other note and
- * adds no clause that changes its rows: no `[` or `]`, no unsafe word or
- * call, and no dot but the dot of a plain number (digits on both sides, and
- * no letter, `_` or dot glued to it) or the dot of `file.<name>`.
+ * The text with each string literal (`"..."`, with `\` escapes) emptied: a
+ * string reads no note, whatever it holds. Undefined when a quote is left
+ * open.
  */
-function readsOnlyItsRows(text: string): boolean {
-    if (/[[\]]/u.test(text) || UNSAFE_WORDS.test(text) || UNSAFE_CALLS.test(text)) {
+function withoutStrings(text: string): string | undefined {
+    const emptied = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""')
+    return emptied.replaceAll('""', '').includes('"') ? undefined : emptied
+}
+
+/** A call of `link` or `embed`, which builds a value and reads no note by itself. */
+const SAFE_CALL = new RegExp(`(?<!${WORD})(?:link|embed)\\s*\\(`, 'giu')
+
+/**
+ * The text with each call of `link(` or `embed(` whose result is not read
+ * further (no `.` and no `[` after its closing parenthesis) renamed, so that
+ * the check of the calls accepts it; its arguments stay to be checked.
+ * Undefined when such a call is not closed or its result is read.
+ */
+function withoutSafeCalls(text: string | undefined): string | undefined {
+    if (text === undefined) {
+        return undefined
+    }
+    let result = text
+    for (const call of text.matchAll(SAFE_CALL)) {
+        let depth = 0
+        let end = -1
+        for (let at = call.index + call[0].length - 1; at < text.length; at += 1) {
+            const character = text.charAt(at)
+            depth += character === '(' ? 1 : character === ')' ? -1 : 0
+            if (depth === 0) {
+                end = at
+                break
+            }
+        }
+        if (end === -1 || /^\s*[.[]/u.test(text.slice(end + 1))) {
+            return undefined
+        }
+        // The same length: the later indexes stay right.
+        result = `${result.slice(0, call.index)}${'_'.repeat(call[0].length - 1)}(${result.slice(call.index + call[0].length)}`
+    }
+    return result
+}
+
+/**
+ * True when the part of a query outside its `FROM` reads no other note and
+ * adds no clause that changes its rows. Its string literals are not read,
+ * and a call of `link(` or `embed(` whose result is not read further is
+ * accepted. Then: no `[` or `]`, no unsafe word or call, and no dot but the
+ * dot of a plain number (digits on both sides, and no letter, `_` or dot
+ * glued to it) or the dot of `file.<name>`.
+ */
+function readsOnlyItsRows(query: string): boolean {
+    const text = withoutSafeCalls(withoutStrings(query))
+    if (
+        text === undefined ||
+        /[[\]]/u.test(text) ||
+        UNSAFE_WORDS.test(text) ||
+        UNSAFE_CALLS.test(text)
+    ) {
         return false
     }
     const rest = text
@@ -53,24 +119,52 @@ function readsOnlyItsRows(text: string): boolean {
     return !rest.includes('.')
 }
 
-/** The links of a safe `FROM` part and the tail after it, or undefined. */
-function fromOf(text: string): { readonly targets: string[]; readonly tail: string } | undefined {
-    const targets: string[] = []
-    let at = 0
-    for (;;) {
-        TERM.lastIndex = at
-        const term = TERM.exec(text)
-        if (term === null) {
+/** The term at `at` of a `FROM`: its end, and its plain tag or link target, or undefined. */
+function termAt(
+    text: string,
+    at: number
+): { readonly end: number; readonly tag?: string; readonly link?: string } | undefined {
+    PLAIN.lastIndex = at
+    const plain = PLAIN.exec(text)
+    if (plain !== null) {
+        const [, tag, link] = plain
+        if (tag !== undefined) {
+            return { end: PLAIN.lastIndex, tag }
+        }
+        // `[[]]` is the self link; any other target is read whole.
+        if (link === undefined || link.trim() !== link || (link === '' && plain[0] !== '[[]]')) {
             return undefined
         }
-        const target = term[1]
-        if (target !== undefined) {
-            if (target.trim() !== target || target.length === 0) {
-                return undefined
-            }
-            targets.push(target)
+        return { end: PLAIN.lastIndex, link }
+    }
+    for (const pattern of [NEGATED, GROUP]) {
+        pattern.lastIndex = at
+        if (pattern.exec(text) !== null) {
+            return { end: pattern.lastIndex }
         }
-        at = TERM.lastIndex
+    }
+    return undefined
+}
+
+/** The links and the plain tags of a safe `FROM` part and the tail after it, or undefined. */
+function fromOf(
+    text: string
+): { readonly links: string[]; readonly tags: string[]; readonly tail: string } | undefined {
+    const links: string[] = []
+    const tags: string[] = []
+    let at = 0
+    for (;;) {
+        const term = termAt(text, at)
+        if (term === undefined) {
+            return undefined
+        }
+        if (term.tag !== undefined) {
+            tags.push(term.tag)
+        }
+        if (term.link !== undefined) {
+            links.push(term.link)
+        }
+        at = term.end
         AND.lastIndex = at
         if (AND.exec(text) === null) {
             break
@@ -81,13 +175,14 @@ function fromOf(text: string): { readonly targets: string[]; readonly tail: stri
     if (tail.length > 0 && !/^\s/u.test(tail)) {
         return undefined
     }
-    return targets.length === 0 ? undefined : { targets, tail: tail.trim() }
+    // Negated tags and groups only narrow the result: something must name it.
+    return links.length === 0 && tags.length === 0 ? undefined : { links, tags, tail: tail.trim() }
 }
 
 /**
  * The shape of the query of a line of a note (rule 11 of "The frozen lists
- * of a note"): the targets of the links of its `FROM` when the line is of the
- * safe shape, else "ask".
+ * of a note"): the link targets and the plain tags of its `FROM` when the
+ * line is of the safe shape, else "ask".
  */
 export function queryShape(line: string): QueryShape {
     if (line.split('<!--').length !== 2) {
@@ -118,10 +213,10 @@ export function queryShape(line: string): QueryShape {
     ) {
         return ASK
     }
-    return { kind: 'linked', targets: found.targets }
+    return { kind: 'narrowed', links: found.links, tags: found.tags }
 }
 
-/** The links of the notes as Obsidian resolves them, for the refresh after a run (R131). */
+/** The links and the tags of the notes as Obsidian knows them, for the refresh after a run (R131). */
 export interface NoteLinks {
     /** The vault path of the file that a link names from a note, or undefined when it resolves to none. */
     resolve(link: string, from: string): string | undefined
@@ -130,6 +225,11 @@ export interface NoteLinks {
      * properties and its embeds), or undefined when Obsidian does not know them.
      */
     linksOf(path: string): ReadonlySet<string> | undefined
+    /**
+     * The tags of a note (its properties and its text, with `#`), or
+     * undefined when Obsidian does not know them.
+     */
+    tagsOf(path: string): ReadonlySet<string> | undefined
 }
 
 /** A note of the refresh after a run, with its text read just before the call. */
@@ -138,13 +238,26 @@ export interface ListNote {
     readonly text: string
 }
 
+/** What a written note is, for the rule: the files that it links to and its tags in small letters. */
+interface WrittenNote {
+    readonly links: ReadonlySet<string>
+    readonly tags: readonly string[]
+}
+
+/** True when a note carries this tag or a sub-tag of it, compared in small letters. */
+function carries(note: WrittenNote, tag: string): boolean {
+    const wanted = tag.toLowerCase()
+    return note.tags.some((one) => one === wanted || one.startsWith(`${wanted}/`))
+}
+
 /**
  * The notes to ask and the notes that the rule leaves out (rule 11), in the
  * order of `candidates`. `written` are the notes whose state property the run
  * set or removed. A note is left out only when every line of rule 4 that it
  * holds (every marker, whatever the line names) is a closed query of the safe
- * shape on one line, its own state property was not written, and no written
- * note links to a target of these lines.
+ * shape on one line, its own state property was not written, and, for each
+ * line, no written note both carries all its plain tags and links to all its
+ * link targets.
  */
 export function changedLists(
     candidates: readonly ListNote[],
@@ -153,27 +266,26 @@ export function changedLists(
 ): {
     readonly asked: string[]
     readonly leftOut: string[]
-    /** A written note whose links Obsidian does not know for sure: every note is asked. */
+    /** A written note whose links or tags Obsidian does not know for sure: every note is asked. */
     readonly linksUnknown?: string
 } {
-    let reached: Set<string> | undefined = new Set()
+    let notes: WrittenNote[] | undefined = []
     let linksUnknown: string | undefined
     for (const path of written) {
         const targets = links.linksOf(path)
-        if (targets === undefined) {
-            reached = undefined
+        const tags = links.tagsOf(path)
+        if (targets === undefined || tags === undefined) {
+            notes = undefined
             linksUnknown = path
             break
         }
-        for (const target of targets) {
-            reached.add(target)
-        }
+        notes.push({ links: targets, tags: [...tags].map((tag) => tag.toLowerCase()) })
     }
     const writtenNotes = new Set(written)
     const asked: string[] = []
     const leftOut: string[] = []
     for (const note of candidates) {
-        if (canChange(note, reached, writtenNotes, links)) {
+        if (canChange(note, notes, writtenNotes, links)) {
             asked.push(note.path)
         } else {
             leftOut.push(note.path)
@@ -184,11 +296,11 @@ export function changedLists(
 
 function canChange(
     note: ListNote,
-    reached: ReadonlySet<string> | undefined,
+    notes: readonly WrittenNote[] | undefined,
     written: ReadonlySet<string>,
     links: NoteLinks
 ): boolean {
-    if (reached === undefined || written.has(note.path)) {
+    if (notes === undefined || written.has(note.path)) {
         return true
     }
     // Every line of rule 4, whatever it names: a query over several lines
@@ -202,11 +314,24 @@ function canChange(
         if (shape.kind === 'ask') {
             return true
         }
-        for (const target of shape.targets) {
-            const path = links.resolve(target, note.path)
-            if (path === undefined || reached.has(path)) {
+        const targets: string[] = []
+        for (const link of shape.links) {
+            // The self link `[[]]` is the note that holds the query.
+            const path = link === '' ? note.path : links.resolve(link, note.path)
+            if (path === undefined) {
                 return true
             }
+            targets.push(path)
+        }
+        // A written note can enter or leave the result only when it is in it.
+        if (
+            notes.some(
+                (one) =>
+                    shape.tags.every((tag) => carries(one, tag)) &&
+                    targets.every((target) => one.links.has(target))
+            )
+        ) {
+            return true
         }
     }
     return false

@@ -8,9 +8,11 @@ import type { NoteLinks } from './changed-lists.ts'
 /** The line of a block query of the serializer. */
 const block = (query: string): string => `<!-- QueryToSerialize: ${query} -->`
 
-const linked = (...targets: string[]): ReturnType<typeof queryShape> => ({
-    kind: 'linked',
-    targets
+/** A safe line: the link targets and the plain tags of its `FROM`. */
+const narrowed = (links: string[], tags: string[] = []): ReturnType<typeof queryShape> => ({
+    kind: 'narrowed',
+    links,
+    tags
 })
 const ASK = { kind: 'ask' } as const
 
@@ -22,9 +24,9 @@ describe('the safe shape of a query (R131)', () => {
                     'LIST FROM #garden AND [[Seed library]] WHERE public_note = true SORT file.name ASC'
                 )
             )
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#garden']))
         expect(queryShape(block('LIST FROM #garden AND #herbs AND [[Seed library]]'))).toEqual(
-            linked('Seed library')
+            narrowed(['Seed library'], ['#garden', '#herbs'])
         )
     })
 
@@ -33,61 +35,68 @@ describe('the safe shape of a query (R131)', () => {
             queryShape(
                 block('list from [[Seed library]] and #garden where public_note sort file.name asc')
             )
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#garden']))
         expect(
             queryShape(
                 block('List From #a/b And [[Seed library]] aNd #c-d Where public_note Limit 10')
             )
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#a/b', '#c-d']))
     })
 
     test('a lone link, several links, TABLE and TASK, the other marker, a quote', () => {
         expect(queryShape(block('LIST FROM [[Seed library]] WHERE public_note'))).toEqual(
-            linked('Seed library')
+            narrowed(['Seed library'])
         )
         expect(
             queryShape(block('LIST FROM [[Seed library]] AND [[Frost dates]] WHERE public_note'))
-        ).toEqual(linked('Seed library', 'Frost dates'))
+        ).toEqual(narrowed(['Seed library', 'Frost dates']))
         expect(
             queryShape(
                 block(
                     'TABLE WITHOUT ID file.link AS "Note", rating FROM #a AND [[Seed library]] WHERE public_note'
                 )
             )
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#a']))
         expect(
             queryShape(block('TASK FROM #a AND [[Seed library]] WHERE !completed AND public_note'))
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#a']))
         expect(
             queryShape(
                 '> <!-- dataview-serializer-query: LIST FROM #a AND [[Beds/Seed library]] WHERE public_note -->'
             )
-        ).toEqual(linked('Beds/Seed library'))
+        ).toEqual(narrowed(['Beds/Seed library'], ['#a']))
         expect(
             queryShape(
                 block('LIST FROM #a AND [[Seed library]] WHERE rating > 3.5 AND public_note')
             )
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#a']))
     })
 
-    test('OR, parentheses and negations are asked', () => {
+    test('OR at the top level, other groups and negated links are asked', () => {
         for (const query of [
             'LIST FROM #a OR [[Seed library]] WHERE public_note',
             'LIST FROM #a AND [[Seed library]] or #b WHERE public_note',
             'LIST FROM (#a AND [[Seed library]]) WHERE public_note',
             'LIST FROM #a AND ([[Seed library]] OR #b) WHERE public_note',
+            'LIST FROM #a AND (#b OR !#c) WHERE public_note',
+            'LIST FROM #a AND (#b OR "x") WHERE public_note',
+            'LIST FROM #a AND (#b OR #c WHERE public_note',
             'LIST FROM #a AND ![[Seed library]] WHERE public_note',
             'LIST FROM #a AND -[[Seed library]] WHERE public_note',
-            'LIST FROM -#a AND [[Seed library]] WHERE public_note',
-            'LIST FROM !#a AND [[Seed library]] WHERE public_note'
+            'LIST FROM #a AND ![[]] WHERE public_note',
+            'LIST FROM !#a WHERE public_note',
+            'LIST FROM -#a AND !#b WHERE public_note',
+            'LIST FROM (#a OR #b) WHERE public_note',
+            'LIST FROM (#a OR #b) AND (#c OR #d) WHERE public_note',
+            'LIST FROM !!#a AND #b WHERE public_note',
+            'LIST FROM ! #a AND #b WHERE public_note'
         ]) {
             expect(queryShape(block(query))).toEqual(ASK)
         }
     })
 
-    test('a FROM with no link, a folder or outgoing is asked', () => {
+    test('a FROM with no plain tag and no link, a folder or outgoing is asked', () => {
         for (const query of [
-            'LIST FROM #a WHERE public_note',
             'LIST FROM "10 Garden" WHERE public_note',
             'LIST FROM "10 Garden" AND [[Seed library]] WHERE public_note',
             'LIST FROM outgoing([[Seed library]]) WHERE public_note',
@@ -104,8 +113,8 @@ describe('the safe shape of a query (R131)', () => {
             '[[Seed library#Sowing]]',
             '[[Seed library#^b1]]',
             '[[Seed library|seeds]]',
-            '[[]]',
             '[[#]]',
+            '[[ ]]',
             '[[ Seed library]]',
             '[[Seed [library]]',
             '[[Seed library]',
@@ -134,13 +143,80 @@ describe('the safe shape of a query (R131)', () => {
         }
     })
 
+    test('the real forms: the self link, slash tags, negated tags and groups (issue 186)', () => {
+        expect(
+            queryShape(
+                block('LIST FROM #kind/thing AND [[]] WHERE public_note = true SORT file.name ASC')
+            )
+        ).toEqual(narrowed([''], ['#kind/thing']))
+        expect(
+            queryShape(
+                block(
+                    'LIST FROM #kind/thing AND !#kind/old AND -#draft WHERE public_note = true SORT file.name ASC'
+                )
+            )
+        ).toEqual(narrowed([], ['#kind/thing']))
+        expect(
+            queryShape(
+                block(
+                    'LIST FROM #kind AND (#herbs OR #roots) WHERE public_note = true SORT file.name ASC'
+                )
+            )
+        ).toEqual(narrowed([], ['#kind']))
+        expect(
+            queryShape(block('LIST FROM ( #herbs OR #roots ) AND #kind WHERE public_note'))
+        ).toEqual(narrowed([], ['#kind']))
+        expect(
+            queryShape(block('LIST FROM #kind WHERE public_note = true SORT file.name ASC'))
+        ).toEqual(narrowed([], ['#kind']))
+        expect(queryShape(block('list from [[]] where public_note'))).toEqual(narrowed(['']))
+    })
+
     test('a link inside a string of the WHERE part is no link of FROM', () => {
         expect(
-            queryShape(block('LIST FROM #a WHERE public_note AND x = "[[Seed library]]"'))
+            queryShape(block('LIST FROM "Notes" WHERE public_note AND x = "[[Seed library]]"'))
         ).toEqual(ASK)
+        // A string literal reads no note, whatever it holds (point 3 of the fix of issue 186).
         expect(
             queryShape(block('LIST FROM #a AND [[Seed library]] WHERE x = "[[Frost dates]]"'))
-        ).toEqual(ASK)
+        ).toEqual(narrowed(['Seed library'], ['#a']))
+    })
+
+    test('the real cover table: strings and a link or an embed whose result is not read further', () => {
+        expect(
+            queryShape(
+                block(
+                    'TABLE WITHOUT ID choice(local_poster, embed(link(local_poster, "60")), choice(poster, "![|60](<" + poster + ">)", "")) AS "Poster", file.link AS "Episode", state AS "State", rating AS "Rating" FROM #show/one AND [[]] SORT episode_number ASC'
+                )
+            )
+        ).toEqual(narrowed([''], ['#show/one']))
+        expect(
+            queryShape(
+                block(
+                    'TABLE link(poster) AS "P", "a.b [c] (d) this meta(" AS "Q" FROM #a WHERE x = "y \\" z"'
+                )
+            )
+        ).toEqual(narrowed([], ['#a']))
+    })
+
+    test('a read after a link or an embed, an odd string and the other calls stay asked', () => {
+        for (const query of [
+            'TABLE link(up).state FROM #a WHERE public_note',
+            'TABLE link(up) .state FROM #a WHERE public_note',
+            'TABLE embed(link(up))[0] FROM #a WHERE public_note',
+            'TABLE link(up)["state"] FROM #a WHERE public_note',
+            'TABLE elink("https://x", "y") FROM #a WHERE public_note',
+            'TABLE meta(file.link).path FROM #a WHERE public_note',
+            'TABLE outgoing(x) FROM #a WHERE public_note',
+            'TABLE link(up FROM #a WHERE public_note',
+            'TABLE "open FROM #a WHERE public_note',
+            'TABLE x FROM #a WHERE public_note = "a" AND this.state',
+            'TABLE x FROM #a WHERE "a" FLATTEN y',
+            'TABLE x FROM #a WHERE public_note GROUP BY "x"',
+            'TABLE x FROM #a WHERE y = "z" FROM #b'
+        ]) {
+            expect(queryShape(block(query))).toEqual(ASK)
+        }
     })
 
     test('another kind of query, an inline marker or a JS marker is asked', () => {
@@ -162,7 +238,7 @@ describe('the safe shape of a query (R131)', () => {
             queryShape(
                 block('LIST FROM #a AND [[Seed library]] WHERE rating >= 10.25 SORT file.name')
             )
-        ).toEqual(linked('Seed library'))
+        ).toEqual(narrowed(['Seed library'], ['#a']))
         for (const where of ['p1.2k > 0', 'x > 1.2k', 'p1.2 > 0', 'x_1.2 > 0', 'x > 1.2.3']) {
             expect(queryShape(block(`LIST FROM #a AND [[Seed library]] WHERE ${where}`))).toEqual(
                 ASK
@@ -194,15 +270,24 @@ const noteWith = (...queries: string[]): string =>
         ''
     ].join('\n')
 
-/** Links as Obsidian resolves them: by the base name, from any note. */
-function linksOf(outgoing: Record<string, readonly string[]>, files: readonly string[]): NoteLinks {
+/**
+ * Links as Obsidian resolves them: by the base name, from any note. A note of
+ * `outgoing` carries the tags of `tags`, by default `#a` and `#b`.
+ */
+function linksOf(
+    outgoing: Record<string, readonly string[]>,
+    files: readonly string[],
+    tags: Record<string, readonly string[]> = {}
+): NoteLinks {
     return {
         resolve: (link) =>
             files.find((file) => file === `${link}.md` || file.endsWith(`/${link}.md`)),
         linksOf: (path) => {
             const targets = outgoing[path]
             return targets === undefined ? undefined : new Set(targets)
-        }
+        },
+        tagsOf: (path) =>
+            outgoing[path] === undefined ? undefined : new Set(tags[path] ?? ['#a', '#b'])
     }
 }
 
@@ -326,7 +411,8 @@ describe('the notes whose list can change (R131)', () => {
         const links = (target: string): NoteLinks => ({
             resolve: (link, from) =>
                 link === 'Seed library' && from.startsWith('Lists/') ? NEAR : undefined,
-            linksOf: () => new Set([target])
+            linksOf: () => new Set([target]),
+            tagsOf: () => new Set(['#a'])
         })
         expect(changedLists([holder], [WRITTEN], links(SEEDS))).toEqual({
             asked: [],
@@ -374,10 +460,94 @@ describe('the notes whose list can change (R131)', () => {
                 asked.push({ link, from })
                 return SEEDS
             },
-            linksOf: () => new Set([SEEDS])
+            linksOf: () => new Set([SEEDS]),
+            tagsOf: () => new Set(['#a'])
         }
         expect(changedLists([SEED_LIST], [WRITTEN], links).asked).toEqual([SEED_LIST.path])
         expect(asked).toEqual([{ link: 'Seed library', from: SEED_LIST.path }])
+    })
+
+    describe('the self link and the tags of the FROM (issue 186)', () => {
+        const HOLDER = 'Kinds/Seed kind.md'
+        const MAIN = {
+            path: HOLDER,
+            text: noteWith(
+                'LIST FROM #kind/thing AND [[]] WHERE public_note = true SORT file.name ASC'
+            )
+        }
+        const FILES_HERE = [...FILES, HOLDER]
+
+        test('the self link: asked when a written note links to the holder, left out when none does', () => {
+            const tags = { [WRITTEN]: ['#kind/thing'] }
+            expect(
+                changedLists([MAIN], [WRITTEN], linksOf({ [WRITTEN]: [HOLDER] }, FILES_HERE, tags))
+            ).toEqual({ asked: [HOLDER], leftOut: [] })
+            expect(
+                changedLists([MAIN], [WRITTEN], linksOf({ [WRITTEN]: [SEEDS] }, FILES_HERE, tags))
+            ).toEqual({ asked: [], leftOut: [HOLDER] })
+        })
+
+        test('a written note that links to the holder but lacks the tag leaves it out', () => {
+            const links = linksOf({ [WRITTEN]: [HOLDER] }, FILES_HERE, {
+                [WRITTEN]: ['#kind/other']
+            })
+            expect(changedLists([MAIN], [WRITTEN], links).leftOut).toEqual([HOLDER])
+        })
+
+        test('the link and the tags must hold for one written note', () => {
+            const links = linksOf({ [WRITTEN]: [HOLDER], [OTHER]: [] }, FILES_HERE, {
+                [WRITTEN]: ['#other'],
+                [OTHER]: ['#kind/thing']
+            })
+            expect(changedLists([MAIN], [WRITTEN, OTHER], links).leftOut).toEqual([HOLDER])
+        })
+
+        const tagged = (query: string): { path: string; text: string } => ({
+            path: 'Lists/Tagged.md',
+            text: noteWith(query)
+        })
+        const FORMS = [
+            'LIST FROM #kind WHERE public_note = true SORT file.name ASC',
+            'LIST FROM #kind AND !#kind/old AND -#draft WHERE public_note = true SORT file.name ASC',
+            'LIST FROM #kind AND (#herbs OR #roots) WHERE public_note = true SORT file.name ASC'
+        ]
+
+        test('each tag form: asked when a written note carries the tag or a sub-tag, in any letter case', () => {
+            for (const form of FORMS) {
+                for (const tag of ['#kind', '#kind/thing', '#Kind/Deep/Tag', '#KIND']) {
+                    const links = linksOf({ [WRITTEN]: [] }, FILES, { [WRITTEN]: [tag] })
+                    expect(changedLists([tagged(form)], [WRITTEN], links).asked).toEqual([
+                        'Lists/Tagged.md'
+                    ])
+                }
+            }
+        })
+
+        test('each tag form: left out when no written note carries the tag', () => {
+            for (const form of FORMS) {
+                for (const tags of [[], ['#kinds'], ['#other/kind'], ['#herbs']]) {
+                    const links = linksOf({ [WRITTEN]: [] }, FILES, { [WRITTEN]: tags })
+                    expect(changedLists([tagged(form)], [WRITTEN], links).leftOut).toEqual([
+                        'Lists/Tagged.md'
+                    ])
+                }
+            }
+        })
+
+        test('each tag form: asked, with the reason, when Obsidian does not know the tags of a written note', () => {
+            for (const form of FORMS) {
+                const links: NoteLinks = {
+                    resolve: () => undefined,
+                    linksOf: () => new Set(),
+                    tagsOf: () => undefined
+                }
+                expect(changedLists([tagged(form)], [WRITTEN], links)).toEqual({
+                    asked: ['Lists/Tagged.md'],
+                    leftOut: [],
+                    linksUnknown: WRITTEN
+                })
+            }
+        })
     })
 
     test('with no written note, no list of the safe shape can change', () => {

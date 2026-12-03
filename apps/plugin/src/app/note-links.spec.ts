@@ -31,48 +31,65 @@ function cacheWith(metadata: Metadata, resolved: Record<string, number> = {}): L
 
 const same = (path: string): string => path
 
+/** The tags of every note of the stand-in: the tag of the query of `LIST`. */
+const gardenTags = (): string[] => ['#garden']
+
 describe('the links of Obsidian for the refresh after a run (R131)', () => {
     test('a note is asked when a written note links to the named note through a property', () => {
         const links = obsidianLinks(
             cacheWith({ frontmatterLinks: [{ link: 'Seed library' }] }),
-            same
+            same,
+            gardenTags
         )
         expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
     })
 
     test('a note is asked when a written note embeds the named note', () => {
-        const links = obsidianLinks(cacheWith({ embeds: [{ link: 'Seed library#Sowing' }] }), same)
+        const links = obsidianLinks(
+            cacheWith({ embeds: [{ link: 'Seed library#Sowing' }] }),
+            same,
+            gardenTags
+        )
         expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
     })
 
     test('a note is asked when a written note links to the named note with an alias', () => {
         // The cache holds the link text without its alias (`[[Seed library|seeds]]`).
-        const links = obsidianLinks(cacheWith({ links: [{ link: 'Seed library' }] }), same)
+        const links = obsidianLinks(
+            cacheWith({ links: [{ link: 'Seed library' }] }),
+            same,
+            gardenTags
+        )
         expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
     })
 
     test('the resolved links of Obsidian count too', () => {
-        const links = obsidianLinks(cacheWith({}, { [SEEDS]: 1 }), same)
+        const links = obsidianLinks(cacheWith({}, { [SEEDS]: 1 }), same, gardenTags)
         expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
     })
 
     test('a written note that links elsewhere leaves the note out', () => {
-        const links = obsidianLinks(cacheWith({ links: [{ link: 'Tomato sowing' }] }), same)
+        const links = obsidianLinks(
+            cacheWith({ links: [{ link: 'Tomato sowing' }] }),
+            same,
+            gardenTags
+        )
         expect(changedLists([LIST], [WRITTEN], links)).toEqual({ asked: [], leftOut: [LIST.path] })
     })
 
     test('a note that Obsidian does not know, or a twin, asks the note', () => {
         expect(
-            changedLists([LIST], ['Notes/Gone.md'], obsidianLinks(cacheWith({}), same)).asked
+            changedLists([LIST], ['Notes/Gone.md'], obsidianLinks(cacheWith({}), same, gardenTags))
+                .asked
         ).toEqual([LIST.path])
         const twin = (path: string): string | undefined => (path === WRITTEN ? undefined : path)
-        expect(changedLists([LIST], [WRITTEN], obsidianLinks(cacheWith({}), twin)).asked).toEqual([
-            LIST.path
-        ])
+        expect(
+            changedLists([LIST], [WRITTEN], obsidianLinks(cacheWith({}), twin, gardenTags)).asked
+        ).toEqual([LIST.path])
         const holder = (path: string): string | undefined => (path === LIST.path ? undefined : path)
-        expect(changedLists([LIST], [WRITTEN], obsidianLinks(cacheWith({}), holder)).asked).toEqual(
-            [LIST.path]
-        )
+        expect(
+            changedLists([LIST], [WRITTEN], obsidianLinks(cacheWith({}), holder, gardenTags)).asked
+        ).toEqual([LIST.path])
     })
 
     test('the paths go to Obsidian by their Obsidian path', () => {
@@ -86,9 +103,34 @@ describe('the links of Obsidian for the refresh after a run (R131)', () => {
                     return cache.getCache(path)
                 }
             },
-            (path) => (path === 'Notes/Tomato sowing.md' ? WRITTEN : path)
+            (path) => (path === 'Notes/Tomato sowing.md' ? WRITTEN : path),
+            gardenTags
         )
         expect(links.linksOf('Notes/Tomato sowing.md')).toEqual(new Set())
         expect(asked).toEqual([WRITTEN])
+    })
+})
+
+describe('the tags of Obsidian for the refresh after a run (R131, issue 186)', () => {
+    test('the tags of a written note come from its metadata, and a note with none known asks every note', () => {
+        const tagged = obsidianLinks(cacheWith({}), same, () => ['#Garden/Beds'])
+        expect(tagged.tagsOf(WRITTEN)).toEqual(new Set(['#Garden/Beds']))
+        expect(tagged.tagsOf('Notes/Gone.md')).toBeUndefined()
+        const unknown = obsidianLinks(cacheWith({}), same, () => null)
+        expect(unknown.tagsOf(WRITTEN)).toBeUndefined()
+        expect(changedLists([LIST], [WRITTEN], unknown).asked).toEqual([LIST.path])
+        const twin = obsidianLinks(
+            cacheWith({}),
+            () => undefined,
+            () => ['#garden']
+        )
+        expect(twin.tagsOf(WRITTEN)).toBeUndefined()
+    })
+
+    test('a written note that links to the named note but lacks the tag leaves the note out', () => {
+        const links = obsidianLinks(cacheWith({ links: [{ link: 'Seed library' }] }), same, () => [
+            '#orchard'
+        ])
+        expect(changedLists([LIST], [WRITTEN], links)).toEqual({ asked: [], leftOut: [LIST.path] })
     })
 })
