@@ -125,6 +125,8 @@ test.describe('an address of a card, with a script (issue 177)', () => {
             'inline'
         )
         expect(new URL(page.url()).hash).toBe('#card-compost')
+        // A wide screen with a script keeps its list hidden, as before: the board has the card.
+        if (isWide(page)) await expect(page.locator('[data-cv-list]')).toBeHidden()
         expect(errors).toEqual([])
     })
 
@@ -231,13 +233,25 @@ test.describe('an address of a card, with no script (issue 177)', () => {
         await expect(page.locator('#canvas-card-1')).not.toBeInViewport()
     })
 
-    test('a desktop opens on the board with its titles; the list follows the choice of the reader', async ({
+    test('a wide screen shows the list too, at the item of the card, under the board; Board hides it again', async ({
         page
     }) => {
         await openAt(page, `${CANVAS}#card-frost`)
         test.skip(!isWide(page), 'the phone is the test above')
         await expect(page.locator(PICTURE)).toBeVisible()
-        await page.locator('label[for="cv-list"]').click()
-        await expect(page.locator('#card-frost')).toBeAttached()
+        await expect(page.locator('[data-cv-list]')).toBeVisible()
+        await expect(page.locator('#card-frost')).toBeInViewport()
+        // The radio button Board still wins: the reader can hide the list.
+        await page.locator('label[for="cv-board"]').click()
+        await expect(page.locator('[data-cv-list]')).toBeHidden()
+        await expect(page.locator(PICTURE)).toBeVisible()
+    })
+
+    test('a wide screen with an address that names no card keeps its list hidden', async ({
+        page
+    }) => {
+        await openAt(page, `${CANVAS}#card-shed`)
+        test.skip(!isWide(page), 'the phone shows the list anyway')
+        await expect(page.locator('[data-cv-list]')).toBeHidden()
     })
 })
