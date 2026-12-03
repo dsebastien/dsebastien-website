@@ -176,7 +176,7 @@ describe('a text card whose one line is an embed that cannot show (issue 175, D2
             lacks: ['hedge map', 'the hedge', 'Private']
         },
         {
-            name: 'an embed of a canvas (until issue 166)',
+            name: 'an embed of a canvas that the build does not publish (issue 166)',
             text: '![[Bed layout.canvas]]',
             lacks: ['Bed layout']
         },
@@ -215,6 +215,18 @@ describe('a text card whose one line is an embed that cannot show (issue 175, D2
         expect(chips(html)).toBe(0)
         expect(html).toContain('Turn the heap every week.')
         expect(html).toContain('src="/-/attachments/bb/sketch.png"')
+    })
+
+    test('an embed of a published canvas is a link to its page, never a board, and no chip (issue 166, D8)', async () => {
+        const { html, markdown } = await formsOf([
+            { ...NODE, id: 'a', type: 'text', text: '![[Beds.canvas]]' },
+            { ...NODE, id: 'b', type: 'text', text: 'See [[beds.CANVAS#North|the beds]]', y: 300 }
+        ])
+        expect(chips(html)).toBe(0)
+        expect(html).not.toContain('data-cv-embed')
+        expect(html).toContain('<a href="/Beds.canvas">Beds.canvas</a>')
+        expect(html).toContain('<a href="/Beds.canvas">the beds</a>')
+        expect(markdown).toContain('\n\n![[Beds.canvas]]\n')
     })
 
     test('a card with more than the embed is no chip: the embed is plain text, as on a note page (D6)', async () => {

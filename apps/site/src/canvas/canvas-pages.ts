@@ -1,11 +1,18 @@
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
-import type { ElementContent, Root, RootContent } from 'hast'
+import type { Element, ElementContent, Root, RootContent } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { toHtml } from 'hast-util-to-html'
+import { LinkIndex } from '../../../plugin/src/publishing/links.ts'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
 import { link, plainText } from '../llms.ts'
 import { decode, encode, MARK } from '../rendering/mark.ts'
-import { SitePages, isImageName, type SiteNote, type SitePagesOptions } from '../rendering/page.ts'
+import {
+    SitePages,
+    isImageName,
+    type CanvasLink,
+    type SiteNote,
+    type SitePagesOptions
+} from '../rendering/page.ts'
 import {
     readCleanedCanvas,
     shownCanvas,
@@ -291,12 +298,77 @@ function isPlainTextOnly(html: string): boolean {
     return rest.length === 0 && Array.isArray(classes) && classes.includes('not-published')
 }
 
-/** The two forms of a published canvas. */
+/** The two forms of a published canvas, and its board for an embed. */
 export interface CanvasForms {
     /** The HTML of its page: the board and the list. */
     readonly html: string
     /** Its Markdown form (issue 172). */
     readonly markdown: string
+    /**
+     * Its static board for an embed in a note (issue 166, D16): the picture
+     * of its page in the far view, without what shows near (the HTML of the
+     * cards, the labels of the groups), which needs the module of the board.
+     */
+    readonly embed: string
+}
+
+/**
+ * Where a link path of a note leads among the published canvases with a page
+ * of a build (issue 166): the entry of a note has no item for a canvas, so
+ * the build resolves the link by the rules of the tool ("The target of a link
+ * path"), with those canvases as the only files. With `boardOf`, an embed is
+ * the board of the canvas; without it, a link (a board never holds a board).
+ */
+export function canvasLinksOf(
+    canvases: readonly Pick<PublishedCanvas, 'vaultPath' | 'path'>[],
+    boardOf?: (vaultPath: string) => string | undefined
+): (from: string, linkPath: string) => CanvasLink | undefined {
+    const index = new LinkIndex(canvases.map((canvas) => canvas.vaultPath))
+    const byPath = new Map(canvases.map((canvas) => [canvas.vaultPath, canvas]))
+    return (from, linkPath) => {
+        const target = index.targetOf(linkPath, from)
+        const canvas = target === undefined ? undefined : byPath.get(target)
+        if (canvas === undefined) return undefined
+        const board = boardOf?.(canvas.vaultPath)
+        return board === undefined ? { path: canvas.path } : { path: canvas.path, board }
+    }
+}
+
+/** The picture of the page of a canvas, as an embed shows it: the far view, and nothing that a script needs. */
+function embedOf(html: string): string {
+    const tree: Root = fromHtml(html, { fragment: true })
+    let picture: Element | undefined
+    const find = (nodes: readonly (RootContent | ElementContent)[]): void => {
+        for (const node of nodes) {
+            if (picture !== undefined || node.type !== 'element') continue
+            if (node.tagName === 'svg' && node.properties['dataCvPicture'] !== undefined) {
+                picture = node
+            } else {
+                find(node.children)
+            }
+        }
+    }
+    find(tree.children)
+    if (picture === undefined) return ''
+    const far = (nodes: ElementContent[]): ElementContent[] =>
+        nodes.flatMap((node) => {
+            if (node.type !== 'element') return [node]
+            if (node.properties['dataCvNear'] !== undefined) return []
+            node.children = far(node.children)
+            return [node]
+        })
+    const { viewBox, ariaLabel } = picture.properties
+    return toHtml({
+        ...picture,
+        properties: {
+            viewBox,
+            width: '100%',
+            className: ['block', 'w-full', 'overflow-hidden', 'text-muted'],
+            role: 'group',
+            ariaLabel
+        },
+        children: far(picture.children)
+    })
 }
 
 /** A card as the page and the Markdown form show it. */
@@ -335,6 +407,8 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
     }
     const keyOf = (canvas: PublishedCanvas, node: CanvasNode): string =>
         `${canvas.vaultPath}#${node.id}`
+    /** The vault path that the links of each card are read from: the canvas, or the note of a card of a whole note. */
+    const linksFrom = new Map<string, string>()
     const shown = new Map<string, Canvas>()
     const cardNotes: SiteNote[] = []
     const wholeNotes = new Set<string>()
@@ -362,6 +436,7 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
                 const text = await build.markup(node.text)
                 const embed = loneEmbedOf(text)
                 if (embed !== undefined) loneEmbeds.set(key, embed)
+                linksFrom.set(key, canvas.vaultPath)
                 cardNotes.push({
                     vaultPath: key,
                     path: canvas.path,
@@ -379,6 +454,7 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
                 if (heading === undefined || heading === firstHeading(source)) {
                     // A card of a whole note (D7), or of the heading that is its title (D23).
                     wholeNotes.add(key)
+                    linksFrom.set(key, note.vaultPath)
                     cardNotes.push({
                         vaultPath: key,
                         path: note.path,
@@ -402,7 +478,13 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
             })
         }
     }
-    const pages = new SitePages([...build.siteNotes, ...cardNotes], build.options)
+    // A link of a card to a canvas leads to its page; an embed of a canvas in
+    // a card is a link too, never a board (D8, issue 166).
+    const canvasLink = canvasLinksOf(build.canvases)
+    const pages = new SitePages([...build.siteNotes, ...cardNotes], {
+        ...build.options,
+        canvasOf: (from, linkPath) => canvasLink(linksFrom.get(from) ?? from, linkPath)
+    })
     // A text card whose one line is an embed that cannot show is a withheld
     // card (issue 175, D27): its note or file is not published in this build,
     // so the page step would show its link text, or it is a view of the Bases
@@ -493,12 +575,14 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
             cards.set(node, card)
             return card
         }
+        const html = renderCanvas(read, {
+            title: canvas.title,
+            cardOf,
+            imageOf: (file) => canvas.attachments.find((item) => item.link === file)
+        })
         result.set(canvas.vaultPath, {
-            html: renderCanvas(read, {
-                title: canvas.title,
-                cardOf,
-                imageOf: (file) => canvas.attachments.find((item) => item.link === file)
-            }),
+            html,
+            embed: embedOf(html),
             markdown: canvasMarkdown(read, {
                 title: canvas.title,
                 url: siteUrl(canvas.path),

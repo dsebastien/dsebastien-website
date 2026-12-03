@@ -405,9 +405,10 @@ function withOwnLinks(nodes: ElementContent[], path: string): ElementContent[] {
     return nodes
 }
 
-/** True for what a paragraph cannot hold: an embed of a note, or a block of cards. */
+/** True for what a paragraph cannot hold: an embed of a note or of a canvas, or a block of cards. */
 function isBlock(node: ElementContent): boolean {
     if (node.type !== 'element' || node.tagName !== 'div') return false
+    if (node.properties['dataCvEmbed'] !== undefined) return true
     const classes = node.properties['className']
     return (
         Array.isArray(classes) && (classes.includes('note-embed') || classes.includes('link-cards'))
@@ -486,6 +487,14 @@ function hostOf(url: string): string {
     }
 }
 
+/** A published canvas with a page, as a link of a note leads to it (issue 166, D16). */
+export interface CanvasLink {
+    /** The canonical path of its page. */
+    readonly path: string
+    /** Its static board (one `svg`), for an embed; with none, an embed is a link (a board never holds a board). */
+    readonly board?: string
+}
+
 /** What the build gives the page step. */
 export interface SitePagesOptions {
     /**
@@ -504,6 +513,12 @@ export interface SitePagesOptions {
      * card shows the text of its link.
      */
     readonly noteCardOf?: (vaultPath: string) => NoteCard | undefined
+    /**
+     * The published canvas with a page that a link path leads to, from the
+     * vault path of the note that holds the link (issue 166): the entry of a
+     * note has no item for a canvas. Without it, a link to a canvas is plain text.
+     */
+    readonly canvasOf?: (from: string, linkPath: string) => CanvasLink | undefined
 }
 
 function textOf(value: string): ElementContent {
@@ -559,6 +574,7 @@ export class SitePages {
     readonly #addressOf: (address: string) => string | undefined
     readonly #previewOf: (target: PreviewTarget) => LinkPreview | undefined
     readonly #noteCardOf: (vaultPath: string) => NoteCard | undefined
+    readonly #canvasOf: (from: string, linkPath: string) => CanvasLink | undefined
     readonly #read = new Map<string, ReadNote>()
     /** The backlinks of each note of the build by its vault path, made at the first question. */
     #backlinks: Map<string, Backlink[]> | undefined
@@ -575,6 +591,7 @@ export class SitePages {
             ((address) => (paths.has(address.split(/[?#]/u)[0] ?? '') ? address : undefined))
         this.#previewOf = options.previewOf ?? (() => undefined)
         this.#noteCardOf = options.noteCardOf ?? (() => undefined)
+        this.#canvasOf = options.canvasOf ?? (() => undefined)
     }
 
     /**
@@ -676,9 +693,10 @@ export class SitePages {
             return file.url
         }
         const target = this.#targetOf(note, linkPath)
-        return target === undefined
-            ? undefined
-            : `${target.path}${this.#fragmentOf(target, fragment)}`
+        if (target !== undefined) {
+            return `${target.path}${this.#fragmentOf(target, fragment)}`
+        }
+        return note.links.has(linkPath) ? undefined : this.#canvasOf(vaultPath, linkPath)?.path
     }
 
     /**
@@ -870,6 +888,16 @@ export class SitePages {
         const vaultPath = note.links.get(linkPath)
         const target = vaultPath === undefined ? undefined : this.#readNote(vaultPath)
         if (target === undefined) {
+            // A canvas gives no item of the links of a note: the build resolves it (issue 166).
+            const canvas =
+                vaultPath === undefined ? this.#canvasOf(note.vaultPath, linkPath) : undefined
+            if (canvas !== undefined) {
+                return [
+                    embed && canvas.board !== undefined && stack.length < EMBED_DEPTH
+                        ? this.#board(canvas.board, canvas.path)
+                        : make('a', { href: canvas.path }, inner)
+                ]
+            }
             // Business rule 5: no page for a note that is not published.
             return [notPublished(inner)]
         }
@@ -917,6 +945,37 @@ export class SitePages {
             [...stack, target.vaultPath]
         )
         return make('div', { className: ['note-embed'], dataEmbedOf: target.path }, children)
+    }
+
+    /**
+     * The embed of a canvas (D16): its static board, as wide as the column,
+     * with no button, no switch and no list, then a link to its page. Its ids
+     * take the prefix of the embed, so two embeds of one canvas hold no id
+     * two times. Only the classes of the main CSS file, and no script.
+     */
+    #board(board: string, path: string): Element {
+        const svg = fromHtml(board, { fragment: true }).children.find(
+            (node): node is Element => node.type === 'element' && node.tagName === 'svg'
+        )
+        const picture: ElementContent[] = []
+        if (svg !== undefined) {
+            withPrefix(svg, `e${String((this.#embeds += 1))}-`)
+            picture.push(svg)
+        }
+        return make(
+            'div',
+            {
+                className: ['rounded-card', 'border', 'border-border'],
+                dataCvEmbed: true,
+                dataPagefindIgnore: true
+            },
+            [
+                ...picture,
+                make('div', { className: ['border-t', 'border-border', 'px-3', 'py-1'] }, [
+                    make('a', { href: path }, [textOf('Open the canvas')])
+                ])
+            ]
+        )
     }
 
     /** A block of link cards: the cards that can show, or nothing (CARD-05). */

@@ -387,29 +387,37 @@
         {
             "id": "embed-canvas",
             "note": "50 Field guide/Embeds/Embed of a canvas.md",
-            "covers": "A canvas is no attachment (issue 160): until the page of a canvas exists, an embed of a canvas is plain text, never a link and never the bytes of the canvas (business rule 5, REN-11).",
+            "covers": "An embed of a published canvas is its board, as wide as the column of the text, with a link to its page, and with no button, no switch and no list (issue 166, D16); never a link to the bytes of the canvas (REN-11). A canvas that is not published is plain text (business rule 5).",
             "source": "^!\\[\\[Bed layout\\.canvas\\]\\]$",
             "checks": [
                 {
-                    "has": "a",
-                    "text": "Bed layout",
-                    "count": 0
+                    "has": "div[data-cv-embed][data-pagefind-ignore] > svg[aria-label=\"The board of Bed layout\"]",
+                    "count": 1
+                },
+                {
+                    "has": "div[data-cv-embed] a[href=\"/50+Field+guide/Bed+layout.canvas\"]",
+                    "text": "Open the canvas",
+                    "count": 1
                 },
                 {
                     "has": ".not-published",
-                    "text": "Bed layout"
+                    "count": 0
+                },
+                {
+                    "hasText": "North bed",
+                    "count": 1
                 },
                 {
                     "lacks": "/-/attachments/"
                 },
                 {
-                    "lacks": ".canvas\""
+                    "lacks": "foreignObject"
                 },
                 {
-                    "lacks": "North bed"
+                    "lacks": "<button"
                 },
                 {
-                    "lacks": "Compost basics"
+                    "lacks": "style="
                 },
                 {
                     "lacks": "![["

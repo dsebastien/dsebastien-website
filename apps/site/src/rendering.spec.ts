@@ -27,6 +27,12 @@ const SITE = fileURLToPath(new URL('..', import.meta.url))
 /** The note that the tests never select (catalog entry link-to-unpublished-note). */
 const NEVER_SELECTED = '10 Garden/Winter plan (draft).md'
 
+/**
+ * The canvas that the form `embed-canvas` embeds (issue 166): the queue lists
+ * no canvas, so the test selects it by its path, as the command line does.
+ */
+const EMBEDDED_CANVAS = '50 Field guide/Bed layout.canvas'
+
 /** The forms that the site does not render yet. Empty at the end of issue 45. */
 const PENDING = new Set<string>([])
 
@@ -58,7 +64,7 @@ beforeAll(async () => {
     })
     const queue = await status(device)
     const planned = await plan(device, {
-        include: queue.new.filter((path) => path !== NEVER_SELECTED)
+        include: [...queue.new.filter((path) => path !== NEVER_SELECTED), EMBEDDED_CANVAS]
     })
     await publish(device, planned.id, {
         time: '2031-05-01T00:00:00Z',

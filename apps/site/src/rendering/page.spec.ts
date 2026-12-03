@@ -530,6 +530,123 @@ describe('embeds of notes (REN-01)', () => {
     })
 })
 
+describe('links and embeds of a canvas (issue 166, D16)', () => {
+    /** A board as the page of a canvas draws it: one pattern of an image behind a group. */
+    const BOARD =
+        '<svg viewBox="0 0 10 10" width="100%" class="block w-full overflow-hidden text-muted" role="group" aria-label="The board of Beds"><pattern id="cv-bg-1"></pattern><rect fill="url(#cv-bg-1)"></rect></svg>'
+    const EMBED = (prefix: string): string =>
+        `<div class="rounded-card border border-border" data-cv-embed data-pagefind-ignore><svg viewBox="0 0 10 10" width="100%" class="block w-full overflow-hidden text-muted" role="group" aria-label="The board of Beds"><pattern id="${prefix}cv-bg-1"></pattern><rect fill="url(#${prefix}cv-bg-1)"></rect></svg><div class="border-t border-border px-3 py-1"><a href="/Beds.canvas">Open the canvas</a></div></div>`
+    const asked: [string, string][] = []
+    /** The published canvases of the test: `Beds.canvas`, with its board; `Plain.canvas`, with none (a card). */
+    const canvasOf = (
+        from: string,
+        linkPath: string
+    ): { path: string; board?: string } | undefined => {
+        asked.push([from, linkPath])
+        if (linkPath === 'Beds.canvas') return { path: '/Beds.canvas', board: BOARD }
+        if (linkPath === 'Plain.canvas') return { path: '/Plain.canvas' }
+        return undefined
+    }
+    const pages = (...notes: SiteNote[]): SitePages => new SitePages(notes, { canvasOf })
+
+    test('a link to a published canvas leads to its page, without the heading', () => {
+        const html = pages(
+            note(
+                'Self.md',
+                '<p>See <note-link data-link="Beds.canvas" data-fragment="North">the beds</note-link>.</p>'
+            )
+        ).render('Self.md')
+        expect(html).toBe('<p>See <a href="/Beds.canvas">the beds</a>.</p>')
+    })
+
+    test('an embed of a published canvas is its board with a link to its page, out of its paragraph', () => {
+        const html = pages(
+            note(
+                'Self.md',
+                '<p>Before<br>\n<note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link>\nafter</p>'
+            )
+        ).render('Self.md')
+        expect(html).toBe(`<p>Before</p>${EMBED('e1-')}<p>
+after</p>`)
+    })
+
+    test('two embeds of one canvas put no id two times on the page', () => {
+        const mark =
+            '<p><note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link></p>'
+        const html = pages(note('Self.md', `${mark}${mark}`)).render('Self.md')
+        expect(html).toBe(`${EMBED('e1-')}${EMBED('e2-')}`)
+    })
+
+    test('a canvas that the build does not show, and a link without the option, are plain text', () => {
+        const markup =
+            '<p><note-link data-link="Private.canvas" data-embed="">Private.canvas</note-link> <note-link data-link="Private.canvas">plans</note-link></p>'
+        const shown =
+            '<p><span class="not-published">Private.canvas</span> <span class="not-published">plans</span></p>'
+        expect(pages(note('Self.md', markup)).render('Self.md')).toBe(shown)
+        expect(
+            new SitePages([
+                note('Self.md', '<p><note-link data-link="Beds.canvas">beds</note-link></p>')
+            ]).render('Self.md')
+        ).toBe('<p><span class="not-published">beds</span></p>')
+    })
+
+    test('a link path of the links of the note is a note: a note that is not published stays plain text', () => {
+        const html = pages(
+            note('Self.md', '<p><note-link data-link="Beds.canvas">beds</note-link></p>', {
+                'Beds.canvas': 'Beds.canvas.md'
+            })
+        ).render('Self.md')
+        expect(html).toBe('<p><span class="not-published">beds</span></p>')
+    })
+
+    test('a canvas with no board (in a card of a canvas) is a link, never a board', () => {
+        const html = pages(
+            note(
+                'Self.md',
+                '<p><note-link data-link="Plain.canvas" data-embed="">Plain.canvas</note-link></p>'
+            )
+        ).render('Self.md')
+        expect(html).toBe('<p><a href="/Plain.canvas">Plain.canvas</a></p>')
+    })
+
+    test('the link path is resolved from the note that holds it, also in an embed of a note', () => {
+        asked.length = 0
+        pages(
+            note('Self.md', '<p><note-link data-link="Inner" data-embed="">Inner</note-link></p>', {
+                Inner: 'Folder/Inner.md'
+            }),
+            note(
+                'Folder/Inner.md',
+                '<p><note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link></p>'
+            )
+        ).render('Self.md')
+        expect(asked).toEqual([['Folder/Inner.md', 'Beds.canvas']])
+    })
+
+    test('an embed of a canvas counts in the depth limit of embeds: past it, a link', () => {
+        const chain = Array.from({ length: EMBED_DEPTH }, (_, index) =>
+            note(
+                `N${String(index)}.md`,
+                `<p><note-link data-link="Beds.canvas" data-embed="">Beds.canvas</note-link></p>${
+                    index + 1 < EMBED_DEPTH
+                        ? `<p><note-link data-link="N${String(index + 1)}" data-embed="">N</note-link></p>`
+                        : ''
+                }`,
+                { [`N${String(index + 1)}`]: `N${String(index + 1)}.md` }
+            )
+        )
+        const html = pages(...chain).render('N0.md')
+        expect(html.match(/data-cv-embed/gu)).toHaveLength(EMBED_DEPTH - 1)
+        expect(html).toContain('<a href="/Beds.canvas">Beds.canvas</a>')
+    })
+
+    test('a link of a property to a published canvas leads to its page', () => {
+        const site = pages(note('Self.md', '<p>Text.</p>'))
+        expect(site.linkOf('Self.md', 'Beds.canvas', 'North')).toBe('/Beds.canvas')
+        expect(site.linkOf('Self.md', 'Private.canvas', '')).toBeUndefined()
+    })
+})
+
 describe('link cards (CARD-01 to CARD-09)', () => {
     const NOTES = { 'Rain barrel': 'Rain barrel.md', 'Draft': 'Draft.md' }
     const card = (inner: string): string => `<link-card>${inner}</link-card>`

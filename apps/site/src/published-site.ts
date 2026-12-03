@@ -54,6 +54,7 @@ import {
     CANVAS_LABEL,
     canvasDescription,
     canvasFormsOf,
+    canvasLinksOf,
     type CanvasForms
 } from './canvas/canvas-pages.ts'
 import { markdownProcessor } from './rendering/markup.ts'
@@ -277,10 +278,14 @@ async function read(): Promise<PublishedSite> {
             propertyLinks: propertyLinksOf(properties.get(note.vaultPath) ?? {})
         }
     })
+    // The boards of the canvases for their embeds in a note (issue 166),
+    // made with the pages of the canvases before the first note page.
+    const boards = new Map<string, string>()
     const pageOptions: SitePagesOptions = {
         addressOf,
         previewOf: (target) => shown.previewOf?.(target),
-        noteCardOf
+        noteCardOf,
+        canvasOf: canvasLinksOf(canvases, (vaultPath) => boards.get(vaultPath))
     }
     const pages = new SitePages(siteNotes, pageOptions)
     shown.previewOf = await buildPreviews(pages.cardTargets())
@@ -421,6 +426,25 @@ async function read(): Promise<PublishedSite> {
         headers.set(vaultPath, { ...header, title: titles.get(vaultPath)?.title ?? header.title })
     }
     shown.headers = headers
+    // The pages and the Markdown forms of the canvases (issues 165 and 172),
+    // made in one step before the first note page, which can embed a board.
+    const canvasForms: Map<string, CanvasForms> =
+        canvases.length === 0
+            ? new Map<string, CanvasForms>()
+            : await markdownProcessor()
+                  .createRenderer({ syntaxHighlight: false })
+                  .then((renderer) =>
+                      canvasFormsOf({
+                          canvases,
+                          notes,
+                          siteNotes,
+                          options: pageOptions,
+                          readStored: readStoredCanvas,
+                          readNote: readCleanedNote,
+                          markup: async (text) => (await renderer.render(text)).code
+                      })
+                  )
+    for (const [vaultPath, forms] of canvasForms) boards.set(vaultPath, forms.embed)
     const descriptions = uniqueDescriptions(
         notes.map((note) => {
             const header = headers.get(note.vaultPath)
@@ -593,24 +617,8 @@ async function read(): Promise<PublishedSite> {
                 why: item.why
             }
         })
-    // The pages and the Markdown forms of the canvases (issues 165 and 172),
-    // made in one step at the first question.
-    let canvasForms: Promise<Map<string, CanvasForms>> | undefined
-    const formsOf = async (vaultPath: string): Promise<CanvasForms> => {
-        canvasForms ??= markdownProcessor()
-            .createRenderer({ syntaxHighlight: false })
-            .then((renderer) =>
-                canvasFormsOf({
-                    canvases,
-                    notes,
-                    siteNotes,
-                    options: pageOptions,
-                    readStored: readStoredCanvas,
-                    readNote: readCleanedNote,
-                    markup: async (text) => (await renderer.render(text)).code
-                })
-            )
-        const forms = (await canvasForms).get(vaultPath)
+    const formsOf = (vaultPath: string): CanvasForms => {
+        const forms = canvasForms.get(vaultPath)
         if (forms === undefined) {
             throw new Error(`"${vaultPath}" is not a published canvas`)
         }
@@ -621,8 +629,8 @@ async function read(): Promise<PublishedSite> {
         removed,
         canvases,
         removedCanvases,
-        canvasPageOf: async (vaultPath) => (await formsOf(vaultPath)).html,
-        canvasMarkdownOf: async (vaultPath) => (await formsOf(vaultPath)).markdown,
+        canvasPageOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).html),
+        canvasMarkdownOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).markdown),
         canvasNoindex: (vaultPath) => noindexCanvases.has(vaultPath),
         pages,
         propertiesOf: (vaultPath) => {
