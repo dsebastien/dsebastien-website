@@ -291,6 +291,10 @@ export function onBoard(html: string): string {
             const classes = classesOf(node)
             if (isFootnotes(node) || isHidden(classes)) return []
             delete node.properties['id']
+            // The marks of the board (`data-cv*`) are the board's alone.
+            node.properties = Object.fromEntries(
+                Object.entries(node.properties).filter(([name]) => !name.startsWith('dataCv'))
+            )
             if (node.tagName === 'pre') return [codeOnBoard(node)]
             const kept = classes.filter(
                 (name) =>
@@ -390,7 +394,8 @@ function titleText(title: string, box: Box): string {
         (text, index) =>
             `<tspan x="${x}" y="${String(Math.round((first + index * line) * 100) / 100)}">${escaped(text)}</tspan>`
     )
-    return `<text class="text-primary" font-size="${String(shown.size)}" font-weight="600" fill="currentColor" text-anchor="middle" dominant-baseline="central">${lines.join('')}</text>`
+    // One space between the lines, in the text: a screen reader hears the words apart.
+    return `<text class="text-primary" font-size="${String(shown.size)}" font-weight="600" fill="currentColor" text-anchor="middle" dominant-baseline="central">${lines.join(' ')}</text>`
 }
 
 /** The board: groups, then edges, then cards in the drawing order (D26). */
@@ -472,7 +477,8 @@ function board(
         )
     }
     const box = `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`
-    return `<figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture>${parts.join('')}</svg>${controls()}</div></figure>`
+    // A canvas of 400 cards is 400 stops of the keys: a link past the board, to its bar, shows on focus.
+    return `<figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><a class="skip-link" href="#cv-bar">Skip the board</a><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture>${parts.join('')}</svg>${controls()}</div></figure>`
 }
 
 /** A button of the bar of a board, with its icon (the icons of the graphs). */
@@ -497,7 +503,7 @@ function controls(): string {
             '<path class="group-aria-pressed:hidden" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="hidden group-aria-pressed:inline" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
         )
     ]
-    return `<div class="flex justify-end gap-1 border-t border-border px-3 py-1" data-cv-controls hidden>${buttons.join('')}</div>`
+    return `<div class="flex justify-end gap-1 border-t border-border px-3 py-1" id="cv-bar" data-cv-controls hidden>${buttons.join('')}</div>`
 }
 
 /** The title of a node for the list and the edges. */

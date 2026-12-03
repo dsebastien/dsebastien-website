@@ -580,6 +580,49 @@ describe('a large canvas, far', () => {
         expect(shown()).toBe(0)
         expect(document.activeElement).toBe(card)
     })
+
+    test('a first view from far changes no attribute of the cards: the static board is far', async () => {
+        const nodes: Canvas['nodes'] = Array.from({ length: 4 }, (_, index) => ({
+            id: `n${String(index)}`,
+            type: 'text' as const,
+            text: `Bed ${String(index)}`,
+            x: index * 4000,
+            y: 0,
+            width: 3000,
+            height: 2000
+        }))
+        document.body.innerHTML = renderCanvas(
+            { nodes, edges: [] },
+            { title: 'Far', cardOf: () => ({ title: 'Bed', html: '<p>Bed</p>' }) }
+        )
+        const figure = document.querySelector<HTMLElement>('[data-cv-board]')
+        const picture = document.querySelector<SVGSVGElement>('[data-cv-picture]')
+        if (figure === null || picture === null) throw new Error('no board')
+        Object.defineProperty(picture, 'getBoundingClientRect', {
+            value: () => ({
+                left: 0,
+                top: 0,
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+                right: 800,
+                bottom: 600
+            })
+        })
+        const parts = (): string[] =>
+            [...picture.querySelectorAll('[data-cv-near],[data-cv-far]')].map(
+                (part) => part.getAttribute('display') ?? ''
+            )
+        // A mark that the module would undo if it wrote the far view again.
+        picture.querySelector('foreignObject')?.setAttribute('display', 'inline')
+        const before = parts()
+        startBoard(figure)
+        await Promise.resolve()
+
+        expect(before).toContain('inline')
+        expect(parts()).toEqual(before)
+    })
 })
 
 describe('a large canvas', () => {

@@ -228,15 +228,38 @@ export const TITLE_WIDTH = 36
 /** The share of the shorter side of a box that its margin takes, on each side. */
 const TITLE_MARGIN = 0.08
 
-/** A character as wide as its size: CJK, kana, hangul, an emoji. */
-const WIDE =
-    /[\p{Ideographic}\p{Extended_Pictographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+/**
+ * The width of each class of characters, in sizes of the type: a safe guess,
+ * wider than the letters of the site at weight 600 (Noto Sans and the fonts
+ * of the systems after it), so a title stays in its card. The first class
+ * that holds a character gives its width; any other character is 0.65. Only
+ * the build reads it: the module of the board does not import this file.
+ */
+const WIDTHS: readonly (readonly [RegExp, number])[] = [
+    // A mark that joins the character before it: a combining mark, a variation selector, the joiner.
+    [/[\p{M}‍]/u, 0],
+    [/[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u, 1],
+    [/\p{Extended_Pictographic}/u, 1.4],
+    [/\s/u, 0.3],
+    [/[fijlrtI.,:;'"!|()[\]{}-]/u, 0.45],
+    [/[mwMW@%…]/u, 1],
+    [/\p{Lu}/u, 0.8]
+]
 
-/** The width of a text in its type, in sizes of the type: a CJK character or an emoji is wide. */
+/** The width of a text in its type, in sizes of the type (`WIDTHS`). */
 function widthOf(text: string): number {
     let width = 0
-    for (const character of text) width += WIDE.test(character) ? 1 : 0.6
+    for (const character of text) {
+        width += WIDTHS.find(([kind]) => kind.test(character))?.[1] ?? 0.65
+    }
     return width
+}
+
+/** The width of the lines of a title: a line before another one ends with the space between them. */
+function linesWidth(lines: readonly string[]): number {
+    return Math.max(
+        ...lines.map((line, index) => widthOf(index < lines.length - 1 ? `${line} ` : line))
+    )
 }
 
 /** The words of a title on lines of at most `room` sizes of the type (a longer word is a line of its own). */
@@ -253,16 +276,37 @@ function wrapped(words: readonly string[], room: number): string[] {
     return lines
 }
 
+const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' })
+
+/**
+ * The first characters of a word that fit in `TITLE_WIDTH` with an ellipsis,
+ * cut between two characters as a reader sees them (never inside a pair of
+ * surrogates, a joined emoji or a letter with its marks).
+ */
+function cutWord(word: string): string {
+    let kept = ''
+    for (const { segment } of GRAPHEMES.segment(word)) {
+        if (widthOf(`${kept}${segment}…`) > TITLE_WIDTH) break
+        kept += segment
+    }
+    return `${kept}…`
+}
+
 /**
  * The title of a card in the far view (D22): the largest type with which its
  * words fill the box with a margin, on one to `TITLE_LINES` lines, 1.2 sizes
  * apart. A title wider than `TITLE_WIDTH` keeps its first words and ends with
- * an ellipsis. No title for a text with no word.
+ * an ellipsis; a first word that is wider alone is cut by characters. No
+ * title for a text with no word.
  */
 export function titleLines(title: string, box: Box): TitleLines | undefined {
     const all = title.split(/\s+/u).filter((word) => word !== '')
     const words: string[] = []
     for (const word of all) {
+        if (words.length === 0 && widthOf(word) > TITLE_WIDTH) {
+            words.push(cutWord(word))
+            break
+        }
         if (words.length > 0 && widthOf([...words, word].join(' ')) > TITLE_WIDTH) {
             words[words.length - 1] = `${words.at(-1) ?? ''}…`
             break
@@ -282,7 +326,7 @@ export function titleLines(title: string, box: Box): TitleLines | undefined {
             room *= 1.05
             lines = wrapped(words, room)
         }
-        const widest = Math.max(...lines.map(widthOf))
+        const widest = linesWidth(lines)
         const size = Math.floor(Math.min(width / widest, height / (lines.length * 1.2)))
         if (best === undefined || size > best.size) best = { size, lines }
     }

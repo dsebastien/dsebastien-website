@@ -21,8 +21,47 @@ describe('the title of a card in the far view (titleLines)', () => {
         const title = titleLines('Compost', { x: 0, y: 0, width: 400, height: 400 })
 
         expect(title?.lines).toEqual(['Compost'])
-        // 400 less a margin of 8 percent on each side, for 7 characters of 0.6 sizes.
-        expect(title?.size).toBe(Math.floor(336 / (7 * 0.6)))
+        // 400 less a margin of 8 percent on each side, for the widths of the
+        // table: C 0.8, m 1, t 0.45, and four other small letters of 0.65.
+        expect(title?.size).toBe(Math.floor(336 / (0.8 + 1 + 0.45 + 4 * 0.65)))
+    })
+
+    test('the width guess is safe for wide letters, capitals and emoji', () => {
+        const box = { x: 0, y: 0, width: 1000, height: 200 }
+        // Six W and six M: 12 sizes and a space (0.3), on one line in a flat box.
+        expect(titleLines('WWWWWW MMMMMM', box)?.size).toBe(Math.floor(968 / 12.3))
+        // A capital is 0.8, an emoji 1.4, a mark that joins 0.
+        expect(titleLines('ABC', box)?.size).toBe(Math.floor(Math.min(968 / 2.4, 168 / 1.2)))
+        const leaf = titleLines('🌿🌿🌿', { x: 0, y: 0, width: 1000, height: 1000 })
+        expect(leaf?.size).toBe(Math.floor(840 / 4.2))
+        const joined = titleLines('été', { x: 0, y: 0, width: 1000, height: 1000 })
+        expect(joined?.size).toBe(Math.floor(840 / (2 * 0.65 + 0.45)))
+    })
+
+    test('a line followed by another counts the space between them', () => {
+        // Two words of 5 W in a square: 2 lines, the first 5 W and a space.
+        const title = titleLines('WWWWW WWWWW', { x: 0, y: 0, width: 1000, height: 1000 })
+        expect(title?.lines).toEqual(['WWWWW', 'WWWWW'])
+        expect(title?.size).toBe(Math.floor(840 / 5.3))
+    })
+
+    test('a first word wider than the limit is cut by characters, never inside a character', () => {
+        const box = { x: 0, y: 0, width: 1600, height: 900 }
+        const family = '👨‍👩‍👧'
+        for (const word of ['x'.repeat(300), '漢'.repeat(120), family.repeat(40), 'é'.repeat(90)]) {
+            const shown = titleLines(word, box)?.lines.join('') ?? ''
+            expect(shown.endsWith('…')).toBe(true)
+            const kept = shown.slice(0, -1)
+            expect(word.startsWith(kept)).toBe(true)
+            const graphemes = [
+                ...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(word)
+            ]
+            const cuts = new Set(graphemes.map(({ index }) => index))
+            expect(cuts.has(kept.length)).toBe(true)
+        }
+        // The family emoji is cut between two families only.
+        const families = titleLines(family.repeat(40), box)?.lines.join('') ?? ''
+        expect(families.slice(0, -1).length % family.length).toBe(0)
     })
 
     test('a longer title takes up to three lines when its type is then larger', () => {
@@ -193,6 +232,63 @@ describe('the static board is the far view (D22)', () => {
         const cards = selectAll('[data-cv-card]', board)
         expect(cards).toHaveLength(3)
         for (const card of cards) expect(toText(card)).not.toContain(NOT_PUBLISHED)
+    })
+
+    test('the lines of a title are apart in its text: a screen reader hears the spaces', () => {
+        const html = renderCanvas(
+            {
+                nodes: [{ id: 'a', type: 'text', text: 'x', x: 0, y: 0, width: 500, height: 360 }],
+                edges: []
+            },
+            { title: 'Plots', cardOf: () => ({ title: 'Sorrel plot 0', html: '<p>x</p>' }) }
+        )
+        const [title] = selectAll('[data-cv-far] text', fromHtml(html, { fragment: true }))
+        if (title === undefined) throw new Error('no title')
+
+        expect(selectAll('tspan', title).length).toBeGreaterThan(1)
+        // The text that the tree of a browser reads: every text node, in order.
+        const raw = (node: Element): string =>
+            node.children
+                .map((child) =>
+                    child.type === 'text' ? child.value : child.type === 'element' ? raw(child) : ''
+                )
+                .join('')
+        expect(raw(title)).toBe('Sorrel plot 0')
+    })
+
+    test('the HTML of a card on the board keeps no mark of the board', () => {
+        const html = renderCanvas(
+            {
+                nodes: [{ id: 'a', type: 'text', text: 'x', x: 0, y: 0, width: 500, height: 360 }],
+                edges: []
+            },
+            {
+                title: 'Marks',
+                cardOf: () => ({
+                    title: 'Marks',
+                    html: '<p data-cv-card data-cv-near data-cv-far data-cv-fit data-cv-controls data-cv-board data-keep="1">x</p>'
+                })
+            }
+        )
+        const [card] = selectAll(
+            '[data-cv-card] foreignObject p',
+            fromHtml(html, { fragment: true })
+        )
+
+        expect(Object.keys(card?.properties ?? {})).toEqual(['dataKeep'])
+    })
+
+    test('a link before the board leads past it, to its bar', () => {
+        const board = page(LARGE)
+        const [figure] = selectAll('[data-cv-board]', board)
+        const [first] = figure?.children ?? []
+        if (first?.type !== 'element') throw new Error('no link')
+
+        expect(first.tagName).toBe('a')
+        expect(first.properties['className']).toEqual(['skip-link'])
+        expect(toText(first)).toBe('Skip the board')
+        expect(first.properties['href']).toBe('#cv-bar')
+        expect(selectAll('#cv-bar[data-cv-controls]', board)).toHaveLength(1)
     })
 })
 

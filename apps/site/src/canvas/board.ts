@@ -90,8 +90,9 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     let box = measure()
     let view: Transform = fitOf(frame, box)
     // Far, a card shows its title; near, its text (D22). The focus in the
-    // text of a card that goes stays on its card.
-    let near: boolean | undefined
+    // text of a card that goes stays on its card. The static board is far:
+    // a first view from far changes nothing.
+    let near = false
     const distance = (): void => {
         const now = view.scale >= NEAR
         if (now === near) return
@@ -113,7 +114,8 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     }
     // A card is a stop of the keys: Enter, or a click, flies to it (D22).
     const fly = (card: Element): void => {
-        const rect = card.querySelector('rect')
+        // The line of the card, never a box of a diagram in its HTML.
+        const rect = card.querySelector(':scope > rect')
         const [x = 0, y = 0, width = 1, height = 1] = ['x', 'y', 'width', 'height'].map((name) =>
             Number(rect?.getAttribute(name))
         )
