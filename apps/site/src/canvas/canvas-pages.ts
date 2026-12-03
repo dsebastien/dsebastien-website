@@ -4,6 +4,8 @@ import { fromHtml } from 'hast-util-from-html'
 import { toHtml } from 'hast-util-to-html'
 import { LinkIndex } from '../../../plugin/src/publishing/links.ts'
 import type { PublishedCanvas, PublishedNote } from '../content-store.ts'
+import type { LinkPreview, PreviewTarget } from '../link-previews/previews.ts'
+import { videoOf } from '../link-previews/video.ts'
 import { link, plainText } from '../llms.ts'
 import { decode, encode, MARK } from '../rendering/mark.ts'
 import { isOutsideText } from '../rendering/outside-text.ts'
@@ -34,7 +36,8 @@ import { EMPTY_CARD, escaped, renderCanvas, type ShownCard } from './render.ts'
 // (D12): a text card is its Markdown; a card of a whole note is the name of
 // the note as a link and the start of its text (D7); any other file card is
 // an embed of its file (a heading or a block of a note, an image, a player,
-// a link: D8, D23); a link card is a plain link (D9). Nothing here reads the
+// a link: D8, D23); a link card is a plain link (D9), and the video card of
+// a note for an address of a video (issue 169, D24, CARD-09). Nothing here reads the
 // vault, and a card of a note that this build does not publish is a chip.
 // The same step makes the Markdown form of each canvas (issue 172, D17) from
 // the same shown canvas and the same cards, so it shows what the page shows.
@@ -104,6 +107,28 @@ export interface CanvasBuild {
     readNote(vaultPath: string): Promise<string>
     /** The markup of a Markdown text, by the Markdown processor of the site. */
     markup(text: string): Promise<string>
+    /**
+     * The previews of the link cards of a video (issue 169), by the reader of
+     * the previews of the notes. Without it, a video card has the previews of
+     * the options only.
+     */
+    readonly previews?: (
+        targets: readonly PreviewTarget[]
+    ) => Promise<(target: PreviewTarget) => LinkPreview | undefined>
+}
+
+/**
+ * True for the address of a link card that is a video card (issue 169, point
+ * 15 of "The build"): a secure address from which `videoOf()`, the function
+ * of the player of CARD-09, reads a video.
+ */
+function isVideoAddress(url: string): boolean {
+    return url.startsWith('https://') && videoOf(url) !== undefined
+}
+
+/** True when the HTML of a page holds a video card with a player: the page then runs the script of the player. */
+export function holdsVideoCard(html: string): boolean {
+    return /<div\b[^>]*\sdata-video-id="/u.test(html)
 }
 
 function nameOf(path: string): string {
@@ -425,6 +450,8 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
     const wholeNotes = new Set<string>()
     /** The text cards whose one content is an embed, with the link path of the embed (issue 175). */
     const loneEmbeds = new Map<string, string>()
+    /** The addresses of the link cards of a video, for their previews (issue 169). */
+    const videos: PreviewTarget[] = []
     for (const canvas of build.canvases) {
         // The second guard (D5): a file card shows only when this build
         // publishes its note or canvas, or has its file as an attachment of
@@ -454,6 +481,18 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
                     markup: text,
                     links: new Map(canvas.links.map((link) => [link.link, link.path])),
                     files
+                })
+                continue
+            }
+            if (node.type === 'link' && isVideoAddress(node.url)) {
+                // The line of a video in a note: the page step makes its video card (CARD-09).
+                videos.push({ url: node.url, video: true })
+                cardNotes.push({
+                    vaultPath: key,
+                    path: canvas.path,
+                    markup: `<${MARK.cards}><${MARK.card} data-url="${escaped(node.url)}" data-video="">${escaped(node.url)}</${MARK.card}></${MARK.cards}>`,
+                    links: new Map(),
+                    files: new Map()
                 })
                 continue
             }
@@ -492,8 +531,13 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
     // A link of a card to a canvas leads to its page; an embed of a canvas in
     // a card is a link too, never a board (D8, issue 166).
     const canvasLink = canvasLinksOf(build.canvases)
+    const previewOf =
+        videos.length === 0 || build.previews === undefined
+            ? undefined
+            : await build.previews(videos)
     const pages = new SitePages([...build.siteNotes, ...cardNotes], {
         ...build.options,
+        previewOf: (target) => previewOf?.(target) ?? build.options?.previewOf?.(target),
         canvasOf: (from, linkPath) => canvasLink(linksFrom.get(from) ?? from, linkPath)
     })
     // A text card whose one line is an embed that cannot show is a withheld
@@ -573,6 +617,13 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
                     title: shownName(html),
                     html: outsideSearch(html, true),
                     markdown: node.text
+                }
+            } else if (node.type === 'link' && isVideoAddress(node.url)) {
+                // The video card of a note (issue 169): far, its title is its host, as every link card.
+                card = {
+                    title: hostOf(node.url),
+                    html: pages.render(keyOf(canvas, node)),
+                    markdown: addressLink(hostOf(node.url), node.url)
                 }
             } else if (node.type === 'link') {
                 card = {

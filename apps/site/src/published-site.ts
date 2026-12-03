@@ -441,7 +441,9 @@ async function read(): Promise<PublishedSite> {
                           options: pageOptions,
                           readStored: readStoredCanvas,
                           readNote: readCleanedNote,
-                          markup: async (text) => (await renderer.render(text)).code
+                          markup: async (text) => (await renderer.render(text)).code,
+                          // The link cards of a video (issue 169) read the previews as the notes do.
+                          previews: buildPreviews
                       })
                   )
     for (const [vaultPath, forms] of canvasForms) boards.set(vaultPath, forms.embed)

@@ -2,7 +2,8 @@
 import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
-import { CANVAS_LABEL, canvasDescription } from '../../../canvas/canvas-pages.ts'
+import { CANVAS_LABEL, canvasDescription, holdsVideoCard } from '../../../canvas/canvas-pages.ts'
+import { videoPlayerScript } from '../../../link-previews/player.ts'
 import { fullTitle } from '../../../page-titles.ts'
 import { publishedSite } from '../../../published-site.ts'
 
@@ -14,7 +15,9 @@ import { publishedSite } from '../../../published-site.ts'
 // title and on the list, issue 173, D18), with the label "Canvas" in place
 // of a note type. It says noindex in a noindex folder only (R103).
 // Its script shows the bar of the board and loads the zoom and the pan at
-// the first use of the board, never with the page (issue 167, R57).
+// the first use of the board, never with the page (issue 167, R57). A page
+// with the video card of a link card of a video runs the inline script of the
+// player of a note page, which loads the player after a click (issue 169).
 
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
@@ -45,4 +48,5 @@ const html = await site.canvasPageOf(canvas.vaultPath)
         import { startBoards } from '../../../canvas/board-loader.ts'
         startBoards(document)
     </script>
+    {holdsVideoCard(html) && <script is:inline set:html={videoPlayerScript} />}
 </Page>
