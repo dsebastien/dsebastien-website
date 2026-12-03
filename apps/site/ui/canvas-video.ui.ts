@@ -1,18 +1,17 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
-import sharp from 'sharp'
 import { liveBoard, nearCard } from './canvas-near.ts'
 
 // The video card of a link card of a video (issue 169, D24, CARD-09, point 15
 // of "The build" of the canonical form), in the three browser engines: the
 // fixture canvas `Video wall.canvas` has a link card of a video. No request
-// leaves the site before the click of the reader; a click on the card (on
-// its link) puts the player of the host without cookies in its place, on the
-// board and in the list; the click does not fly; a drag from the card moves
-// the board and starts no player; the keys reach it; a phone opens on the
-// list. The player is a page of the test (the route of its address): its
-// green and a layer of its own inside it show where each engine draws the
-// frame (the fault of WebKit of point 9 draws a layer outside its card).
+// leaves the site before the click of the reader. In the list a click on the
+// card (on its link) puts the player of the host without cookies in its
+// place. On the board the card is the still image with a link to the video
+// (WebKit on Linux draws a frame in a card outside it, the fault of point 9):
+// the click opens the address and does not fly; a drag from the card moves
+// the board and opens nothing; the keys reach it. A phone opens on the list.
+// The player is a page of the test (the route of its address).
 // `bun run ui canvas-video` builds and serves the fixture site.
 
 const CANVAS: string = (() => {
@@ -27,11 +26,10 @@ const TOUR = 'https://www.youtube.com/watch?v=GardenTour1'
 const PLAYER = 'https://www.youtube-nocookie.com/embed/GardenTour1?autoplay=1'
 const PICTURE = '[data-cv-picture]'
 /** The card of the video with no start time on the board. */
-const BOARD_CARD = `${PICTURE} [data-cv-card]:has([data-video-id="GardenTour1"]:not([data-video-start]))`
+const BOARD_CARD = `${PICTURE} [data-cv-card]:has(a.link-card-link[href="${TOUR}"])`
 const LIST_CARD = '[data-cv-list] [data-video-id="GardenTour1"]:not([data-video-start])'
-/** The player of the test: one green, with a layer of its own. */
-const PLAYER_PAGE =
-    '<!doctype html><body style="margin:0;background:#00ff00;height:100vh"><div style="will-change:transform;width:40%;height:40%;background:#00ff00"></div></body>'
+/** The player of the test. */
+const PLAYER_PAGE = '<!doctype html><p>player</p>'
 
 function isDesktop(info: TestInfo): boolean {
     return info.project.name.endsWith('-desktop')
@@ -64,49 +62,8 @@ async function viewBox(page: Page): Promise<string> {
     return (await page.locator(PICTURE).getAttribute('viewBox')) ?? ''
 }
 
-/**
- * The green pixels of the screen, inside and outside the box of the card
- * (its `foreignObject`, which clips it), and the size of the frame.
- */
-async function greenOf(page: Page): Promise<{ inside: number; outside: number; frame: number }> {
-    const { data, info } = await sharp(await page.screenshot())
-        .raw()
-        .toBuffer({ resolveWithObject: true })
-    const boxes = await page.evaluate((selector) => {
-        const card = document.querySelector(`${selector} > foreignObject`)
-        const frame = card === null ? null : card.querySelector('iframe')
-        if (card === null || frame === null) {
-            throw new Error('no player in the card')
-        }
-        const box = (element: Element): { l: number; t: number; r: number; b: number } => {
-            const { left, top, right, bottom } = element.getBoundingClientRect()
-            return { l: left, t: top, r: right, b: bottom }
-        }
-        return { card: box(card), frame: box(frame), width: innerWidth }
-    }, BOARD_CARD)
-    const scale = info.width / boxes.width
-    let inside = 0
-    let outside = 0
-    for (let at = 0; at < data.length; at += info.channels) {
-        const [r = 0, g = 0, b = 0] = [data[at], data[at + 1], data[at + 2]]
-        if (!(g > 230 && r < 40 && b < 40)) continue
-        const pixel = at / info.channels
-        const x = (pixel % info.width) / scale
-        const y = Math.floor(pixel / info.width) / scale
-        const { card } = boxes
-        if (x >= card.l - 1 && x <= card.r + 1 && y >= card.t - 1 && y <= card.b + 1) inside += 1
-        else outside += 1
-    }
-    const { frame } = boxes
-    const visible = {
-        width: Math.max(0, Math.min(frame.r, boxes.card.r) - Math.max(frame.l, boxes.card.l)),
-        height: Math.max(0, Math.min(frame.b, boxes.card.b) - Math.max(frame.t, boxes.card.t))
-    }
-    return { inside, outside, frame: visible.width * visible.height * scale * scale }
-}
-
 test.describe('the video card of a link card of a video (issue 169)', () => {
-    test('on the board: nothing of another site before the click; the click on the card does not fly and puts the player in its card, drawn in its place at every zoom', async ({
+    test('on the board: nothing of another site before the click; the click on the card opens the video, with no player', async ({
         page,
         context,
         baseURL
@@ -117,29 +74,33 @@ test.describe('the video card of a link card of a video (issue 169)', () => {
         await nearCard(page, info, page.locator(BOARD_CARD))
         await page.waitForLoadState('networkidle')
         expect(asked).toEqual([])
-        const near = await viewBox(page)
-        const link = page.locator(`${BOARD_CARD} a.link-card-link`)
-        await expect(link).toHaveAttribute('href', TOUR)
-        await link.click()
-        const frame = page.locator(`${BOARD_CARD} iframe.link-card-player`)
-        await expect(frame).toHaveAttribute('src', PLAYER)
-        expect(await viewBox(page)).toBe(near)
-        await expect.poll(() => asked).toEqual([PLAYER])
-        await page.waitForTimeout(500)
-        for (const step of ['near', 'zoom in', 'zoom out']) {
-            if (step !== 'near') {
-                await page.locator(`[data-cv-zoom="${step === 'zoom in' ? 'in' : 'out'}"]`).click()
-                await page.waitForTimeout(300)
-            }
-            const green = await greenOf(page)
-            // The frame fills its place, and nothing of it is drawn outside its card.
-            expect(green.outside, step).toBe(0)
-            expect(green.inside, step).toBeGreaterThan(green.frame * 0.9)
-        }
-        expect(asked).toEqual([PLAYER])
+        await expect(page.locator(`${BOARD_CARD} .link-card-video`)).not.toHaveAttribute(
+            'data-video-id'
+        )
+        // The click opens the address as a link: the page goes, so no player and no flight remain to see.
+        await page.locator(`${BOARD_CARD} a.link-card-link`).click()
+        await expect.poll(() => asked[0]).toBe(TOUR)
+        expect(asked.some((url) => url.includes('youtube-nocookie'))).toBe(false)
     })
 
-    test('a drag that starts on the card moves the board and starts no player', async ({
+    test('the list on a desktop: the click puts the player in the card of the list', async ({
+        page,
+        context,
+        baseURL
+    }, info) => {
+        test.skip(!isDesktop(info), 'the desktop size')
+        const asked = await watch(context, baseURL ?? '')
+        await page.goto(CANVAS, { waitUntil: 'load' })
+        await page.locator('label[for="cv-list"]').click()
+        const card = page.locator(LIST_CARD)
+        await card.scrollIntoViewIfNeeded()
+        expect(asked).toEqual([])
+        await card.locator('a.link-card-link').click()
+        await expect(card.locator('iframe.link-card-player')).toHaveAttribute('src', PLAYER)
+        await expect.poll(() => asked).toEqual([PLAYER])
+    })
+
+    test('a drag that starts on the card moves the board and opens nothing', async ({
         page,
         context,
         baseURL
@@ -161,9 +122,10 @@ test.describe('the video card of a link card of a video (issue 169)', () => {
         await page.waitForTimeout(300)
         expect(await page.locator('iframe').count()).toBe(0)
         expect(asked).toEqual([])
+        expect(page.url()).toContain(CANVAS)
     })
 
-    test('with the keys: Tab reaches the card, Enter flies to it, Tab reaches its link, Enter starts the player', async ({
+    test('with the keys: Tab reaches the card on the board, Enter flies to it, Tab reaches its link, Enter opens the video', async ({
         page,
         context,
         baseURL
@@ -190,11 +152,8 @@ test.describe('the video card of a link card of a video (issue 169)', () => {
         await expect(link).toBeFocused()
         expect(asked).toEqual([])
         await page.keyboard.press('Enter')
-        await expect(page.locator(`${BOARD_CARD} iframe.link-card-player`)).toHaveAttribute(
-            'src',
-            PLAYER
-        )
-        await expect.poll(() => asked).toEqual([PLAYER])
+        await expect.poll(() => asked[0]).toBe(TOUR)
+        expect(asked.some((url) => url.includes('youtube-nocookie'))).toBe(false)
     })
 
     test('a phone opens on the list: nothing of another site before the tap; the tap puts the player in the card of the list', async ({
