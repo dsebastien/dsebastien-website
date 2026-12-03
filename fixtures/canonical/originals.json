@@ -399,6 +399,27 @@
             "url": null
         },
         {
+            "name": "a skipped news note whose url names the main site with a query",
+            "noteType": "own-news",
+            "note": "---\nurl: https://www.dsebastien.net/a-post/?ref=x\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a skipped news note whose url names the notes site",
+            "noteType": "own-news",
+            "note": "---\nurl: https://notes.dsebastien.net/a-note\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a skipped news note whose url names a post in another form",
+            "noteType": "own-news",
+            "note": "---\nurl: http://WWW.dsebastien.net/a-post\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": true,
+            "url": "https://www.dsebastien.net/a-post/"
+        },
+        {
             "name": "a news note that the Ghost Publish plugin skips, with carriage returns",
             "noteType": "own-news",
             "note": "---\r\npublic_ghost_blog_news_ignore: true\r\n---\r\nText\r\n",

@@ -101,6 +101,46 @@ describe('the check of the originals between the two sites', () => {
         expect(findings.map((finding) => finding.kind)).toEqual(['no-post'])
     })
 
+    test('a note without a post URL whose page names the host that it was read from is a mismatch', async () => {
+        const { site } = mainSite(SELF)
+        const preview = 'https://preview.example/Writing/A+post'
+        const { post: _post, ...without } = note({ pageUrl: preview })
+        const named = await originalFindings([without], () => Promise.resolve(head(preview)), site)
+        expect(named.map((finding) => finding.kind)).toEqual(['mismatch'])
+        const relative = await originalFindings(
+            [without],
+            () => Promise.resolve(head('/Writing/A+post')),
+            site
+        )
+        expect(relative.map((finding) => finding.kind)).toEqual(['mismatch'])
+    })
+
+    test('a note without a post URL whose page names itself two times names one URL', async () => {
+        const { site } = mainSite(SELF)
+        const { post: _post, ...without } = note()
+        const findings = await originalFindings(
+            [without],
+            () =>
+                Promise.resolve(
+                    `<html><head><link rel="canonical" href="${PAGE}"><link rel="canonical" href="${PAGE}"></head></html>`
+                ),
+            site
+        )
+        expect(findings.map((finding) => finding.kind)).toEqual(['no-post'])
+    })
+
+    test('a note without a post URL names itself with the escapes of its path', async () => {
+        const { site } = mainSite(SELF)
+        const own = "https://notes.dsebastien.net/Writing/No%2C+it's+(a)+post"
+        const { post: _post, ...without } = note({ pageUrl: own, canonicalUrl: own })
+        const findings = await originalFindings(
+            [without],
+            () => Promise.resolve(head(own.replace("'", '&#39;'))),
+            site
+        )
+        expect(findings.map((finding) => finding.kind)).toEqual(['no-post'])
+    })
+
     test('a note without a post URL whose page names another URL is a mismatch', async () => {
         const { site, asked } = mainSite(SELF)
         const { post: _post, ...without } = note()
