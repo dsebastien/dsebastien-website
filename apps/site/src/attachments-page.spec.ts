@@ -309,10 +309,13 @@ describe('build of notes with attachments', () => {
 
     // Issue 160, business rule 5: a canvas is no attachment, also when an
     // entry still lists it. No output of the build names its file or holds
-    // its text, and no address ends in .canvas.
-    test('shows an embed of a canvas as plain text, also when the entry still lists the canvas', async () => {
+    // its text, and no address ends in .canvas. The canvas is published with
+    // a page in this build, so the embed is its board with a link to that
+    // page (issue 166, point 11 of "The build"), never a file.
+    test('shows an embed of a canvas as its board, never as a file, also when the entry still lists the canvas', async () => {
         const html = await readOutput(EMBED_FILE)
-        expect(html).toContain('<span class="not-published">Bed layout.canvas</span>')
+        expect(html).toContain('data-cv-embed')
+        expect(html).toContain(`<a href="${CANVAS_PAGE}">Open the canvas</a>`)
         expect(html).not.toContain('/-/attachments/')
     })
 
