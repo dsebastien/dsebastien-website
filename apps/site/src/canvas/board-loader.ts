@@ -120,6 +120,18 @@ export function startBoards(
                 (startExport) => {
                     opener?.removeEventListener('click', press)
                     startExport(figure)
+                    // The picture is the canvas, not a state of the page (issue 176): from
+                    // here on, only the script of the pictures writes the line, first when a
+                    // picture starts and then when it ends. For that time the board is marked
+                    // and told, and the module of the board shows it with no selection.
+                    const line = figure.querySelector('[data-cv-status]')
+                    let making: string | undefined
+                    if (line === null) return
+                    new window.MutationObserver(() => {
+                        making ??= line.textContent
+                        picture.toggleAttribute('data-cv-plain', line.textContent === making)
+                        picture.dispatchEvent(new window.Event('cv-plain'))
+                    }).observe(line, { childList: true })
                 },
                 () => {
                     loading = false

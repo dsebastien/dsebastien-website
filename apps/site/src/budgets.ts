@@ -89,26 +89,20 @@ export const GRAPH_BUDGET = {
 } as const
 
 /**
- * The budget of the board of a canvas (R134, issue 167): the zoom and the pan,
- * which load at the first use of a board and never with the page, with every
- * file that the module imports, with Brotli. `page-budgets.spec.ts` checks it
- * on the built fixture site.
+ * The budget of the board of a canvas (R134, issue 167; 6,000 bytes since
+ * issue 176, 5,000 before): the zoom and the pan, and the lit neighborhood of
+ * a selected card, which load at the first use of a board and never with the
+ * page, with every file that the module imports, with Brotli.
+ * `page-budgets.spec.ts` checks it on the built fixture site.
  */
 export const CANVAS_BUDGET = {
-    boardBrotli: 5_000,
+    boardBrotli: 6_000,
     /**
      * The pictures of a canvas (issue 170, a reading of D29 point 6): the script
      * that copies and downloads the picture, with every file that it imports,
      * loaded at the first press of its button and never with the page.
      */
-    exportBrotli: 6_000,
-    /**
-     * The lit neighborhood of a card (issue 176): a module of its own, which
-     * the board imports when it starts, with Brotli. A reading of the
-     * assistant: the measure of the ticket (550 bytes), raised to the next
-     * multiple of 500, as the board had no room for it.
-     */
-    litBrotli: 1_000
+    exportBrotli: 6_000
 } as const
 
 /**

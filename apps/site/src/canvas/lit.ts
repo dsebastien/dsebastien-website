@@ -1,7 +1,7 @@
 // The lit neighborhood of a card (issue 176, D30 (a), by the rule of the
-// graphs R122; point 13 of "The build" of the canonical form). The module of
-// the board (`board.ts`) imports this one when it starts, after the page
-// shows, so its bytes are apart from the budget of the board.
+// graphs R122; point 13 of "The build" of the canonical form). A part of the
+// module of the board (`board.ts` imports it), inside the budget of the board
+// (R134): no second module and no request of its own.
 //
 // - The focus on a card or in it (a link of its text) selects the card, so the
 //   element with the focus is never under a veil, and so does a click on it (a
@@ -27,6 +27,11 @@
 // edge names its two ends by their numbers among the cards of the board
 // (`data-cv-ends`, `-1` for an end that is no card): nothing of a withheld
 // card.
+//
+// The picture of a canvas (point 12) is the canvas, not a state of the page:
+// while one is made, the script of the page marks the board (`data-cv-plain`)
+// and says so (`cv-plain`), and the board shows with no selection and no lit
+// card under a pointer. The selection shows again after it.
 
 /** The opacity of a dimmed line or edge, and of the veil over the text of a dimmed card. */
 const FAINT = '.2'
@@ -38,7 +43,8 @@ const CARD = '[data-cv-card]'
  * Lights `card` with its edges and its neighbors in `picture`, and dims the
  * rest; with no card, the whole board shows as it is.
  */
-function light(picture: Element, card: Element | null): void {
+function light(picture: Element, selected: Element | null): void {
+    const card = picture.hasAttribute('data-cv-plain') ? null : selected
     const cards = [...picture.querySelectorAll(CARD)]
     const near = new Set([card])
     for (const edge of picture.querySelectorAll('[data-cv-ends]')) {
@@ -55,7 +61,7 @@ function light(picture: Element, card: Element | null): void {
     for (const one of cards) {
         const dim = !near.has(one) && card !== null
         const line = one.querySelector<SVGElement>(':scope > rect')
-        line?.style.setProperty('fill', dim ? 'var(--color-background)' : null)
+        line?.style.setProperty('fill', dim ? 'var(--color-background)' : '')
         line?.setAttribute('fill-opacity', VEIL)
         line?.setAttribute('pointer-events', 'none')
         line?.setAttribute('stroke-opacity', dim ? FAINT : '1')
@@ -97,6 +103,8 @@ export function startLight(picture: Element): void {
     const leave = (): void => {
         light(picture, selected)
     }
+    // A picture of the canvas starts or ends.
+    picture.addEventListener('cv-plain', leave)
     const hover = window.matchMedia('(any-hover: hover)')
     const follow = (): void => {
         const way = hover.matches ? 'addEventListener' : 'removeEventListener'

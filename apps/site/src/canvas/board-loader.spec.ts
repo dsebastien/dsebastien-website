@@ -224,6 +224,59 @@ describe('the pictures of the canvas (issue 170, D29)', () => {
         opener?.click()
         expect(pictureLoads).toBe(2)
     })
+
+    // Issue 176 with 170: the picture is the canvas, not a state of the page. The script of
+    // the pictures says in its line when a picture starts and when it ends; this script marks
+    // the board for that time (`data-cv-plain`) and tells the module of the board (`cv-plain`),
+    // which shows the board with no selection. A line that this script wrote before (a failed
+    // load) is no picture.
+    test('while a picture is made, the board is marked plain and told so; after it, no more', async () => {
+        let pictureLoads = 0
+        Object.defineProperty(window, 'matchMedia', {
+            value: (query: string) => ({ matches: query === '(any-hover: hover)', media: query })
+        })
+        startBoards(
+            document,
+            () => new Promise(() => undefined),
+            () => {
+                pictureLoads += 1
+                return pictureLoads === 1
+                    ? Promise.reject(new Error('the network dropped'))
+                    : Promise.resolve(() => undefined)
+            }
+        )
+        const opener = document.querySelector<HTMLElement>('[data-cv-pictures]')
+        const line = document.querySelector('[data-cv-status]')
+        if (line === null) throw new Error('no line')
+        const told: boolean[] = []
+        picture().addEventListener('cv-plain', () => {
+            told.push(picture().hasAttribute('data-cv-plain'))
+        })
+        const turns = async (): Promise<void> => {
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+
+        opener?.click()
+        await turns()
+        expect(line.textContent).toBe('The picture could not be made. Try again.')
+        opener?.click()
+        await turns()
+        expect(told).toEqual([])
+        expect(picture().hasAttribute('data-cv-plain')).toBe(false)
+        // Two pictures, as the script of the pictures writes its line: the start, then the end.
+        for (const end of [
+            'Downloaded as SVG.',
+            'The picture could not be made. Try the other format.'
+        ]) {
+            line.textContent = 'Making the picture…'
+            await turns()
+            expect(picture().hasAttribute('data-cv-plain')).toBe(true)
+            line.textContent = end
+            await turns()
+            expect(picture().hasAttribute('data-cv-plain')).toBe(false)
+        }
+        expect(told).toEqual([true, false, true, false])
+    })
 })
 
 describe('a board that enters the page after the script ran (issue 166)', () => {

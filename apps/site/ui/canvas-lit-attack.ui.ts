@@ -267,24 +267,6 @@ test.describe('attack 4: the states (review of issue 176)', () => {
             .toBe(true)
     })
 
-    // A guard (it holds): the module of the selection is a second request, which starts only
-    // when the module of the board has run; the click on a card in that time gives the card the
-    // focus, which the module reads when it arrives.
-    test('the first click on a card selects it, also when the module of the selection arrives late', async ({
-        page
-    }, info) => {
-        await page.route(/\/_astro\/lit\.[\w-]+\.js$/u, async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 1_500))
-            await route.continue()
-        })
-        const arrived = page.waitForResponse(/\/_astro\/lit\.[\w-]+\.js$/u)
-        await openBoard(page, info)
-        await press(page, info, 'Compost')
-        await arrived
-        if (isDesktop(info)) await page.mouse.move(1, 1)
-        await expect.poll(() => litCount(page), { timeout: 3_000 }).toBe(COMPOST_LIT)
-    })
-
     test('Escape in the full screen keeps the selection; out of it, the selection is still there', async ({
         page
     }, info) => {
@@ -526,10 +508,10 @@ test.describe('attack 5: R95 when the hover media changes after the load (review
 })
 
 test.describe('attack 6: the bytes at the first use of a board (review of issue 176)', () => {
-    // FAILED on 9011450f (its limit is left out until the author decides): R134 counts `board.ts` and every file that it imports, as the browser
-    // loads them (the shared chunk of the page and the preload helper too); the module of the
-    // selection is a file that it imports (`import()`): with it, the sum is 5,488 bytes (4,938
-    // without it; 4,869 with the `board.ts` of main), over the 5,000 bytes of R134.
+    // FAILED on 9011450f: R134 counts `board.ts` and every file that it imports, as the browser
+    // loads them (the shared chunk of the page and the preload helper too). The selection was a
+    // second module then (5,488 bytes in all, over the 5,000 of R134); by the decision of the
+    // author it is a part of the module of the board, whose limit is 6,000 bytes.
     test('the first use of a board: its requests, and its bytes with Brotli as R134 counts them', async ({
         page
     }, info) => {
@@ -566,18 +548,17 @@ test.describe('attack 6: the bytes at the first use of a board (review of issue 
             }
         }
         const sum = [...sizes.values()].reduce((total, size) => total + size, 0)
-        const without = [...sizes]
-            .filter(([path]) => !/\/lit\./u.test(path))
-            .reduce((total, [, size]) => total + size, 0)
         console.warn(
-            `BYTES first use: ${String(first.length)} requests (${first.join(', ')}); R134: ${String(sum)} B with Brotli, ${String(without)} B without the selection: ${[
+            `BYTES first use: ${String(first.length)} requests (${first.join(', ')}); R134: ${String(sum)} B with Brotli: ${[
                 ...sizes
             ]
                 .map(([name, size]) => `${name} ${String(size)}`)
                 .join(', ')}`
         )
-        expect([...sizes.keys()].some((name) => /\/lit\./u.test(name))).toBe(true)
-        // No limit on the sum until the author decides the packaging (R134): printed only.
+        // The decision of the author (R134): the selection is a part of the module of the
+        // board, with no request of its own, and the whole is at most 6,000 bytes.
+        expect([...sizes.keys()].filter((name) => /[/]lit[.]/u.test(name))).toEqual([])
+        expect(sum).toBeLessThanOrEqual(6_000)
         expect(sum).toBeGreaterThan(0)
     })
 })

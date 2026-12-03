@@ -303,41 +303,11 @@ describe('budgets of the page of a canvas (issue 165)', () => {
         expect(pageScripts.some((text) => text.includes(`./${chunk ?? '-'}`))).toBe(true)
     })
 
-    // Issue 176: the lit neighborhood of a card is a module of its own, which
-    // the board imports when it starts, within its own budget.
-    test('the lit neighborhood of a card loads with the board, within its own budget', async () => {
-        const dist = outDir ?? ''
-        const read = async (address: string): Promise<Uint8Array> =>
-            new Uint8Array(await readFile(join(dist, decodeURIComponent(address))))
-        const files = await readdir(join(dist, '_astro'))
-        const chunk = files.find((name) => /^lit\.[\w-]+\.js$/u.test(name))
-        const board = files.find((name) => /^board\.[\w-]+\.js$/u.test(name))
-        expect(chunk).toBeDefined()
-        const check = await checkNotePage(
-            `<script type="module" src="/_astro/${chunk ?? ''}"></script>`,
-            read
-        )
-        console.warn(
-            `the lit neighborhood of a card: ${String(check.measure.script)} B of script with Brotli (${check.measure.scriptFiles.join(', ')})`
-        )
-        expect(check.measure.script).toBeGreaterThan(0)
-        expect(check.measure.script).toBeLessThanOrEqual(CANVAS_BUDGET.litBrotli)
-        for (const [name, page] of canvasChecks) {
-            expect(
-                page.measure.scriptFiles.filter((file) => file.includes(chunk ?? '-')),
-                name
-            ).toEqual([])
-        }
-        // The board imports it with one dynamic import.
-        const text = await readFile(join(dist, '_astro', board ?? '-'), 'utf8')
-        expect(text).toContain(`./${chunk ?? '-'}`)
-    })
-
     // Issue 176 (R134 as it counts): what a reader loads at the first use of a
     // board, the module of the board with every file that it imports, static
-    // or dynamic. Printed only: the author decides between a higher limit with
-    // everything in the module of the board, and the second module.
-    test('the first use of a board: the module of the board with all its imports, printed', async () => {
+    // or dynamic, and the count of its requests. The selection of a card is a
+    // part of the module of the board: no file of its own.
+    test('the first use of a board: the module of the board with all its imports, within its budget', async () => {
         const dist = outDir ?? ''
         const files = await readdir(join(dist, '_astro'))
         const board = files.find((name) => /^board\.[\w-]+\.js$/u.test(name))
@@ -354,7 +324,7 @@ describe('budgets of the page of a canvas (issue 165)', () => {
             const imports =
                 name === board
                     ? /["'`]\.\/([\w.-]+\.js)["'`]/gu
-                    : /from\s*["'`]\.\/([\w.-]+\.js)["'`]/gu
+                    : /\bfrom\s*["'`]\.\/([\w.-]+\.js)["'`]/gu
             for (const match of body.toString('utf8').matchAll(imports)) {
                 queue.push(match[1] ?? '')
             }
@@ -375,6 +345,8 @@ describe('budgets of the page of a canvas (issue 165)', () => {
                 .join(', ')})`
         )
         expect(sum).toBeGreaterThan(0)
+        expect(sum).toBeLessThanOrEqual(CANVAS_BUDGET.boardBrotli)
+        expect(files.filter((name) => /^lit\./u.test(name))).toEqual([])
     })
 })
 
