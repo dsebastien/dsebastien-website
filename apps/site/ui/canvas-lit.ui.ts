@@ -464,7 +464,7 @@ test.describe('a canvas of 400 cards (issue 176)', () => {
             }
         })
         const board =
-            /<svg [^>]*data-cv-picture>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
+            /<svg [^>]*data-cv-picture[^>]*>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
                 html
             )?.[0]
         if (board === undefined) throw new Error('no board')
@@ -476,7 +476,7 @@ test.describe('a canvas of 400 cards (issue 176)', () => {
                 await route.fulfill({
                     response: answer,
                     body: text.replace(
-                        /<svg [^>]*data-cv-picture>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
+                        /<svg [^>]*data-cv-picture[^>]*>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
                         () => board
                     )
                 })

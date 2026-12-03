@@ -621,9 +621,10 @@ async function withBoard(page: Page, canvas: Canvas, title = 'Invented board'): 
             return { title: name, html: `<p>${name}</p>` }
         }
     })
-    const board = /<svg [^>]*data-cv-picture>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
-        html
-    )?.[0]
+    const board =
+        /<svg [^>]*data-cv-picture[^>]*>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
+            html
+        )?.[0]
     if (board === undefined) throw new Error('no board')
     await page.route(
         (url) => url.pathname === new URL(CANVAS, url).pathname,
@@ -633,7 +634,7 @@ async function withBoard(page: Page, canvas: Canvas, title = 'Invented board'): 
             await route.fulfill({
                 response: answer,
                 body: text.replace(
-                    /<svg [^>]*data-cv-picture>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
+                    /<svg [^>]*data-cv-picture[^>]*>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
                     () => board
                 )
             })
