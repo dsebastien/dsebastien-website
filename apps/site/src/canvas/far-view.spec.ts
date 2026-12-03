@@ -280,12 +280,14 @@ describe('the static board is the far view (D22)', () => {
 
     test('a link before the board leads past it, to its bar', () => {
         const board = page(LARGE)
-        const [figure] = selectAll('[data-cv-board]', board)
-        const [first] = figure?.children ?? []
-        if (first?.type !== 'element') throw new Error('no link')
+        const [view] = selectAll('.cv-view', board)
+        const children = (view?.children ?? []).filter((child) => child.type === 'element')
+        const at = children.findIndex((child) => child.properties['dataCvBoard'] !== undefined)
+        const first = children[at - 1]
+        if (first === undefined) throw new Error('no link')
 
         expect(first.tagName).toBe('a')
-        expect(first.properties['className']).toEqual(['skip-link'])
+        expect(first.properties['className']).toEqual(['cv-board', 'skip-link'])
         expect(toText(first)).toBe('Skip the board')
         expect(first.properties['href']).toBe('#cv-bar')
         expect(selectAll('#cv-bar[data-cv-controls]', board)).toHaveLength(1)

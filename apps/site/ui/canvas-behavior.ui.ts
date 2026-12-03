@@ -519,6 +519,48 @@ test.describe('the board on a touch screen (issue 167)', () => {
 })
 
 test.describe('the cards and the keyboard of the board (issue 167, after the attack review)', () => {
+    test('a link before the board shows on focus and leads past its cards, to its bar (issue 168)', async ({
+        page
+    }, info) => {
+        test.skip(!isDesktop(info), 'a keyboard: the desktop size')
+        await openBoard(page, info)
+        // The module runs: each card is a stop of the keys.
+        await page.locator(PICTURE).hover()
+        await live(page)
+        const skip = page.locator('.cv-view > a.skip-link')
+        await expect(skip).toHaveText('Skip the board')
+        // Hidden until it has the focus: Tab from the switch of the forms reaches it.
+        expect(await skip.evaluate((link) => link.getBoundingClientRect().bottom)).toBeLessThan(0)
+        await page.locator('#cv-list').focus()
+        let presses = 0
+        // WebKit, as Safari with its default settings, gives no link the focus
+        // with Tab: there the link takes the focus from the page.
+        if (info.project.name.startsWith('webkit')) await skip.focus()
+        for (; presses < 4 && !info.project.name.startsWith('webkit'); presses += 1) {
+            await page.keyboard.press('Tab')
+            if (await skip.evaluate((link) => link === document.activeElement)) break
+        }
+        expect(await skip.evaluate((link) => link === document.activeElement)).toBe(true)
+        const place = await skip.evaluate((link) => {
+            const { top, bottom, left, right } = link.getBoundingClientRect()
+            return { top, bottom, left, right, width: innerWidth, height: innerHeight }
+        })
+        expect(place.top).toBeGreaterThanOrEqual(0)
+        expect(place.bottom).toBeLessThanOrEqual(place.height)
+        expect(place.left).toBeGreaterThanOrEqual(0)
+        expect(place.right).toBeLessThanOrEqual(place.width)
+        // Enter, then Tab: the first button of the bar, past every card.
+        await page.keyboard.press('Enter')
+        await page.keyboard.press('Tab')
+        expect(
+            await page.evaluate(
+                () =>
+                    document.activeElement?.closest('[data-cv-controls]') !== null &&
+                    document.activeElement?.tagName === 'BUTTON'
+            )
+        ).toBe(true)
+    })
+
     test('the HTML of a card is drawn at its place and its size (WebKit too)', async ({
         page
     }, info) => {
