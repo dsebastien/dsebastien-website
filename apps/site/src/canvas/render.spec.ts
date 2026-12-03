@@ -503,7 +503,8 @@ describe('the image behind a group (issue 179, D10)', () => {
             const frame = children.findIndex(
                 (child) => child.tagName === 'rect' && child.properties['fill'] === 'none'
             )
-            const card = children.findIndex((child) => child.tagName === 'foreignObject')
+            // Since issue 168 a card is a group that holds its HTML, its line and its title.
+            const card = children.findIndex((child) => 'dataCvCard' in child.properties)
             expect(fill).toBeGreaterThan(-1)
             expect(fill).toBeLessThan(frame)
             expect(frame).toBeLessThan(card)
