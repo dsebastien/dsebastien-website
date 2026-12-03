@@ -1,5 +1,5 @@
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
-import { namesProperty, textProperty } from './frontmatter.ts'
+import { namesProperty, setProperty, textProperty } from './frontmatter.ts'
 import type { NoteType } from './note-types.ts'
 import type { MainSite, PageAnswer } from './ports.ts'
 
@@ -43,6 +43,17 @@ export const POST_URL_PROPERTY = 'url'
  * its type, and its post URL comes from it, never from `url`.
  */
 export const GHOST_POST_PROPERTY = 'public_ghost_blog_news_url'
+
+/**
+ * The property that tells the Ghost Publish plugin to skip a news note
+ * (issue 191). A note of the type `own-news` whose property holds `true`, and
+ * that no line names `GHOST_POST_PROPERTY` for, never gets a post: it keeps
+ * its own canonical link (rule 1).
+ */
+export const NEWS_IGNORE_PROPERTY = 'public_ghost_blog_news_ignore'
+
+/** The note type whose notes the Ghost Publish plugin may skip. */
+const NEWS_NOTE_TYPE = 'own-news'
 
 /** The most notes that the check asks the main site for at one time. */
 export const CHECK_CONCURRENCY = 4
@@ -150,7 +161,8 @@ export interface PostOfNote {
 /**
  * The post of a note (rule 3). A note also exists on the main site when a
  * line of its properties names `public_ghost_blog_news_url` (any note type),
- * or when its type has an original. Its post URL is the comparison form of that
+ * or when its type has an original, but not a note of the type `own-news`
+ * whose property `public_ghost_blog_news_ignore` holds `true`. Its post URL is the comparison form of that
  * property, else of `url` for a note of a type with an original, when the
  * form names a page of the main site: its host with no other port, a path
  * that is not the root, and no query.
@@ -167,6 +179,17 @@ export interface PostProperties {
     readonly ghostUrl?: string
     /** The post URL of `url`, when it has one. */
     readonly url?: string
+    /** True when the property `public_ghost_blog_news_ignore` holds `true` (rule 1). Absent when it does not. */
+    readonly newsIgnored?: true
+}
+
+/**
+ * True when the property `public_ghost_blog_news_ignore` holds `true` (rule 1):
+ * read as the state property is read as set, so to set it with the value
+ * `true` would not change the text.
+ */
+function holdsTrue(source: string, key: string): boolean {
+    return setProperty(source, key, 'true') === source
 }
 
 /** The properties of a note that give its post (rule 3). */
@@ -178,7 +201,8 @@ export function postPropertiesOf(source: string): PostProperties {
     return {
         ghostNamed: namesProperty(source, GHOST_POST_PROPERTY),
         ...(ghostUrl === undefined ? {} : { ghostUrl }),
-        ...(url === undefined ? {} : { url })
+        ...(url === undefined ? {} : { url }),
+        ...(holdsTrue(source, NEWS_IGNORE_PROPERTY) ? { newsIgnored: true as const } : {})
     }
 }
 
@@ -197,7 +221,9 @@ export function postFrom(
             ...(url === undefined ? {} : { url })
         }
     }
-    if (!hasOriginal(noteType)) {
+    const name = typeof noteType === 'string' ? noteType : noteType?.name
+    // A news note that the Ghost Publish plugin skips never gets a post.
+    if (!hasOriginal(name) || (name === NEWS_NOTE_TYPE && properties.newsIgnored === true)) {
         return { inScope: false, property: POST_URL_PROPERTY }
     }
     const url = properties.url

@@ -10,6 +10,7 @@ import {
     GHOST_POST_PROPERTY,
     hasOriginal,
     judgePost,
+    NEWS_IGNORE_PROPERTY,
     ORIGINAL_NOTE_TYPES,
     postOf,
     type Answer
@@ -25,6 +26,7 @@ const CASES = fileURLToPath(
 interface Cases {
     noteTypes: string[]
     ghostProperty: string
+    newsIgnoreProperty: string
     forms: { name: string; text: string; form: string | null }[]
     properties: {
         name: string
@@ -48,6 +50,7 @@ describe('the note types with an original', () => {
 
     test('and the property of the Ghost Publish plugin are those of the shared cases', () => {
         expect(GHOST_POST_PROPERTY).toBe(cases.ghostProperty)
+        expect(NEWS_IGNORE_PROPERTY).toBe(cases.newsIgnoreProperty)
     })
 
     test('are known by their canonical name only', () => {
@@ -73,6 +76,12 @@ describe('the post of a note', () => {
             expect(post.url ?? null).toBe(entry.url)
         }
     )
+
+    test('reads a news note that the Ghost Publish plugin skips by the canonical name of its type', () => {
+        const note = '---\npublic_ghost_blog_news_ignore: true\n---\nText\n'
+        expect(postOf(note, { name: 'own-news', displayName: 'News' }).inScope).toBe(false)
+        expect(postOf(note, { name: 'own-articles', displayName: 'Articles' }).inScope).toBe(true)
+    })
 })
 
 describe('the canonical links of a page', () => {

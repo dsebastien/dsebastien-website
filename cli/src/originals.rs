@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::frontmatter::{names_property, text_property};
+use crate::frontmatter::{names_property, set_property, text_property};
 use crate::note_types::NoteType;
 
 /// The origin of the main site. A post URL names a page of it.
@@ -44,6 +44,15 @@ pub const POST_URL_PROPERTY: &str = "url";
 /// on issue 55, R90). A note with it also exists on the main site, whatever
 /// its type, and its post URL comes from it, never from `url`.
 pub const GHOST_POST_PROPERTY: &str = "public_ghost_blog_news_url";
+
+/// The property that tells the Ghost Publish plugin to skip a news note
+/// (issue 191). A note of the type `own-news` whose property holds `true`, and
+/// that no line names `GHOST_POST_PROPERTY` for, never gets a post: it keeps
+/// its own canonical link (rule 1).
+pub const NEWS_IGNORE_PROPERTY: &str = "public_ghost_blog_news_ignore";
+
+/// The note type whose notes the Ghost Publish plugin may skip.
+const NEWS_NOTE_TYPE: &str = "own-news";
 
 /// The most notes that the check asks the main site for at one time.
 pub const CHECK_CONCURRENCY: usize = 4;
@@ -161,7 +170,8 @@ pub struct PostOfNote {
 
 /// The post of a note (rule 3). A note also exists on the main site when a
 /// line of its properties names `public_ghost_blog_news_url` (any note type),
-/// or when its type has an original. Its post URL is the comparison form of that
+/// or when its type has an original, but not a note of the type `own-news`
+/// whose property `public_ghost_blog_news_ignore` holds `true`. Its post URL is the comparison form of that
 /// property, else of `url` for a note of a type with an original, when the
 /// form names a page of the main site: its host with no other port, a path
 /// that is not the root, and no query. The TypeScript twin is `postOf`.
@@ -179,6 +189,16 @@ pub struct PostProperties {
     ghost_url: Option<String>,
     /// The post URL of `url`, when it has one.
     url: Option<String>,
+    /// True when the property `public_ghost_blog_news_ignore` holds `true`
+    /// (rule 1).
+    news_ignored: bool,
+}
+
+/// True when the property holds `true` (rule 1): read as the state property
+/// is read as set, so to set it with the value `true` would not change the
+/// text.
+fn holds_true(source: &str, key: &str) -> bool {
+    set_property(source, key, "true") == source
 }
 
 /// The properties of a note that give its post (rule 3).
@@ -188,6 +208,7 @@ pub fn post_properties_of(source: &str) -> PostProperties {
         ghost_url: text_property(source, GHOST_POST_PROPERTY)
             .and_then(|ghost| post_url_of_text(&ghost)),
         url: text_property(source, POST_URL_PROPERTY).and_then(|value| post_url_of_text(&value)),
+        news_ignored: holds_true(source, NEWS_IGNORE_PROPERTY),
     }
 }
 
@@ -202,7 +223,10 @@ pub fn post_from(properties: &PostProperties, note_type: Option<&str>) -> PostOf
             url: properties.ghost_url.clone(),
         };
     }
-    if !is_original_type(note_type) {
+    // A news note that the Ghost Publish plugin skips never gets a post.
+    if !is_original_type(note_type)
+        || (note_type == Some(NEWS_NOTE_TYPE) && properties.news_ignored)
+    {
         return PostOfNote {
             in_scope: false,
             property: POST_URL_PROPERTY,
@@ -708,8 +732,8 @@ pub fn original_of_entry(value: &Value) -> Option<Original> {
 #[cfg(test)]
 mod tests {
     use super::{
-        GHOST_POST_PROPERTY, ORIGINAL_NOTE_TYPES, PageAnswer, canonical_links_of, comparison_form,
-        judge_post, page_of_value, post_of,
+        GHOST_POST_PROPERTY, NEWS_IGNORE_PROPERTY, ORIGINAL_NOTE_TYPES, PageAnswer,
+        canonical_links_of, comparison_form, judge_post, page_of_value, post_of,
     };
     use serde_json::Value;
 
@@ -757,6 +781,10 @@ mod tests {
     fn has_the_property_of_the_ghost_publish_plugin_of_the_shared_cases() {
         let all: Value = serde_json::from_str(CASES).expect("the cases file is JSON");
         assert_eq!(all["ghostProperty"].as_str(), Some(GHOST_POST_PROPERTY));
+        assert_eq!(
+            all["newsIgnoreProperty"].as_str(),
+            Some(NEWS_IGNORE_PROPERTY)
+        );
     }
 
     #[test]

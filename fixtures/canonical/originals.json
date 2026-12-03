@@ -1,7 +1,8 @@
 {
-    "about": "Cases of the check of the original on the main site (documentation/Canonical Form.md, section \"The original of a note\", PUB-100, IDX-11 to IDX-13). The TypeScript and the Rust implementation both read this file. `noteTypes`: the note types whose notes also exist on the main site. `forms`: a text and its comparison form (`null`: not a URL that the check reads). `ghostProperty`: the property that the Ghost Publish plugin writes into every note that it posted. `properties`: a note with its note type (`null`: none), whether it also exists on the main site (`inScope`), and its post URL (`null`: none). `canonicals`: the head of a page, the URL of the page, and the canonical links that it names, resolved. `entries`: the key `original` of a manifest entry, as JSON text (`null`: no such key), and whether the entry is read. `judged`: the post URL of a note, the answer of the main site (or the failure of the request), and whether the post is verified. Each expected result is written by hand.",
+    "about": "Cases of the check of the original on the main site (documentation/Canonical Form.md, section \"The original of a note\", PUB-100, IDX-11 to IDX-13). The TypeScript and the Rust implementation both read this file. `noteTypes`: the note types whose notes also exist on the main site. `forms`: a text and its comparison form (`null`: not a URL that the check reads). `ghostProperty`: the property that the Ghost Publish plugin writes into every note that it posted. `newsIgnoreProperty`: the property that tells the Ghost Publish plugin to skip a news note (issue 191). `properties`: a note with its note type (`null`: none), whether it also exists on the main site (`inScope`), and its post URL (`null`: none). `canonicals`: the head of a page, the URL of the page, and the canonical links that it names, resolved. `entries`: the key `original` of a manifest entry, as JSON text (`null`: no such key), and whether the entry is read. `judged`: the post URL of a note, the answer of the main site (or the failure of the request), and whether the post is verified. Each expected result is written by hand.",
     "noteTypes": ["own-articles", "own-news", "own-newsletters"],
     "ghostProperty": "public_ghost_blog_news_url",
+    "newsIgnoreProperty": "public_ghost_blog_news_ignore",
     "forms": [
         {
             "name": "a post URL as the main site writes it",
@@ -359,6 +360,132 @@
             "name": "a url set to null",
             "noteType": "own-articles",
             "note": "---\nurl: null\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note that the Ghost Publish plugin skips",
+            "noteType": "own-news",
+            "note": "---\nurl: https://www.dsebastien.net/a-post/\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a news note that the Ghost Publish plugin skips, with carriage returns",
+            "noteType": "own-news",
+            "note": "---\r\npublic_ghost_blog_news_ignore: true\r\n---\r\nText\r\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a skipped news note with a line of the post property",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true\npublic_ghost_blog_news_url: https://www.dsebastien.net/a-post/\n---\nText\n",
+            "inScope": true,
+            "url": "https://www.dsebastien.net/a-post/"
+        },
+        {
+            "name": "a skipped news note with an empty line of the post property",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true\npublic_ghost_blog_news_url:\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "an article that holds the skip of a news note",
+            "noteType": "own-articles",
+            "note": "---\nurl: https://www.dsebastien.net/a-post/\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": true,
+            "url": "https://www.dsebastien.net/a-post/"
+        },
+        {
+            "name": "a newsletter that holds the skip of a news note",
+            "noteType": "own-newsletters",
+            "note": "---\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a note of another type that holds the skip of a news note",
+            "noteType": "ai-wiki-articles",
+            "note": "---\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip is false",
+            "noteType": "own-news",
+            "note": "---\nurl: https://www.dsebastien.net/a-post/\npublic_ghost_blog_news_ignore: false\n---\nText\n",
+            "inScope": true,
+            "url": "https://www.dsebastien.net/a-post/"
+        },
+        {
+            "name": "a news note whose skip is true in quotes",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: \"true\"\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip is True",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: True\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip is yes",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: yes\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip has a comment",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true # skip\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip key is in quotes",
+            "noteType": "own-news",
+            "note": "---\n\"public_ghost_blog_news_ignore\": true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note that names its skip two times",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip is a nested key",
+            "noteType": "own-news",
+            "note": "---\nghost:\n  public_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip is on the next line",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore:\n  true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose properties are in the flow form",
+            "noteType": "own-news",
+            "note": "---\n{ \"public_ghost_blog_news_ignore\": true }\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose properties are never closed",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true\nText\n",
             "inScope": true,
             "url": null
         }

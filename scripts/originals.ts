@@ -19,7 +19,8 @@ import { httpsMainSite, requestWith } from '../apps/plugin/src/publishing/node/m
 //
 // `--content-store` is a copy of the content store: its manifest and its
 // cleaned notes say which notes to check (a type with an original, or the
-// property `public_ghost_blog_news_url`) and which post the tool verified
+// property `public_ghost_blog_news_url`, by `postOf()`: a news note that the
+// Ghost Publish plugin skips is not checked) and which post the tool verified
 // (else the property of the cleaned note names it). `--dist` reads the notes pages from a built
 // site (`-/note/<id>.html`); `--base` asks a host for them (the preview host,
 // or the real host after the switch), at the canonical path of each note. It

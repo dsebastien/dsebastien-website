@@ -28,9 +28,10 @@ import type { Turns } from './turns.ts'
  * with every change of what `noteFactsOf` or `factsOf` derive from the same
  * bytes (a new fact, a fact that is gone, another reading of a fact).
  * `stored-state.spec.ts` fails when the derived records of the notes of the
- * fixture vault change and the version does not.
+ * fixture vault change and the version does not. 2: the post of a note
+ * reads `public_ghost_blog_news_ignore` (issue 191).
  */
-export const SCAN_RULES_VERSION = 1
+export const SCAN_RULES_VERSION = 2
 
 /**
  * The version of the form of the files of the stored state. 3: the stored
@@ -283,6 +284,7 @@ function isPost(value: unknown): value is PostProperties {
     return Object.entries(value).every(
         ([key, item]) =>
             key === 'ghostNamed' ||
+            (key === 'newsIgnored' && item === true) ||
             ((key === 'ghostUrl' || key === 'url') && typeof item === 'string')
     )
 }
