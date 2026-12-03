@@ -69,13 +69,18 @@ function light(picture: Element, selected: Element | null): void {
 }
 
 /** Starts the selection of the cards of a board (`[data-cv-picture]`). */
-export function startLight(picture: Element): void {
+export function startLight(picture: Element, named?: Element): void {
     const window = picture.ownerDocument.defaultView
     if (window === null) return
     let selected: Element | null = null
     const select = (card: Element | null): void => {
         selected = card
         light(picture, card)
+        // The address of the page follows the selection (issue 177), with no new step of the
+        // history: it names the card, or no card.
+        const at = card?.getAttribute('data-cv-card')
+        const { history, location } = window
+        history.replaceState(history.state, '', at ? `#${at}` : location.pathname + location.search)
     }
     picture.addEventListener('focusin', (event) => {
         const card = (event.target as Element).closest(CARD)
@@ -93,9 +98,11 @@ export function startLight(picture: Element): void {
         if ((event as KeyboardEvent).key === 'Escape' && event.defaultPrevented) select(null)
     })
     // A card that took the focus while this module loaded (the click that started the board).
+    // Else the card that the address names (issue 177).
     const focused = picture.ownerDocument.activeElement
-    const card = focused === null ? null : picture.contains(focused) ? focused.closest(CARD) : null
-    if (card !== null) select(card)
+    const card =
+        (focused !== null && picture.contains(focused) ? focused.closest(CARD) : null) ?? named
+    if (card) select(card)
     // A pointer over a card, only while the screen has a hover (R95): a mouse can come and go.
     const over = (event: Event): void => {
         light(picture, (event.target as Element).closest(CARD) ?? selected)

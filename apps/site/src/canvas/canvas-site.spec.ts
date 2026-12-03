@@ -393,6 +393,21 @@ describe('the lists (D20)', () => {
         expect(Object.keys(await places('quenchbeam'))).toEqual([])
     }, 120_000)
 
+    // Issue 177 (point 14 of "The build"): the address of a card is a fragment of the page
+    // of its canvas; no other output (the sitemaps, the search index, the Markdown form,
+    // `llms.txt`, an embed in a note) names one.
+    test('the address of a card is on the page of its canvas only', async () => {
+        const address =
+            /card-(?:beds|reading|plan|compost|sisters|photo|label|catalog|shed|seeds|meet|frost)\b/u
+        const naming = (await outputFiles())
+            .filter((file) => address.test(file.text))
+            .map((file) =>
+                file.name.replace(/^-\/canvas\/[0-9a-f]{16}\.html$/u, '-/canvas/<id>.html')
+            )
+        expect(naming.length).toBeGreaterThan(0)
+        expect([...new Set(naming)]).toEqual(['-/canvas/<id>.html'])
+    }, 120_000)
+
     test('no other list, hub or output names a canvas', async () => {
         const naming = new Map<string, string[]>()
         for (const file of await outputFiles()) {

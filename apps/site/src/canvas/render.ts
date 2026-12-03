@@ -412,6 +412,11 @@ function endsOf(drawn: readonly CanvasNode[]): (edge: CanvasEdge) => string {
         [edge.fromNode, edge.toNode].map((id) => String(number.get(id) ?? -1)).join(' ')
 }
 
+/** The value of the mark of a card on the board: its address, when it has one (issue 177). */
+function mark(address: string | undefined): string {
+    return address === undefined ? '' : `="${address}"`
+}
+
 /** The attribute that names the lines "Leads to" of a card, when it has some. */
 function describedBy(id: string | undefined): string {
     return id === undefined ? '' : ` aria-describedby="${id}"`
@@ -458,6 +463,7 @@ function board(
     )
     const ends = endsOf(cards)
     const leads = leadsIdsOf(canvas, reading)
+    const addresses = addressesOf(canvas, listedOf(canvas, reading))
     for (const edge of canvas.edges) {
         const from = byId.get(edge.fromNode)
         const to = byId.get(edge.toNode)
@@ -495,7 +501,7 @@ function board(
         // and WebKit draws a card with a layer of its own at a wrong place (D11).
         // Far, the card is its title (D22); near, its text, which the script shows.
         parts.push(
-            `<g data-cv-card${describedBy(leads.get(node.id))}><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
+            `<g data-cv-card${mark(addresses.get(node.id))}${describedBy(leads.get(node.id))}><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
             `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`,
             `<g data-cv-far><rect ${place} fill="transparent"/>${titleText(card === undefined || isEmptyText(node) ? '' : card.title, node)}</g></g>`
         )
@@ -572,6 +578,32 @@ function listedOf(canvas: Canvas, reading: readonly CanvasNode[]): CanvasNode[] 
 }
 
 /**
+ * The address of each card of the list that can have one (issue 177, point 14
+ * of "The build" of the canonical form): `card-<id>`, the id of the node in
+ * the canvas file, for a text, file or link card whose id is 1 to 64 letters
+ * of `A-Z a-z 0-9 _ -` and is the id of no other node. It is the id of an
+ * empty element at the start of its item of the list (the fragment of the
+ * address leads there with no script; the search index does not read it) and
+ * the mark of its card on the board (`data-cv-card`, which the module reads).
+ * A group, a withheld card, a card that is not listed and a card whose id has
+ * another form have none: no id of a withheld card reaches the page.
+ */
+function addressesOf(canvas: Canvas, listed: readonly CanvasNode[]): Map<string, string> {
+    const count = new Map<string, number>()
+    for (const node of canvas.nodes) count.set(node.id, (count.get(node.id) ?? 0) + 1)
+    return new Map(
+        listed
+            .filter(
+                (node) =>
+                    (node.type === 'text' || node.type === 'file' || node.type === 'link') &&
+                    /^[\w-]{1,64}$/u.test(node.id) &&
+                    count.get(node.id) === 1
+            )
+            .map((node) => [node.id, `card-${node.id}`])
+    )
+}
+
+/**
  * The id of the lines "Leads to" of each node of the list that leads to a
  * card (issue 176): a card on the board names them as its description
  * (`aria-describedby`), so a screen reader hears, with the focus on the card,
@@ -606,6 +638,7 @@ function list(
 ): string {
     const listed = listedOf(canvas, reading)
     const number = new Map(listed.map((node, index) => [node.id, index + 1]))
+    const addresses = addressesOf(canvas, listed)
     const leads = leadsIdsOf(canvas, reading)
     const leadsOf = (node: CanvasNode): string[] =>
         canvas.edges
@@ -636,7 +669,11 @@ function list(
         }
         const to = leads.get(node.id)
         const lines = leadsOf(node).join('')
-        return `<li id="${id}" class="mt-4">${body}${to === undefined ? lines : `<div id="${to}">${lines}</div>`}</li>`
+        // The place of the address of the card (issue 177), outside the search index.
+        const address = addresses.get(node.id)
+        const place =
+            address === undefined ? '' : `<span id="${address}" data-pagefind-ignore></span>`
+        return `<li id="${id}" class="mt-4">${place}${body}${to === undefined ? lines : `<div id="${to}">${lines}</div>`}</li>`
     })
     return `<ol class="cv-list mt-6" data-cv-list data-pagefind-body>${items.join('')}</ol>`
 }

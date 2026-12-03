@@ -7,7 +7,7 @@ import {
     ZOOM_STEP,
     type Transform
 } from '../graph/transform.ts'
-import { isBoardKey } from './keys.ts'
+import { isBoardKey, namedCard } from './keys.ts'
 import { startLight } from './lit.ts'
 import {
     canZoom,
@@ -114,14 +114,20 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
         distance()
     }
     // A card is a stop of the keys: Enter, or a click, flies to it (D22).
-    const fly = (card: Element): void => {
+    const flight = (card: Element): Transform => {
         // The line of the card, never a box of a diagram in its HTML.
         const rect = card.querySelector(':scope > rect')
         const [x = 0, y = 0, width = 1, height = 1] = ['x', 'y', 'width', 'height'].map((name) =>
             Number(rect?.getAttribute(name))
         )
-        show(flownTo({ x, y, width, height }, frame, box))
+        return flownTo({ x, y, width, height }, frame, box)
     }
+    const fly = (card: Element): void => {
+        show(flight(card))
+    }
+    // The card that the address of the page names (issue 177): the board opens on it, also
+    // when it shows only later (a phone opens on the list).
+    const named = namedCard(picture, window.location.hash)
     for (const card of picture.querySelectorAll('[data-cv-card]'))
         card.setAttribute('tabindex', '0')
     // The line of a card with the focus of the keys is 4 px wide at every
@@ -166,11 +172,14 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
         const before = { ...box, fit: fitOf(frame, box).scale }
         box = next
         show(
-            whole || before.width <= 0
-                ? fitOf(frame, box)
-                : resized(view, before, { ...box, fit: fitOf(frame, box).scale })
+            before.width <= 0 && named
+                ? flight(named)
+                : whole || before.width <= 0
+                  ? fitOf(frame, box)
+                  : resized(view, before, { ...box, fit: fitOf(frame, box).scale })
         )
     }).observe(picture)
+    if (named) fly(named)
 
     const onWheel = (event: WheelEvent): void => {
         const control = event.ctrlKey || event.metaKey
@@ -326,7 +335,7 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     picture.addEventListener('keydown', onKey)
     // The lit neighborhood of a card (issue 176), after the keys of the board: it reads
     // what they did with an Escape.
-    startLight(picture)
+    startLight(picture, named)
 
     const board: LiveBoard = {
         act(action) {

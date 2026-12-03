@@ -154,6 +154,13 @@ describe('attack 1: what a title can hold', () => {
         for (const element of selectAll('[data-cv-board], [data-cv-board] *', tree)) {
             for (const [name, value] of Object.entries(element.properties)) {
                 if (!/^(aria|title|data)/u.test(name)) continue
+                // The address of a card (issue 177) is the id of its node in the canvas file,
+                // which this canvas names after its words: it is that id and nothing else.
+                if (name === 'dataCvCard') {
+                    const ids = ['hub', 'fern', 'img', 'lnk', 'usr', ...HOSTILE.map(([id]) => id)]
+                    expect(['', ...ids.map((id) => `card-${id}`)]).toContain(String(value))
+                    continue
+                }
                 for (const word of words) {
                     if (word === 'Marsh') continue
                     expect(String(value), `${name} holds ${word}`).not.toContain(word)

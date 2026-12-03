@@ -1,6 +1,6 @@
 import { wheelZooms } from '../graph/transform.ts'
 import type { BoardAction, LiveBoard } from './board.ts'
-import { isBoardKey } from './keys.ts'
+import { isBoardKey, namedCard } from './keys.ts'
 
 // The script that a page with a board loads (issue 167, D28 point 6). It
 // shows the bar of each board, gives the picture a place in the order of the
@@ -141,6 +141,8 @@ export function startBoards(
             )
         }
         opener?.addEventListener('click', press)
+        // An address that names a card of the board (issue 177) is a use of the board.
+        if (namedCard(picture, window.location.hash)) void start()
         // A screen with no hover gets no hover listener (R95): there a finger
         // gives no sign before it touches, so the module loads when the board
         // comes into view, and the first pinch finds it ready.
