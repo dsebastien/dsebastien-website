@@ -79,6 +79,17 @@ describe('the search signals of a note', () => {
         })
     })
 
+    // Issue 191: a news note that the Ghost Publish plugin skips keeps its own canonical link.
+    test('a news note that the Ghost Publish plugin skips is not on the main site', () => {
+        const NEWS = { name: 'own-news', displayName: 'Own News' }
+        const skipped = '---\npublic_ghost_blog_news_ignore: true\n---\nText\n'
+        expect(existsOnMainSite(skipped, NEWS)).toBe(false)
+        expect(signals({ noteType: NEWS }, {}, skipped)).toEqual({
+            noindex: false,
+            inSitemaps: true
+        })
+    })
+
     // A note that the Ghost Publish plugin posted, whatever its type.
     test('a note with the property of the Ghost Publish plugin is in scope, whatever its value', () => {
         const posted = `---\nurl: https://tool.example/\npublic_ghost_blog_news_url: ${POST}\n---\nText\n`

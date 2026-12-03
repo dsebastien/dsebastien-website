@@ -198,7 +198,9 @@ pub struct PostProperties {
 /// is read as set, so to set it with the value `true` would not change the
 /// text.
 fn holds_true(source: &str, key: &str) -> bool {
-    set_property(source, key, "true") == source
+    // Most notes do not hold the key: no copy of their text through
+    // set_property.
+    source.contains(key) && set_property(source, key, "true") == source
 }
 
 /// The properties of a note that give its post (rule 3).

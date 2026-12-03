@@ -189,7 +189,8 @@ export interface PostProperties {
  * `true` would not change the text.
  */
 function holdsTrue(source: string, key: string): boolean {
-    return setProperty(source, key, 'true') === source
+    // Most notes do not hold the key: no copy of their text through setProperty.
+    return source.includes(key) && setProperty(source, key, 'true') === source
 }
 
 /** The properties of a note that give its post (rule 3). */

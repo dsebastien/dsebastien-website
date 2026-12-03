@@ -448,6 +448,27 @@
             "url": null
         },
         {
+            "name": "a news note whose skip has no space after the colon",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore:true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip has a space before the colon",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore : true\n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
+            "name": "a news note whose skip has a space after true",
+            "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true \n---\nText\n",
+            "inScope": true,
+            "url": null
+        },
+        {
             "name": "a news note whose skip key is in quotes",
             "noteType": "own-news",
             "note": "---\n\"public_ghost_blog_news_ignore\": true\n---\nText\n",

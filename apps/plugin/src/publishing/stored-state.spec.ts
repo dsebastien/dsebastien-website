@@ -168,6 +168,24 @@ describe('the file records', () => {
         expect(records.file(IMAGE, statAt(1_000))).toEqual(IMAGE_FACTS)
     })
 
+    test('a news note that the Ghost Publish plugin skips keeps that fact through the stored state (issue 191)', async () => {
+        const facts = noteFactsOf(
+            '---\npublic_ghost_blog_news_ignore: true\n---\n# A news post\n',
+            LIST
+        )
+        expect(facts.post.newsIgnored).toBe(true)
+        expect(noteFactsOf('# Frost dates\n', LIST).post.newsIgnored).toBeUndefined()
+        const clock = { now: 1_000 + RACY_MARGIN + 1 }
+        const local = memoryStore(clock)
+        const first = await opened(local)
+        const written = first.records(PLACE.origin, LIST)
+        written.keepNote(NOTE, statAt(1_000), facts, false)
+        await first.save(written, [], { lists: true }, false)
+        clock.now += 60_000
+        const records = (await opened(local)).records(PLACE.origin, LIST)
+        expect(records.note(NOTE, statAt(1_000))).toEqual(facts)
+    })
+
     test('another size, time, change time or file number, or another letter case, is read again', async () => {
         const local = await stateWith(statAt(10_000), 20_000)
         const records = (await opened(local)).records(PLACE.origin, LIST)
