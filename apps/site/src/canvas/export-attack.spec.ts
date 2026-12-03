@@ -648,6 +648,8 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
             expect(await boardState(page)).toBe(before)
 
             await page.getByRole('button', { name: 'Full screen' }).click()
+            // The browser says later that the full screen is on: the button says it then.
+            await page.locator('[data-cv-fullscreen][aria-pressed="true"]').waitFor()
             await page.getByRole('button', { name: 'Download PNG' }).focus()
             const full = await boardState(page)
             expect(full).toContain('"full":"true"')
