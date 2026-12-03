@@ -96,15 +96,23 @@ function withoutSafeCalls(text: string | undefined): string | undefined {
 }
 
 /**
+ * `this.file.link`, `this.file.name` and `this.file.path`, in small letters:
+ * they read the note that holds the query, which the run did not write (else
+ * it is asked). A `.` or a `[` after one stays in the text and fails the check.
+ */
+const THIS_FILE = /(?<![\p{L}\p{N}_.-])this\.file\.(?:link|name|path)(?![\p{L}\p{N}_-])/gu
+
+/**
  * True when the part of a query outside its `FROM` reads no other note and
  * adds no clause that changes its rows. Its string literals are not read,
- * and a call of `link(` or `embed(` whose result is not read further is
- * accepted. Then: no `[` or `]`, no unsafe word or call, and no dot but the
+ * a call of `link(` or `embed(` whose result is not read further is
+ * accepted, and so are `this.file.link`, `this.file.name` and
+ * `this.file.path`. Then: no `[` or `]`, no unsafe word or call, and no dot but the
  * dot of a plain number (digits on both sides, and no letter, `_` or dot
  * glued to it) or the dot of `file.<name>`.
  */
 function readsOnlyItsRows(query: string): boolean {
-    const text = withoutSafeCalls(withoutStrings(query))
+    const text = withoutSafeCalls(withoutStrings(query))?.replace(THIS_FILE, '_')
     if (
         text === undefined ||
         /[[\]]/u.test(text) ||
@@ -303,8 +311,8 @@ function canChange(
     if (notes === undefined || written.has(note.path)) {
         return true
     }
-    // Every line of rule 4, whatever it names: a query over several lines
-    // opens on a line that is not closed, so it is asked.
+    // Every line of rule 4, whatever it names, also inside a fence: a query
+    // over several lines opens on a line that is not closed, so it is asked.
     const lines = refreshLinesOf(note.text)
     if (lines.length === 0) {
         return true

@@ -101,16 +101,15 @@ export function hasListToRefresh(source: string): boolean {
 }
 
 /**
- * The lines of rule 4: the lines outside the fences that hold a marker of a
- * query that the serializer runs again, in the order of the source. The
- * lines that the refresh after a run reads (R131). Plugin only.
+ * Every line that holds a marker of a query that the serializer runs again,
+ * inside a fence too, in the order of the source: the lines that the refresh
+ * after a run reads (R131). The serializer may run a query that a fence
+ * holds, so the rule reads it too: a doubt gives a refresh. Plugin only.
  */
 export function refreshLinesOf(source: string): string[] {
-    return linesOf(source)
-        .filter(
-            (line) => !line.fenced && REFRESH_MARKERS.some((marker) => line.text.includes(marker))
-        )
-        .map((line) => line.text)
+    return source
+        .split('\n')
+        .filter((line) => REFRESH_MARKERS.some((marker) => line.includes(marker)))
 }
 
 /** The text of a name as a pattern: every character that a pattern reads in another way is escaped. */

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { changedLists, queryShape } from './changed-lists.ts'
 import type { NoteLinks } from './changed-lists.ts'
+import { sortByCodePoint } from './order.ts'
 
 // The refresh after a run asks only the notes whose list can change
 // (decision R131, issue 186): rule 11 of "The frozen lists of a note".
@@ -197,6 +198,59 @@ describe('the safe shape of a query (R131)', () => {
                 )
             )
         ).toEqual(narrowed([], ['#a']))
+    })
+
+    test('this.file.link, this.file.name and this.file.path read only the holder (issue 186)', () => {
+        expect(
+            queryShape(
+                block(
+                    'TABLE WITHOUT ID file.link AS "Episode" FROM #show/one AND [[]] WHERE series = this.file.link AND state != "x" SORT episode ASC LIMIT 50'
+                )
+            )
+        ).toEqual(narrowed([''], ['#show/one']))
+        expect(
+            queryShape(
+                block(
+                    'LIST FROM #a WHERE public_note = true AND file.name != this.file.name SORT file.name ASC'
+                )
+            )
+        ).toEqual(narrowed([], ['#a']))
+        expect(
+            queryShape(
+                block(
+                    'TABLE dateformat(date(day), "yyyy") AS "Y" FROM #a WHERE contains(up, this.file.path) AND dateformat(date(this.file.name), "MM") = "01"'
+                )
+            )
+        ).toEqual(narrowed([], ['#a']))
+    })
+
+    test('any other form of this stays asked', () => {
+        for (const where of [
+            'up = this.file.link.file',
+            'up = this.file.link .file',
+            'up = this.file.link[0]',
+            'up = this.file.name["x"]',
+            'up = this.file.inlinks',
+            'up = this.file.outlinks',
+            'up = this.file.frontmatter',
+            'up = this.file.mtime',
+            'up = this.file.links',
+            'up = this.file.namex',
+            'up = this.file.name-x',
+            'up = this.file',
+            'up = this.public_note',
+            'up = this.up',
+            'up = this',
+            'up = This.file.link',
+            'up = this.File.link',
+            'up = THIS.FILE.LINK',
+            'up = this .file.link',
+            'up = this. file.link',
+            'up = x.this.file.link',
+            'up = xthis.file.link'
+        ]) {
+            expect(queryShape(block(`LIST FROM #a AND [[]] WHERE ${where}`))).toEqual(ASK)
+        }
     })
 
     test('a read after a link or an embed, an odd string and the other calls stay asked', () => {
@@ -401,6 +455,24 @@ describe('the notes whose list can change (R131)', () => {
         ])
     })
 
+    test('a holder with a safe line and an other query inside a fence is asked', () => {
+        const text = [
+            '<!-- QueryToSerialize: LIST FROM [[Seed library]] AND #a WHERE public_note -->',
+            '```',
+            '<!-- QueryToSerialize: LIST FROM "Journal" WHERE public_note -->',
+            '```'
+        ].join('\n')
+        const links = linksOf({ [WRITTEN]: [OTHER] }, FILES)
+        expect(changedLists([{ path: 'Holder.md', text }], [WRITTEN], links).asked).toEqual([
+            'Holder.md'
+        ])
+        // With Windows line ends, the safe line still counts.
+        const safe = text.split('\n').slice(0, 1).join('\r\n')
+        expect(
+            changedLists([{ path: 'Holder.md', text: `${safe}\r\n` }], [WRITTEN], links).leftOut
+        ).toEqual(['Holder.md'])
+    })
+
     test('a target in two folders counts by the file that Obsidian resolves from the holder', () => {
         const NEAR = 'Lists/Seed library.md'
         const holder = {
@@ -555,5 +627,235 @@ describe('the notes whose list can change (R131)', () => {
             asked: [],
             leftOut: [SEED_LIST.path, FROST_LIST.path]
         })
+    })
+})
+
+// The property of the rule (issue 186): for invented notes, links and tags, a
+// note whose list a full refresh would change is never left out. A small
+// model of Dataview evaluates the safe lines; every other line must be asked.
+describe('a note whose list the full refresh would change is never left out (R131)', () => {
+    /** A small random generator with a seed, so a failure can be replayed. */
+    function randomOf(seed: number): () => number {
+        let state = seed >>> 0
+        return () => {
+            state = (state + 0x6d2b79f5) >>> 0
+            let t = state
+            t = Math.imul(t ^ (t >>> 15), t | 1)
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+        }
+    }
+
+    interface Note {
+        readonly path: string
+        readonly name: string
+        readonly tags: string[]
+        readonly links: Set<string>
+        /** The note that its property `up` names, if any. */
+        readonly up: string | undefined
+        published: boolean
+    }
+
+    /** What a safe line means: the terms of its `FROM` and the filter of its rows. */
+    interface Meaning {
+        readonly tags: readonly string[]
+        readonly negated: readonly string[]
+        readonly groups: readonly (readonly string[])[]
+        /** Names of notes, `''` for the self link, or a name that resolves to none. */
+        readonly links: readonly string[]
+        readonly notSelf: boolean
+        readonly upIsSelf: boolean
+        readonly limit: number | undefined
+    }
+
+    const TAGS = ['#kind', '#kind/thing', '#Kind/Deep', '#KIND', '#kinds', '#other', '#herbs']
+    const QUERY_TAGS = ['#kind', '#kind/thing', '#Kind', '#other', '#herbs', '#kind/deep']
+
+    const pick = <T>(random: () => number, items: readonly T[]): T => {
+        const item = items[Math.floor(random() * items.length)]
+        if (item === undefined) {
+            throw new Error('no item')
+        }
+        return item
+    }
+
+    /** A line of a query: its text, and its meaning when the rule must be able to read it. */
+    function lineOf(
+        random: () => number,
+        names: readonly string[]
+    ): { readonly text: string; readonly meaning?: Meaning } {
+        const tags = QUERY_TAGS.filter(() => random() < 0.3)
+        const negated = random() < 0.3 ? [pick(random, QUERY_TAGS)] : []
+        const groups = random() < 0.3 ? [[pick(random, QUERY_TAGS), pick(random, QUERY_TAGS)]] : []
+        const links: string[] = []
+        if (random() < 0.5) {
+            links.push('')
+        }
+        if (random() < 0.3) {
+            links.push(random() < 0.9 ? pick(random, names) : 'Nowhere')
+        }
+        if (tags.length === 0 && links.length === 0) {
+            tags.push(pick(random, QUERY_TAGS))
+        }
+        const terms = [
+            ...tags,
+            ...negated.map((tag) => `${random() < 0.5 ? '-' : '!'}${tag}`),
+            ...groups.map((group) => `(${group.join(' OR ')})`),
+            ...links.map((link) => `[[${link}]]`)
+        ].sort(() => random() - 0.5)
+        const notSelf = random() < 0.3
+        const upIsSelf = random() < 0.3
+        const limit = random() < 0.2 ? 1 + Math.floor(random() * 3) : undefined
+        const where = [
+            random() < 0.5 ? 'public_note = true' : 'public_note',
+            ...(notSelf ? ['file.name != this.file.name'] : []),
+            ...(upIsSelf ? ['up = this.file.link'] : [])
+        ].join(' AND ')
+        const head = random() < 0.5 ? 'LIST' : 'TABLE WITHOUT ID file.link AS "Name", rating'
+        const text = `<!-- QueryToSerialize: ${head} FROM ${terms.join(' AND ')} WHERE ${where} SORT file.name ASC${limit === undefined ? '' : ` LIMIT ${String(limit)}`} -->`
+        const meaning = { tags, negated, groups, links, notSelf, upIsSelf, limit }
+        // Near neighbors that a full refresh can change in other ways: the rule must ask them.
+        const unsafe = [
+            text.replace(` WHERE `, ` OR #herbs WHERE `),
+            text.replace('WHERE ', 'WHERE up.public_note AND '),
+            text.replace('WHERE ', 'WHERE this.public_note AND '),
+            text.replace(' SORT', ' FLATTEN file.inlinks AS l SORT'),
+            text.replace('FROM ', 'FROM "Notes" AND '),
+            text.replace('FROM ', 'FROM outgoing([[]]) AND '),
+            text.replace(' -->', ''),
+            text.replace('<!-- QueryToSerialize:', '<!-- DataviewJSToSerialize:')
+        ].filter((one) => one !== text)
+        return random() < 0.2 ? { text: pick(random, unsafe) } : { text, meaning }
+    }
+
+    /** True when a note carries a tag or a sub-tag of it, in any letter case. */
+    const carries = (note: Note, tag: string): boolean =>
+        note.tags.some(
+            (one) =>
+                one.toLowerCase() === tag.toLowerCase() ||
+                one.toLowerCase().startsWith(`${tag.toLowerCase()}/`)
+        )
+
+    /** The rows of a safe line, as Dataview gives them. */
+    function rowsOf(meaning: Meaning, holder: Note, notes: readonly Note[]): string[] {
+        const target = (link: string): string | undefined =>
+            link === '' ? holder.path : notes.find((one) => one.name === link)?.path
+        const rows = notes
+            .filter(
+                (note) =>
+                    meaning.tags.every((tag) => carries(note, tag)) &&
+                    meaning.negated.every((tag) => !carries(note, tag)) &&
+                    meaning.groups.every((group) => group.some((tag) => carries(note, tag))) &&
+                    meaning.links.every((link) => {
+                        const path = target(link)
+                        return path !== undefined && note.links.has(path)
+                    })
+            )
+            .filter(
+                (note) =>
+                    note.published &&
+                    (!meaning.notSelf || note.path !== holder.path) &&
+                    (!meaning.upIsSelf || note.up === holder.path)
+            )
+        const sorted = sortByCodePoint(rows.map((note) => note.name))
+        return meaning.limit === undefined ? sorted : sorted.slice(0, meaning.limit)
+    }
+
+    test('over random vaults and runs', () => {
+        let leftOut = 0
+        let changed = 0
+        for (let seed = 1; seed <= 5000; seed += 1) {
+            const random = randomOf(seed)
+            const notes: Note[] = []
+            const count = 4 + Math.floor(random() * 6)
+            const holders = 1 + Math.floor(random() * 3)
+            for (let index = 0; index < count; index += 1) {
+                const name = index < holders ? `Holder ${String(index)}` : `Note ${String(index)}`
+                notes.push({
+                    path: `${index < holders ? 'Lists' : 'Notes'}/${name}.md`,
+                    name,
+                    tags: TAGS.filter(() => random() < 0.25),
+                    links: new Set(),
+                    up: undefined,
+                    published: random() < 0.5
+                })
+            }
+            const paths = notes.map((note) => note.path)
+            const names = notes.map((note) => note.name)
+            const withLinks = notes.map((note) => {
+                const up = random() < 0.3 ? pick(random, paths) : undefined
+                // The property `up` is a link of the properties: Dataview counts it too.
+                const links = paths.filter(() => random() < 0.3)
+                return { ...note, links: new Set(up === undefined ? links : [...links, up]), up }
+            })
+            const queries = new Map<string, { text: string; meaning?: Meaning }[]>()
+            for (const holder of withLinks.slice(0, holders)) {
+                queries.set(
+                    holder.path,
+                    Array.from({ length: 1 + Math.floor(random() * 2) }, () =>
+                        lineOf(random, names)
+                    )
+                )
+            }
+            const written = withLinks
+                .filter((note) => random() < (note.path.startsWith('Lists/') ? 0.1 : 0.3))
+                .map((note) => note.path)
+            const before = new Map<string, string[][]>()
+            const results = (): Map<string, string[][]> =>
+                new Map(
+                    [...queries].map(([path, lines]) => {
+                        const holder = withLinks.find((note) => note.path === path)
+                        if (holder === undefined) {
+                            throw new Error('no holder')
+                        }
+                        return [
+                            path,
+                            lines.map((line) =>
+                                line.meaning === undefined
+                                    ? []
+                                    : rowsOf(line.meaning, holder, withLinks)
+                            )
+                        ]
+                    })
+                )
+            for (const [path, rows] of results()) {
+                before.set(path, rows)
+            }
+            for (const note of withLinks) {
+                if (written.includes(note.path)) {
+                    note.published = !note.published
+                }
+            }
+            const after = results()
+            const links: NoteLinks = {
+                resolve: (link) => withLinks.find((note) => note.name === link)?.path,
+                linksOf: (path) => withLinks.find((note) => note.path === path)?.links,
+                tagsOf: (path) => {
+                    const note = withLinks.find((one) => one.path === path)
+                    return note === undefined ? undefined : new Set(note.tags)
+                }
+            }
+            const candidates = [...queries].map(([path, lines]) => ({
+                path,
+                text: `# A list\n\n${lines.map((line) => `${line.text}\n<!-- SerializedQuery END -->`).join('\n')}\n`
+            }))
+            const result = changedLists(candidates, written, links)
+            for (const [path, lines] of queries) {
+                const changes = JSON.stringify(before.get(path)) !== JSON.stringify(after.get(path))
+                const unreadable = lines.some((line) => line.meaning === undefined)
+                if (changes || unreadable) {
+                    expect({ seed, path, asked: result.asked.includes(path) }).toEqual({
+                        seed,
+                        path,
+                        asked: true
+                    })
+                }
+                changed += changes ? 1 : 0
+                leftOut += result.leftOut.includes(path) ? 1 : 0
+            }
+        }
+        // The cases are not all trivial: some lists change, some notes are left out.
+        expect(changed).toBeGreaterThan(100)
+        expect(leftOut).toBeGreaterThan(100)
     })
 })
