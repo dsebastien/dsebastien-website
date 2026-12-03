@@ -571,6 +571,27 @@ describe('first set of notes (spec 18.4)', () => {
                 expect(canvas.edges.some((edge) => edge.label !== undefined)).toBe(true)
             }
         },
+        'canvas-video-cards': async (notes) => {
+            // Link cards of a video of the preview sample (one with a start
+            // time), link cards that are no video, and a video with user
+            // information, which the tool withholds.
+            for (const note of take(notes, 1)) {
+                const canvas = JSON.parse(
+                    await Bun.file(join(FIXTURE_VAULT, note.path)).text()
+                ) as { nodes: { type: string; url?: string }[] }
+                const urls = canvas.nodes.flatMap((node) =>
+                    node.type === 'link' && node.url !== undefined ? [node.url] : []
+                )
+                expect(urls).toEqual([
+                    'https://www.youtube.com/watch?v=GardenTour1',
+                    'https://youtu.be/GardenTour1?t=90',
+                    'https://viewer@www.youtube.com/watch?v=GardenTour1',
+                    'https://www.youtube.com/@garden-club',
+                    'https://example.org/seeds',
+                    'http://www.youtube.com/watch?v=GardenTour1'
+                ])
+            }
+        },
         'canvas-group-images': async (notes) => {
             // A canvas with an image behind a group in each of the three
             // styles, a group whose image is in a deny list folder, and a card

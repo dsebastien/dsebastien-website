@@ -223,6 +223,11 @@
             "files": ["50 Field guide/Shade map.canvas"]
         },
         {
+            "id": "canvas-video-cards",
+            "covers": "Issue 169: an invented canvas with link cards of a video (with a start time too), which get the video card of the site, link cards that are no video (a channel of the video host, another site, an address of a video that is not secure), which stay plain links, and a link card of a video with user information, which is a chip.",
+            "files": ["50 Field guide/Video wall.canvas"]
+        },
+        {
             "id": "markdown-forms",
             "covers": "The corpus of the Markdown forms of issue 12 (issue 26): one note per form, the notes and the files that they link to or embed. fixtures/markdown-forms.json gives the checks of each form.",
             "files": [
