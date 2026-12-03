@@ -25,6 +25,9 @@ function actionOf(button: Element | null | undefined): BoardAction | undefined {
     return zoom === 'in' || zoom === 'out' ? zoom : undefined
 }
 
+/** The script of the pictures of a canvas (issue 170): it takes the button and its choices. */
+export type PicturesModule = (figure: HTMLElement) => void
+
 /** The boards that the script started: a second run starts only the boards that came since. */
 const started = new WeakSet<Element>()
 
@@ -35,7 +38,8 @@ const started = new WeakSet<Element>()
  */
 export function startBoards(
     document: Document,
-    load: () => Promise<BoardModule> = async () => (await import('./board.ts')).startBoard
+    load: () => Promise<BoardModule> = async () => (await import('./board.ts')).startBoard,
+    pictures: () => Promise<PicturesModule> = async () => (await import('./export.ts')).startExport
 ): void {
     const window = document.defaultView
     if (window === null) return
@@ -104,6 +108,16 @@ export function startBoards(
                 if (action !== undefined) void start().then((board) => board?.act(action))
             },
             { signal: early.signal }
+        )
+        // The pictures of the canvas (issue 170): their script loads at the first press of their button.
+        figure.querySelector('[data-cv-pictures]')?.addEventListener(
+            'click',
+            () => {
+                void pictures().then((startExport) => {
+                    startExport(figure)
+                })
+            },
+            { once: true }
         )
         // A screen with no hover gets no hover listener (R95): there a finger
         // gives no sign before it touches, so the module loads when the board

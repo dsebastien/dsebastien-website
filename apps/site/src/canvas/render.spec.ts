@@ -163,7 +163,7 @@ describe('the links of the cards', () => {
 })
 
 describe('the bar of the board (issue 167)', () => {
-    test('four buttons with names, hidden until the script shows them', () => {
+    test('five buttons with names, hidden until the script shows them', () => {
         const bars = selectAll('[data-cv-board] [data-cv-full] > [data-cv-controls]', page())
         const names = selectAll('[data-cv-controls] button', page()).map(
             (button) => button.properties['ariaLabel']
@@ -171,7 +171,14 @@ describe('the bar of the board (issue 167)', () => {
 
         expect(bars).toHaveLength(1)
         expect(bars[0]?.properties['hidden']).toBe(true)
-        expect(names).toEqual(['Zoom out', 'Zoom in', 'Show the whole canvas', 'Full screen'])
+        // The fifth opens the pictures of the canvas (issue 170).
+        expect(names).toEqual([
+            'Zoom out',
+            'Zoom in',
+            'Show the whole canvas',
+            'Full screen',
+            'Picture'
+        ])
         // The full screen is a toggle with one name (R122).
         expect(
             selectAll('[data-cv-fullscreen]', page()).map(
@@ -194,6 +201,45 @@ describe('the bar of the board (issue 167)', () => {
 
         expect(full).toHaveLength(1)
         expect(selectAll('[data-cv-full] > svg[data-cv-picture]', page())).toHaveLength(1)
+    })
+})
+
+describe('the pictures of the canvas (issue 170, D29)', () => {
+    test('a disclosure button opens four choices, which wait for their script', () => {
+        const [opener] = selectAll('[data-cv-controls] [data-cv-pictures]', page())
+        const menus = selectAll('[data-cv-full] > [data-cv-menu]', page())
+        const choices = selectAll('[data-cv-menu] button', page())
+
+        expect(opener?.properties['ariaExpanded']).toBe('false')
+        expect(menus).toHaveLength(1)
+        expect(menus[0]?.properties['hidden']).toBe(true)
+        expect(choices.map((choice) => toText(choice))).toEqual([
+            'Copy as PNG',
+            'Copy as SVG',
+            'Download PNG',
+            'Download SVG'
+        ])
+        expect(choices.map((choice) => choice.properties['dataCvExport'])).toEqual([
+            'copy png',
+            'copy svg',
+            'download png',
+            'download svg'
+        ])
+        expect(choices.every((choice) => choice.properties['disabled'] === true)).toBe(true)
+    })
+
+    test('a line under the bar says what happened, to a screen reader too', () => {
+        const lines = selectAll('[data-cv-full] > [data-cv-status]', page())
+
+        expect(lines).toHaveLength(1)
+        expect(lines[0]?.properties['role']).toBe('status')
+        expect(toText(lines[0] ?? page())).toBe('')
+    })
+
+    test('the picture names the frame of its nodes, without the room of the far names', () => {
+        const [svg] = selectAll('[data-cv-picture]', page())
+
+        expect(svg?.properties['dataCvFrame']).toBe('-68 -68 796 766')
     })
 })
 

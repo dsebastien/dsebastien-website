@@ -476,11 +476,13 @@ function board(
             `<g data-cv-far><rect ${place} fill="transparent"/>${titleText(card === undefined || isEmptyText(node) ? '' : card.title, node)}</g></g>`
         )
     }
-    const box = `${String(frame.x)} ${String(frame.y)} ${String(frame.width)} ${String(frame.height)}`
+    const boxOfFrame = (one: Box): string =>
+        `${String(one.x)} ${String(one.y)} ${String(one.width)} ${String(one.height)}`
+    const box = boxOfFrame(frame)
     // A canvas of 400 cards is 400 stops of the keys: a link past the board, to its bar, shows on
     // focus. It shows and hides with the board (`cv-board`), outside it: Firefox starts a
     // selection of text on the board in a positioned link of the figure.
-    return `<a class="cv-board skip-link" href="#cv-bar">Skip the board</a><figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture>${parts.join('')}</svg>${controls()}</div></figure>`
+    return `<a class="cv-board skip-link" href="#cv-bar">Skip the board</a><figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture data-cv-frame="${boxOfFrame(nodesFrame)}">${parts.join('')}</svg>${controls()}${pictures()}</div></figure>`
 }
 
 /** A button of the bar of a board, with its icon (the icons of the graphs). */
@@ -503,9 +505,28 @@ function controls(): string {
             'Full screen',
             'data-cv-fullscreen aria-pressed="false"',
             '<path class="group-aria-pressed:hidden" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="hidden group-aria-pressed:inline" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
+        ),
+        // The pictures of the canvas (issue 170, D29): a disclosure of the four choices below.
+        button(
+            'Picture',
+            'data-cv-pictures aria-expanded="false"',
+            '<path d="M4 5h16v14H4zM4 15l5-5 4 4 2-2 5 5M15 9h.01"/>'
         )
     ]
     return `<div class="flex justify-end gap-1 border-t border-border px-3 py-1" id="cv-bar" data-cv-controls hidden>${buttons.join('')}</div>`
+}
+
+/**
+ * The four choices of the pictures and the line that says what happened
+ * (issue 170): the choices wait for their script (`export.ts`), which the
+ * first press of the button loads, so no press of a choice is lost.
+ */
+function pictures(): string {
+    const choices = ['Copy as PNG', 'Copy as SVG', 'Download PNG', 'Download SVG'].map(
+        (name) =>
+            `<button type="button" class="button-quiet" data-cv-export="${name.startsWith('Copy') ? 'copy' : 'download'} ${name.slice(-3).toLowerCase()}" disabled>${name}</button>`
+    )
+    return `<div class="flex flex-wrap justify-end gap-1 px-3 py-1" data-cv-menu hidden>${choices.join('')}</div><p class="px-3 text-sm text-muted" role="status" data-cv-status></p>`
 }
 
 /** The title of a node for the list and the edges. */

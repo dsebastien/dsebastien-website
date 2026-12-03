@@ -154,6 +154,38 @@ describe('at the first use', () => {
     })
 })
 
+describe('the pictures of the canvas (issue 170, D29)', () => {
+    test('the script of the pictures loads at the first press of its button, never with the page', async () => {
+        const started: Element[] = []
+        let pictureLoads = 0
+        Object.defineProperty(window, 'matchMedia', {
+            value: (query: string) => ({ matches: query === '(any-hover: hover)', media: query })
+        })
+        startBoards(
+            document,
+            () => new Promise(() => undefined),
+            () => {
+                pictureLoads += 1
+                return Promise.resolve((figure: HTMLElement) => {
+                    started.push(figure)
+                })
+            }
+        )
+        const opener = document.querySelector<HTMLElement>('[data-cv-pictures]')
+
+        expect(pictureLoads).toBe(0)
+        opener?.click()
+        expect(pictureLoads).toBe(1)
+        for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+        expect(started).toEqual([document.querySelector('[data-cv-board]') as Element])
+        // From here on, the script of the pictures has the button.
+        opener?.click()
+        expect(pictureLoads).toBe(1)
+        // The board itself did not load.
+        expect(loads).toBe(0)
+    })
+})
+
 describe('a board that enters the page after the script ran (issue 166)', () => {
     test('stays static until the script runs again; a second run starts it alone', () => {
         start(true)

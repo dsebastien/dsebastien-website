@@ -269,6 +269,39 @@ describe('budgets of the page of a canvas (issue 165)', () => {
         )
         expect(pageScripts.some((text) => text.includes(`./${chunk ?? '-'}`))).toBe(true)
     })
+
+    // Issue 170 (D29 point 6): the script of the pictures loads at the first
+    // press of its button, after the page shows, within its own budget.
+    test('the script of the pictures of a canvas loads at the first press of its button', async () => {
+        const dist = outDir ?? ''
+        const read = async (address: string): Promise<Uint8Array> =>
+            new Uint8Array(await readFile(join(dist, decodeURIComponent(address))))
+        const chunk = (await readdir(join(dist, '_astro'))).find((name) =>
+            /^export\.[\w-]+\.js$/u.test(name)
+        )
+        expect(chunk).toBeDefined()
+        const check = await checkNotePage(
+            `<script type="module" src="/_astro/${chunk ?? ''}"></script>`,
+            read
+        )
+        console.warn(
+            `the pictures of a canvas, at the first press of their button: ${String(check.measure.script)} B of script with Brotli (${check.measure.scriptFiles.join(', ')})`
+        )
+        expect(check.measure.script).toBeGreaterThan(0)
+        expect(check.measure.script).toBeLessThanOrEqual(CANVAS_BUDGET.exportBrotli)
+        for (const [name, page] of canvasChecks) {
+            expect(
+                page.measure.scriptFiles.filter((file) => file.includes(chunk ?? '-')),
+                name
+            ).toEqual([])
+        }
+        const pageScripts = await Promise.all(
+            (canvasChecks.values().next().value?.measure.scriptFiles ?? [])
+                .filter((file) => file.startsWith('/_astro/'))
+                .map((file) => readFile(join(dist, decodeURIComponent(file)), 'utf8'))
+        )
+        expect(pageScripts.some((text) => text.includes(`./${chunk ?? '-'}`))).toBe(true)
+    })
 })
 
 describe('budgets of the note page', () => {

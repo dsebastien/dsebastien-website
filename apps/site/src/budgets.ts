@@ -95,7 +95,13 @@ export const GRAPH_BUDGET = {
  * on the built fixture site.
  */
 export const CANVAS_BUDGET = {
-    boardBrotli: 5_000
+    boardBrotli: 5_000,
+    /**
+     * The pictures of a canvas (issue 170, a reading of D29 point 6): the script
+     * that copies and downloads the picture, with every file that it imports,
+     * loaded at the first press of its button and never with the page.
+     */
+    exportBrotli: 6_000
 } as const
 
 /**
