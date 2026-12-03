@@ -152,6 +152,29 @@ describe('the address of a card (issue 177)', () => {
         expect(renderCanvas(canvas, { title: 'Beds', cardOf })).not.toContain('onerror=alert')
     })
 
+    test('two nodes with one id: each item has its own number, and "Leads to" reaches the node that the board draws, the last one', () => {
+        const canvas: Canvas = {
+            nodes: [
+                { id: 'twin', type: 'text', text: 'Reed bed', x: 0, y: 0, ...BOX },
+                { id: 'twin', type: 'text', text: 'Clay layer', x: 0, y: 300, ...BOX },
+                { id: 'gate', type: 'text', text: 'Gate', x: 400, y: 0, ...BOX }
+            ],
+            edges: [{ id: 'e', fromNode: 'gate', toNode: 'twin' }]
+        }
+        const root = pageOf(canvas)
+        const items = selectAll('[data-cv-list] > li', root)
+
+        expect(items.map((item) => item.properties['id'])).toEqual([
+            'canvas-card-1',
+            'canvas-card-2',
+            'canvas-card-3'
+        ])
+        const link = selectAll('a[href^="#canvas-card-"]', root)[0]
+        expect(link?.properties['href']).toBe('#canvas-card-3')
+        const target = items.find((item) => item.properties['id'] === 'canvas-card-3')
+        expect(JSON.stringify(target)).toContain('Clay layer')
+    })
+
     test('a text card with no text that no edge names is not in the list, and has no address', () => {
         const canvas: Canvas = {
             nodes: [{ id: 'blank1', type: 'text', text: ' ', x: 0, y: 0, ...BOX }],

@@ -504,7 +504,7 @@ function board(
         // and WebKit draws a card with a layer of its own at a wrong place (D11).
         // Far, the card is its title (D22); near, its text, which the script shows.
         parts.push(
-            `<g data-cv-card${mark(addresses.get(node.id))}${describedBy(leads.get(node.id))}><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
+            `<g data-cv-card${mark(addresses.get(node.id))}${describedBy(leads.get(node))}><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
             `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`,
             `<g data-cv-far><rect ${place} fill="transparent"/>${titleText(card === undefined || isEmptyText(node) ? '' : card.title, node)}</g></g>`
         )
@@ -613,17 +613,31 @@ function addressesOf(canvas: Canvas, listed: readonly CanvasNode[]): Map<string,
  * the names of the cards that it leads to, from the one function of those
  * names (`titleOf()`), also when the list is hidden.
  */
-function leadsIdsOf(canvas: Canvas, reading: readonly CanvasNode[]): Map<string, string> {
+function leadsIdsOf(canvas: Canvas, reading: readonly CanvasNode[]): Map<CanvasNode, string> {
     const listed = listedOf(canvas, reading)
-    const number = new Map(listed.map((node, index) => [node.id, index + 1]))
-    const ids = new Map<string, string>()
+    const number = new Map(listed.map((node, index) => [node, index + 1]))
+    const end = endOf(canvas)
+    const ids = new Map<CanvasNode, string>()
     for (const edge of canvas.edges) {
-        const from = number.get(edge.fromNode)
-        if (from !== undefined && number.has(edge.toNode)) {
-            ids.set(edge.fromNode, `canvas-leads-${String(from)}`)
+        const from = end(edge.fromNode)
+        const at = from === undefined ? undefined : number.get(from)
+        const to = end(edge.toNode)
+        if (from !== undefined && at !== undefined && to !== undefined && number.has(to)) {
+            ids.set(from, `canvas-leads-${String(at)}`)
         }
     }
     return ids
+}
+
+/**
+ * The node at an end of an edge, as the board draws it: the last node of the
+ * file with that id. A canvas file can hold two nodes with one id; each item
+ * of the list is numbered by its own place, never by the id, so every item
+ * has an id of its own and a link "Leads to" reaches the node of the board.
+ */
+function endOf(canvas: Canvas): (id: string) => CanvasNode | undefined {
+    const byId = new Map(canvas.nodes.map((node) => [node.id, node]))
+    return (id) => byId.get(id)
 }
 
 /**
@@ -640,15 +654,16 @@ function list(
     shown: ReadonlyMap<string, ShownCard>
 ): string {
     const listed = listedOf(canvas, reading)
-    const number = new Map(listed.map((node, index) => [node.id, index + 1]))
+    const number = new Map(listed.map((node, index) => [node, index + 1]))
     const addresses = addressesOf(canvas, listed)
     const leads = leadsIdsOf(canvas, reading)
+    const end = endOf(canvas)
     const leadsOf = (node: CanvasNode): string[] =>
         canvas.edges
-            .filter((edge: CanvasEdge) => edge.fromNode === node.id)
+            .filter((edge: CanvasEdge) => end(edge.fromNode) === node)
             .flatMap((edge) => {
-                const to = canvas.nodes.find((other) => other.id === edge.toNode)
-                const at = number.get(edge.toNode)
+                const to = end(edge.toNode)
+                const at = to === undefined ? undefined : number.get(to)
                 if (to === undefined || at === undefined) return []
                 const label =
                     edge.label === undefined || edge.label === '' ? '' : ` (${escaped(edge.label)})`
@@ -657,7 +672,7 @@ function list(
                 ]
             })
     const items = listed.map((node) => {
-        const id = `canvas-card-${String(number.get(node.id) ?? 0)}`
+        const id = `canvas-card-${String(number.get(node) ?? 0)}`
         let body: string
         if (node.type === 'group') {
             body = `<p class="font-semibold">${escaped(node.label ?? '')}</p>`
@@ -670,7 +685,7 @@ function list(
             // link of the text for the mobile rules (`data-note-body`, R95).
             body = `<div class="note-text" data-note-body>${withoutIds(shown.get(node.id)?.html ?? '')}</div>`
         }
-        const to = leads.get(node.id)
+        const to = leads.get(node)
         const lines = leadsOf(node).join('')
         // The place of the address of the card (issue 177), outside the search index.
         const address = addresses.get(node.id)

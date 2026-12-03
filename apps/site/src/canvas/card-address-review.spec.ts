@@ -65,10 +65,8 @@ function repeated(values: readonly string[]): string[] {
 }
 
 describe('two nodes with one id in the cleaned canvas (attack 1)', () => {
-    // FAILS on 8e94cbbc: the strict reader of the cleaned canvas accepts two nodes with one id,
-    // and the list numbers its items by the id of the node: both items get the number of the
-    // last one (`canvas-card-3` twice), so the page has two elements with one id and a link
-    // "Leads to" or an address of that number reaches the first of them only. An older fault
+    // The strict reader of the cleaned canvas accepts two nodes with one id; the list numbers
+    // each item by its own place, so the page has no two elements with one id. An older fault
     // (the list of issue 165), not of issue 177: the twins have no address of a card.
     test('every element of the page has an id of its own', async () => {
         const { html } = await formsOf({
