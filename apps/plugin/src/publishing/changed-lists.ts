@@ -246,15 +246,20 @@ export interface ListNote {
     readonly text: string
 }
 
-/** What a written note is, for the rule: the files that it links to and its tags in small letters. */
+/** What a written note is, for the rule: the files that it links to and its folded tags. */
 interface WrittenNote {
     readonly links: ReadonlySet<string>
     readonly tags: readonly string[]
 }
 
-/** True when a note carries this tag or a sub-tag of it, compared in small letters. */
+/** A tag as the rule compares it: in the Unicode form NFC, in small letters. */
+function foldedTag(tag: string): string {
+    return tag.normalize('NFC').toLowerCase()
+}
+
+/** True when a note carries this tag or a sub-tag of it, compared in small letters after NFC. */
 function carries(note: WrittenNote, tag: string): boolean {
-    const wanted = tag.toLowerCase()
+    const wanted = foldedTag(tag)
     return note.tags.some((one) => one === wanted || one.startsWith(`${wanted}/`))
 }
 
@@ -287,7 +292,7 @@ export function changedLists(
             linksUnknown = path
             break
         }
-        notes.push({ links: targets, tags: [...tags].map((tag) => tag.toLowerCase()) })
+        notes.push({ links: targets, tags: [...tags].map(foldedTag) })
     }
     const writtenNotes = new Set(written)
     const asked: string[] = []

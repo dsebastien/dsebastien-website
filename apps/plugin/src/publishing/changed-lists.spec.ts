@@ -595,6 +595,12 @@ describe('the notes whose list can change (R131)', () => {
             }
         })
 
+        test('a tag is compared in the Unicode form NFC', () => {
+            const query = tagged('LIST FROM #café WHERE public_note')
+            const links = linksOf({ [WRITTEN]: [] }, FILES, { [WRITTEN]: ['#café/menu'] })
+            expect(changedLists([query], [WRITTEN], links).asked).toEqual(['Lists/Tagged.md'])
+        })
+
         test('each tag form: left out when no written note carries the tag', () => {
             for (const form of FORMS) {
                 for (const tags of [[], ['#kinds'], ['#other/kind'], ['#herbs']]) {

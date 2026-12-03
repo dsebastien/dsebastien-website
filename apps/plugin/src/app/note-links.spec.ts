@@ -127,6 +127,41 @@ describe('the tags of Obsidian for the refresh after a run (R131, issue 186)', (
         expect(twin.tagsOf(WRITTEN)).toBeUndefined()
     })
 
+    test('the properties tags and tag, in any letter case, count as Dataview reads them', () => {
+        const TAGGED = {
+            path: 'Lists/Kind notes.md',
+            text: '<!-- QueryToSerialize: LIST FROM #kind/thing WHERE public_note -->\n'
+        }
+        for (const frontmatter of [
+            { Tags: 'kind/thing, other' },
+            { tags: 'other kind/thing' },
+            { TAG: ['#kind/thing/deep'] },
+            { tags: [['kind/Thing']] }
+        ]) {
+            const links = obsidianLinks(cacheWith({ frontmatter }), same, () => [])
+            expect(changedLists([TAGGED], [WRITTEN], links).asked).toEqual([TAGGED.path])
+        }
+        for (const frontmatter of [{ tags: 'kinds, other' }, { category: 'kind/thing' }, {}]) {
+            const links = obsidianLinks(cacheWith({ frontmatter }), same, () => [])
+            expect(changedLists([TAGGED], [WRITTEN], links).leftOut).toEqual([TAGGED.path])
+        }
+    })
+
+    test('a link in a property value at any depth counts, as Dataview reads it', () => {
+        for (const frontmatter of [
+            { up: '[[Seed library]]' },
+            { up: { deep: ['[[Seed library|seeds]]'] } },
+            { up: ['x', '[[Seed library#Sowing]]'] }
+        ]) {
+            const links = obsidianLinks(cacheWith({ frontmatter }), same, gardenTags)
+            expect(changedLists([LIST], [WRITTEN], links).asked).toEqual([LIST.path])
+        }
+        for (const frontmatter of [{ up: '[[Nowhere]]' }, { up: 'Seed library' }, { up: 3 }]) {
+            const links = obsidianLinks(cacheWith({ frontmatter }), same, gardenTags)
+            expect(changedLists([LIST], [WRITTEN], links).leftOut).toEqual([LIST.path])
+        }
+    })
+
     test('a written note that links to the named note but lacks the tag leaves the note out', () => {
         const links = obsidianLinks(cacheWith({ links: [{ link: 'Seed library' }] }), same, () => [
             '#orchard'
