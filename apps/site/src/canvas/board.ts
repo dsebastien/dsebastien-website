@@ -123,6 +123,10 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     }
     for (const card of picture.querySelectorAll('[data-cv-card]'))
         card.setAttribute('tabindex', '0')
+    // The lit neighborhood of a card (issue 176) loads with the board, apart from its budget.
+    void import('./lit.ts').then((lit) => {
+        lit.startLight(picture)
+    })
     // The line of a card with the focus of the keys is 4 px wide at every
     // scale: WebKit draws no focus ring around an element of an SVG.
     for (const type of ['focusin', 'focusout']) {

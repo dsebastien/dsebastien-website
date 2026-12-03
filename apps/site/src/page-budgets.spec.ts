@@ -302,6 +302,36 @@ describe('budgets of the page of a canvas (issue 165)', () => {
         )
         expect(pageScripts.some((text) => text.includes(`./${chunk ?? '-'}`))).toBe(true)
     })
+
+    // Issue 176: the lit neighborhood of a card is a module of its own, which
+    // the board imports when it starts, within its own budget.
+    test('the lit neighborhood of a card loads with the board, within its own budget', async () => {
+        const dist = outDir ?? ''
+        const read = async (address: string): Promise<Uint8Array> =>
+            new Uint8Array(await readFile(join(dist, decodeURIComponent(address))))
+        const files = await readdir(join(dist, '_astro'))
+        const chunk = files.find((name) => /^lit\.[\w-]+\.js$/u.test(name))
+        const board = files.find((name) => /^board\.[\w-]+\.js$/u.test(name))
+        expect(chunk).toBeDefined()
+        const check = await checkNotePage(
+            `<script type="module" src="/_astro/${chunk ?? ''}"></script>`,
+            read
+        )
+        console.warn(
+            `the lit neighborhood of a card: ${String(check.measure.script)} B of script with Brotli (${check.measure.scriptFiles.join(', ')})`
+        )
+        expect(check.measure.script).toBeGreaterThan(0)
+        expect(check.measure.script).toBeLessThanOrEqual(CANVAS_BUDGET.litBrotli)
+        for (const [name, page] of canvasChecks) {
+            expect(
+                page.measure.scriptFiles.filter((file) => file.includes(chunk ?? '-')),
+                name
+            ).toEqual([])
+        }
+        // The board imports it with one dynamic import.
+        const text = await readFile(join(dist, '_astro', board ?? '-'), 'utf8')
+        expect(text).toContain(`./${chunk ?? '-'}`)
+    })
 })
 
 describe('budgets of the note page', () => {

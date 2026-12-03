@@ -101,7 +101,14 @@ export const CANVAS_BUDGET = {
      * that copies and downloads the picture, with every file that it imports,
      * loaded at the first press of its button and never with the page.
      */
-    exportBrotli: 6_000
+    exportBrotli: 6_000,
+    /**
+     * The lit neighborhood of a card (issue 176): a module of its own, which
+     * the board imports when it starts, with Brotli. A reading of the
+     * assistant: the measure of the ticket (550 bytes), raised to the next
+     * multiple of 500, as the board had no room for it.
+     */
+    litBrotli: 1_000
 } as const
 
 /**

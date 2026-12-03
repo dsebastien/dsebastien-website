@@ -627,3 +627,91 @@ describe('the image behind a group (issue 179, D10)', () => {
         expect(list).not.toContain('attachments')
     })
 })
+
+describe('a selected card lit with its edges and its neighbors (issue 176)', () => {
+    /** The cards of the board in their order, by their titles. */
+    function boardCards(root: Element): string[] {
+        return selectAll('[data-cv-card]', root).map((card) =>
+            toText(selectAll('[data-cv-far] text', card)[0] ?? card).trim()
+        )
+    }
+
+    test('each edge names its two ends by their numbers among the cards; an end that is no card is -1', () => {
+        const root = page()
+        const cards = boardCards(root)
+        const ends = selectAll('[data-cv-ends]', root).map((edge) =>
+            String(edge.properties['dataCvEnds'])
+                .split(' ')
+                .map((at) => cards[Number(at)] ?? 'none')
+        )
+
+        // t to the withheld card, then the link card to the card with no text (no title).
+        expect(ends).toEqual([
+            ['Sow beans', 'none'],
+            ['example.org', '']
+        ])
+        expect(String(selectAll('[data-cv-ends]', root)[0]?.properties['dataCvEnds'])).toEndWith(
+            ' -1'
+        )
+    })
+
+    test('two edges between the same two cards each name both; a card with no edge is in none', () => {
+        const canvas: Canvas = {
+            nodes: [
+                { id: 'a', type: 'text', text: 'Beans', x: 0, y: 0, width: 100, height: 60 },
+                { id: 'b', type: 'text', text: 'Peas', x: 200, y: 0, width: 100, height: 60 },
+                { id: 'c', type: 'text', text: 'Kale', x: 400, y: 0, width: 100, height: 60 }
+            ],
+            edges: [
+                { id: 'e1', fromNode: 'a', toNode: 'b' },
+                { id: 'e2', fromNode: 'b', toNode: 'a', label: 'back' }
+            ]
+        }
+        const root = page(canvas)
+        const cards = boardCards(root)
+        const ends = selectAll('[data-cv-ends]', root).map((edge) =>
+            String(edge.properties['dataCvEnds'])
+                .split(' ')
+                .map((at) => cards[Number(at)])
+        )
+
+        expect(ends).toEqual([
+            ['Beans', 'Peas'],
+            ['Peas', 'Beans']
+        ])
+        expect(ends.flat()).not.toContain('Kale')
+    })
+
+    test('a card that leads to cards is described by its lines "Leads to", which name a withheld card "Not published" only', () => {
+        const root = page()
+        const described = selectAll('[data-cv-card][aria-describedby]', root)
+
+        expect(described).toHaveLength(2)
+        const heard = described.map((card) => {
+            const id = String(card.properties['ariaDescribedBy'])
+            const lines = selectAll(`[id="${id}"]`, root)
+            expect(lines).toHaveLength(1)
+            return toText(lines[0] ?? root)
+                .replaceAll(/\s+/gu, ' ')
+                .trim()
+        })
+        expect(heard).toEqual([`Leads to ${NOT_PUBLISHED} (costs)`, `Leads to ${EMPTY_CARD}`])
+        // The lines are in the list, under the item of their card.
+        for (const card of described) {
+            const id = String(card.properties['ariaDescribedBy'])
+            expect(selectAll(`[data-cv-list] > li > [id="${id}"]`, root)).toHaveLength(1)
+        }
+    })
+
+    test('a card that leads nowhere has no description, and nothing new names a withheld card', () => {
+        const html = renderCanvas(CANVAS, { title: 'Garden plan', cardOf })
+        const root = page()
+
+        expect(selectAll('[data-cv-card]:not([aria-describedby])', root)).toHaveLength(2)
+        // "Not published": the chip of the board, the chip of the list and the line of its edge, as before.
+        expect(html.split(NOT_PUBLISHED)).toHaveLength(4)
+        // Nothing of the id of the withheld node (`w`) is on the board.
+        const board = html.slice(html.indexOf('data-cv-board'))
+        expect(board).not.toMatch(/"w"|\bw\b(?=")/u)
+    })
+})

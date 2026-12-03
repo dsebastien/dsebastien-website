@@ -398,6 +398,25 @@ function titleText(title: string, box: Box): string {
     return `<text class="text-primary" font-size="${String(shown.size)}" font-weight="600" fill="currentColor" text-anchor="middle" dominant-baseline="central">${lines.join(' ')}</text>`
 }
 
+/**
+ * The two ends of an edge for the lit neighborhood of a card (issue 176): the
+ * number of each end among the cards of the board (`data-cv-card`, in the
+ * drawing order), and `-1` for an end that is no card (a group, a withheld
+ * card). So nothing of a withheld card is in it.
+ */
+function endsOf(drawn: readonly CanvasNode[]): (edge: CanvasEdge) => string {
+    const number = new Map(
+        drawn.filter((node) => node.type !== 'withheld').map((node, index) => [node.id, index])
+    )
+    return (edge) =>
+        [edge.fromNode, edge.toNode].map((id) => String(number.get(id) ?? -1)).join(' ')
+}
+
+/** The attribute that names the lines "Leads to" of a card, when it has some. */
+function describedBy(id: string | undefined): string {
+    return id === undefined ? '' : ` aria-describedby="${id}"`
+}
+
 /** The board: groups, then edges, then cards in the drawing order (D26). */
 function board(
     canvas: Canvas,
@@ -433,6 +452,12 @@ function board(
             )
         }
     }
+    const cards = drawingOrder(
+        reading.filter((node) => node.type !== 'group'),
+        canvas.nodes
+    )
+    const ends = endsOf(cards)
+    const leads = leadsIdsOf(canvas, reading)
     for (const edge of canvas.edges) {
         const from = byId.get(edge.fromNode)
         const to = byId.get(edge.toNode)
@@ -440,7 +465,7 @@ function board(
         const path = edgePath(boxOf(from), boxOf(to), edge.fromSide, edge.toSide)
         const paint = stroke(edge.color)
         parts.push(
-            `<g${colorClass(edge.color)}><path data-canvas-edge d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
+            `<g${colorClass(edge.color)}><path data-canvas-edge data-cv-ends="${ends(edge)}" d="${path.d}" fill="none" stroke="${paint}" stroke-width="2"/>`
         )
         if ((edge.toEnd ?? 'arrow') === 'arrow') {
             parts.push(`<path d="${arrowHead(path.to, path.toSide)}" fill="${paint}"/>`)
@@ -455,8 +480,7 @@ function board(
             )
         }
     }
-    const cards = reading.filter((node) => node.type !== 'group')
-    for (const node of drawingOrder(cards, canvas.nodes)) {
+    for (const node of cards) {
         if (node.type === 'withheld') {
             const chip = chipBox(node)
             parts.push(
@@ -471,7 +495,7 @@ function board(
         // and WebKit draws a card with a layer of its own at a wrong place (D11).
         // Far, the card is its title (D22); near, its text, which the script shows.
         parts.push(
-            `<g data-cv-card><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
+            `<g data-cv-card${describedBy(leads.get(node.id))}><foreignObject ${place} data-cv-near display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="note-text h-full rounded-card bg-surface px-4 py-3 text-sm" data-note-body>${onBoard(card?.html ?? '')}</div></foreignObject>`,
             `<rect ${place} rx="8" fill="none"${colorClass(node.color)} stroke="${stroke(node.color)}" stroke-width="2"/>`,
             `<g data-cv-far><rect ${place} fill="transparent"/>${titleText(card === undefined || isEmptyText(node) ? '' : card.title, node)}</g></g>`
         )
@@ -537,6 +561,36 @@ function titleOf(node: CanvasNode, shown: ReadonlyMap<string, ShownCard>): strin
     return shown.get(node.id)?.title ?? ''
 }
 
+/** The nodes of the list, in the reading order: a group with no label and a text card with no text that no edge names are left out. */
+function listedOf(canvas: Canvas, reading: readonly CanvasNode[]): CanvasNode[] {
+    const named = new Set(canvas.edges.flatMap((edge) => [edge.fromNode, edge.toNode]))
+    return reading.filter(
+        (node) =>
+            (!isEmptyText(node) || named.has(node.id)) &&
+            !(node.type === 'group' && (node.label ?? '') === '')
+    )
+}
+
+/**
+ * The id of the lines "Leads to" of each node of the list that leads to a
+ * card (issue 176): a card on the board names them as its description
+ * (`aria-describedby`), so a screen reader hears, with the focus on the card,
+ * the names of the cards that it leads to, from the one function of those
+ * names (`titleOf()`), also when the list is hidden.
+ */
+function leadsIdsOf(canvas: Canvas, reading: readonly CanvasNode[]): Map<string, string> {
+    const listed = listedOf(canvas, reading)
+    const number = new Map(listed.map((node, index) => [node.id, index + 1]))
+    const ids = new Map<string, string>()
+    for (const edge of canvas.edges) {
+        const from = number.get(edge.fromNode)
+        if (from !== undefined && number.has(edge.toNode)) {
+            ids.set(edge.fromNode, `canvas-leads-${String(from)}`)
+        }
+    }
+    return ids
+}
+
 /**
  * The list: the cards in the reading order, each with the cards that its
  * edges lead to (D11). It is the one part of the page that the full-text
@@ -550,13 +604,9 @@ function list(
     reading: readonly CanvasNode[],
     shown: ReadonlyMap<string, ShownCard>
 ): string {
-    const named = new Set(canvas.edges.flatMap((edge) => [edge.fromNode, edge.toNode]))
-    const listed = reading.filter(
-        (node) =>
-            (!isEmptyText(node) || named.has(node.id)) &&
-            !(node.type === 'group' && (node.label ?? '') === '')
-    )
+    const listed = listedOf(canvas, reading)
     const number = new Map(listed.map((node, index) => [node.id, index + 1]))
+    const leads = leadsIdsOf(canvas, reading)
     const leadsOf = (node: CanvasNode): string[] =>
         canvas.edges
             .filter((edge: CanvasEdge) => edge.fromNode === node.id)
@@ -584,7 +634,9 @@ function list(
             // link of the text for the mobile rules (`data-note-body`, R95).
             body = `<div class="note-text" data-note-body>${withoutIds(shown.get(node.id)?.html ?? '')}</div>`
         }
-        return `<li id="${id}" class="mt-4">${body}${leadsOf(node).join('')}</li>`
+        const to = leads.get(node.id)
+        const lines = leadsOf(node).join('')
+        return `<li id="${id}" class="mt-4">${body}${to === undefined ? lines : `<div id="${to}">${lines}</div>`}</li>`
     })
     return `<ol class="cv-list mt-6" data-cv-list data-pagefind-body>${items.join('')}</ol>`
 }
