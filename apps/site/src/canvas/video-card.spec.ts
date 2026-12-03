@@ -99,7 +99,7 @@ function players(part: string): number {
 }
 
 describe('a link card of a video (issue 169)', () => {
-    test('is the video card of a note in the list and on the board: the still image of the build, the title, YouTube, the video for the player', async () => {
+    test('is the video card of a note in the list and on the board: the still image of the build, the title, YouTube; the video for the player in the list only', async () => {
         const { html, asked } = await formsOf(
             [card(TOUR)],
             new Map([
@@ -113,9 +113,12 @@ describe('a link card of a video (issue 169)', () => {
             ])
         )
         const { list, board } = partsOf(html)
+        // The player is in the list only: on the board, WebKit draws a frame outside its card.
+        expect(players(list)).toBe(1)
+        expect(list).toContain('data-video-id="GardenTour1"')
+        expect(players(board)).toBe(0)
+        expect(board).not.toContain('data-video')
         for (const part of [list, board]) {
-            expect(players(part)).toBe(1)
-            expect(part).toContain('data-video-id="GardenTour1"')
             expect(part).toContain(`<a class="link-card-link" href="${TOUR}">`)
             expect(part).toContain(`src="${STILL}"`)
             expect(part).toContain('class="link-card-poster"')
@@ -177,7 +180,7 @@ describe('a link card of a video (issue 169)', () => {
     test('an address with hostile bytes is a value of an attribute, and a start that is not a time is left out', async () => {
         const url = 'https://www.youtube.com/watch?v=GardenTour1&t="><script>alert(1)</script>'
         const { html } = await formsOf([card(url)])
-        expect(players(html)).toBe(2)
+        expect(players(html)).toBe(1)
         expect(html).not.toContain('data-video-start')
         // Read as a browser reads it: the address is the value of the link, and makes no element.
         const elements = elementsOf(fromHtml(html, { fragment: true }))
@@ -186,6 +189,8 @@ describe('a link card of a video (issue 169)', () => {
             String(element.properties['className']).includes('link-card-link')
         )
         expect(links.map((element) => element.properties['href'])).toEqual([url, url])
+        // On the board the address is the link alone.
+        expect(partsOf(html).board).not.toContain('data-video')
     })
 
     test('a withheld card stays a chip, also when its address was a video: nothing of it reaches the page', async () => {

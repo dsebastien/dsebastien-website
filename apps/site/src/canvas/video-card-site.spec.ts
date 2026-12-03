@@ -119,21 +119,20 @@ describe('the video card of a link card of a video on a built site (issue 169)',
         expect(exitCode).toBe(0)
     })
 
-    test('a link card of a video is the video card of the site in the list and on the board: the still image of the build, the title, the video for the player', async () => {
+    test('a link card of a video is the video card of the site in the list and on the board: the still image of the build, the title; the video for the player in the list only', async () => {
         const tree = treeOf(WALL)
         const [list] = selectAll('[data-cv-list]', tree)
         const [board] = selectAll('[data-cv-board]', tree)
         if (list === undefined || board === undefined) throw new Error('no list or no board')
         for (const part of [list, board]) {
             const cards = videoCards(part)
-            expect(cards.map((card) => card.properties['dataVideoId'])).toEqual([
-                'GardenTour1',
-                'GardenTour1'
-            ])
-            expect(cards.map((card) => card.properties['dataVideoStart'])).toEqual([
-                undefined,
-                '90'
-            ])
+            // The player is in the list only (on the board, WebKit draws a frame outside its card).
+            expect(cards.map((card) => card.properties['dataVideoId'])).toEqual(
+                part === list ? ['GardenTour1', 'GardenTour1'] : [undefined, undefined]
+            )
+            expect(cards.map((card) => card.properties['dataVideoStart'])).toEqual(
+                part === list ? [undefined, '90'] : [undefined, undefined]
+            )
             const [tour] = cards
             if (tour === undefined) throw new Error('no card')
             expect(selectAll('a', tour).map((link) => link.properties['href'])).toEqual([TOUR])

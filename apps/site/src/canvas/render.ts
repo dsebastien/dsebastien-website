@@ -291,9 +291,12 @@ export function onBoard(html: string): string {
             const classes = classesOf(node)
             if (isFootnotes(node) || isHidden(classes)) return []
             delete node.properties['id']
-            // The marks of the board (`data-cv*`) are the board's alone.
+            // The marks of the board (`data-cv*`) are the board's alone. A video card has
+            // no player here (`data-video-*`, issue 169): WebKit draws a frame outside its card.
             node.properties = Object.fromEntries(
-                Object.entries(node.properties).filter(([name]) => !name.startsWith('dataCv'))
+                Object.entries(node.properties).filter(
+                    ([name]) => !name.startsWith('dataCv') && !name.startsWith('dataVideo')
+                )
             )
             if (node.tagName === 'pre') return [codeOnBoard(node)]
             const kept = classes.filter(
