@@ -292,7 +292,7 @@ test.describe('a canvas of 12,000 units (issue 168)', () => {
             }
         })
         const board =
-            /<svg [^>]*data-cv-picture>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
+            /<svg [^>]*data-cv-picture[^>]*>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
                 html
             )?.[0]
         if (board === undefined) throw new Error('no board')
@@ -303,7 +303,7 @@ test.describe('a canvas of 12,000 units (issue 168)', () => {
                 const answer = await route.fetch()
                 const text = await answer.text()
                 const replaced = text.replace(
-                    /<svg [^>]*data-cv-picture>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
+                    /<svg [^>]*data-cv-picture[^>]*>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
                     () => board
                 )
                 await route.fulfill({ response: answer, body: replaced })

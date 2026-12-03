@@ -29,7 +29,10 @@ for (const mode of ['dark', 'light'] as const) {
             await openChoices(page)
             const svg = await downloaded(page, 'Download SVG')
 
-            expect(svg.name).toBe('Garden board.svg')
+            // WebKit on Linux writes a space of the name that the page gives as `_` (seen
+            // in CI); on Windows and in the other engines the name is as the page gives it.
+            const space = engine(info) === 'webkit' ? '[ _]' : ' '
+            expect(svg.name).toMatch(new RegExp(`^Garden${space}board\\.svg$`, 'u'))
             await expect(page.locator(STATUS)).toHaveText('Downloaded as SVG.')
             checkSvg(svg.bytes.toString('utf8'))
             // The ground of the picture is the ground of the page behind the board, in its
@@ -54,7 +57,7 @@ for (const mode of ['dark', 'light'] as const) {
             const frame = await frameOf(page)
             const read = await pngOf(png.bytes)
 
-            expect(png.name).toBe('Garden board.png')
+            expect(png.name).toMatch(new RegExp(`^Garden${space}board\\.png$`, 'u'))
             expect(read.width).toBe(Math.floor(frame.width * 2))
             expect(read.height).toBe(Math.floor(frame.height * 2))
             expect(read.spread).toBeGreaterThan(10)

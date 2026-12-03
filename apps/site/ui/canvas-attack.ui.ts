@@ -218,7 +218,8 @@ test.describe('the bar of the board', () => {
                 return [Math.round(width), Math.round(height)]
             })
         )
-        expect(sizes).toHaveLength(4)
+        // Five with the button of the pictures (issue 170).
+        expect(sizes).toHaveLength(5)
         for (const [width, height] of sizes) {
             expect(width).toBeGreaterThanOrEqual(44)
             expect(height).toBeGreaterThanOrEqual(44)

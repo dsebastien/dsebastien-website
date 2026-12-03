@@ -33,9 +33,10 @@ async function replaceBoard(page: Page, canvas: Canvas): Promise<void> {
             return { title, html: `<p>${title} <a href="/">home</a></p>` }
         }
     })
-    const board = /<svg [^>]*data-cv-picture>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
-        html
-    )?.[0]
+    const board =
+        /<svg [^>]*data-cv-picture[^>]*>[\s\S]*<\/svg>(?=<div class="flex justify-end)/u.exec(
+            html
+        )?.[0]
     if (board === undefined) throw new Error('no board')
     await page.route(
         (url) => url.pathname === new URL(CANVAS, url).pathname,
@@ -45,7 +46,7 @@ async function replaceBoard(page: Page, canvas: Canvas): Promise<void> {
             await route.fulfill({
                 response: answer,
                 body: text.replace(
-                    /<svg [^>]*data-cv-picture>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
+                    /<svg [^>]*data-cv-picture[^>]*>[\s\S]*?<\/svg>(?=<div class="flex justify-end)/u,
                     () => board
                 )
             })
