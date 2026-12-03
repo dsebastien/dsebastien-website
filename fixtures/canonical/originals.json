@@ -366,7 +366,35 @@
         {
             "name": "a news note that the Ghost Publish plugin skips",
             "noteType": "own-news",
+            "note": "---\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a skipped news note whose url names a post of the main site",
+            "noteType": "own-news",
             "note": "---\nurl: https://www.dsebastien.net/a-post/\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": true,
+            "url": "https://www.dsebastien.net/a-post/"
+        },
+        {
+            "name": "a skipped news note whose url names another site",
+            "noteType": "own-news",
+            "note": "---\nurl: https://tool.example/a-page/\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a skipped news note whose url names the root of the main site",
+            "noteType": "own-news",
+            "note": "---\nurl: https://www.dsebastien.net/\npublic_ghost_blog_news_ignore: true\n---\nText\n",
+            "inScope": false,
+            "url": null
+        },
+        {
+            "name": "a skipped news note with an empty url",
+            "noteType": "own-news",
+            "note": "---\nurl:\npublic_ghost_blog_news_ignore: true\n---\nText\n",
             "inScope": false,
             "url": null
         },

@@ -171,7 +171,8 @@ pub struct PostOfNote {
 /// The post of a note (rule 3). A note also exists on the main site when a
 /// line of its properties names `public_ghost_blog_news_url` (any note type),
 /// or when its type has an original, but not a note of the type `own-news`
-/// whose property `public_ghost_blog_news_ignore` holds `true`. Its post URL is the comparison form of that
+/// whose property `public_ghost_blog_news_ignore` holds `true` and whose
+/// `url` names no page of the main site. Its post URL is the comparison form of that
 /// property, else of `url` for a note of a type with an original, when the
 /// form names a page of the main site: its host with no other port, a path
 /// that is not the root, and no query. The TypeScript twin is `postOf`.
@@ -225,10 +226,11 @@ pub fn post_from(properties: &PostProperties, note_type: Option<&str>) -> PostOf
             url: properties.ghost_url.clone(),
         };
     }
-    // A news note that the Ghost Publish plugin skips never gets a post.
-    if !is_original_type(note_type)
-        || (note_type == Some(NEWS_NOTE_TYPE) && properties.news_ignored)
-    {
+    // A news note that the Ghost Publish plugin skips gets no post from it:
+    // without a post URL in `url` it has none (issue 194).
+    let skipped =
+        note_type == Some(NEWS_NOTE_TYPE) && properties.news_ignored && properties.url.is_none();
+    if !is_original_type(note_type) || skipped {
         return PostOfNote {
             in_scope: false,
             property: POST_URL_PROPERTY,

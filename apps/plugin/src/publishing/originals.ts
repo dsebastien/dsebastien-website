@@ -162,7 +162,8 @@ export interface PostOfNote {
  * The post of a note (rule 3). A note also exists on the main site when a
  * line of its properties names `public_ghost_blog_news_url` (any note type),
  * or when its type has an original, but not a note of the type `own-news`
- * whose property `public_ghost_blog_news_ignore` holds `true`. Its post URL is the comparison form of that
+ * whose property `public_ghost_blog_news_ignore` holds `true` and whose
+ * `url` names no page of the main site. Its post URL is the comparison form of that
  * property, else of `url` for a note of a type with an original, when the
  * form names a page of the main site: its host with no other port, a path
  * that is not the root, and no query.
@@ -223,11 +224,13 @@ export function postFrom(
         }
     }
     const name = typeof noteType === 'string' ? noteType : noteType?.name
-    // A news note that the Ghost Publish plugin skips never gets a post.
-    if (!hasOriginal(name) || (name === NEWS_NOTE_TYPE && properties.newsIgnored === true)) {
+    const url = properties.url
+    // A news note that the Ghost Publish plugin skips gets no post from it:
+    // without a post URL in `url` it has none (issue 194).
+    const skipped = name === NEWS_NOTE_TYPE && properties.newsIgnored === true && url === undefined
+    if (!hasOriginal(name) || skipped) {
         return { inScope: false, property: POST_URL_PROPERTY }
     }
-    const url = properties.url
     return { inScope: true, property: POST_URL_PROPERTY, ...(url === undefined ? {} : { url }) }
 }
 
