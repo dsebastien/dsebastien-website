@@ -410,7 +410,8 @@ test.describe('the board with a mouse (issue 167)', () => {
         const before = page.url()
         const link = await pointOn(page, 'link')
         await page.mouse.click(link.x, link.y)
-        await expect.poll(() => page.url()).not.toBe(before)
+        // The press selects the card, so the fragment of the card may come first (issue 177).
+        await expect.poll(() => page.url().replace(/#card-[\w-]{1,64}$/u, '')).not.toBe(before)
         expect(new URL(page.url()).pathname).not.toContain('.canvas')
     })
 })
