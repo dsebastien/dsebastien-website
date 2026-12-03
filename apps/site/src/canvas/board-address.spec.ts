@@ -147,50 +147,105 @@ describe('opening an address of a card (issue 177)', () => {
     }
 })
 
+/** Waits past the rest of the selection, after which the address is written (200 ms). */
+async function rested(page: Window): Promise<void> {
+    await new Promise((resolve) => page.setTimeout(resolve, 260))
+}
+
+/** Counts the writes of the address, and makes `refuse` of them throw as WebKit can. */
+function writesOf(page: Window, refuse = false): { count: number } {
+    const writes = { count: 0 }
+    const history = page.history as unknown as History
+    const original = history.replaceState.bind(history)
+    Object.defineProperty(history, 'replaceState', {
+        value: (...args: Parameters<History['replaceState']>) => {
+            writes.count += 1
+            if (refuse) throw new Error('SecurityError: too many calls')
+            original(...args)
+        }
+    })
+    return writes
+}
+
+const fire = (target: Element, event: Event): void => {
+    target.dispatchEvent(event)
+}
+
 describe('the address follows the selection (issue 177)', () => {
-    test('a click, the focus and Escape: the address names the selected card, then none, with no new step of the history', () => {
+    test('a click, the focus and Escape: the address names the selected card, then none, with no new step of the history', async () => {
         const { window: page, picture } = started(`${PAGE}?from=x`)
+        const dom = page as unknown as typeof globalThis
         const steps = page.history.length
 
-        cardOf(picture, 'card-b2').dispatchEvent(
-            new (page as unknown as typeof globalThis).MouseEvent('click', { bubbles: true })
-        )
+        fire(cardOf(picture, 'card-b2'), new dom.MouseEvent('click', { bubbles: true }))
+        await rested(page)
         expect(page.location.href).toBe(`${PAGE}?from=x#card-b2`)
         ;(cardOf(picture, 'card-c3') as unknown as HTMLElement).focus()
+        await rested(page)
         expect(page.location.hash).toBe('#card-c3')
-        cardOf(picture, 'card-c3').dispatchEvent(
-            new (page as unknown as typeof globalThis).KeyboardEvent('keydown', {
-                key: 'Escape',
-                bubbles: true,
-                cancelable: true
-            })
+        fire(
+            cardOf(picture, 'card-c3'),
+            new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
         )
+        await rested(page)
         expect(page.location.href).toBe(`${PAGE}?from=x`)
         expect(page.history.length).toBe(steps)
     })
 
-    test('a pointer over a card changes nothing of the address', () => {
-        const { window: page, picture } = started(`${PAGE}#card-a1`)
+    test('the address is written once the selection rests: 250 changes give one write, of the last card', async () => {
+        const { window: page, picture } = started(PAGE)
+        await rested(page)
+        const writes = writesOf(page)
+        const cards = ['card-a1', 'card-b2', 'card-c3']
+        for (let step = 0; step < 250; step += 1) {
+            ;(cardOf(picture, cards[step % 3] ?? '') as unknown as HTMLElement).focus()
+        }
+        expect(writes.count).toBe(0)
+        await rested(page)
+        expect(writes.count).toBe(1)
+        expect(page.location.hash).toBe(`#${cards[249 % 3] ?? ''}`)
+    })
 
-        cardOf(picture, 'card-c3').dispatchEvent(
-            new (page as unknown as typeof globalThis).PointerEvent('pointerover', {
-                bubbles: true
-            })
-        )
+    test('a write that the browser refuses throws nothing into the page, and the next change writes again', async () => {
+        const { window: page, picture } = started(PAGE)
+        await rested(page)
+        const writes = writesOf(page, true)
+        const errors: unknown[] = []
+        page.addEventListener('error', (event) => errors.push(event))
+        ;(cardOf(picture, 'card-b2') as unknown as HTMLElement).focus()
+        await rested(page)
+        ;(cardOf(picture, 'card-c3') as unknown as HTMLElement).focus()
+        await rested(page)
+        expect(writes.count).toBe(2)
+        expect(errors).toEqual([])
+    })
+
+    test('a pointer over a card changes nothing of the address', async () => {
+        const { window: page, picture } = started(`${PAGE}#card-a1`)
+        const dom = page as unknown as typeof globalThis
+
+        fire(cardOf(picture, 'card-c3'), new dom.PointerEvent('pointerover', { bubbles: true }))
+        await rested(page)
         expect(page.location.hash).toBe('#card-a1')
     })
 
-    test('the mark of a picture of the canvas keeps the address and the card that it names', () => {
+    test('the mark of a picture of the canvas keeps the address and the card that it names', async () => {
         const { window: page, picture } = started(`${PAGE}#card-a1`)
+        const dom = page as unknown as typeof globalThis
+        await rested(page)
+        const writes = writesOf(page)
 
         picture.setAttribute('data-cv-plain', '')
-        picture.dispatchEvent(new (page as unknown as typeof globalThis).Event('cv-plain'))
+        picture.dispatchEvent(new dom.Event('cv-plain'))
         expect(dimmed(picture)).toEqual([])
+        await rested(page)
         expect(page.location.hash).toBe('#card-a1')
         picture.removeAttribute('data-cv-plain')
-        picture.dispatchEvent(new (page as unknown as typeof globalThis).Event('cv-plain'))
+        picture.dispatchEvent(new dom.Event('cv-plain'))
         expect(dimmed(picture)).toEqual(['card-c3'])
+        await rested(page)
         expect(page.location.hash).toBe('#card-a1')
+        expect(writes.count).toBe(0)
     })
 })
 

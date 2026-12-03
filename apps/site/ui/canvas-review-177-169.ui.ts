@@ -62,12 +62,8 @@ async function live(page: Page): Promise<void> {
 const hashOf = (page: Page): string => new URL(page.url()).hash
 
 test.describe('the address follows many selections (attack 3)', () => {
-    // FAILS on 8e94cbbc (WebKit, the three projects): each focus of a card runs
-    // `history.replaceState`, and WebKit refuses more than 100 calls in 10 seconds ("Attempt to
-    // use history.replaceState() more than 100 times per 10 seconds", an error of the page).
-    // A reader who walks the cards with the keys (Tab held down, a canvas of many cards) gets
-    // errors, and from the 101st change the address no longer names the selected card: a copy
-    // of the address names another card. Chromium and Firefox stayed green in this run.
+    // Each focus of a card selects it; the address is written once the selection rests, so
+    // WebKit's limit of 100 calls of `history.replaceState` in 10 seconds is never reached.
     test('250 changes of the focus between cards: no error, and the address names the last card', async ({
         page
     }) => {
@@ -87,12 +83,12 @@ test.describe('the address follows many selections (attack 3)', () => {
             }
             return named
         })
-        expect(hashOf(page)).toBe(`#${last}`)
+        // Written once the selection rests (point 14): the address is right when the reader stops.
+        await expect.poll(() => hashOf(page)).toBe(`#${last}`)
         expect(errors).toEqual([])
     })
 
-    // FAILS on 8e94cbbc (WebKit, 4 of 6 runs on the desktop, also on the phone): the same with
-    // the keys, 120 presses of Tab and Shift+Tab; it passes only when the presses take over 10 s.
+    // The same with the keys, 120 presses of Tab and Shift+Tab.
     test('120 presses of Tab and Shift+Tab between two cards: no error, and the address follows', async ({
         page
     }) => {
@@ -108,7 +104,9 @@ test.describe('the address follows many selections (attack 3)', () => {
             () => document.activeElement?.getAttribute('data-cv-card') ?? null
         )
         expect(focused).not.toBe(null)
-        expect(hashOf(page)).toBe(focused === '' || focused === null ? '' : `#${focused}`)
+        await expect
+            .poll(() => hashOf(page))
+            .toBe(focused === '' || focused === null ? '' : `#${focused}`)
         expect(errors).toEqual([])
     })
 })

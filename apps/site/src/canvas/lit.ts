@@ -73,14 +73,28 @@ export function startLight(picture: Element, named?: Element): void {
     const window = picture.ownerDocument.defaultView
     if (window === null) return
     let selected: Element | null = null
+    let rest = 0
     const select = (card: Element | null): void => {
         selected = card
         light(picture, card)
         // The address of the page follows the selection (issue 177), with no new step of the
-        // history: it names the card, or no card.
-        const at = card?.getAttribute('data-cv-card')
-        const { history, location } = window
-        history.replaceState(history.state, '', at ? `#${at}` : location.pathname + location.search)
+        // history: it names the card, or no card. It is written once the selection rests,
+        // 200 ms after its last change: WebKit refuses over 100 writes in 10 seconds. A refused
+        // write throws nothing into the page.
+        window.clearTimeout(rest)
+        rest = window.setTimeout(() => {
+            const at = selected?.getAttribute('data-cv-card')
+            const { history, location } = window
+            try {
+                history.replaceState(
+                    history.state,
+                    '',
+                    at ? `#${at}` : location.pathname + location.search
+                )
+            } catch {
+                // Refused (the limit of WebKit): the next change writes again.
+            }
+        }, 200)
     }
     picture.addEventListener('focusin', (event) => {
         const card = (event.target as Element).closest(CARD)
