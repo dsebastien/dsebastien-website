@@ -82,6 +82,25 @@ test('the embed is drawn inside the column of the text', async ({ page }) => {
     expect(svg.height).toBeGreaterThan(50)
 })
 
+// The decision of the author of 2026-12-03 (point 11 of "The build"): an embed is never higher
+// than 80 percent of the screen, by one rule of the main CSS file. The tall canvas of the review
+// was thousands of px high in a note, at every size.
+test('a tall embed is at most 80 percent of the height of the screen', async ({ page }) => {
+    await open(page, TALL_NOTE)
+    const measured = await page.evaluate((selector) => {
+        const svg = document.querySelector(`${selector} svg`)
+        if (svg === null) throw new Error('no board')
+        return {
+            limit: parseFloat(getComputedStyle(svg).maxHeight),
+            height: svg.getBoundingClientRect().height,
+            screen: window.innerHeight
+        }
+    }, EMBED)
+    expect(Math.abs(measured.limit - measured.screen * 0.8)).toBeLessThanOrEqual(1)
+    expect(measured.height).toBeGreaterThan(50)
+    expect(measured.height).toBeLessThanOrEqual(measured.screen * 0.8 + 1)
+})
+
 test('a phone of 320 px has no sideways scroll on a note with an embed', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 })
     for (const path of [GARDEN_NOTE, TALL_NOTE, '/Embed+attacks/Places', '/Embed+attacks/Big']) {

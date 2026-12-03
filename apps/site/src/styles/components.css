@@ -1275,6 +1275,13 @@
     }
 }
 
+/* The embed of a canvas in a note (issue 166, a decision of the author of
+   2026-12-03): never higher than 80 percent of the screen; the picture keeps
+   its proportions inside that box. */
+[data-cv-embed] svg {
+    max-height: 80dvh;
+}
+
 /* The page of a canvas (issue 165, R133), with no script: the list on a
    narrow screen, the board from the medium one, and two radio buttons that
    choose one (an id wins over the width). Plain CSS out of the layers, as
