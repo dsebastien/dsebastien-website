@@ -262,7 +262,10 @@ describe('attack 2: the embed shows what the page of the canvas shows from far, 
             'type="radio"',
             'cv-list',
             '<script',
-            'tabindex'
+            'tabindex',
+            // The skip link and the bar of the page of a canvas (issue 168).
+            'Skip the board',
+            'cv-bar'
         ]) {
             expect(html).not.toContain(mark)
         }
