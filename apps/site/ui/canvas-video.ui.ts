@@ -201,3 +201,70 @@ test.describe('the video card with no script (issue 169)', () => {
         expect(asked.some((url) => url.includes('youtube-nocookie'))).toBe(false)
     })
 })
+
+/** The address of the card of the video with no start time (issue 177): its id in the canvas file. */
+const TOUR_CARD = 'card-tour'
+
+test.describe('the address of a video card (issues 169 and 177)', () => {
+    test('with a script: the board flies to the card and selects it, and nothing of another site loads', async ({
+        page,
+        context,
+        baseURL
+    }, info) => {
+        const asked = await watch(context, baseURL ?? '')
+        const wide = (page.viewportSize()?.width ?? 0) >= 768
+        const showBoard = async (): Promise<void> => {
+            if (!wide) await page.locator('label[for="cv-board"]').click()
+            await expect(page.locator(PICTURE)).toBeVisible()
+        }
+        // The view of a flight to the card, from a click on it far, on the page with no address of a card.
+        await page.goto(CANVAS, { waitUntil: 'load' })
+        await showBoard()
+        await page.locator(PICTURE).focus()
+        await liveBoard(page, info)
+        await page.locator(`[data-cv-card="${TOUR_CARD}"]`).click()
+        const flown = await viewBox(page)
+        await page.goto('about:blank')
+        await page.goto(`${CANVAS}#${TOUR_CARD}`, { waitUntil: 'load' })
+        await page.locator('[data-cv-board][data-cv-live]').waitFor({ state: 'attached' })
+        // A phone opens on the list, at the place of the card.
+        if (!wide) await expect(page.locator(`#${TOUR_CARD}`)).toBeInViewport()
+        await showBoard()
+        await expect.poll(() => viewBox(page)).toBe(flown)
+        const card = page.locator(`[data-cv-card="${TOUR_CARD}"]`)
+        await expect(card.locator(':scope > foreignObject')).toHaveAttribute('display', 'inline')
+        // Selected: its line is lit, a card that is no neighbor is dimmed.
+        await expect(card.locator(':scope > rect').first()).not.toHaveAttribute(
+            'stroke-opacity',
+            '.2'
+        )
+        await expect(page.locator('[data-cv-card="card-club"] > rect').first()).toHaveAttribute(
+            'stroke-opacity',
+            '.2'
+        )
+        // The card on the board is the still image with a link: no player, nothing of another site.
+        await expect(card.locator('.link-card-video')).not.toHaveAttribute('data-video-id')
+        await page.waitForLoadState('networkidle')
+        expect(asked).toEqual([])
+        expect(new URL(page.url()).hash).toBe(`#${TOUR_CARD}`)
+    })
+})
+
+test.describe('the address of a video card with no script (issues 169 and 177)', () => {
+    test.use({ javaScriptEnabled: false })
+
+    test('its item of the list is in view, with the link to the video', async ({
+        page,
+        context,
+        baseURL
+    }) => {
+        const asked = await watch(context, baseURL ?? '')
+        await page.goto(`${CANVAS}#${TOUR_CARD}`, { waitUntil: 'load' })
+        // The place of the card is a mark at the start of its item.
+        const item = page.locator(`li:has(> #${TOUR_CARD})`)
+        await expect(page.locator('[data-cv-list]')).toBeVisible()
+        await expect(page.locator(`#${TOUR_CARD}`)).toBeInViewport()
+        await expect(item.locator('a.link-card-link')).toHaveAttribute('href', TOUR)
+        expect(asked).toEqual([])
+    })
+})
