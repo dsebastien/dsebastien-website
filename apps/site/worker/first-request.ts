@@ -66,10 +66,30 @@ export function sampleOf(
     }
 }
 
-/** The addresses of the `<loc>` elements of a sitemap or of a sitemap index. */
+/** The five entities that XML names. */
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+    amp: '&',
+    apos: "'",
+    quot: '"',
+    lt: '<',
+    gt: '>'
+}
+
+/**
+ * The addresses of the `<loc>` elements of a sitemap or of a sitemap index,
+ * with their entities read one time: the five names of XML and a character
+ * by its number. Another name stays as it is written.
+ */
 export function locationsOf(xml: string): string[] {
     return [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gu)].map((match) =>
-        (match[1] ?? '').replaceAll('&amp;', '&')
+        (match[1] ?? '').replaceAll(
+            /&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z]+));/giu,
+            (whole: string, hex?: string, decimal?: string, name?: string) => {
+                if (name !== undefined) return XML_ENTITIES[name] ?? whole
+                const point = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16)
+                return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole
+            }
+        )
     )
 }
 

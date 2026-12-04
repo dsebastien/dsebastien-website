@@ -68,6 +68,20 @@ describe('the addresses of a sitemap', () => {
             'https://h.example/A+%26+B?x=1&y=2'
         ])
     })
+
+    // A sitemap writes an apostrophe of a path as `&apos;`: the check asked for the path with
+    // the entity in it, and the host answered 404 for a page that it has.
+    test('reads the other entities of XML too: an apostrophe, a quote, the angle brackets, a number', () => {
+        const xml =
+            '<urlset><url><loc>https://h.example/The+gardener&apos;s+year</loc></url>' +
+            '<url><loc>https://h.example/a&quot;b&lt;c&gt;d&#39;e&#x27;f</loc></url>' +
+            '<url><loc>https://h.example/x&amp;apos;y</loc></url></urlset>'
+        expect(locationsOf(xml)).toEqual([
+            "https://h.example/The+gardener's+year",
+            `https://h.example/a"b<c>d'e'f`,
+            'https://h.example/x&apos;y'
+        ])
+    })
 })
 
 describe('the summary of a run', () => {
