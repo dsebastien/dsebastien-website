@@ -26,6 +26,7 @@ import {
     GRAPH_BUDGET,
     MOTION_BUDGET,
     PAGE_BUDGET,
+    pageBudgetReport,
     type PageCheck
 } from './budgets.ts'
 import { writePreviewSample } from './link-previews/preview-sample.ts'
@@ -365,6 +366,37 @@ describe('budgets of the note page', () => {
         expect(checks.size).toBeGreaterThan(500)
         expect(failures).toEqual({})
     })
+
+    // Issue 202: the build does not check the HTML budget; the command does,
+    // with the cheap bound and every core. Its list is the list of the plain
+    // rule (quality 11 on every note page), here on the fixture site.
+    test('the command of the HTML budget gives the list of the plain rule, and exits with 0', async () => {
+        // The sizes of the pages above the budget, in the order of their files.
+        const plain = [...checks]
+            .sort(([one], [two]) => (one < two ? -1 : one > two ? 1 : 0))
+            .map(([, check]) => check.measure.html)
+            .filter((bytes) => bytes > PAGE_BUDGET.htmlBrotli)
+        const report = await pageBudgetReport(outDir ?? '')
+        const child = Bun.spawn(
+            [
+                'bun',
+                join(SITE, '..', '..', 'scripts', 'note-page-budget.ts'),
+                '--dist',
+                outDir ?? ''
+            ],
+            { stdout: 'pipe', stderr: 'inherit' }
+        )
+        const [code, out] = await Promise.all([child.exited, new Response(child.stdout).text()])
+        const lines = out.split('\n').filter((line) => line !== '')
+
+        expect(report.notePages).toBe(checks.size)
+        expect(report.oversized.map((page) => page.bytes)).toEqual(plain)
+        expect(code).toBe(0)
+        expect(lines).toHaveLength(plain.length + 1)
+        expect(lines.at(-1)).toStartWith(
+            `${String(plain.length)} note ${plain.length === 1 ? 'page' : 'pages'} of ${String(checks.size)} above the HTML budget of 30000 bytes with Brotli (R57)`
+        )
+    }, 60_000)
 
     test('the pages of the sample are measured: a long note, a media note with its cover first, a hub note', () => {
         const long = checks.get(sampleFiles[BUDGET_SAMPLE.long] ?? '')

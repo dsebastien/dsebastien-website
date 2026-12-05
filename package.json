@@ -46,6 +46,7 @@
         "variants": "bun scripts/variants.ts",
         "plugin:vault": "bun scripts/plugin-vault.ts",
         "budgets": "bun scripts/page-budgets.ts",
+        "budgets:pages": "bun scripts/note-page-budget.ts",
         "budgets:search": "bun scripts/search-budget.ts",
         "budgets:tool": "bun scripts/tool-budgets.ts",
         "analytics:script": "bun scripts/analytics-script.ts",

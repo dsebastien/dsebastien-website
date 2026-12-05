@@ -1,13 +1,12 @@
 import { hasVariants, VARIANT_WIDTHS } from '@dsebastien-website/resolver'
-import type { AstroIntegration } from 'astro'
 import type { Element, Root, RootContent } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
 import { toText } from 'hast-util-to-text'
 import { readdir, readFile } from 'node:fs/promises'
+import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
-import { brotliCompressSync, constants } from 'node:zlib'
+import { brotliCompress, brotliCompressSync, constants } from 'node:zlib'
 import { init as initLexer, parse as parseModule } from 'es-module-lexer'
 import type { AnalyticsSettings } from './analytics/analytics.ts'
 
@@ -713,46 +712,99 @@ export interface OversizedPage {
 }
 
 /**
- * The note pages of a build whose HTML is above its budget with Brotli. A real
- * note can be larger than the budget: the build names it in a warning and
- * goes on (R57). Only a page of more raw bytes than the budget is compressed.
+ * The cheap bound of the check of the note pages (issue 202): a page whose
+ * HTML has at most `skipAtMost` bytes with Brotli at `quality` (about 100
+ * times faster than quality 11) is under the budget, and gets no quality 11.
+ * Brotli does not promise that quality 11 is smaller than a lower quality: on
+ * hexadecimal text (hashes) it is up to about 8 % larger than quality 5. So the
+ * bound keeps a margin of 25 %: a page is skipped only when its size at
+ * quality 5 is at most 80 % of the budget. `budgets.spec.ts` checks the margin
+ * on invented pages of several kinds of text.
  */
-export async function oversizedPages(dist: string): Promise<OversizedPage[]> {
+export const PAGE_SIZE_BOUND = {
+    quality: 5,
+    skipAtMost: (PAGE_BUDGET.htmlBrotli * 4) / 5
+} as const
+
+/** The measure of the note pages of a build against the HTML budget (R57). */
+export interface PageBudgetReport {
+    /** The pages above the budget, in the order of their file names. */
+    oversized: OversizedPage[]
+    /** The note pages of the build. */
+    notePages: number
+    /** The pages that the cheap bound could not settle: measured with Brotli at quality 11. */
+    measured: number
+}
+
+/** The size of these bytes with Brotli at a quality, off the main thread. */
+function brotliSizeAt(bytes: Uint8Array, quality: number): Promise<number> {
+    return new Promise((resolve, reject) => {
+        brotliCompress(
+            bytes,
+            { params: { [constants.BROTLI_PARAM_QUALITY]: quality } },
+            (error, out) => {
+                if (error === null) resolve(out.byteLength)
+                else reject(error)
+            }
+        )
+    })
+}
+
+/**
+ * The note pages of a build whose HTML is above its budget with Brotli (R57),
+ * with the numbers of `brotliSize()`. A real note can be larger than the
+ * budget: `bun run budgets:pages` names it in a warning and does not fail.
+ * Only a page of more raw bytes than the budget is compressed, first at the
+ * quality of the cheap bound (`PAGE_SIZE_BOUND`), then at quality 11 when the
+ * bound cannot settle it. The pages are compressed on every core: the
+ * asynchronous compression of Bun and Node runs on their thread pool.
+ */
+export async function pageBudgetReport(dist: string): Promise<PageBudgetReport> {
     const folder = join(dist, '-', 'note')
     let names: string[]
     try {
         names = await readdir(folder)
     } catch {
-        return []
+        return { oversized: [], notePages: 0, measured: 0 }
     }
-    const pages: OversizedPage[] = []
-    for (const name of names.filter((file) => file.endsWith('.html')).sort()) {
-        const bytes = new Uint8Array(await readFile(join(folder, name)))
-        if (bytes.byteLength <= PAGE_BUDGET.htmlBrotli) continue
-        const size = brotliSize(bytes)
-        if (size <= PAGE_BUDGET.htmlBrotli) continue
-        const canonical = /<link rel="canonical" href="([^"]+)"/u.exec(
-            new TextDecoder().decode(bytes)
-        )?.[1]
-        pages.push({ page: canonical ?? name, bytes: size })
-    }
-    return pages
-}
-
-/** The integration that warns, after a build, about each note page above the HTML budget (R57). */
-export function notePageBudget(): AstroIntegration {
-    return {
-        name: 'note-page-budget',
-        hooks: {
-            'astro:build:done': async ({ dir, logger }) => {
-                for (const page of await oversizedPages(fileURLToPath(dir))) {
-                    logger.warn(
-                        `the note page ${page.page} has ${String(page.bytes)} bytes of HTML with Brotli, above the budget of ${String(PAGE_BUDGET.htmlBrotli)} (R57)`
-                    )
-                }
-            }
+    const files = names.filter((file) => file.endsWith('.html')).sort()
+    const found: (OversizedPage | undefined)[] = []
+    let measured = 0
+    let next = 0
+    const work = async (): Promise<void> => {
+        while (next < files.length) {
+            const index = next
+            next += 1
+            const name = files[index] ?? ''
+            const bytes = new Uint8Array(await readFile(join(folder, name)))
+            if (bytes.byteLength <= PAGE_BUDGET.htmlBrotli) continue
+            if ((await brotliSizeAt(bytes, PAGE_SIZE_BOUND.quality)) <= PAGE_SIZE_BOUND.skipAtMost)
+                continue
+            measured += 1
+            const size = await brotliSizeAt(bytes, 11)
+            if (size <= PAGE_BUDGET.htmlBrotli) continue
+            const canonical = /<link rel="canonical" href="([^"]+)"/u.exec(
+                new TextDecoder().decode(bytes)
+            )?.[1]
+            found[index] = { page: canonical ?? name, bytes: size }
         }
     }
+    await Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, work))
+    return {
+        oversized: found.filter((page) => page !== undefined),
+        notePages: files.length,
+        measured
+    }
+}
+
+/** The note pages of a build whose HTML is above its budget with Brotli (`pageBudgetReport()`). */
+export async function oversizedPages(dist: string): Promise<OversizedPage[]> {
+    return (await pageBudgetReport(dist)).oversized
+}
+
+/** The warning of a note page above the HTML budget (R57). */
+export function pageBudgetWarning(page: OversizedPage): string {
+    return `the note page ${page.page} has ${String(page.bytes)} bytes of HTML with Brotli, above the budget of ${String(PAGE_BUDGET.htmlBrotli)} (R57)`
 }
 
 /** One run of Lighthouse, as the budgets read it. */

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { readdir, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { brotliCompressSync, constants } from 'node:zlib'
 import {
     ANALYTICS_SCRIPT_BROTLI,
     brotliSize,
@@ -9,9 +10,11 @@ import {
     FIRST_REQUEST_BUDGET,
     judgeFirstRequests,
     judgeTimes,
-    notePageBudget,
     oversizedPages,
     PAGE_BUDGET,
+    PAGE_SIZE_BOUND,
+    pageBudgetReport,
+    pageBudgetWarning,
     TIME_BUDGET,
     type TimeRun
 } from './budgets.ts'
@@ -890,8 +893,8 @@ describe('Brotli size', () => {
 })
 
 // A real note can be larger than the budget (29 published notes have more than
-// 100 KB of Markdown): the build names its page in a warning, and does not
-// stop (R57).
+// 100 KB of Markdown): `bun run budgets:pages` names its page in a warning,
+// and does not fail (R57, issue 202).
 describe('note pages above the HTML budget, after a build', () => {
     const SITE = fileURLToPath(new URL('..', import.meta.url))
     let dist: string | undefined
@@ -945,34 +948,124 @@ describe('note pages above the HTML budget, after a build', () => {
         await rm(join(dist ?? '', '-'), { recursive: true })
         expect(await oversizedPages(dist ?? '')).toEqual([])
     })
+
+    // Issue 202: the cheap bound and the pages spread over the cores give the
+    // list and the numbers of the plain rule: every page of more raw bytes
+    // than the budget at quality 11, one after the other, in the order of the
+    // file names.
+    test('are the pages and the numbers of the plain rule at quality 11', async () => {
+        const folder = await build({
+            // Under the budget raw: never compressed.
+            'a0000000000000000.html': withCanonical('/Small', '<p>Small.</p>'),
+            // Far under the budget at quality 5: settled by the bound.
+            'b0000000000000000.html': withCanonical(
+                '/Repeated',
+                `<p>${'Same text. '.repeat(10_000)}</p>`
+            ),
+            'c0000000000000000.html': withCanonical('/Prose', prose(45_000, 3)),
+            // Above the bound at quality 5, under the budget at quality 11.
+            'd0000000000000000.html': withCanonical('/Near', `<p>${noise(40_000, 4)}</p>`),
+            // Above the budget: noise, hexadecimal text, a long page of prose.
+            'e0000000000000000.html': withCanonical('/Noise', `<p>${noise(60_000, 5)}</p>`),
+            'f0000000000000000.html': withCanonical('/Hashes', `<p>${hex(75_000, 6)}</p>`),
+            'g0000000000000000.html': withCanonical('/Long', prose(150_000, 7)),
+            // No canonical link: named by its file.
+            'h0000000000000000.html': `<p>${noise(50_000, 8)}</p>`
+        })
+
+        const plain: { page: string; bytes: number }[] = []
+        const notes = join(folder, '-', 'note')
+        for (const name of (await readdir(notes)).sort()) {
+            const bytes = new Uint8Array(await readFile(join(notes, name)))
+            if (bytes.byteLength <= PAGE_BUDGET.htmlBrotli) continue
+            const size = brotliSize(bytes)
+            if (size <= PAGE_BUDGET.htmlBrotli) continue
+            const canonical = /<link rel="canonical" href="([^"]+)"/u.exec(
+                new TextDecoder().decode(bytes)
+            )?.[1]
+            plain.push({ page: canonical ?? name, bytes: size })
+        }
+        const report = await pageBudgetReport(folder)
+
+        expect(report.oversized).toEqual(plain)
+        expect(plain.map((page) => page.page)).toEqual([
+            'https://notes.dsebastien.net/Noise',
+            'https://notes.dsebastien.net/Hashes',
+            'https://notes.dsebastien.net/Long',
+            'h0000000000000000.html'
+        ])
+        expect(await oversizedPages(folder)).toEqual(plain)
+        // The bound settled the two pages far under the budget, and only them.
+        expect(report).toMatchObject({ notePages: 8, measured: 5 })
+    }, 30_000)
 })
 
-describe('the warning of the build', () => {
-    test('names each note page above the HTML budget, and does not stop the build', async () => {
-        const SITE = fileURLToPath(new URL('..', import.meta.url))
-        const cache = join(SITE, '.cache')
-        await mkdir(cache, { recursive: true })
-        const dist = await mkdtemp(join(cache, 'budgets-warning-spec-'))
-        try {
-            await Bun.write(
-                join(dist, '-', 'note', 'aaaaaaaaaaaaaaaa.html'),
-                `<link rel="canonical" href="https://notes.dsebastien.net/Big+note"><p>${noise(PAGE_BUDGET.htmlBrotli * 2)}</p>`
-            )
-            const warnings: string[] = []
-            const hook = notePageBudget().hooks['astro:build:done']
+/** Hexadecimal text, as hashes: the worst text for the cheap bound that the tests know. */
+function hex(bytes: number, seed: number): string {
+    let state = seed
+    let text = ''
+    while (text.length < bytes) {
+        state = (state * 1103515245 + 12345) % 2147483648
+        text += state.toString(16).padStart(8, '0')
+    }
+    return text.slice(0, bytes)
+}
 
-            await hook?.({
-                dir: new URL(`file://${dist}/`),
-                logger: { warn: (text: string) => warnings.push(text) }
-            } as unknown as Parameters<NonNullable<typeof hook>>[0])
+/** Paragraphs and links of invented words, as the HTML of a note page. */
+function prose(bytes: number, seed: number): string {
+    let state = seed
+    const next = (): number => (state = (state * 1103515245 + 12345) % 2147483648)
+    let text = ''
+    while (text.length < bytes) {
+        text += `<p class="c${String(next() % 7)}">`
+        for (let word = 0; word < 30; word += 1) text += `${(next() % 4_000).toString(36)} `
+        text += `<a href="/-/note/${next().toString(36)}">${String(next() % 3_000)}</a></p>`
+    }
+    return text.slice(0, bytes)
+}
 
-            expect(warnings).toHaveLength(1)
-            expect(warnings[0]).toMatch(
-                /^the note page https:\/\/notes\.dsebastien\.net\/Big\+note has \d+ bytes of HTML with Brotli, above the budget of 30000 \(R57\)$/u
+// Issue 202: the bound skips a page whose size at quality 5 is at most 80 %
+// of the budget. Brotli does not promise that quality 11 is smaller, so the
+// margin is checked on several kinds of text, at the sizes where it matters.
+describe('the cheap bound of the HTML budget', () => {
+    const quality = (bytes: Uint8Array, level: number): number =>
+        brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: level } })
+            .byteLength
+
+    test('is quality 5, and skips a page at most at 80 % of the budget', () => {
+        expect(PAGE_SIZE_BOUND).toEqual({ quality: 5, skipAtMost: 24_000 })
+    })
+
+    test.each([
+        ['hexadecimal text', (seed: number) => hex(52_000, seed)],
+        ['random letters and digits', (seed: number) => noise(36_000, seed)],
+        ['base64', (seed: number) => Buffer.from(noise(26_000, seed)).toString('base64')],
+        ['prose with links', (seed: number) => prose(60_000, seed)],
+        ['digits', (seed: number) => noise(70_000, seed).replace(/[a-z]/gu, '7')]
+    ])('a page of %s skipped by the bound is under the budget at quality 11', (_kind, make) => {
+        for (const seed of [1, 2]) {
+            const bytes = new TextEncoder().encode(make(seed))
+            const fast = quality(bytes, PAGE_SIZE_BOUND.quality)
+            const exact = brotliSize(bytes)
+            // The samples are near the bound, where a wrong skip could happen.
+            expect(fast).toBeGreaterThan(PAGE_SIZE_BOUND.skipAtMost * 0.7)
+            expect(fast).toBeLessThan(PAGE_BUDGET.htmlBrotli)
+            // Quality 11 stays within the margin of the bound: a page at the
+            // bound is under the budget.
+            expect(exact * PAGE_SIZE_BOUND.skipAtMost).toBeLessThanOrEqual(
+                fast * PAGE_BUDGET.htmlBrotli
             )
-        } finally {
-            await rm(dist, { recursive: true, force: true })
         }
+    })
+})
+
+describe('the warning of a note page above the HTML budget', () => {
+    test('names the page, its size with Brotli and the budget', () => {
+        expect(
+            pageBudgetWarning({ page: 'https://notes.dsebastien.net/Big+note', bytes: 31_234 })
+        ).toBe(
+            'the note page https://notes.dsebastien.net/Big+note has 31234 bytes of HTML with Brotli, above the budget of 30000 (R57)'
+        )
     })
 })
 
