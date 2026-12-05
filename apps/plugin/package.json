@@ -1,7 +1,7 @@
 {
     "name": "@dsebastien-website/plugin",
     "private": true,
-    "version": "0.0.0",
+    "version": "1.0.0",
     "description": "The Obsidian plugin of the publishing tool of the notes website",
     "license": "MIT",
     "type": "module",
