@@ -34,6 +34,8 @@ import {
     listsAfterRunText,
     onlyProgressChanged,
     refreshingText,
+    rowFolderTitle,
+    settingsButtonText,
     sortedForView
 } from './center.ts'
 import type {
@@ -485,12 +487,10 @@ export class PublicationCenterView extends ItemView {
 
     /** The deny that the folder filter offers: a folder of the vault that the deny list does not cover. */
     #filterChoice(): FolderChoice | undefined {
-        const folder = this.#filter.folder.trim().replace(/\/+$/u, '')
-        if (folder === '' || this.app.vault.getFolderByPath(folder) === null) {
-            return undefined
-        }
-        const choice = this.host.center.folderChoice(folder)
-        return choice?.action === 'deny' ? choice : undefined
+        return this.host.center.filterChoice(
+            this.#filter.folder,
+            (path) => this.app.vault.getFolderByPath(path) !== null
+        )
     }
 
     /** Shows the button of the folder filter only when it can act, and disables it while another activity runs. */
@@ -705,12 +705,8 @@ export class PublicationCenterView extends ItemView {
         })
         // The settings of the content store from the header (issue 207): the
         // deny list was hard to find in its closed section.
-        const denied = state.settings?.denyList.length
         const never = this.#header.createEl('button', {
-            text:
-                denied === undefined
-                    ? 'Never published folders'
-                    : `Never published folders ${denied.toLocaleString()}`,
+            text: settingsButtonText(state.settings),
             attr: {
                 'aria-label': 'Show the folders that are never published',
                 'data-focus': 'show settings'
@@ -992,7 +988,7 @@ export class PublicationCenterView extends ItemView {
             for (const choice of folders) {
                 menu.addItem((item) =>
                     item
-                        .setTitle(`Never publish the folder ${isolated(choice.folder)}…`)
+                        .setTitle(rowFolderTitle(choice))
                         .setIcon('folder-x')
                         .setDisabled(!choice.enabled)
                         .onClick(() => {

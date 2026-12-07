@@ -81,6 +81,7 @@ import type {
     TakedownReport,
     WithheldCards
 } from '../publishing/tool.ts'
+import { isolateName } from './messages.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
@@ -401,6 +402,18 @@ export interface FolderChoice {
 /** The title of the item of a folder in the menu of the file explorer (issue 207). */
 export function folderMenuTitle(choice: FolderChoice): string {
     return choice.action === 'deny' ? 'Never publish this folder…' : 'Publish this folder again…'
+}
+
+/** The title of the item of a folder in the menu of a row of the lists (issue 207). */
+export function rowFolderTitle(choice: FolderChoice): string {
+    return `Never publish the folder ${isolateName(choice.folder)}…`
+}
+
+/** The text of the button of the header that shows the settings of the content store (issue 207). */
+export function settingsButtonText(settings: StoreSettings | undefined): string {
+    return settings === undefined
+        ? 'Never published folders'
+        : `Never published folders ${settings.denyList.length.toLocaleString()}`
 }
 
 /** The folders of a vault path, from its own folder to the top: `A/B/c.md` gives `A/B` and `A`. */
@@ -2327,6 +2340,46 @@ export class PublicationCenter {
         }
         return entry === folder ? { action: 'allow', folder, enabled } : undefined
     }
+
+    /**
+     * The deny that the folder filter offers (issue 207): the folder that the
+     * filter names (a slash at its end is no part of it), when it is a folder
+     * of the vault that the deny list does not cover.
+     */
+    filterChoice(filter: string, isFolder: (path: string) => boolean): FolderChoice | undefined {
+        const folder = filter.trim().replace(/\/+$/u, '')
+        if (folder === '' || !isFolder(folder)) {
+            return undefined
+        }
+        const choice = this.folderChoice(folder)
+        return choice?.action === 'deny' ? choice : undefined
+    }
+
+    /**
+     * Reads the settings of the content store when no check read them yet
+     * (issue 207), so the menus of a folder know the deny list: as `guards`
+     * reads them, with no lock, no network and no read of the vault. A copy
+     * that cannot be read leaves them unknown, with no error.
+     */
+    knowSettings(): Promise<void> {
+        if (this.#state.settings !== undefined) {
+            return Promise.resolve()
+        }
+        // One read at a time: a menu opened during it waits for it.
+        this.#knowing ??= (async () => {
+            try {
+                await this.#readSettings(this.#device())
+            } catch {
+                // No device yet: the settings stay unknown.
+            } finally {
+                this.#knowing = undefined
+            }
+        })()
+        return this.#knowing
+    }
+
+    /** The read of the settings of `knowSettings` that runs. */
+    #knowing: Promise<void> | undefined
 
     /**
      * The review of a choice of a menu of a folder (issue 207): the review of

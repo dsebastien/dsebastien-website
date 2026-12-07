@@ -262,6 +262,8 @@ export class VaultPublishPlugin extends Plugin {
                     })
                 }
             }
+            // The menus of a folder know the deny list before the first check (issue 207).
+            void this.center.knowSettings()
             this.registerEvent(this.app.vault.on('modify', changed))
             this.registerEvent(this.app.vault.on('create', changed))
             // A takedown whose deploy did not succeed is tried again (issue 32).
@@ -283,6 +285,8 @@ export class VaultPublishPlugin extends Plugin {
                 if (!(file instanceof TFolder)) {
                     return
                 }
+                // The deny list of the copy, for the next menu, when no check read it yet.
+                void this.center.knowSettings()
                 const choice = this.center.folderChoice(file.path)
                 if (choice === undefined) {
                     return

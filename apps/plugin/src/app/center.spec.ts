@@ -68,6 +68,8 @@ import {
     deployNotSetText,
     folderMenuTitle,
     foldersOf,
+    rowFolderTitle,
+    settingsButtonText,
     sortedForView,
     INDEX_LIMIT,
     listsAfterRunText,
@@ -1569,6 +1571,31 @@ describe('never publish a folder with a right click (issue 207)', () => {
 
         const review = await center.reviewFolder({ action: 'deny', folder: GARDEN, enabled: true })
         expect(review).toMatchObject({ action: 'deny', path: GARDEN })
+    }, 120_000)
+
+    test('the items of a row, the button of the folder filter and the button of the header (issue 207)', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        expect(settingsButtonText(center.state.settings)).toBe('Never published folders')
+        await center.check()
+
+        expect(center.denyChoices(MINT).map(rowFolderTitle)).toEqual([
+            `Never publish the folder ⁨${HERB_BED}⁩…`,
+            `Never publish the folder ⁨${GARDEN}⁩…`
+        ])
+        expect(settingsButtonText(center.state.settings)).toBe('Never published folders 2')
+        const folders = new Set([GARDEN, HERB_BED, LOCKED, `${LOCKED}/Attachments`])
+        const isFolder = (path: string): boolean => folders.has(path)
+        expect(center.filterChoice(` ${GARDEN}/ `, isFolder)).toEqual({
+            action: 'deny',
+            folder: GARDEN,
+            enabled: true
+        })
+        // No button for a folder that the deny list covers, a folder that the vault does not have, or no folder.
+        expect(center.filterChoice(LOCKED, isFolder)).toBeUndefined()
+        expect(center.filterChoice(`${LOCKED}/Attachments`, isFolder)).toBeUndefined()
+        expect(center.filterChoice('10 Gard', isFolder)).toBeUndefined()
+        expect(center.filterChoice('', isFolder)).toBeUndefined()
     }, 120_000)
 
     test('the lists of the settings show sorted by path, in the order of the language, and stable', () => {
@@ -3086,7 +3113,8 @@ describe('the stored state of a check in the publication center (issue 151, R121
             noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
         })
         // The same device with no stored state: every scan reads every file.
-        const { loadCheckState: _none, ...local } = device.local
+        const local: Device['local'] = { ...device.local }
+        Reflect.deleteProperty(local, 'loadCheckState')
         const fullRead: Device = { ...device, local }
         const both = async <T>(review: (one: Device) => Promise<T>): Promise<[T, T]> => [
             await review(device),

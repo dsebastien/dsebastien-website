@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { copyFixtureVault, makeContentStoreCopy, makeTestStores } from '@dsebastien-website/testing'
 
 // Acceptance criterion of issue 29: the plugin loads in a test vault. Since
 // issue 37 it records the renames of the vault in the rename journal of the
@@ -217,6 +218,24 @@ function outputPath(): string {
     return outDir
 }
 
+/** The module `obsidian` of the bundle: the stand-ins of the test. */
+async function mockObsidian(): Promise<void> {
+    await mock.module('obsidian', () => ({
+        AbstractInputSuggest,
+        FuzzySuggestModal,
+        ItemView,
+        Menu,
+        Modal,
+        Notice,
+        Plugin,
+        PluginSettingTab,
+        Setting,
+        TFolder,
+        setIcon,
+        normalizePath: (path: string) => path
+    }))
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -266,20 +285,7 @@ describe('build of the plugin', () => {
 
 describe('the built plugin', () => {
     test('loads with its publication center, runs no check, and records the renames in the journal of the device', async () => {
-        await mock.module('obsidian', () => ({
-            AbstractInputSuggest,
-            FuzzySuggestModal,
-            ItemView,
-            Menu,
-            Modal,
-            Notice,
-            Plugin,
-            PluginSettingTab,
-            Setting,
-            TFolder,
-            setIcon,
-            normalizePath: (path: string) => path
-        }))
+        await mockObsidian()
         const loaded: unknown = createRequire(import.meta.url)(join(outputPath(), 'main.js'))
         const Loaded = isRecord(loaded) ? loaded['default'] : undefined
         if (typeof Loaded !== 'function') {
@@ -396,33 +402,7 @@ describe('the built plugin', () => {
         expect([...workspaceListeners.keys()].sort()).toEqual(['file-menu', 'file-open'])
         // The menu of a folder of the file explorer (issue 207): "Never publish
         // this folder…" for a folder, nothing for a note or the top of the vault.
-        const menuOf = (file: unknown): { title: string; disabled: boolean }[] => {
-            const items: { title: string; disabled: boolean }[] = []
-            const menu = {
-                addItem(make: (item: unknown) => unknown) {
-                    const made = { title: '', disabled: false }
-                    const item = {
-                        setTitle(title: string) {
-                            made.title = title
-                            return item
-                        },
-                        setIcon: () => item,
-                        setSection: () => item,
-                        setDisabled(disabled: boolean) {
-                            made.disabled = disabled
-                            return item
-                        },
-                        onClick: () => item
-                    }
-                    make(item)
-                    items.push(made)
-                    return menu
-                },
-                addSeparator: () => menu
-            }
-            workspaceListeners.get('file-menu')?.(menu, file, 'file-explorer-context-menu')
-            return items
-        }
+        const menuOf = (file: unknown) => folderMenu(workspaceListeners.get('file-menu'), file)
         expect(menuOf(new TFolder('Area/Sheds'))).toEqual([
             { title: 'Never publish this folder…', disabled: false }
         ])
@@ -608,6 +588,113 @@ describe('the built plugin', () => {
         }
     })
 })
+
+describe('the menu of a folder of the file explorer (issue 207)', () => {
+    test('knows the deny list of the copy without a check: a deny for a folder, an allow for an entry, nothing inside an entry', async () => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        await mockObsidian()
+        const Loaded = (
+            createRequire(import.meta.url)(join(outputPath(), 'main.js')) as {
+                default: new (app: unknown, manifest: unknown) => Record<string, unknown>
+            }
+        ).default
+        const storage = new Map<string, unknown>([
+            [
+                'dsebastien-vault-publish-device',
+                { contentStore: copy, attachmentStorage: stores.attachmentStorage }
+            ],
+            ['dsebastien-vault-publish-mcp', { enabled: false }]
+        ])
+        const workspace = new Map<string, (...values: unknown[]) => void>()
+        const layoutReady: (() => void)[] = []
+        const app = {
+            vault: {
+                configDir: '.obsidian',
+                adapter: {
+                    getBasePath: () => vault,
+                    exists: () => Promise.resolve(false),
+                    mkdir: () => Promise.resolve(),
+                    write: () => Promise.resolve(),
+                    append: () => Promise.resolve()
+                },
+                on: (name: string) => ({ name })
+            },
+            workspace: {
+                on: (name: string, listener: (...values: unknown[]) => void) => {
+                    workspace.set(name, listener)
+                    return { name }
+                },
+                getActiveFile: () => null,
+                onLayoutReady: (callback: () => void) => {
+                    layoutReady.push(callback)
+                }
+            },
+            plugins: { plugins: {} },
+            loadLocalStorage: (key: string) => storage.get(key) ?? null,
+            saveLocalStorage: (key: string, data: unknown) => storage.set(key, data),
+            secretStorage: { getSecret: () => null, setSecret: () => undefined }
+        }
+        const plugin = new Loaded(app, { id: 'dsebastien-vault-publish', version: '0.0.0' })
+        await Reflect.apply(plugin['onload'] as () => Promise<void>, plugin, [])
+        try {
+            for (const callback of layoutReady) {
+                callback()
+            }
+            const titles = (folder: string): string[] =>
+                folderMenu(workspace.get('file-menu'), new TFolder(folder)).map(
+                    (item) => item.title
+                )
+            // The settings of the copy are read when the layout is ready: no check runs.
+            let entry = titles('90 Locked Shed')
+            for (let tries = 0; entry[0] !== 'Publish this folder again…' && tries < 200; tries++) {
+                await Bun.sleep(25)
+                entry = titles('90 Locked Shed')
+            }
+            expect(entry).toEqual(['Publish this folder again…'])
+            expect(titles('90 Locked Shed/Attachments')).toEqual([])
+            expect(titles('10 Garden')).toEqual(['Never publish this folder…'])
+        } finally {
+            Reflect.apply(plugin['onunload'] as () => void, plugin, [])
+            // The read of the settings ends before the folders go.
+            await (plugin['center'] as { knowSettings: () => Promise<void> }).knowSettings()
+            await Bun.sleep(100)
+        }
+    }, 120_000)
+})
+
+/** The items that the listener of `file-menu` adds for this file, with their titles and their state. */
+function folderMenu(
+    listener: ((...values: unknown[]) => void) | undefined,
+    file: unknown
+): { title: string; disabled: boolean }[] {
+    const items: { title: string; disabled: boolean }[] = []
+    const menu = {
+        addItem(make: (item: unknown) => unknown) {
+            const made = { title: '', disabled: false }
+            const item = {
+                setTitle(title: string) {
+                    made.title = title
+                    return item
+                },
+                setIcon: () => item,
+                setSection: () => item,
+                setDisabled(disabled: boolean) {
+                    made.disabled = disabled
+                    return item
+                },
+                onClick: () => item
+            }
+            make(item)
+            items.push(made)
+            return menu
+        },
+        addSeparator: () => menu
+    }
+    listener?.(menu, file, 'file-explorer-context-menu')
+    return items
+}
 
 /** A port that no program holds now. */
 function freePort(): Promise<number> {
