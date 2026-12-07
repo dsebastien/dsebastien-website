@@ -5,6 +5,7 @@ import { resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/reso
 import type { AstroIntegration } from 'astro'
 import { LLMS_FOLDER, llmsLinksOf, LLMS_PATH } from './llms.ts'
 import { readPageSignals, signalFindings, type PageSignals } from './search-signals.ts'
+import { BING_SITE_AUTH_PATH } from './site-files.ts'
 import { locsOf, SITEMAP_INDEX_PATH } from './sitemaps.ts'
 
 // The checks of a built site (IDX-04, IDX-05, NAV-07, decision R61; the
@@ -285,7 +286,12 @@ export function siteChecks(): AstroIntegration {
                     await readFile(join(output, SITEMAP_INDEX_PATH.slice(1)), 'utf8')
                 )
                 const files = Object.entries(map.files ?? {})
-                    .filter(([path, file]) => file.type === 'xml' && path !== SITEMAP_INDEX_PATH)
+                    .filter(
+                        ([path, file]) =>
+                            file.type === 'xml' &&
+                            path !== SITEMAP_INDEX_PATH &&
+                            path !== BING_SITE_AUTH_PATH
+                    )
                     .map(([path]) => new URL(path, SITE_ORIGIN).href)
                 const sitemapStops =
                     index.join(' ') === files.join(' ')

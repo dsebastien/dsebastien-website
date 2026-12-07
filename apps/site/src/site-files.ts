@@ -24,6 +24,9 @@ import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { LLMS_PATH } from './llms.ts'
 import { SITEMAP_INDEX_PATH, sitemapGroupsOf, sitemapPath } from './sitemaps.ts'
 
+/** The Bing Webmaster Tools ownership file, kept byte for byte in `public/`. */
+export const BING_SITE_AUTH_PATH = '/BingSiteAuth.xml'
+
 // The files of the build, by what they are, and the resolver map that leads
 // each path of the site to one of them. A generated file lives under `-/`
 // (URL-08), with a name that is plain ASCII on every system and every host.
@@ -94,7 +97,7 @@ export function siteFilesOf(
 
 /**
  * The other files at the root of the site: the sitemaps and the IndexNow key
- * file (issue 54), and `llms.txt` (issue 10). The sitemaps hold the canvases
+ * file (issue 54), `llms.txt` (issue 10) and the Bing ownership file `BingSiteAuth.xml`. The sitemaps hold the canvases
  * with a page too (issue 173).
  */
 export function rootFilesOf(
@@ -104,7 +107,8 @@ export function rootFilesOf(
     const files: Record<string, SiteFile> = {
         [SITEMAP_INDEX_PATH]: { file: SITEMAP_INDEX_PATH.slice(1), type: 'xml' },
         [INDEXNOW_KEY_PATH]: { file: INDEXNOW_KEY_PATH.slice(1), type: 'text' },
-        [LLMS_PATH]: { file: LLMS_PATH.slice(1), type: 'text' }
+        [LLMS_PATH]: { file: LLMS_PATH.slice(1), type: 'text' },
+        [BING_SITE_AUTH_PATH]: { file: BING_SITE_AUTH_PATH.slice(1), type: 'xml' }
     }
     // A canvas has no note type: it is in the group of the notes with no type (issue 173).
     const types = [...notes.map((note) => note.noteType?.name), ...canvases.map(() => undefined)]

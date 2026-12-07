@@ -173,6 +173,21 @@ describe('design base', () => {
     // Issue 133: the logo of the main site leads home with the site name, in
     // the page itself (no request, a fixed size: nothing moves, CLS), also on
     // the server error page, which loads no other file (NAV-20).
+    test('writes /BingSiteAuth.xml at the root of the output, byte for byte', async () => {
+        const built = new Uint8Array(
+            await Bun.file(join(outputPath(), 'BingSiteAuth.xml')).arrayBuffer()
+        )
+        const source = new Uint8Array(
+            await Bun.file(join(import.meta.dir, '..', 'public', 'BingSiteAuth.xml')).arrayBuffer()
+        )
+        expect(built.length).toBe(85)
+        expect(built).toEqual(source)
+        const map = (await Bun.file(join(outputPath(), '-/resolver-map.json')).json()) as {
+            files: Record<string, { type: string }>
+        }
+        expect(map.files['/BingSiteAuth.xml']?.type).toBe('xml')
+    })
+
     test.each([['index.html'], ['404.html'], ['500.html']])(
         '%s shows the logo in the header, with the site name as the name of its link',
         async (file) => {

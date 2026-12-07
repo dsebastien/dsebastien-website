@@ -25,3 +25,6 @@
 
 # Binary files
 *.png binary
+
+# Bing ownership verification file: served byte for byte, no line-ending change
+apps/site/public/BingSiteAuth.xml -text
