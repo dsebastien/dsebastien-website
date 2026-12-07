@@ -4,7 +4,7 @@
    writes the rows of the tree with these classes. */
 @reference './global.css';
 
-/* The tree in a rounded box with a line. */
+/* The tree in a box with round corners and a line. */
 .folder-tree {
     @apply rounded-card border border-border bg-surface p-1 sm:p-2;
 }
