@@ -529,6 +529,30 @@ export function withoutTokens(
 }
 
 /**
+ * The heap limit of Node for the build of the site, in MB (issue 209): the
+ * build of a full content store goes past the default limit of about 4 GB.
+ * Node takes only the memory that it needs: this is a ceiling.
+ */
+export const BUILD_HEAP_MB = 8192
+
+const HEAP_OPTION = /--max[-_]old[-_]space[-_]size\b/
+
+/**
+ * The `NODE_OPTIONS` of the build step: the options of the environment, and
+ * the heap limit of the build unless the environment sets one already.
+ */
+export function buildHeapVariable(environment: Record<string, string | undefined>): {
+    NODE_OPTIONS: string
+} {
+    const options = (environment['NODE_OPTIONS'] ?? '').trim()
+    if (HEAP_OPTION.test(options)) {
+        return { NODE_OPTIONS: options }
+    }
+    const heap = `--max-old-space-size=${String(BUILD_HEAP_MB)}`
+    return { NODE_OPTIONS: options === '' ? heap : `${options} ${heap}` }
+}
+
+/**
  * The API token of a deployment: `NOTES_DEPLOY_CLOUDFLARE_API_TOKEN`, else
  * `CLOUDFLARE_API_TOKEN`. The deployment gives it to wrangler as
  * `CLOUDFLARE_API_TOKEN`. `undefined` when neither is set.

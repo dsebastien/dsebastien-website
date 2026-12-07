@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { MAP_HEAD_FILE, mapHeadFrom, SITE_ORIGIN } from '@dsebastien-website/resolver'
 import {
     analyticsVariable,
+    buildHeapVariable,
     checkOutputAnalytics,
     checkOutputPolicy,
     deploymentRecordFrom,
@@ -471,7 +472,9 @@ async function deploy(
                         // what it lacks (CARD-06, issue 86).
                         LINK_PREVIEWS: 'fetch',
                         // The analytics of the target, or none (AN-01).
-                        ...analyticsVariable(target)
+                        ...analyticsVariable(target),
+                        // A heap limit of Node that a full content store needs (issue 209).
+                        ...buildHeapVariable(process.env)
                     }
                 })
                 return join(SITE, 'dist')

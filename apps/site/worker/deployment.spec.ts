@@ -6,6 +6,8 @@ import { SECURITY_HEADERS } from '@dsebastien-website/resolver'
 import {
     ASSETS_IGNORE,
     analyticsVariable,
+    BUILD_HEAP_MB,
+    buildHeapVariable,
     checkOutput,
     checkOutputAnalytics,
     checkOutputLimits,
@@ -648,5 +650,34 @@ describe('the attachments that a release uses', () => {
                 { key: FOUR, name: 'huge.jpg', width: 10_000, height: 6_000, variants: [] }
             ])
         })
+    })
+})
+
+// The build of a full content store needs more than the default heap of Node
+// (issue 209): the build step gets a larger limit in NODE_OPTIONS.
+describe('buildHeapVariable', () => {
+    test('gives the heap limit of the build when the environment has no NODE_OPTIONS', () => {
+        expect(buildHeapVariable({})).toEqual({
+            NODE_OPTIONS: `--max-old-space-size=${String(BUILD_HEAP_MB)}`
+        })
+    })
+
+    test('keeps the other options of NODE_OPTIONS', () => {
+        expect(buildHeapVariable({ NODE_OPTIONS: '--enable-source-maps' })).toEqual({
+            NODE_OPTIONS: `--enable-source-maps --max-old-space-size=${String(BUILD_HEAP_MB)}`
+        })
+    })
+
+    test('keeps a heap limit that the environment already sets', () => {
+        expect(buildHeapVariable({ NODE_OPTIONS: '--max-old-space-size=2048' })).toEqual({
+            NODE_OPTIONS: '--max-old-space-size=2048'
+        })
+        expect(buildHeapVariable({ NODE_OPTIONS: '--max_old_space_size=2048' })).toEqual({
+            NODE_OPTIONS: '--max_old_space_size=2048'
+        })
+    })
+
+    test('is more than the default heap of Node', () => {
+        expect(BUILD_HEAP_MB).toBeGreaterThan(4096)
     })
 })
