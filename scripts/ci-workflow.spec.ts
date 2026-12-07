@@ -158,15 +158,84 @@ describe('CI workflow', () => {
         expect(runs).not.toContain('bun run test')
         const budget = runs.indexOf('bun run budgets:tool')
         expect(budget).toBeGreaterThan(runs.indexOf('bun run corpus'))
-        // On main and on manual runs only.
-        const onMain =
-            "${{ !cancelled() && (github.ref == 'refs/heads/main' || " +
-            "github.event_name == 'workflow_dispatch') }}"
-        expect(steps[budget]?.['if']).toBe(onMain)
+        // The job runs by hand and weekly only (issue 208): no condition of
+        // its own on main any more.
+        expect(steps[budget]?.['if']).toBe('${{ !cancelled() }}')
         const rust = steps.findIndex((step) => step['name'] === 'Setup Rust')
         expect(rust).toBeGreaterThanOrEqual(0)
         expect(rust).toBeLessThan(budget)
-        expect(steps[rust]?.['if']).toBe(onMain)
+        expect(steps[rust]?.['if']).toBeUndefined()
+    })
+
+    // The budgets run by hand and once a week, not on each push (issue 208,
+    // decision of the author of 2026-12-07). The byte budgets stay tests of
+    // the job `checks`.
+    describe('the budgets job, by hand and weekly', () => {
+        const BY_HAND_OR_WEEKLY =
+            "${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}"
+
+        async function budgetsJob(): Promise<Record<string, unknown>> {
+            const workflow = await readWorkflow()
+            const jobs = workflow['jobs']
+            if (!isRecord(jobs) || !isRecord(jobs['budgets'])) {
+                throw new Error('ci.yml has no job budgets')
+            }
+            return jobs['budgets']
+        }
+
+        test('the workflow has a weekly schedule, on Monday night (UTC), and runs by hand', async () => {
+            const triggers = (await readWorkflow())['on']
+            if (!isRecord(triggers)) {
+                throw new Error('ci.yml has no triggers')
+            }
+            expect(Object.keys(triggers)).toContain('workflow_dispatch')
+            const schedule = triggers['schedule']
+            expect(Array.isArray(schedule)).toBe(true)
+            const crons = (Array.isArray(schedule) ? schedule : [])
+                .filter(isRecord)
+                .map((entry) => entry['cron'])
+            expect(crons).toHaveLength(1)
+            // minute hour day-of-month month day-of-week: Monday, before 06:00.
+            const [minute, hour, day, month, weekday] = String(crons[0]).split(' ')
+            expect(minute).toMatch(/^\d+$/)
+            expect(Number(hour)).toBeLessThan(6)
+            expect([day, month, weekday]).toEqual(['*', '*', '1'])
+        })
+
+        test('runs only by hand or on the schedule, never on a push', async () => {
+            expect((await budgetsJob())['if']).toBe(BY_HAND_OR_WEEKLY)
+        })
+
+        test('the other jobs, the gate before a merge, do not run on the schedule', async () => {
+            const workflow = await readWorkflow()
+            const jobs = workflow['jobs']
+            if (!isRecord(jobs)) {
+                throw new Error('ci.yml has no jobs')
+            }
+            const others = Object.entries(jobs).filter(([name]) => name !== 'budgets')
+            expect(others.map(([name]) => name).sort()).toEqual(['checks', 'rust', 'ui'])
+            for (const [, job] of others) {
+                expect(isRecord(job) ? job['if'] : undefined).toBe(
+                    "${{ github.event_name != 'schedule' }}"
+                )
+            }
+        })
+
+        test('a failed weekly run opens an issue, so that a slow drift is seen', async () => {
+            const job = await budgetsJob()
+            expect(job['permissions']).toEqual({ contents: 'read', issues: 'write' })
+            const steps = readSteps(job)
+            const last = steps.at(-1) ?? {}
+            expect(last['if']).toBe("${{ failure() && github.event_name == 'schedule' }}")
+            expect(String(last['run'])).toContain('gh issue create')
+            // One open issue at a time: a second failure comments on it.
+            expect(String(last['run'])).toContain('gh issue comment')
+            expect(last['env']).toEqual({
+                GH_TOKEN: '${{ github.token }}',
+                RUN_URL:
+                    '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+            })
+        })
     })
 
     // The UI tests (issue 92): a job of their own, in the one pinned image that

@@ -57,7 +57,7 @@ A change is done only when all of these hold:
 - `bun run format:check` passes.
 - `bun run build` completes.
 - When Rust code changed: `bun run rust:format:check`, `bun run rust:lint` and `bun run rust:test` pass.
-- The CI workflow passes on the branch. For the first milestone (decision R43), a ticket is merged when every other point passes on the machine, with no wait for CI. When CI fails after the merge, correct it before the next ticket.
+- The CI workflow passes on the branch: the jobs `checks`, `rust` and `ui`. The job `budgets` (the time budgets) runs by hand and weekly only, not on a push (R136). For the first milestone (decision R43), a ticket is merged when every other point passes on the machine, with no wait for CI. When CI fails after the merge, correct it before the next ticket.
 - The plan that drove the work is updated or closed.
 - `documentation/` matches the code.
 

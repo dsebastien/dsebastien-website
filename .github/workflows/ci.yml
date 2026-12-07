@@ -1,9 +1,14 @@
 name: CI
 
 # Each push to any branch starts the checks. A step that fails fails the run.
+# The job `budgets` runs by hand and once a week on main, never on a push
+# (issue 208): the gate before a merge is the other jobs.
 on:
     push:
     workflow_dispatch:
+    schedule:
+        # Monday, 03:17 UTC.
+        - cron: '17 3 * * 1'
 
 permissions:
     contents: read
@@ -13,6 +18,7 @@ env:
 
 jobs:
     checks:
+        if: ${{ github.event_name != 'schedule' }}
         runs-on: ubuntu-latest
         timeout-minutes: 45
 
@@ -78,9 +84,14 @@ jobs:
     # median of five runs on mobile and on desktop, behind a Brotli proxy. A
     # time above its budget gets five more runs; a layout shift blocks at
     # once. The byte budgets are a test of the job `checks`. The full Ubuntu
-    # image has Chrome.
+    # image has Chrome. By hand and weekly only (issue 208): a failed weekly
+    # run opens an issue.
     budgets:
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
         runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            issues: write
         # Each run waits for a quiet machine: a busy runner must not run for hours.
         # The setup of the budgets of the publishing tool publishes the corpus once.
         timeout-minutes: 90
@@ -101,10 +112,8 @@ jobs:
                   node-version-file: .nvmrc
 
             # The budgets of the publishing tool build the release of the Rust
-            # program. The version of `rust-toolchain.toml`. They run on main and
-            # on manual runs only: their setup publishes the corpus once.
+            # program. The version of `rust-toolchain.toml`.
             - name: Setup Rust
-              if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
               uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
               with:
                   toolchain: 1.100.0
@@ -129,7 +138,7 @@ jobs:
             # and plan, in Rust (release) and in TypeScript (Bun), on the same
             # corpus, against ceilings scaled for the corpus and the runner.
             - name: Publishing tool budgets
-              if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
+              if: ${{ !cancelled() }}
               run: bun run budgets:tool
 
             # The reports of Lighthouse, to read why a time failed.
@@ -142,11 +151,28 @@ jobs:
                   path: .cache/page-budgets
                   include-hidden-files: true
 
+            # A failed weekly run must be seen (issue 208): it opens an issue,
+            # or comments on the one that is still open.
+            - name: Issue of a failed weekly run
+              if: ${{ failure() && github.event_name == 'schedule' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+              run: |
+                  title='CI: the weekly budgets run failed'
+                  open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+                  if [ -n "$open" ]; then
+                      gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL"
+                  else
+                      gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "The weekly run of the budgets failed: $RUN_URL"
+                  fi
+
     # The UI tests (issue 92): Playwright opens the built fixture site in
     # Chromium, WebKit and Firefox. The job runs in the one pinned container
     # image that draws the reference images (`scripts/ui-container.ts`, a guard
     # test checks the digest): a screenshot is compared only there.
     ui:
+        if: ${{ github.event_name != 'schedule' }}
         runs-on: ubuntu-latest
         timeout-minutes: 30
         container:
@@ -214,6 +240,7 @@ jobs:
     # The command line program of the publishing tool runs on Linux and on
     # Windows (ADR 0009), so its checks run on both.
     rust:
+        if: ${{ github.event_name != 'schedule' }}
         strategy:
             fail-fast: false
             matrix:
