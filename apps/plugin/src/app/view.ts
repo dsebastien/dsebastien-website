@@ -33,9 +33,16 @@ import {
     deployNotSetText,
     listsAfterRunText,
     onlyProgressChanged,
-    refreshingText
+    refreshingText,
+    sortedForView
 } from './center.ts'
-import type { CenterState, CheckProgress, PublicationCenter, Report } from './center.ts'
+import type {
+    CenterState,
+    CheckProgress,
+    FolderChoice,
+    PublicationCenter,
+    Report
+} from './center.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
@@ -189,6 +196,27 @@ function timeOf(date: Date): string {
     return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
+/**
+ * Opens the dialog of a change of a setting of the content store with its
+ * review, and changes it only on the confirmation (R114). The menus of a
+ * folder use it too (issue 207): a review that failed opens no dialog, and
+ * the error of the center says why.
+ */
+export function confirmSetting(
+    app: App,
+    center: PublicationCenter,
+    reviewing: Promise<StoreSettingReview | undefined>
+): void {
+    void reviewing.then((review) => {
+        if (review === undefined) {
+            return
+        }
+        new ConfirmProposalModal(app, review, () => {
+            void center.changeSetting(review)
+        }).open()
+    })
+}
+
 export class PublicationCenterView extends ItemView {
     #list: ViewList = 'changed'
     #filter: Filter = { text: '', folder: '' }
@@ -215,6 +243,8 @@ export class PublicationCenterView extends ItemView {
     #message!: HTMLElement
     #tabs!: HTMLElement
     #filters!: HTMLElement
+    /** The button of the folder filter that never publishes its folder (issue 207). */
+    #denyFilter: HTMLButtonElement | undefined
     #summary!: HTMLElement
     #scroller!: HTMLElement
     #spacer!: HTMLElement
@@ -323,6 +353,22 @@ export class PublicationCenterView extends ItemView {
         this.#render()
     }
 
+    /**
+     * Opens the section of the settings of the content store and scrolls to
+     * it (issue 207): the deny list, the noindex folders and the ignored
+     * paths. Before the first check, the check that runs shows it.
+     */
+    showSettings(): void {
+        this.#seen.add('settings')
+        this.#open.add('settings')
+        this.#render()
+        const section = this.#sections.querySelector('.vault-publish-settings')
+        if (section instanceof HTMLElement) {
+            section.scrollIntoView({ block: 'start' })
+            section.querySelector('summary')?.focus()
+        }
+    }
+
     #allRows(): Record<ViewList, Row[]> | undefined {
         const { queue, choices } = this.host.center.state
         if (queue === undefined) {
@@ -423,6 +469,45 @@ export class PublicationCenterView extends ItemView {
             this.#makeFilters()
             this.#render()
         })
+        // The folder of the filter, never published with the same dialog (issue 207).
+        this.#denyFilter = this.#filters.createEl('button', {
+            text: 'Never publish this folder…',
+            attr: { 'data-focus': 'deny filter' }
+        })
+        this.#denyFilter.addEventListener('click', () => {
+            const choice = this.#filterChoice()
+            if (choice !== undefined) {
+                confirmSetting(this.app, this.host.center, this.host.center.reviewFolder(choice))
+            }
+        })
+        this.#renderDenyFilter()
+    }
+
+    /** The deny that the folder filter offers: a folder of the vault that the deny list does not cover. */
+    #filterChoice(): FolderChoice | undefined {
+        const folder = this.#filter.folder.trim().replace(/\/+$/u, '')
+        if (folder === '' || this.app.vault.getFolderByPath(folder) === null) {
+            return undefined
+        }
+        const choice = this.host.center.folderChoice(folder)
+        return choice?.action === 'deny' ? choice : undefined
+    }
+
+    /** Shows the button of the folder filter only when it can act, and disables it while another activity runs. */
+    #renderDenyFilter(): void {
+        const button = this.#denyFilter
+        if (button === undefined) {
+            return
+        }
+        const choice = this.#filterChoice()
+        button.toggleClass('vault-publish-hidden', choice === undefined)
+        button.disabled = choice?.enabled !== true
+        button.setAttribute(
+            'aria-label',
+            choice === undefined
+                ? 'Never publish this folder'
+                : `Never publish the folder ${isolated(choice.folder)}`
+        )
     }
 
     /** The key of the element that has the focus, so that a render can give it back. */
@@ -529,6 +614,7 @@ export class PublicationCenterView extends ItemView {
                 this.#render()
             })
         }
+        this.#renderDenyFilter()
         this.#rows = rows?.[this.#list] ?? []
         this.#shown = filterRows(this.#rows, this.#filter)
         this.#renderSummary()
@@ -616,6 +702,22 @@ export class PublicationCenterView extends ItemView {
         full.disabled = state.activity !== 'idle'
         full.addEventListener('click', () => {
             void center.fullCheck()
+        })
+        // The settings of the content store from the header (issue 207): the
+        // deny list was hard to find in its closed section.
+        const denied = state.settings?.denyList.length
+        const never = this.#header.createEl('button', {
+            text:
+                denied === undefined
+                    ? 'Never published folders'
+                    : `Never published folders ${denied.toLocaleString()}`,
+            attr: {
+                'aria-label': 'Show the folders that are never published',
+                'data-focus': 'show settings'
+            }
+        })
+        never.addEventListener('click', () => {
+            this.showSettings()
         })
         const behind = state.queue?.behind ?? 0
         if (behind > 0) {
@@ -800,6 +902,11 @@ export class PublicationCenterView extends ItemView {
             attr: { 'aria-label': `Actions for ${row.path}`, 'data-focus': `more\n${row.path}` }
         })
         setIcon(more, 'more-horizontal')
+        // A right click on the row opens the same menu (issue 207).
+        line.addEventListener('contextmenu', (event) => {
+            event.preventDefault()
+            this.#menuOf(row).showAtMouseEvent(event)
+        })
         more.addEventListener('click', (event) => {
             const menu = this.#menuOf(row)
             // A click from the keyboard has no position: the menu opens at its button.
@@ -874,6 +981,25 @@ export class PublicationCenterView extends ItemView {
                         this.#changeSetting('ignore', row.path)
                     })
             )
+        }
+        // Never publish the folder of the note, or a parent folder (issue 207):
+        // the folders that the deny list covers already are not offered.
+        const folders = center
+            .denyChoices(row.path)
+            .filter((choice) => this.app.vault.getFolderByPath(choice.folder) !== null)
+        if (folders.length > 0) {
+            menu.addSeparator()
+            for (const choice of folders) {
+                menu.addItem((item) =>
+                    item
+                        .setTitle(`Never publish the folder ${isolated(choice.folder)}…`)
+                        .setIcon('folder-x')
+                        .setDisabled(!choice.enabled)
+                        .onClick(() => {
+                            confirmSetting(this.app, center, center.reviewFolder(choice))
+                        })
+                )
+            }
         }
         if (row.group === 'missing') {
             menu.addItem((item) =>
@@ -1094,12 +1220,18 @@ export class PublicationCenterView extends ItemView {
             return
         }
         const busy = center.state.activity !== 'idle'
+        const count = (paths: readonly string[]): string => paths.length.toLocaleString()
+        // The title says where the deny list is, with the size of each list (issue 207).
         const box = this.#section(
             this.#sections,
             'settings',
-            'Settings of the content store',
+            `Settings of the content store: never published folders (the deny list) ${count(settings.denyList)}, noindex folders ${count(settings.noindexFolders)}, ignored canvases ${count(settings.ignoredPaths)}`,
             'vault-publish-moves vault-publish-settings'
         )
+        box.createEl('p', {
+            cls: 'vault-publish-busy',
+            text: 'To never publish a folder, you can also right-click it in the file explorer, or right-click a row of a list.'
+        })
         const folderPaths = (): string[] =>
             this.app.vault.getAllFolders(false).map((folder) => folder.path)
         const list = (
@@ -1116,7 +1248,8 @@ export class PublicationCenterView extends ItemView {
             if (folders.length === 0) {
                 box.createDiv({ cls: 'vault-publish-busy', text: none })
             }
-            for (const folder of folders) {
+            // Sorted by path for the eye: the file keeps its order (issue 207).
+            for (const folder of sortedForView(folders)) {
                 const line = box.createDiv({ cls: 'vault-publish-proposal' })
                 line.createSpan({
                     cls: 'vault-publish-event vault-publish-name',
@@ -1143,9 +1276,7 @@ export class PublicationCenterView extends ItemView {
             adding.disabled = busy
             adding.addEventListener('click', () => {
                 const listed = new Set(folders)
-                const candidates = paths()
-                    .filter((path) => !listed.has(path))
-                    .sort((one, two) => one.localeCompare(two))
+                const candidates = sortedForView(paths().filter((path) => !listed.has(path)))
                 new FolderModal(this.app, addText, candidates, (folder) => {
                     this.#changeSetting(add, folder)
                 }).open()
@@ -1189,14 +1320,7 @@ export class PublicationCenterView extends ItemView {
     /** Opens the dialog of a change of a setting, with what it does now. */
     #changeSetting(action: StoreSettingAction, path: string): void {
         const { center } = this.host
-        void center.reviewSetting({ action, path }).then((review) => {
-            if (review === undefined) {
-                return
-            }
-            new ConfirmProposalModal(this.app, review, () => {
-                void center.changeSetting(review)
-            }).open()
-        })
+        confirmSetting(this.app, center, center.reviewSetting({ action, path }))
     }
 
     #renderFooter(): void {

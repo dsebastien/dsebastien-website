@@ -14,6 +14,7 @@ import { SelectionError } from '../publishing/plan.ts'
 import type { PublicationPlan } from '../publishing/plan.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
+import { compareCodePoints } from '../publishing/order.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
@@ -383,6 +384,50 @@ export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
     readonly ignoredPaths: readonly string[]
+}
+
+/**
+ * A change of the deny list that a menu offers for a folder (issue 207): a row
+ * of the lists, the folder filter and the file explorer of Obsidian. It is
+ * not enabled while another activity runs, as the buttons of the settings.
+ */
+export interface FolderChoice {
+    readonly action: 'deny' | 'allow'
+    readonly folder: string
+    readonly enabled: boolean
+}
+
+/** The title of the item of a folder in the menu of the file explorer (issue 207). */
+export function folderMenuTitle(choice: FolderChoice): string {
+    return choice.action === 'deny' ? 'Never publish this folder…' : 'Publish this folder again…'
+}
+
+/** The folders of a vault path, from its own folder to the top: `A/B/c.md` gives `A/B` and `A`. */
+export function foldersOf(path: string): string[] {
+    const folders: string[] = []
+    for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
+        folders.push(path.slice(0, end))
+    }
+    return folders
+}
+
+/** The entry of the deny list that covers the folder: the folder itself, or a parent of it. */
+export function denyEntryOf(folder: string, denyList: readonly string[]): string | undefined {
+    return denyList.find((entry) => folder === entry || folder.startsWith(`${entry}/`))
+}
+
+const VIEW_ORDER = new Intl.Collator(undefined, { numeric: true })
+
+/**
+ * A list of the settings of the content store as the view shows it (issue
+ * 207): sorted by path in the order of the language, with the order of the
+ * code points between two paths that the language sees as equal. The list of
+ * the configuration keeps its own order (rule 8 of the edits of the guards).
+ */
+export function sortedForView(paths: readonly string[]): string[] {
+    return [...paths].sort(
+        (one, two) => VIEW_ORDER.compare(one, two) || compareCodePoints(one, two)
+    )
 }
 
 export interface CenterState {
@@ -2244,6 +2289,64 @@ export class PublicationCenter {
             review = await reviewStoreSetting(this.#device(), request)
         })
         return review
+    }
+
+    /**
+     * The folders of a note that its menu offers to never publish (issue
+     * 207): its folder and each parent, deepest first, none of them on the
+     * deny list or inside a folder of it. Before the first check the deny
+     * list is not known: `reviewFolder` reads it before the review.
+     */
+    denyChoices(path: string): readonly FolderChoice[] {
+        const denyList = this.#state.settings?.denyList ?? []
+        const enabled = this.#state.activity === 'idle'
+        return foldersOf(path)
+            .filter((folder) => denyEntryOf(folder, denyList) === undefined)
+            .map((folder) => ({ action: 'deny', folder, enabled }))
+    }
+
+    /**
+     * What the menu of a folder of the file explorer offers (issue 207): an
+     * allow for an entry of the deny list, nothing for a folder inside one,
+     * and a deny for any other folder. Nothing for the top of the vault.
+     */
+    folderChoice(folder: string): FolderChoice | undefined {
+        if (folder === '' || folder === '/') {
+            return undefined
+        }
+        const enabled = this.#state.activity === 'idle'
+        const entry = denyEntryOf(folder, this.#state.settings?.denyList ?? [])
+        if (entry === undefined) {
+            return { action: 'deny', folder, enabled }
+        }
+        return entry === folder ? { action: 'allow', folder, enabled } : undefined
+    }
+
+    /**
+     * The review of a choice of a menu of a folder (issue 207): the review of
+     * the same edit of the deny list as the settings of the content store
+     * (R114), with the same dialog. With no settings yet, it reads them
+     * first. A folder that the deny list covers by a parent gets no review:
+     * the error names the entry.
+     */
+    async reviewFolder(choice: FolderChoice): Promise<StoreSettingReview | undefined> {
+        if (this.#state.settings === undefined && this.#state.activity === 'idle') {
+            try {
+                await this.#readSettings(this.#device())
+            } catch (error) {
+                this.#set({ error: messageOf(error) })
+                return undefined
+            }
+        }
+        const denyList = this.#state.settings?.denyList ?? []
+        const entry = denyEntryOf(choice.folder, denyList)
+        if (choice.action === 'deny' && entry !== undefined) {
+            this.#set({
+                error: `"${choice.folder}" is never published already: the deny list holds "${entry}"`
+            })
+            return undefined
+        }
+        return await this.reviewSetting({ action: choice.action, path: choice.folder })
     }
 
     /**

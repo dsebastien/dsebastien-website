@@ -58,7 +58,11 @@ import { contentHash, sha256Hex } from '../publishing/hash.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
+    denyEntryOf,
     deployNotSetText,
+    folderMenuTitle,
+    foldersOf,
+    sortedForView,
     INDEX_LIMIT,
     listsAfterRunText,
     onlyProgressChanged,
@@ -1448,6 +1452,142 @@ describe('the settings of the content store in the publication center (R114)', (
         expect(center.state.error).toBeUndefined()
         expect(center.state.settings?.denyList).toEqual(denyList)
     }, 120_000)
+})
+
+describe('never publish a folder with a right click (issue 207)', () => {
+    const LOCKED = '90 Locked Shed'
+    const GARDEN = '10 Garden'
+    const HERB_BED = '10 Garden/Herb bed'
+    const MINT = '10 Garden/Herb bed/Mint.md'
+
+    test('the folders of a path, from its own folder to the top, and the deny list entry that covers a folder', () => {
+        expect(foldersOf(MINT)).toEqual([HERB_BED, GARDEN])
+        expect(foldersOf('At the top.md')).toEqual([])
+        expect(denyEntryOf(HERB_BED, [LOCKED, GARDEN])).toBe(GARDEN)
+        expect(denyEntryOf(GARDEN, [LOCKED, GARDEN])).toBe(GARDEN)
+        // A folder whose name starts with the name of an entry is not inside it.
+        expect(denyEntryOf('10 Garden shed', [GARDEN])).toBeUndefined()
+    })
+
+    test('a row offers the folder of its note and each parent, but none that the deny list covers', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+
+        expect(center.denyChoices(MINT)).toEqual([
+            { action: 'deny', folder: HERB_BED, enabled: true },
+            { action: 'deny', folder: GARDEN, enabled: true }
+        ])
+        expect(center.denyChoices('90 Locked Shed/Attachments/Key.md')).toEqual([])
+        expect(center.denyChoices('At the top.md')).toEqual([])
+    }, 120_000)
+
+    test('from a row of New, the deny of a parent folder opens its review, and after the confirmation its notes leave New', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        expect(center.state.queue?.new).toContain(MINT)
+        const choice = center.denyChoices(MINT).find((one) => one.folder === GARDEN)
+        if (choice === undefined) throw new Error('no choice of the folder')
+
+        const review = await center.reviewFolder(choice)
+        expect(review).toMatchObject({ action: 'deny', path: GARDEN, removes: [], affects: [] })
+        if (review === undefined) return
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.denyList).toEqual(['80 Templates', LOCKED, GARDEN])
+        expect(center.state.queue?.new.some((path) => path.startsWith(`${GARDEN}/`))).toBe(false)
+        expect(center.denyChoices(MINT)).toEqual([])
+    }, 120_000)
+
+    test('the file explorer offers a deny for a folder, an allow for an entry, and nothing inside an entry', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+
+        expect(center.folderChoice(GARDEN)).toEqual({
+            action: 'deny',
+            folder: GARDEN,
+            enabled: true
+        })
+        expect(center.folderChoice(LOCKED)).toEqual({
+            action: 'allow',
+            folder: LOCKED,
+            enabled: true
+        })
+        expect(center.folderChoice(`${LOCKED}/Attachments`)).toBeUndefined()
+        expect(center.folderChoice('')).toBeUndefined()
+        expect(center.folderChoice('/')).toBeUndefined()
+
+        expect(folderMenuTitle({ action: 'deny', folder: GARDEN, enabled: true })).toBe(
+            'Never publish this folder…'
+        )
+        expect(folderMenuTitle({ action: 'allow', folder: LOCKED, enabled: true })).toBe(
+            'Publish this folder again…'
+        )
+        const review = await center.reviewFolder({ action: 'allow', folder: LOCKED, enabled: true })
+        expect(review).toMatchObject({ action: 'allow', path: LOCKED })
+    }, 120_000)
+
+    test('no action while another activity runs, as the buttons of the settings', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+
+        const running = center.check()
+        expect(center.state.activity).toBe('checking')
+        expect(center.denyChoices(MINT).map((one) => one.enabled)).toEqual([false, false])
+        expect(center.folderChoice(LOCKED)?.enabled).toBe(false)
+        expect(await center.reviewFolder({ action: 'deny', folder: GARDEN, enabled: true })).toBe(
+            undefined
+        )
+        expect(center.state.error).toContain('refused')
+        await running
+    }, 120_000)
+
+    test('before a check, a choice reads the settings first and refuses a folder that the deny list covers', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        expect(center.state.settings).toBeUndefined()
+        expect(
+            await center.reviewFolder({
+                action: 'deny',
+                folder: `${LOCKED}/Attachments`,
+                enabled: true
+            })
+        ).toBeUndefined()
+        expect(center.state.error).toContain(`"${LOCKED}"`)
+        expect(center.state.settings?.denyList).toEqual(['80 Templates', LOCKED])
+
+        const review = await center.reviewFolder({ action: 'deny', folder: GARDEN, enabled: true })
+        expect(review).toMatchObject({ action: 'deny', path: GARDEN })
+    }, 120_000)
+
+    test('the lists of the settings show sorted by path, in the order of the language, and stable', () => {
+        expect(
+            sortedForView([
+                'b/Zeta',
+                '20 Library/20.10 Maps',
+                'a',
+                'Éclair',
+                '20 Library/20.02 Recipes',
+                'B'
+            ])
+        ).toEqual([
+            '20 Library/20.02 Recipes',
+            '20 Library/20.10 Maps',
+            'a',
+            'B',
+            'b/Zeta',
+            'Éclair'
+        ])
+        // The list of the configuration keeps its order (rule 8 of the edits).
+        const list = ['b', 'a']
+        sortedForView(list)
+        expect(list).toEqual(['b', 'a'])
+    })
 })
 
 describe('the refresh of the frozen lists in the publication center (PUB-35, R71)', () => {

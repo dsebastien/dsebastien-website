@@ -27,7 +27,7 @@ import {
     vaultSealSource
 } from '../publishing/node/device.ts'
 import { JOURNAL_FOLDER } from '../publishing/renames.ts'
-import { addressOf, PublicationCenter } from './center.ts'
+import { addressOf, folderMenuTitle, PublicationCenter } from './center.ts'
 import type { FileStat, PropertyWrite } from './center.ts'
 import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
 import { isolateNames, lockState } from './messages.ts'
@@ -60,7 +60,7 @@ import type { DeviceSettings } from './settings.ts'
 import { serializerLists } from './serializer.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
-import { PublicationCenterView, TakedownModal, VIEW_TYPE } from './view.ts'
+import { confirmSetting, PublicationCenterView, TakedownModal, VIEW_TYPE } from './view.ts'
 
 /**
  * The Obsidian plugin of the publishing tool.
@@ -275,6 +275,29 @@ export class VaultPublishPlugin extends Plugin {
             })
         })
 
+        // The menu of a folder of the file explorer (issue 207): never publish
+        // it, or publish it again, through the dialog of the settings of the
+        // content store (R114).
+        this.registerEvent(
+            this.app.workspace.on('file-menu', (menu, file) => {
+                if (!(file instanceof TFolder)) {
+                    return
+                }
+                const choice = this.center.folderChoice(file.path)
+                if (choice === undefined) {
+                    return
+                }
+                menu.addItem((item) =>
+                    item
+                        .setTitle(folderMenuTitle(choice))
+                        .setIcon(choice.action === 'deny' ? 'folder-x' : 'folder-check')
+                        .setDisabled(!choice.enabled)
+                        .onClick(() => {
+                            confirmSetting(this.app, this.center, this.center.reviewFolder(choice))
+                        })
+                )
+            })
+        )
         this.registerView(
             VIEW_TYPE,
             (leaf: WorkspaceLeaf) =>
@@ -378,7 +401,7 @@ export class VaultPublishPlugin extends Plugin {
         }
     }
 
-    async #openView(path?: string): Promise<void> {
+    async #openView(path?: string, settings = false): Promise<void> {
         this.#openStart = performance.now()
         const { workspace } = this.app
         let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0]
@@ -389,6 +412,10 @@ export class VaultPublishPlugin extends Plugin {
         await workspace.revealLeaf(leaf)
         if (path !== undefined && leaf.view instanceof PublicationCenterView) {
             leaf.view.showNote(path)
+        }
+        // The settings of the content store, opened and in sight (issue 207).
+        if (settings && leaf.view instanceof PublicationCenterView) {
+            leaf.view.showSettings()
         }
         // The lists show the last check at once, and a new check runs in the
         // background (PERF-01, R67).
@@ -544,6 +571,13 @@ export class VaultPublishPlugin extends Plugin {
             name: 'Show the measures of the publication center',
             callback: () => {
                 new MeasuresModal(this.app, this.measures).open()
+            }
+        })
+        this.addCommand({
+            id: 'show-never-published-folders',
+            name: 'Show the folders that are never published',
+            callback: () => {
+                void this.#openView(undefined, true)
             }
         })
     }

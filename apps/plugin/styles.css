@@ -179,6 +179,11 @@
     color: var(--text-muted);
 }
 
+/* The button of the folder filter, when the filter names no folder that it can act on (issue 207). */
+.vault-publish-hidden {
+    display: none;
+}
+
 .vault-publish-log {
     max-height: 12em;
     overflow-y: auto;

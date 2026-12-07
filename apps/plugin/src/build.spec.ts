@@ -365,7 +365,7 @@ describe('the built plugin', () => {
         const count = (name: string): number => calls.filter((call) => call === name).length
         expect(count('registerView')).toBe(1)
         expect(registered.get('registerView')).toEqual(['dsebastien-vault-publish-center'])
-        expect(count('addCommand')).toBe(9)
+        expect(count('addCommand')).toBe(10)
         expect(
             (registered.get('addCommand') ?? []).map((command) =>
                 isRecord(command) ? command['id'] : undefined
@@ -379,7 +379,8 @@ describe('the built plugin', () => {
             'copy-live-address',
             'deploy-again',
             'remove-lock',
-            'show-measures'
+            'show-measures',
+            'show-never-published-folders'
         ])
         expect(count('addSettingTab')).toBe(1)
         expect(count('addStatusBarItem')).toBe(1)
@@ -392,7 +393,43 @@ describe('the built plugin', () => {
             callback()
         }
         expect([...listeners.keys()].sort()).toEqual(['create', 'delete', 'modify', 'rename'])
-        expect([...workspaceListeners.keys()]).toEqual(['file-open'])
+        expect([...workspaceListeners.keys()].sort()).toEqual(['file-menu', 'file-open'])
+        // The menu of a folder of the file explorer (issue 207): "Never publish
+        // this folder…" for a folder, nothing for a note or the top of the vault.
+        const menuOf = (file: unknown): { title: string; disabled: boolean }[] => {
+            const items: { title: string; disabled: boolean }[] = []
+            const menu = {
+                addItem(make: (item: unknown) => unknown) {
+                    const made = { title: '', disabled: false }
+                    const item = {
+                        setTitle(title: string) {
+                            made.title = title
+                            return item
+                        },
+                        setIcon: () => item,
+                        setSection: () => item,
+                        setDisabled(disabled: boolean) {
+                            made.disabled = disabled
+                            return item
+                        },
+                        onClick: () => item
+                    }
+                    make(item)
+                    items.push(made)
+                    return menu
+                },
+                addSeparator: () => menu
+            }
+            workspaceListeners.get('file-menu')?.(menu, file, 'file-explorer-context-menu')
+            return items
+        }
+        expect(menuOf(new TFolder('Area/Sheds'))).toEqual([
+            { title: 'Never publish this folder…', disabled: false }
+        ])
+        expect(menuOf({ path: 'Notes/Alpha.md' })).toEqual([])
+        expect(menuOf(new TFolder('/'))).toEqual([])
+        // Registered with the plugin, so the unload removes it.
+        expect(registered.get('registerEvent')).toContainEqual({ name: 'file-menu' })
         // No check at the start of Obsidian (R67, PERF-06): the state of the
         // open note is unknown until the first check.
         expect(asked).toBe(0)
