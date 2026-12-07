@@ -78,6 +78,7 @@ import { hasListToRefresh, listsNotRefreshed, liveQueries } from './frozen.ts'
 import type {
     Device,
     Fetch,
+    FileStat,
     LockHolder,
     NoteTypes,
     RefreshResult,
@@ -3484,6 +3485,32 @@ interface EditContext {
     readonly configurationText: string
     readonly configuration: Configuration
     readonly log: EditsLog
+    /** The scans of the edit (issue 207): the origin of the copy, for the file records of the stored state, and the listener of their progress. */
+    readonly scans?: EditScans
+}
+
+/** What a caller of an edit can give its scans: the listener of their progress (issue 207). */
+export interface EditOptions {
+    readonly progress?: ProgressListener
+}
+
+function scansOf(verified: Verified, options: EditOptions): EditScans {
+    return {
+        verified,
+        ...(options.progress === undefined ? {} : { progress: options.progress })
+    }
+}
+
+/**
+ * What the scans of an edit take (issue 207): the file records of the stored
+ * state of the last check of this copy (R121), read only, so a note whose size
+ * and times did not change is not read again, and the listener of their
+ * progress, which the publication center shows.
+ */
+export interface EditScans {
+    /** The check of the copy that the edit made: its origin, its commit and the object ids of its manifest. */
+    readonly verified?: Verified
+    readonly progress?: ProgressListener
 }
 
 /** What the check of an edit found. */
@@ -3522,20 +3549,25 @@ function editHolder(run: Run): LockHolder {
  * back, and the copy must follow the content store, as for a publication.
  * The result is true when a correction of the property is owed.
  */
-async function prepareEdit(device: Device, ownLock: () => Promise<void>): Promise<boolean> {
+async function prepareEdit(
+    device: Device,
+    ownLock: () => Promise<void>
+): Promise<{ readonly owed: boolean; readonly verified: Verified }> {
     const owed = (await recover(device, ownLock))?.step === 'correct'
-    refuseWhenBehind((await device.store.verify('must')).behind)
-    return owed
+    const verified = await device.store.verify('must')
+    refuseWhenBehind(verified.behind)
+    return { owed, verified }
 }
 
-async function editContext(device: Device): Promise<EditContext> {
+async function editContext(device: Device, scans?: EditScans): Promise<EditContext> {
     const text = await configurationText(device)
     const context: EditContext = {
         configurationText: text,
         // No check of GATE-38: an edit is how an agent corrects a deny list
         // entry that names no folder (PUB-91).
         configuration: parseConfiguration(text),
-        log: parseEdits(await device.store.read(EDITS_FILE))
+        log: parseEdits(await device.store.read(EDITS_FILE)),
+        ...(scans === undefined ? {} : { scans })
     }
     // The log and the deny list are trusted only when they are sealed (R104).
     await refuseUnsealed(device)
@@ -3552,6 +3584,12 @@ function oneRead(vault: Device['vault']): Device['vault'] {
     const bytes = new Map<string, Promise<Uint8Array | undefined>>()
     const listings = new Map<string, Promise<Awaited<ReturnType<Device['vault']['list']>>>>()
     const folders = new Map<string, Promise<boolean>>()
+    const stats = new Map<string, Promise<FileStat | undefined>>()
+    const stat =
+        vault.stat === undefined
+            ? undefined
+            : (path: string): Promise<FileStat | undefined> =>
+                  vault.stat?.(path) ?? Promise.resolve(undefined)
     const once = <T>(cache: Map<string, Promise<T>>, path: string, read: () => Promise<T>) => {
         const kept = cache.get(path)
         if (kept !== undefined) {
@@ -3567,6 +3605,11 @@ function oneRead(vault: Device['vault']): Device['vault'] {
         read: (path) => once(texts, path, () => vault.read(path)),
         readBytes: (path) => once(bytes, path, () => vault.readBytes(path)),
         hasFolder: (path) => once(folders, path, () => vault.hasFolder(path)),
+        // The stat of a file is read one time too: the scans take the same
+        // file records, or read the same text (issue 207).
+        ...(stat === undefined
+            ? {}
+            : { stat: (path: string) => once(stats, path, () => stat(path)) }),
         forRun: () => read
     }
     return read
@@ -3593,7 +3636,8 @@ type NoteForm = { readonly path: string; readonly text: string }
 async function scansOfOneRead(
     device: Device,
     log: EditsLog,
-    configuration: Configuration
+    configuration: Configuration,
+    scans: EditScans = {}
 ): Promise<{
     readonly vault: Device['vault']
     readonly scan: (
@@ -3603,11 +3647,24 @@ async function scansOfOneRead(
     ) => Promise<Scan>
 }> {
     const vault = oneRead(device.vault)
+    // The file records of the last check of this copy, read only (R121, issue
+    // 207): a scan takes the facts of a file whose size and times did not
+    // change from them, as a check does, so it finds the same queue.
+    const { verified, progress } = scans
+    const origin = verified?.origin
+    const stored = origin === undefined ? undefined : await StoredState.open(device)
     const journals = await readJournals(
         device.renames,
         parseMarkers(await device.store.read(RENAMES_FILE))
     )
-    const manifest = await readManifest(device.store)
+    // The stored manifest of the last check when the copy is still at its
+    // commit, each file with its object id (R121), else the files of the copy.
+    const { entries: manifest } = await manifestOf(
+        device,
+        verified?.head,
+        verified?.manifestBlobs,
+        stored === undefined || origin === undefined ? undefined : { state: stored, origin }
+    )
     const scan = async (
         denyList: readonly string[],
         note?: NoteForm,
@@ -3641,7 +3698,13 @@ async function scansOfOneRead(
                 ignoredPaths
             },
             noteTypes: NO_NOTE_TYPES,
-            edits: log
+            edits: log,
+            ...(progress === undefined ? {} : { progress }),
+            ...(stored === undefined || origin === undefined
+                ? {}
+                : {
+                      records: stored.records(origin, configuration.fingerprintIgnoredProperties)
+                  })
         })
     }
     return { vault, scan }
@@ -3699,7 +3762,7 @@ async function editLists(
         readonly ignoredPaths?: readonly string[]
     }
 ): Promise<{ removes: string[]; affects: string[] }> {
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
     const before = await scan(context.configuration.denyList)
     const after = await scan(applied.denyList, applied.note, applied.ignoredPaths)
     // An ignore guards a note or a canvas, not a file.
@@ -3725,7 +3788,12 @@ async function allowOpens(
     inside: string[]
     linkingCandidates: string[]
 }> {
-    const { vault, scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const { vault, scan } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration,
+        context.scans
+    )
     const before = await scan(context.configuration.denyList)
     const after = await scan(context.configuration.denyList.filter((one) => one !== folder))
     const forced = forcedRemovals(after)
@@ -3929,7 +3997,7 @@ async function checkCanvasEdit(
     if (guardOfPath(path, context.configuration) !== undefined) {
         throw new Error(`"${path}" is in a folder of the deny list, which guards it already`)
     }
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
     const now = await scan(context.configuration.denyList)
     if (!now.notes.has(path)) {
         throw new Error(
@@ -4257,7 +4325,7 @@ async function heldByUnignore(
     if (entry?.state !== 'published') {
         return undefined
     }
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
     const after = await scan(
         context.configuration.denyList,
         undefined,
@@ -4279,13 +4347,18 @@ async function heldByUnignore(
  * event goes into `edits.json` in one commit that is pushed. The result is
  * the event.
  */
-export async function edit(given: Device, request: EditRequest, run: Run): Promise<EditEvent> {
+export async function edit(
+    given: Device,
+    request: EditRequest,
+    run: Run,
+    options: EditOptions = {}
+): Promise<EditEvent> {
     const device = forRun(given)
     checkRun(run)
     checkAction(request.action)
     return await withLock(device, editHolder(run), async (ownLock) => {
-        const owed = await prepareEdit(device, ownLock)
-        const context = await editContext(device)
+        const { owed, verified } = await prepareEdit(device, ownLock)
+        const context = await editContext(device, scansOf(verified, options))
         const checked = await checkEdit(device, context, request.action, request.path, true)
         // A deny that takes an attachment away from a published note needs
         // the author too (R69, review round 2).
@@ -4360,7 +4433,11 @@ export interface ProposalReview {
  * writes nothing; it stops while the lock of the device is taken or a run
  * stopped halfway, as `status` does.
  */
-export async function reviewProposal(given: Device, id: string): Promise<ProposalReview> {
+export async function reviewProposal(
+    given: Device,
+    id: string,
+    options: EditOptions = {}
+): Promise<ProposalReview> {
     const device = forRun(given)
     await refuseWhenLocked(device)
     if ((await readJournal(device))?.step === 'write') {
@@ -4368,8 +4445,8 @@ export async function reviewProposal(given: Device, id: string): Promise<Proposa
             'a run stopped halfway on this device. The review of a proposal writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
         )
     }
-    await device.store.verify('none')
-    const context = await editContext(device)
+    const verified = await device.store.verify('none')
+    const context = await editContext(device, scansOf(verified, options))
     const proposal = openProposalOf(context, id)
     const checked = await checkEdit(device, context, proposal.action, proposal.path, false)
     const opened =
@@ -4388,14 +4465,15 @@ export async function reviewProposal(given: Device, id: string): Promise<Proposa
 export async function confirmProposal(
     given: Device,
     confirmation: Confirmation,
-    run: Run
+    run: Run,
+    options: EditOptions = {}
 ): Promise<EditEvent> {
     const device = forRun(given)
     checkRun(run)
     checkAuthor(run)
     return await withLock(device, editHolder(run), async (ownLock) => {
-        const owed = await prepareEdit(device, ownLock)
-        const context = await editContext(device)
+        const { owed, verified } = await prepareEdit(device, ownLock)
+        const context = await editContext(device, scansOf(verified, options))
         const proposal = openProposalOf(context, confirmation.proposal)
         const checked = await checkEdit(device, context, proposal.action, proposal.path, false)
         const { opens } =
@@ -4432,13 +4510,18 @@ export async function confirmProposal(
 }
 
 /** The author rejects a proposal, in the view (rule 7): only its event is written. The result is the event. */
-export async function rejectProposal(given: Device, id: string, run: Run): Promise<EditEvent> {
+export async function rejectProposal(
+    given: Device,
+    id: string,
+    run: Run,
+    options: EditOptions = {}
+): Promise<EditEvent> {
     const device = forRun(given)
     checkRun(run)
     checkAuthor(run)
     return await withLock(device, editHolder(run), async (ownLock) => {
-        const owed = await prepareEdit(device, ownLock)
-        const context = await editContext(device)
+        const { owed, verified } = await prepareEdit(device, ownLock)
+        const context = await editContext(device, scansOf(verified, options))
         const proposal = openProposalOf(context, id)
         const event = makeEvent({
             action: proposal.action,
@@ -4507,7 +4590,7 @@ async function unignoreOpens(
     context: EditContext,
     path: string
 ): Promise<{ candidates: number; inside: string[] }> {
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration)
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
     const after = await scan(
         context.configuration.denyList,
         undefined,
@@ -4550,7 +4633,8 @@ async function settingOpens(
  */
 export async function reviewStoreSetting(
     given: Device,
-    request: EditRequest
+    request: EditRequest,
+    options: EditOptions = {}
 ): Promise<StoreSettingReview> {
     checkStoreSetting(request)
     const device = forRun(given)
@@ -4560,8 +4644,8 @@ export async function reviewStoreSetting(
             'a run stopped halfway on this device. The review of a change writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
         )
     }
-    await device.store.verify('none')
-    const context = await editContext(device)
+    const verified = await device.store.verify('none')
+    const context = await editContext(device, scansOf(verified, options))
     const checked = await checkEdit(device, context, request.action, request.path, true)
     const opened = await settingOpens(device, context, request)
     return {
@@ -4589,7 +4673,8 @@ export async function reviewStoreSetting(
 export async function changeStoreSetting(
     given: Device,
     review: StoreSettingReview,
-    run: Run
+    run: Run,
+    options: EditOptions = {}
 ): Promise<readonly EditEvent[]> {
     const request = { action: review.action, path: review.path }
     checkStoreSetting(request)
@@ -4597,8 +4682,8 @@ export async function changeStoreSetting(
     checkRun(run)
     checkAuthor(run)
     return await withLock(device, editHolder(run), async (ownLock) => {
-        const owed = await prepareEdit(device, ownLock)
-        const context = await editContext(device)
+        const { owed, verified } = await prepareEdit(device, ownLock)
+        const context = await editContext(device, scansOf(verified, options))
         const checked = await checkEdit(device, context, request.action, request.path, true)
         const { opens, candidates, inside } = await settingOpens(device, context, request)
         // An unignore of a canvas compares what it opens too (issue 164).

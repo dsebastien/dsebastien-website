@@ -71,6 +71,7 @@ import {
     lastKnownStatus
 } from '../publishing/tool.ts'
 import type {
+    EditOptions,
     EditRequest,
     ProposalReview,
     PublicationReport,
@@ -2252,7 +2253,9 @@ export class PublicationCenter {
     async reviewProposal(proposal: EditEvent): Promise<ProposalReview | undefined> {
         let review: ProposalReview | undefined
         await this.#run('reviewing', 'Review', async () => {
-            review = await reviewProposal(this.#device(), proposal.id)
+            review = await this.#scanning((options) =>
+                reviewProposal(this.#device(), proposal.id, options)
+            )
         })
         return review
     }
@@ -2264,7 +2267,7 @@ export class PublicationCenter {
      * now, nothing is applied.
      */
     async confirmProposal(review: ProposalReview): Promise<void> {
-        await this.#decide(review.proposal, 'Confirm', (device, run) =>
+        await this.#decide(review.proposal, 'Confirm', (device, run, options) =>
             confirmProposal(
                 device,
                 {
@@ -2273,7 +2276,8 @@ export class PublicationCenter {
                     affects: review.affects,
                     opens: review.opens
                 },
-                run
+                run,
+                options
             )
         )
     }
@@ -2286,7 +2290,9 @@ export class PublicationCenter {
     async reviewSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
         let review: StoreSettingReview | undefined
         await this.#run('reviewing', 'Review', async () => {
-            review = await reviewStoreSetting(this.#device(), request)
+            review = await this.#scanning((options) =>
+                reviewStoreSetting(this.#device(), request, options)
+            )
         })
         return review
     }
@@ -2362,11 +2368,14 @@ export class PublicationCenter {
                 const device = this.#device()
                 this.#log(`Settings started: ${review.action} "${review.path}"`)
                 this.#fresh = false
-                const events = await changeStoreSetting(device, review, {
+                const run = {
                     time: canonicalTime(this.host.now()),
                     device: this.host.deviceName,
                     face: 'plugin'
-                })
+                } as const
+                const events = await this.#scanning((options) =>
+                    changeStoreSetting(device, review, run, options)
+                )
                 const last = events.at(-1)
                 this.#log(
                     `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
@@ -2378,15 +2387,37 @@ export class PublicationCenter {
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */
     async rejectProposal(proposal: EditEvent): Promise<void> {
-        await this.#decide(proposal, 'Reject', (device, run) =>
-            rejectProposal(device, proposal.id, run)
+        await this.#decide(proposal, 'Reject', (device, run, options) =>
+            rejectProposal(device, proposal.id, run, options)
         )
+    }
+
+    /**
+     * Runs the scans of an edit of the guards with the line of their progress
+     * (issue 207): the header shows what the review or the edit does, as for
+     * a check, and the line goes at the end.
+     */
+    async #scanning<T>(work: (options: EditOptions) => Promise<T>): Promise<T> {
+        const startedAt = this.host.now()
+        try {
+            return await work({
+                progress: (progress) => {
+                    this.#progress(progress, startedAt)
+                }
+            })
+        } finally {
+            if (this.#state.progress !== undefined) {
+                const { progress: _ended, ...rest } = this.#state
+                this.#state = rest
+                this.#set({})
+            }
+        }
     }
 
     async #decide(
         proposal: EditEvent,
         name: 'Confirm' | 'Reject',
-        work: (device: Device, run: Run) => Promise<EditEvent>
+        work: (device: Device, run: Run, options: EditOptions) => Promise<EditEvent>
     ): Promise<void> {
         await this.#run(
             'editing',
@@ -2395,11 +2426,12 @@ export class PublicationCenter {
                 const device = this.#device()
                 this.#log(`${name} started: ${proposal.action} "${proposal.path}"`)
                 this.#fresh = false
-                const event = await work(device, {
+                const run = {
                     time: canonicalTime(this.host.now()),
                     device: this.host.deviceName,
                     face: 'plugin'
-                })
+                } as const
+                const event = await this.#scanning((options) => work(device, run, options))
                 // The edit of a canvas writes no file of the vault (R129).
                 if (
                     event.state === 'confirmed' &&

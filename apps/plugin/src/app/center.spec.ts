@@ -3032,6 +3032,54 @@ describe('the stored state of a check in the publication center (issue 151, R121
         expect(center.state.log.some((line) => line.text === 'Full check started')).toBe(true)
     }, 120_000)
 
+    test('a deny and an allow of the author take the notes from the stored state, show their progress, and the check after reads only what changed (issue 207)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy } = await setUp(stores)
+        const center = restarted(stores, vault, copy)
+        await ageVault(vault)
+        await Bun.sleep(RACY_MARGIN + 200)
+        await center.check()
+        /** The counts of the notes of each scan, with the activity that showed them. */
+        const scans: { activity: string; progress: CheckProgress }[] = []
+        center.subscribe(() => {
+            const { progress, activity } = center.state
+            if (
+                progress?.step === 'reading the notes' &&
+                progress.done === progress.total &&
+                scans.at(-1)?.progress !== progress
+            ) {
+                scans.push({ activity, progress })
+            }
+        })
+
+        const review = await center.reviewSetting({ action: 'deny', path: '10 Garden' })
+        if (review === undefined) throw new Error(center.state.error)
+        // The review shows what it does, and reads no note again.
+        expect(scans.map((one) => one.activity)).toEqual(['reviewing', 'reviewing'])
+        expect(scans.every((one) => one.progress.read === 0)).toBe(true)
+        expect(scans[0]?.progress.stored).toBe(scans[0]?.progress.total)
+        expect(center.state.progress).toBeUndefined()
+
+        scans.length = 0
+        await center.changeSetting(review)
+        expect(center.state.error).toBeUndefined()
+        // The two scans of the change and the check after it: no note is read again.
+        expect(scans).toHaveLength(3)
+        expect(scans.every((one) => one.progress.read === 0)).toBe(true)
+        const checked = scans.at(-1)?.progress
+        expect(checked?.stored).toBe(checked?.total)
+
+        scans.length = 0
+        const back = await center.reviewSetting({ action: 'allow', path: '10 Garden' })
+        if (back === undefined) throw new Error(center.state.error)
+        await center.changeSetting(back)
+        // The check after the allow reads the notes of the folder only.
+        const reopened = scans.at(-1)?.progress
+        expect(reopened?.read).toBeGreaterThan(0)
+        expect((reopened?.read ?? 0) + (reopened?.stored ?? 0)).toBe(reopened?.total ?? -1)
+        expect(reopened?.stored ?? 0).toBeGreaterThan(reopened?.read ?? 0)
+    }, 120_000)
+
     test('after a restart, the view gets the last known lists at once, marked, and the ticks made on them are kept by the check', async () => {
         await using stores = await makeTestStores()
         const { center, vault, copy } = await setUp(stores)
