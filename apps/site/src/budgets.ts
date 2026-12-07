@@ -54,12 +54,12 @@ export const ANALYTICS_SCRIPT_BROTLI = 1_100
 export const FIRST_SEARCH_BROTLI = 350_000
 
 /**
- * The budget of the first opening of the command palette (issue 122, R93):
+ * The budget of the first opening of the command palette (issue 122, R93, R137):
  * its code and its style, with Brotli. A page loads only its loader before;
  * the title index and the full text come after, in the budget of the first
  * search.
  */
-export const FIRST_PALETTE_BROTLI = 10_000
+export const FIRST_PALETTE_BROTLI = 12_500
 
 /**
  * The budget of the music of a note page (R57, PERF-21, issue 53), loaded

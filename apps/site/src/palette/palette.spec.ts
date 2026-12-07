@@ -184,6 +184,7 @@ describe('the opening (SRCH-08)', () => {
             'Go to the notes added recently',
             'Go to the notes updated recently',
             'Go to the library',
+            'Go to the folders',
             'Open the graph',
             'Open a random note',
             'Switch to the light mode'

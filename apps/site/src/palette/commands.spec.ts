@@ -56,6 +56,7 @@ describe('the commands of a page', () => {
             'recent-added',
             'recent-updated',
             'library',
+            'folders',
             'graph',
             'random',
             'mode',
@@ -75,6 +76,7 @@ describe('the commands of a page', () => {
             'recent-added',
             'recent-updated',
             'library',
+            'folders',
             'graph',
             'random',
             'mode',
@@ -170,6 +172,7 @@ describe('the commands of a page', () => {
             'go /-/recent/added',
             'go /-/recent/updated',
             'go /-/library',
+            'go /-/folders',
             'go /-/graph',
             'go /20+Library/Seed+catalogue',
             'mode',
@@ -192,6 +195,14 @@ describe('the commands of a page', () => {
             .find((command) => command.id === 'library')
             ?.run(actions, { newTab: true })
         expect(done).toEqual(['go /-/library (new tab)'])
+    })
+
+    test('the folders command opens the folder tree (issue 205): a phone has no button for it', async () => {
+        const { actions, done } = recorder()
+        await commandsOf(PLAIN)
+            .find((command) => command.id === 'folders')
+            ?.run(actions, { newTab: false })
+        expect(done).toEqual(['go /-/folders'])
     })
 
     test('a random note that cannot be found and a copy that fails give a message', async () => {

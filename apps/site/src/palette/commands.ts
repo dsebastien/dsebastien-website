@@ -5,6 +5,7 @@ import { READER_SHORTCUT } from '../reader.ts'
 import type { InstallOffer } from '../pwa/install.ts'
 import { foldedWords } from '../search/folded-words.ts'
 import {
+    FOLDERS,
     GRAPH,
     HOME,
     LIBRARY,
@@ -109,6 +110,8 @@ export function commandsOf(facts: PageFacts): Command[] {
             'latest'
         ]),
         page('library', 'Go to the library', LIBRARY, ['books', 'media', 'films']),
+        // A phone has no folders button in its header (issue 205): this is its way.
+        page('folders', 'Go to the folders', FOLDERS, ['tree', 'browse', 'place']),
         {
             ...page('graph', 'Open the graph', GRAPH, ['network', 'links', 'map', 'connections']),
             keys: GRAPH_KEYS

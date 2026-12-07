@@ -874,7 +874,7 @@ describe('the mobile rules (issue 91)', () => {
                     expect(
                         header.controls.map((control) => control.name),
                         where
-                    ).toEqual(['appearance', 'folders', 'graph', 'search'])
+                    ).toEqual(['appearance', 'graph', 'search'])
                     expect(header.row.height, where).toBe(64)
                     for (const control of header.controls) {
                         expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(

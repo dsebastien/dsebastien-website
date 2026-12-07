@@ -32,7 +32,9 @@ import { SITE_NAME } from '../site.ts'
 // The graph button leads to the global graph (GRAPH-02, issue 52), a plain
 // link, before the search control; `g` then `g` opens it too. The folders
 // button before it leads to the folder tree (NAV-15, issue 205), a plain link
-// with the classes of the graph button, so the style sheet stays the same.
+// with the classes of the graph button, so the style sheet stays the same. A
+// phone has no folders button, so the site name keeps its place: the palette
+// and the home page lead there.
 interface Props {
     /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
@@ -65,7 +67,7 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
             {modeSwitch && <DesignSwitch />}
             {modeSwitch && <ModeSwitch />}
             <a
-                class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                class='button-quiet h-11 w-11 p-0 max-sm:hidden sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
                 href={FOLDERS_PATH}
                 aria-label='Folders'
                 title='Folders'

@@ -19,6 +19,8 @@ export const RECENT_UPDATED = '/-/recent/updated'
 export const LIBRARY = '/-/library'
 /** The global graph (`GRAPH_PATH`, issue 52). */
 export const GRAPH = '/-/graph'
+/** The folder tree (`FOLDERS_PATH`, issue 205). */
+export const FOLDERS = '/-/folders'
 
 /** The path of the Markdown of a note from its canonical path (`markdownPath()`). */
 export function markdownOf(notePath: string): string {
