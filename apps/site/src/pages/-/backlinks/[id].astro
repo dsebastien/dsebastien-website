@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../../../breadcrumb.ts'
+import Breadcrumb from '../../../components/Breadcrumb.astro'
 import type { GetStaticPaths } from 'astro'
 import Backlinks from '../../../components/Backlinks.astro'
 import Page from '../../../layouts/Page.astro'
@@ -23,7 +25,8 @@ const backlinks = site.backlinksOf(note.vaultPath)
 ---
 
 <Page title={fullTitle(`Notes that link to ${title}`)} noindex>
-    <h1 class='display text-3xl break-words'>
+    <Breadcrumb trail={pageTrail({ name: `Notes that link to ${title}` })} />
+    <h1 class='display mt-2 text-3xl break-words'>
         Notes that link to{' '}
         <a class='link' href={note.path} data-backlinks-of>
             {title}

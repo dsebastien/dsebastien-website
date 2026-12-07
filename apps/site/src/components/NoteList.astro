@@ -1,5 +1,7 @@
 ---
 import type { ListPage, NoteList } from '../generated-pages.ts'
+import { pageTrail } from '../breadcrumb.ts'
+import Breadcrumb from './Breadcrumb.astro'
 import { CANVAS_LABEL } from '../canvas/canvas-pages.ts'
 import { typeFamilyOf } from '../type-labels.ts'
 
@@ -9,7 +11,7 @@ import { typeFamilyOf } from '../type-labels.ts'
 // tags of a tag on its page 1; the filter of a recent list; a published
 // canvas with its badge in a recent list (issue 173); and a link to
 // every page of the list, so that a note is at most three links from the home
-// page (NAV-07).
+// page (NAV-07). Above them, the breadcrumb: Home, then the page (NAV-08).
 interface Props {
     list: NoteList
     page: ListPage
@@ -34,7 +36,8 @@ const List = list.kind === 'recent' ? 'ol' : 'ul'
 const when = list.key.startsWith('added') ? 'Added' : 'Changed'
 ---
 
-<p class='section-title'>
+<Breadcrumb trail={pageTrail({ name: list.label, path: page.path })} />
+<p class='section-title mt-4'>
     {{ type: 'Type hub', tag: 'Tag', other: 'Notes', recent: 'Recent notes' }[list.kind]}
 </p>
 <h1 class='display text-3xl break-words sm:text-4xl' data-list-title>

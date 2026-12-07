@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../../../breadcrumb.ts'
+import Breadcrumb from '../../../components/Breadcrumb.astro'
 import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
@@ -35,8 +37,9 @@ const html = await site.canvasPageOf(canvas.vaultPath)
     noindex={site.canvasNoindex(canvas.vaultPath)}
 >
     <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <Breadcrumb trail={pageTrail({ name: canvas.title, path: canvas.path })} />
     <h1
-        class='display text-3xl break-words sm:text-5xl'
+        class='display mt-2 text-3xl break-words sm:text-5xl'
         data-canvas-title
         data-pagefind-body
         data-pagefind-meta={`title:${canvas.title}`}

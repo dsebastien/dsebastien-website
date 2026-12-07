@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../breadcrumb.ts'
+import Breadcrumb from '../components/Breadcrumb.astro'
 import { recentPath } from '@dsebastien-website/resolver'
 import SearchForm from '../components/SearchForm.astro'
 import Page from '../layouts/Page.astro'
@@ -16,7 +18,8 @@ const site = await publishedSite()
 
 <Page title={fullTitle('Removed')} noindex pageView='gone'>
     <div class='max-w-3xl py-12'>
-        <h1 class='text-3xl font-bold'>This note was removed</h1>
+        <Breadcrumb trail={pageTrail({ name: 'Removed' })} />
+        <h1 class='mt-2 text-3xl font-bold'>This note was removed</h1>
         <p class='mt-4 text-muted'>
             The note that had this address was removed. It is no longer published.
         </p>

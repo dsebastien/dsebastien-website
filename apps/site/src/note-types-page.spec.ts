@@ -337,6 +337,196 @@ describe('the type badge of a note page', () => {
     })
 })
 
+/** The items of the visible breadcrumb of a page: the name and the link of each. */
+function trailOf(page: Root): { name: string; path?: string }[] {
+    const nav = select('nav[aria-label="Breadcrumb"]', page)
+    if (nav === undefined) {
+        throw new Error('the page has no breadcrumb')
+    }
+    return selectAll(':scope > ol > li', nav).map((item) => {
+        const link = select('a', item)
+        const href = link?.properties['href']
+        return {
+            name: textOf(link ?? item),
+            ...(typeof href === 'string' ? { path: href } : {})
+        }
+    })
+}
+
+/** The `BreadcrumbList` data of a page, or `undefined` when it has none. */
+function breadcrumbDataOf(page: Root): unknown {
+    return selectAll('script[type="application/ld+json"]', page)
+        .map((script) => JSON.parse(textOf(script)) as { '@type'?: string })
+        .find((data) => data['@type'] === 'BreadcrumbList')
+}
+
+/** The `BreadcrumbList` data that a trail must have, with the canonical URL of the page last. */
+function expectedData(trail: readonly { name: string; path?: string }[], last: string): unknown {
+    return {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        'itemListElement': trail.map((crumb, index) => ({
+            '@type': 'ListItem',
+            'position': index + 1,
+            'name': crumb.name,
+            'item': index === trail.length - 1 ? last : new URL(crumb.path ?? '', SITE_ORIGIN).href
+        }))
+    }
+}
+
+/** The vault folders of the fixture vault, by their names. */
+const FOLDER_NAMES = ['10 Garden', 'Herb bed', '20 Library', '20.01 Films', '40 Writing', 'Letters']
+
+// Issue 204 (NAV-08, R16): a breadcrumb on every page, visible and as
+// `BreadcrumbList` data with the same items.
+describe('the breadcrumb of a note page (NAV-08)', () => {
+    test('is Home, the type hub with the title of the hub page, then the note', async () => {
+        expect(trailOf(noteOf(FILM))).toEqual([
+            { name: 'Home', path: '/' },
+            { name: 'Movies', path: '/-/types/movies' },
+            { name: 'The Lantern Keeper (2019)' }
+        ])
+        // A type that the site does not know: the hub page says its name.
+        const recipe = trailOf(noteOf('20 Library/20.02 Recipes/Mint.md'))
+        expect(recipe[1]).toEqual({
+            name: textOf(select('[data-list-title]', await served('/-/types/recipes'))),
+            path: '/-/types/recipes'
+        })
+    })
+
+    test('is Home, then the note, for a note with no type', () => {
+        expect(trailOf(noteOf(WELCOME))).toEqual([{ name: 'Home', path: '/' }, { name: 'Welcome' }])
+    })
+
+    test('of every note follows its type, ends with its H1 and names no vault folder', () => {
+        for (const [path, page] of notes) {
+            const badge = select('[data-type-badge]', page)?.properties['href']
+            const trail = trailOf(page)
+            expect(trail.map((crumb) => crumb.path).slice(0, -1), path).toEqual(
+                typeof badge === 'string' ? ['/', badge] : ['/']
+            )
+            expect(trail.at(-1)?.name, path).toBe(textOf(select('h1', page)))
+            for (const name of FOLDER_NAMES) {
+                expect(
+                    trail.slice(0, -1).map((crumb) => crumb.name),
+                    path
+                ).not.toContain(name)
+            }
+        }
+        // A folder note is a normal note.
+        expect(trailOf(noteOf('10 Garden/Herb bed/Thyme.md')).map((crumb) => crumb.name)).toEqual([
+            'Home',
+            'Permanent notes',
+            'Thyme'
+        ])
+    })
+
+    test('is a labelled nav in the title band, above the H1, the current page last', () => {
+        const page = noteOf(FILM)
+        const nav = select('.title-band nav[aria-label="Breadcrumb"]', page)
+        expect(nav).toBeDefined()
+        expect(select('.title-band nav + h1', page)).toBeDefined()
+        const items = selectAll(':scope > ol > li', nav)
+        const last = items.at(-1)
+        expect(last?.properties['ariaCurrent']).toBe('page')
+        expect(select('a', last)).toBeUndefined()
+        // The separators are hidden from a screen reader; the last item has none.
+        for (const item of items.slice(0, -1)) {
+            expect(textOf(select('[aria-hidden="true"]', item))).toBe('/')
+        }
+        expect(select('[aria-hidden]', last)).toBeUndefined()
+    })
+
+    // One quiet line (look A): small muted text, the earlier items keep their
+    // width and the current page is cut with an ellipsis; the current page has
+    // the normal text color; a link underlines under the pointer.
+    test('is one line of small muted text, with the current page cut by an ellipsis', () => {
+        const nav = select('nav[aria-label="Breadcrumb"]', noteOf(FILM))
+        const classes = (element: Element | undefined): unknown => element?.properties['className']
+        const items = selectAll(':scope > ol > li', nav)
+        expect(classes(select(':scope > ol', nav))).toEqual(['flex', 'gap-1.5', 'text-sm'])
+        for (const item of items.slice(0, -1)) {
+            expect(classes(item)).toEqual([
+                'flex',
+                'shrink-0',
+                'items-center',
+                'gap-1.5',
+                'text-muted'
+            ])
+            // A target of 44 px on a touch screen (R95).
+            expect(classes(select('a', item))).toEqual([
+                'flex',
+                'min-w-11',
+                'items-center',
+                'hover:underline',
+                'any-pointer-coarse:min-h-11'
+            ])
+        }
+        expect(classes(items.at(-1))).toEqual(['min-w-0', 'truncate'])
+    })
+
+    test('has the same items as BreadcrumbList data, the note with its own URL last', () => {
+        for (const [path, page] of notes) {
+            expect(breadcrumbDataOf(page), path).toEqual(
+                expectedData(trailOf(page), new URL(canonicalPath(path), SITE_ORIGIN).href)
+            )
+        }
+    })
+})
+
+describe('the breadcrumb of a generated page (NAV-08)', () => {
+    /** Generated pages with an address of their own, and the H1 that their trail ends with. */
+    const PAGES = [
+        '/-/types/movies',
+        '/-/tags/compost',
+        '/-/recent/added',
+        '/-/other',
+        '/-/library',
+        '/-/search'
+    ]
+
+    test('is Home, then the page, with the same items as BreadcrumbList data', async () => {
+        for (const path of PAGES) {
+            const page = await served(path)
+            const trail = trailOf(page)
+            expect(trail, path).toEqual([
+                { name: 'Home', path: '/' },
+                { name: textOf(select('h1', page)) }
+            ])
+            expect(
+                selectAll('nav[aria-label="Breadcrumb"] [aria-current="page"]', page)
+            ).toHaveLength(1)
+            const canonical = select('link[rel="canonical"]', page)?.properties['href']
+            expect(breadcrumbDataOf(page), path).toEqual(expectedData(trail, String(canonical)))
+        }
+        expect(trailOf(await served('/-/types/movies'))[1]?.name).toBe('Movies')
+    })
+
+    test('of the graph, the offline page and a folder page ends with the page', async () => {
+        const dist = outDir ?? ''
+        const graph = fromHtml(await readFile(join(dist, '-', 'graph.html'), 'utf8'))
+        expect(trailOf(graph)).toEqual([{ name: 'Home', path: '/' }, { name: 'Graph' }])
+        expect(breadcrumbDataOf(graph)).toEqual(
+            expectedData(trailOf(graph), `${SITE_ORIGIN}/-/graph`)
+        )
+        const offline = fromHtml(await readFile(join(dist, '-', 'offline.html'), 'utf8'))
+        expect(trailOf(offline)).toEqual([{ name: 'Home', path: '/' }, { name: 'Offline' }])
+        const folders = await readdir(join(dist, '-', 'folder'))
+        expect(folders.length).toBeGreaterThan(0)
+        for (const name of folders) {
+            const folder = fromHtml(await readFile(join(dist, '-', 'folder', name), 'utf8'))
+            // The name of a vault folder is never breadcrumb text.
+            expect(trailOf(folder), name).toEqual([{ name: 'Home', path: '/' }, { name: 'Folder' }])
+        }
+    })
+
+    test('of the 404 page is Home, then the page, with no data: it has no address of its own', async () => {
+        const page = fromHtml(await readFile(join(outDir ?? '', '404.html'), 'utf8'))
+        expect(trailOf(page)).toEqual([{ name: 'Home', path: '/' }, { name: 'Not found' }])
+        expect(breadcrumbDataOf(page)).toBeUndefined()
+    })
+})
+
 describe('the description of a note page (IDX-05)', () => {
     test('is the description property', () => {
         expect(metaOf(noteOf(SEEDS), 'description')).toBe(

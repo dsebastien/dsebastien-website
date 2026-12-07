@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../../breadcrumb.ts'
+import Breadcrumb from '../../components/Breadcrumb.astro'
 import Page from '../../layouts/Page.astro'
 import { fullTitle } from '../../page-titles.ts'
 
@@ -13,7 +15,8 @@ import { fullTitle } from '../../page-titles.ts'
 
 <Page title={fullTitle('Offline')} noindex>
     <div class='max-w-3xl py-12'>
-        <h1 class='text-3xl font-bold'>You are offline</h1>
+        <Breadcrumb trail={pageTrail({ name: 'Offline' })} />
+        <h1 class='mt-2 text-3xl font-bold'>You are offline</h1>
         <p class='mt-4 text-muted'>
             This page is not on this device. The notes that you opened before still open without a
             network. Try again when you are back online.

@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../../breadcrumb.ts'
+import Breadcrumb from '../../components/Breadcrumb.astro'
 import { GRAPH_DATA_PATH, GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
 import '../../styles/graph-page.css'
 import GraphCard from '../../components/GraphCard.astro'
@@ -53,6 +55,11 @@ for (let node = 0; node < data.titles.length; node += 1) {
         data-graph
         data-graph-data={GRAPH_DATA_PATH}
     >
+        {/* The breadcrumb (NAV-08) is a row of the stage, above the graph: the page keeps */}
+        {/* the height of the screen. Full screen hides it (`graph-page.css`). */}
+        <div class='graph-breadcrumb'>
+            <Breadcrumb trail={pageTrail({ name: 'Graph', path: GRAPH_PATH })} />
+        </div>
         <h1 id='graph-title' class='sr-only'>
             Graph of the notes
         </h1>

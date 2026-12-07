@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../../breadcrumb.ts'
+import Breadcrumb from '../../components/Breadcrumb.astro'
 import { SEARCH_PATH } from '@dsebastien-website/resolver'
 import Page from '../../layouts/Page.astro'
 import { fullTitle } from '../../page-titles.ts'
@@ -19,7 +21,8 @@ import { FULL_TEXT_BASE, TITLES_FOLDER } from '../../search/paths.ts'
     noindex
 >
     <div class='max-w-3xl'>
-        <h1 class='display text-3xl sm:text-4xl'>Search</h1>
+        <Breadcrumb trail={pageTrail({ name: 'Search', path: SEARCH_PATH })} />
+        <h1 class='display mt-2 text-3xl sm:text-4xl'>Search</h1>
         <form
             role='search'
             action={SEARCH_PATH}

@@ -9,8 +9,10 @@ import {
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import { ctaScript } from '../../../ads/cta.ts'
 import { BACKLINKS_ON_PAGE } from '../../../backlink-list.ts'
+import { noteTrail } from '../../../breadcrumb.ts'
 import Ad from '../../../components/Ad.astro'
 import Backlinks from '../../../components/Backlinks.astro'
+import Breadcrumb from '../../../components/Breadcrumb.astro'
 import LocalGraph from '../../../components/LocalGraph.astro'
 import Music from '../../../components/Music.astro'
 import NewsletterBar from '../../../components/NewsletterBar.astro'
@@ -91,6 +93,18 @@ const music = musicOf(body.html)
 // (the signup of the main site) and of the ads (the store), as plain links.
 const newsletterLink = `${MEMBERS_SITE}/#/portal/signup`
 const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
+// The breadcrumb (NAV-08, R16): Home, the type hub with the title of its
+// page, then the note; Home, then the note, for a note with no type.
+const hub =
+    header.type === undefined
+        ? undefined
+        : {
+              name:
+                  site.typeHubs.find((list) => list.key === header.type?.name)?.label ??
+                  header.type.many,
+              path: typeHubPath(header.type.name, 1)
+          }
+const trail = noteTrail({ name: header.heading, path: note.path }, hub)
 ---
 
 <Page
@@ -112,13 +126,14 @@ const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
     <script slot='head' is:inline set:html={readerHeadScript} />
     <div class='title-band'>
         <div class='relative mx-auto max-w-7xl px-4 py-6 sm:px-6'>
+            <Breadcrumb trail={trail} />
             <h1
                 id={body.heading?.id}
                 data-note-title
                 data-heading={body.heading?.text}
                 data-pagefind-body
                 data-pagefind-meta={`title:${header.title}`}
-                class='display max-w-4xl text-3xl break-words sm:text-5xl'
+                class='display mt-2 max-w-4xl text-3xl break-words sm:text-5xl'
             >
                 {header.heading}
             </h1>

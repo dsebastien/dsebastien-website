@@ -954,7 +954,7 @@ describe('the mobile rules (issue 91)', () => {
     // focus on the current theme; a choice shows at once; Escape and a tap
     // outside close it and give the focus back to the button.
     // Issue 52 (R115): the global graph on a phone, as good as on a desktop.
-    test('the graph fills a phone under the header, pinches, pans, and shows a card on a tap', async () => {
+    test('the graph fills a phone under the header and the breadcrumb, pinches, pans, and shows a card on a tap', async () => {
         for (const [width, height] of [
             [390, SCREEN_HEIGHT],
             [SCREEN_HEIGHT, 390]
@@ -972,8 +972,14 @@ describe('the mobile rules (issue 91)', () => {
                 const bar = await page.locator('.graph-bar').boundingBox()
                 expect(Math.round(box?.width ?? 0), where).toBe(width)
                 const header = await page.locator('header').first().boundingBox()
-                expect(Math.round(box?.y ?? 0), where).toBe(
+                // The row of the breadcrumb (NAV-08, issue 204) is under the header, and
+                // the picture right under it.
+                const trail = await page.locator('.graph-breadcrumb').boundingBox()
+                expect(Math.round(trail?.y ?? 0), where).toBe(
                     Math.round((header?.y ?? 0) + (header?.height ?? 0))
+                )
+                expect(Math.round(box?.y ?? 0), where).toBe(
+                    Math.round((trail?.y ?? 0) + (trail?.height ?? 0))
                 )
                 // The bar is under the picture, in the screen: it covers nothing of the graph.
                 expect((box?.y ?? 0) + (box?.height ?? 0), where).toBeLessThanOrEqual(

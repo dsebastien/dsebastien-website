@@ -1,4 +1,6 @@
 ---
+import { pageTrail } from '../breadcrumb.ts'
+import Breadcrumb from '../components/Breadcrumb.astro'
 import { recentPath } from '@dsebastien-website/resolver'
 import SearchForm from '../components/SearchForm.astro'
 import Page from '../layouts/Page.astro'
@@ -15,7 +17,8 @@ const site = await publishedSite()
 
 <Page title={fullTitle('Not found')} noindex pageView='not-found'>
     <div class='max-w-3xl py-12'>
-        <h1 class='text-3xl font-bold'>Not found</h1>
+        <Breadcrumb trail={pageTrail({ name: 'Not found' })} />
+        <h1 class='mt-2 text-3xl font-bold'>Not found</h1>
         <p class='mt-4 text-muted'>
             No note has this address. It may have moved, or it was never published.
         </p>

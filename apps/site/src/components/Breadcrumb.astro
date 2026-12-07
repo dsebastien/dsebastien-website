@@ -1,0 +1,43 @@
+---
+import { SITE_ORIGIN } from '@dsebastien-website/resolver'
+import { breadcrumbData, type Crumb } from '../breadcrumb.ts'
+
+// The breadcrumb of a page (NAV-08, decision R16, issue 204), look A of the
+// author: one quiet line of small muted text above the H1, the items apart
+// with a "/" that a screen reader does not say, links that show their line
+// under the pointer, and the current page last, in the normal text color, not a
+// link. The earlier items keep their width; on a narrow screen the current
+// page is cut with an ellipsis. A link is 44 px wide at least, and 44 px
+// high on a touch screen (R95), with classes that the style sheet already
+// has. It needs no script. Its `BreadcrumbList` data
+// has the same items, with absolute links; a page with no address of its own
+// has none. The data comes first: the trail stays right above the H1.
+interface Props {
+    trail: readonly Crumb[]
+}
+
+const { trail } = Astro.props
+const earlier = trail.slice(0, -1)
+const current = trail.at(-1)
+const data = breadcrumbData(trail, Astro.site?.href ?? SITE_ORIGIN)
+---
+
+{data !== undefined && <script is:inline type='application/ld+json' set:html={data} />}
+<nav aria-label='Breadcrumb'>
+    <ol class='flex gap-1.5 text-sm'>
+        {earlier.map((crumb) => (
+            <li class='flex shrink-0 items-center gap-1.5 text-muted'>
+                <a
+                    class='flex min-w-11 items-center hover:underline any-pointer-coarse:min-h-11'
+                    href={crumb.path}
+                >
+                    {crumb.name}
+                </a>
+                <span aria-hidden='true'>/</span>
+            </li>
+        ))}
+        <li class='min-w-0 truncate' aria-current='page'>
+            {current?.name}
+        </li>
+    </ol>
+</nav>
