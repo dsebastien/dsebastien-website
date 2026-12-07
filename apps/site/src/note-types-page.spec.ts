@@ -444,7 +444,12 @@ describe('the breadcrumb of a note page (NAV-08)', () => {
         const nav = select('nav[aria-label="Breadcrumb"]', noteOf(FILM))
         const classes = (element: Element | undefined): unknown => element?.properties['className']
         const items = selectAll(':scope > ol > li', nav)
-        expect(classes(select(':scope > ol', nav))).toEqual(['flex', 'gap-1.5', 'text-sm'])
+        expect(classes(select(':scope > ol', nav))).toEqual([
+            'flex',
+            'items-center',
+            'gap-1.5',
+            'text-sm'
+        ])
         for (const item of items.slice(0, -1)) {
             expect(classes(item)).toEqual([
                 'flex',
