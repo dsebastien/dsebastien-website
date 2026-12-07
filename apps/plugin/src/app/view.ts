@@ -1204,10 +1204,14 @@ export class PublicationCenterView extends ItemView {
     }
 
     /**
-     * The settings of the content store (R114): the deny list and the noindex
-     * folders, each folder with a button that removes it, and a button per
-     * list that adds a folder picked from the folders of the vault. Every
-     * change opens a dialog that says what it does, computed now.
+     * The settings of the content store (R114), in cards (issue 207, the look
+     * that the author chose): a short title with a count chip per list, a
+     * line of hint, then one card per list (the deny list, the noindex
+     * folders, the ignored canvases), each with its count, its add button
+     * and a line that says what it does, then its sorted rows. A row shows
+     * the parent path dimmed and the last part bold: on a narrow pane the
+     * parent is cut, never the last part. Every change opens a dialog that
+     * says what it does, computed now.
      */
     #renderSettings(): void {
         const { center } = this.host
@@ -1216,101 +1220,135 @@ export class PublicationCenterView extends ItemView {
             return
         }
         const busy = center.state.activity !== 'idle'
-        const count = (paths: readonly string[]): string => paths.length.toLocaleString()
-        // The title says where the deny list is, with the size of each list (issue 207).
         const box = this.#section(
             this.#sections,
             'settings',
-            `Settings of the content store: never published folders (the deny list) ${count(settings.denyList)}, noindex folders ${count(settings.noindexFolders)}, ignored canvases ${count(settings.ignoredPaths)}`,
+            'Settings of the content store',
             'vault-publish-moves vault-publish-settings'
         )
+        const summary = box.querySelector('summary')
+        const chips = summary?.createSpan({ cls: 'vault-publish-chips' })
+        for (const [label, paths] of [
+            ['Never published', settings.denyList],
+            ['Not indexed', settings.noindexFolders],
+            ['Ignored canvases', settings.ignoredPaths]
+        ] as const) {
+            chips?.createSpan({
+                cls: 'vault-publish-chip',
+                text: `${label} ${paths.length.toLocaleString()}`
+            })
+        }
         box.createEl('p', {
-            cls: 'vault-publish-busy',
-            text: 'To never publish a folder, you can also right-click it in the file explorer, or right-click a row of a list.'
+            cls: 'vault-publish-settings-hint',
+            text: 'Right-click a folder in the file explorer to never publish it.'
         })
         const folderPaths = (): string[] =>
             this.app.vault.getAllFolders(false).map((folder) => folder.path)
-        const list = (
-            title: string,
-            folders: readonly string[],
-            remove: StoreSettingAction,
-            add: StoreSettingAction,
-            addText: string,
+        const card = (options: {
+            readonly title: string
+            readonly text: string
+            readonly paths: readonly string[]
+            readonly remove: StoreSettingAction
+            readonly add: StoreSettingAction
+            readonly addText: string
+            /** The title of the picker. */
+            readonly pick: string
             /** The paths of the vault that the picker offers: folders, or canvases (issue 164). */
-            paths: () => string[] = folderPaths,
-            none = 'No folder.'
-        ): void => {
-            box.createEl('p', { cls: 'vault-publish-settings-title', text: title })
-            if (folders.length === 0) {
-                box.createDiv({ cls: 'vault-publish-busy', text: none })
-            }
-            // Sorted by path for the eye: the file keeps its order (issue 207).
-            for (const folder of sortedForView(folders)) {
-                const line = box.createDiv({ cls: 'vault-publish-proposal' })
-                line.createSpan({
-                    cls: 'vault-publish-event vault-publish-name',
-                    text: folder,
-                    attr: { dir: 'auto' }
-                })
-                const button = line
-                    .createSpan({ cls: 'vault-publish-proposal-actions' })
-                    .createEl('button', {
-                        text: 'Remove',
-                        attr: {
-                            'aria-label': `${actionText(remove, folder)} ${isolated(folder)}`,
-                            'data-focus': `${remove}\n${folder}`
-                        }
-                    })
-                button.disabled = busy
-                button.addEventListener('click', () => {
-                    this.#changeSetting(remove, folder)
-                })
-            }
-            const adding = box
-                .createDiv({ cls: 'vault-publish-proposal-actions' })
-                .createEl('button', { text: addText, attr: { 'data-focus': `${add}\n` } })
+            readonly candidates: () => string[]
+        }): void => {
+            const { title, paths, remove, add } = options
+            const element = box.createDiv({ cls: 'vault-publish-card' })
+            const head = element.createDiv({ cls: 'vault-publish-card-head' })
+            head.createSpan({ cls: 'vault-publish-card-title', text: title })
+            head.createSpan({ cls: 'vault-publish-chip', text: paths.length.toLocaleString() })
+            const adding = head.createEl('button', {
+                cls: 'vault-publish-card-add',
+                text: options.addText,
+                attr: { 'data-focus': `${add}\n` }
+            })
             adding.disabled = busy
             adding.addEventListener('click', () => {
-                const listed = new Set(folders)
-                const candidates = sortedForView(paths().filter((path) => !listed.has(path)))
-                new FolderModal(this.app, addText, candidates, (folder) => {
-                    this.#changeSetting(add, folder)
+                const listed = new Set(paths)
+                const candidates = sortedForView(
+                    options.candidates().filter((path) => !listed.has(path))
+                )
+                new FolderModal(this.app, options.pick, candidates, (path) => {
+                    this.#changeSetting(add, path)
                 }).open()
             })
+            element.createDiv({ cls: 'vault-publish-card-text', text: options.text })
+            if (paths.length === 0) {
+                element.createDiv({ cls: 'vault-publish-card-empty', text: 'None.' })
+            }
+            // Sorted by path for the eye: the file keeps its order (issue 207).
+            for (const path of sortedForView(paths)) {
+                const row = element.createDiv({ cls: 'vault-publish-card-row' })
+                const name = row.createSpan({
+                    cls: 'vault-publish-card-path',
+                    attr: { dir: 'auto', title: path }
+                })
+                const cut = path.lastIndexOf('/')
+                if (cut > 0) {
+                    name.createSpan({
+                        cls: 'vault-publish-card-parent',
+                        text: path.slice(0, cut + 1)
+                    })
+                }
+                name.createSpan({ cls: 'vault-publish-card-leaf', text: path.slice(cut + 1) })
+                const button = row.createEl('button', {
+                    cls: 'clickable-icon vault-publish-card-remove',
+                    attr: {
+                        'aria-label': `Remove ${isolated(path)} from ${title}`,
+                        'data-focus': `${remove}\n${path}`
+                    }
+                })
+                setIcon(button, 'x')
+                button.disabled = busy
+                button.addEventListener('click', () => {
+                    this.#changeSetting(remove, path)
+                })
+            }
         }
-        list(
-            'Never published (the deny list): no note of these folders can be published.',
-            settings.denyList,
-            'allow',
-            'deny',
-            'Add a folder to the deny list…'
-        )
-        list(
-            'Not indexed (the noindex folders): their notes stay published, and the next deploy asks search engines not to index them.',
-            settings.noindexFolders,
-            'index',
-            'noindex',
-            'Add a folder to the noindex folders…'
-        )
+        card({
+            title: 'Never published',
+            text: 'The deny list: no note of these folders can be published.',
+            paths: settings.denyList,
+            remove: 'allow',
+            add: 'deny',
+            addText: '+ Add a folder',
+            pick: 'Add a folder to the deny list…',
+            candidates: folderPaths
+        })
+        card({
+            title: 'Not indexed',
+            text: 'Their notes stay published; the next deploy asks search engines not to index them.',
+            paths: settings.noindexFolders,
+            remove: 'index',
+            add: 'noindex',
+            addText: '+ Add a folder',
+            pick: 'Add a folder to the noindex folders…',
+            candidates: folderPaths
+        })
         // The guard of one canvas (R129, issue 164): a canvas of a folder of
         // the deny list is guarded already, so the picker leaves it out.
         const denied = settings.denyList.map((folder) => `${folder}/`)
-        list(
-            'Never published (the ignored paths): these canvases are never published, and a published one leaves the site at the next publication.',
-            settings.ignoredPaths,
-            'unignore',
-            'ignore',
-            'Add a canvas to the ignored paths…',
-            () =>
+        card({
+            title: 'Ignored canvases',
+            text: 'Never published; a published one leaves the site at the next publication.',
+            paths: settings.ignoredPaths,
+            remove: 'unignore',
+            add: 'ignore',
+            addText: '+ Add a canvas',
+            pick: 'Add a canvas to the ignored paths…',
+            candidates: () =>
                 this.app.vault
                     .getFiles()
                     .map((file) => file.path)
                     .filter(
                         (path) =>
                             isCanvasFile(path) && !denied.some((folder) => path.startsWith(folder))
-                    ),
-            'No canvas.'
-        )
+                    )
+        })
     }
 
     /** Opens the dialog of a change of a setting, with what it does now. */

@@ -301,3 +301,101 @@
 .vault-publish-info button {
     margin-inline-start: var(--size-4-2);
 }
+
+/*
+ * The settings of the content store in cards (issue 207): the colors and the
+ * sizes come from the theme of Obsidian. A row keeps the last part of its
+ * path in sight: on a narrow pane, only the parent part is cut.
+ */
+.vault-publish-chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--size-4-1);
+    margin-inline-start: var(--size-4-2);
+    vertical-align: middle;
+}
+
+.vault-publish-chip {
+    padding: 0 var(--size-4-2);
+    border-radius: var(--radius-l);
+    background: var(--background-modifier-hover);
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    white-space: nowrap;
+}
+
+.vault-publish-settings-hint {
+    margin: var(--size-4-1) 0 var(--size-4-2);
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.vault-publish-card {
+    margin-block-end: var(--size-4-2);
+    padding: var(--size-4-2) var(--size-4-3);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    background: var(--background-secondary);
+}
+
+.vault-publish-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+}
+
+.vault-publish-card-title {
+    font-weight: var(--font-semibold);
+}
+
+.vault-publish-card-add {
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
+.vault-publish-card-text,
+.vault-publish-card-empty {
+    margin-block: var(--size-4-1);
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.vault-publish-card-row {
+    display: flex;
+    align-items: center;
+    gap: var(--size-4-1);
+    min-height: 28px;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.vault-publish-card-path {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.vault-publish-card-parent {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-muted);
+}
+
+.vault-publish-card-leaf {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: var(--font-semibold);
+}
+
+.vault-publish-card-remove {
+    flex: 0 0 auto;
+}
+
+.vault-publish-card-remove:focus-visible {
+    box-shadow: 0 0 0 2px var(--interactive-accent);
+}
