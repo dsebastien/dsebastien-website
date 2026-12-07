@@ -344,8 +344,14 @@ describe('the built site in a browser', () => {
             expect(policy).toContain("default-src 'self'")
             expect(policy).toContain("frame-ancestors 'none'")
             // Each inline script and style of the page has its hash in the policy.
+            // A data block (`application/ld+json`) never runs: the policy has no
+            // hash of it, and the browser reads it with no violation.
             const inline = await page.evaluate(() => [
-                ...[...document.querySelectorAll('script:not([src])')].map((s) => s.textContent),
+                ...[
+                    ...document.querySelectorAll(
+                        'script:not([src]):not([type="application/ld+json"])'
+                    )
+                ].map((s) => s.textContent),
                 ...[...document.querySelectorAll('style')].map((s) => s.textContent)
             ])
             expect(inline.length).toBeGreaterThan(0)

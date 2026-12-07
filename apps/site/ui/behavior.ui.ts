@@ -477,7 +477,7 @@ test.describe('the graph', () => {
         await page.locator('[data-graph-ready]').waitFor({ state: 'attached' })
     })
 
-    test('takes the screen under the header, with its controls under the picture', async ({
+    test('takes the screen under the header and the breadcrumb, with its controls under the picture', async ({
         page
     }) => {
         await openPage(page, 'graph', 'dark')
@@ -486,13 +486,16 @@ test.describe('the graph', () => {
                 document.querySelector(selector)?.getBoundingClientRect()
             return {
                 header: box('header')?.bottom ?? 0,
+                breadcrumb: box('.graph-breadcrumb'),
                 canvas: box('[data-graph-canvas]'),
                 bar: box('.graph-bar'),
                 width: Math.round(box('main')?.width ?? 0),
                 height: innerHeight
             }
         })
-        expect(Math.round(boxes.canvas?.top ?? -1)).toBe(Math.round(boxes.header))
+        // The breadcrumb (NAV-08) is a row of the stage, between the header and the picture.
+        expect(Math.round(boxes.breadcrumb?.top ?? -1)).toBe(Math.round(boxes.header))
+        expect(Math.round(boxes.canvas?.top ?? -1)).toBe(Math.round(boxes.breadcrumb?.bottom ?? 0))
         expect(Math.round(boxes.canvas?.width ?? 0)).toBe(boxes.width)
         expect(Math.round(boxes.canvas?.bottom ?? 0)).toBeLessThanOrEqual(
             Math.round(boxes.bar?.top ?? 0)

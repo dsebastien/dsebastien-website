@@ -177,7 +177,15 @@ describe('build of a content store with one published note', () => {
     // which is hidden without it.
     test('makes a page without JavaScript, but for the mode, the properties panel, the old anchors and the reader mode', async () => {
         const html = await readOutput(NOTE_FILE)
-        const all = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)]
+        const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)]
+        // A data block is no script: its only one is the BreadcrumbList data (NAV-08).
+        const isData = ([, attributes = '']: RegExpMatchArray): boolean =>
+            /\btype="application\/ld\+json"/u.test(attributes)
+        const data = tags
+            .filter(isData)
+            .map(([, , text = '']) => JSON.parse(text) as { '@type'?: string })
+        expect(data.map((block) => block['@type'])).toEqual(['BreadcrumbList'])
+        const all = tags.filter((tag) => !isData(tag))
         // The loader of the command palette (R93) is a module file: without
         // JavaScript its control stays a link to the search page (SRCH-08).
         const modules = all.filter(([, attributes = '']) => /\btype="module"/u.test(attributes))
