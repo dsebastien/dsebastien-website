@@ -189,8 +189,24 @@ export class CheckRecords {
         return record.facts
     }
 
+    /** The notes whose stored facts this check never takes: their text differs from the file (issue 207). */
+    readonly #unrecorded = new Set<string>()
+
+    /**
+     * Takes no stored facts for this note: a scan of an edit of the guards
+     * reads it in another form (the note with or without the ignore
+     * property), so its facts come from that text (issue 207).
+     */
+    readFromText(path: string): this {
+        this.#unrecorded.add(path)
+        return this
+    }
+
     /** The stored facts of a note with this stat, or `undefined`: the note is read. */
     note(path: string, stat: FileStat): NoteFacts | undefined {
+        if (this.#unrecorded.has(path)) {
+            return undefined
+        }
         return this.#usable(this.#notes.get(path), stat)
     }
 

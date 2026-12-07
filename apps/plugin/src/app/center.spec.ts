@@ -35,7 +35,13 @@ import {
     withheldCardsText
 } from '../publishing/center.ts'
 import type { Row } from '../publishing/center.ts'
-import { edit as editOf, plan as planOf, publish as publishOf } from '../publishing/tool.ts'
+import {
+    edit as editOf,
+    plan as planOf,
+    publish as publishOf,
+    reviewProposal as reviewProposalOf,
+    reviewStoreSetting
+} from '../publishing/tool.ts'
 import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
 import {
     deployCommandOf,
@@ -3031,6 +3037,94 @@ describe('the stored state of a check in the publication center (issue 151, R121
         expect(full?.read).toBe(full?.total)
         expect(center.state.log.some((line) => line.text === 'Full check started')).toBe(true)
     }, 120_000)
+
+    /**
+     * A center with two published notes whose file records are stored: the
+     * check after the publication ran on files older than the margin.
+     */
+    async function publishedAndRecorded(stores: TestStores): Promise<{
+        center: PublicationCenter
+        vault: string
+        copy: string
+    }> {
+        const { vault, copy } = await setUp(stores)
+        const center = restarted(stores, vault, copy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+        while (center.state.activity !== 'idle') {
+            await Bun.sleep(10)
+        }
+        await ageVault(vault)
+        await Bun.sleep(RACY_MARGIN + 200)
+        await center.check()
+        expect(center.state.queue?.unchanged).toEqual([SECOND, NOTE].sort())
+        return { center, vault, copy }
+    }
+
+    test('an ignore of an agent on a published note with a file record names it in removes, and waits for the author (issue 207)', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await publishedAndRecorded(stores)
+
+        const outcome = await center.serve({ tool: 'ignore', path: NOTE })
+
+        const event = (
+            JSON.parse(outcome.output) as { edit: { state: string; removes?: string[] } }
+        ).edit
+        expect(event.state).toBe('proposed')
+        expect(event.removes).toEqual([NOTE])
+    }, 120_000)
+
+    test('the scans of an edit with the stored state give what a full read gives (issue 207)', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, copy } = await publishedAndRecorded(stores)
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+        })
+        // The same device with no stored state: every scan reads every file.
+        const { loadCheckState: _none, ...local } = device.local
+        const fullRead: Device = { ...device, local }
+        const both = async <T>(review: (one: Device) => Promise<T>): Promise<[T, T]> => [
+            await review(device),
+            await review(fullRead)
+        ]
+
+        // A deny that takes a published note away.
+        const [deny, denyFull] = await both((one) =>
+            reviewStoreSetting(one, { action: 'deny', path: '10 Garden' })
+        )
+        expect(deny.removes).toContain(NOTE)
+        expect(deny).toEqual(denyFull)
+        // An allow, with what it opens.
+        const [allow, allowFull] = await both((one) =>
+            reviewStoreSetting(one, { action: 'allow', path: '90 Locked Shed' })
+        )
+        expect(allow).toEqual(allowFull)
+        // An ignore of a note: its scan reads the note with the property.
+        await center.serve({ tool: 'ignore', path: SECOND })
+        const proposal = center.state.queue?.proposals.find((one) => one.path === SECOND)
+        if (proposal === undefined) throw new Error('no proposal of the ignore')
+        const [ignore, ignoreFull] = await both((one) => reviewProposalOf(one, proposal.id))
+        expect(ignore.removes).toEqual([SECOND])
+        expect(ignore).toEqual(ignoreFull)
+        // A note edited after the check: its record is not used.
+        await writeFile(
+            join(vault, NOTE),
+            `---
+publish_ignore: true
+---
+${await readFile(join(vault, NOTE), 'utf8')}`
+        )
+        const [edited, editedFull] = await both((one) =>
+            reviewStoreSetting(one, { action: 'deny', path: '10 Garden' })
+        )
+        expect(edited).toEqual(editedFull)
+        expect(edited).not.toEqual(deny)
+    }, 180_000)
 
     test('a deny and an allow of the author take the notes from the stored state, show their progress, and the check after reads only what changed (issue 207)', async () => {
         await using stores = await makeTestStores()

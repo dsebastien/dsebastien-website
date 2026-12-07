@@ -3652,7 +3652,7 @@ async function scansOfOneRead(
     // change from them, as a check does, so it finds the same queue.
     const { verified, progress } = scans
     const origin = verified?.origin
-    const stored = origin === undefined ? undefined : await StoredState.open(device)
+    const state = origin === undefined ? undefined : await StoredState.open(device)
     const journals = await readJournals(
         device.renames,
         parseMarkers(await device.store.read(RENAMES_FILE))
@@ -3663,7 +3663,7 @@ async function scansOfOneRead(
         device,
         verified?.head,
         verified?.manifestBlobs,
-        stored === undefined || origin === undefined ? undefined : { state: stored, origin }
+        state === undefined || origin === undefined ? undefined : { state, origin }
     )
     const scan = async (
         denyList: readonly string[],
@@ -3676,6 +3676,11 @@ async function scansOfOneRead(
                 present.push(folder)
             }
         }
+        // The note read in another form never takes its stored facts: they
+        // are the facts of the file (issue 207).
+        const stored = state?.records(origin ?? '', configuration.fingerprintIgnoredProperties)
+        const records =
+            stored === undefined || note === undefined ? stored : stored.readFromText(note.path)
         return await computeQueue({
             vault:
                 note === undefined
@@ -3700,11 +3705,7 @@ async function scansOfOneRead(
             noteTypes: NO_NOTE_TYPES,
             edits: log,
             ...(progress === undefined ? {} : { progress }),
-            ...(stored === undefined || origin === undefined
-                ? {}
-                : {
-                      records: stored.records(origin, configuration.fingerprintIgnoredProperties)
-                  })
+            ...(records === undefined ? {} : { records })
         })
     }
     return { vault, scan }
