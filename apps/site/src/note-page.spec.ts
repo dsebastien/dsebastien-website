@@ -303,6 +303,8 @@ describe('build of a content store with one published note', () => {
                 [`/-/md${NOTE_URL}.md`]: { file: `-/md/${NOTE_ID}.md`, type: 'markdown' },
                 // The files of the PWA (issue 109).
                 '/-/sw.js': { file: '-/sw.js', type: 'worker' },
+                // The ownership file of Bing Webmaster Tools, from public/.
+                '/BingSiteAuth.xml': { file: 'BingSiteAuth.xml', type: 'xml' },
                 '/-/manifest.webmanifest': { file: '-/manifest.webmanifest', type: 'manifest' }
             },
             attachments: {},
