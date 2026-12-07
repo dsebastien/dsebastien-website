@@ -89,6 +89,8 @@ export {
     isAttachmentKey,
     canonicalPath,
     folderPath,
+    FOLDERS_DATA_PATH,
+    FOLDERS_PATH,
     GRAPH_DATA_PATH,
     GRAPH_PATH,
     LIBRARY_PATH,

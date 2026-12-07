@@ -1,0 +1,75 @@
+/* The styles of the folder tree page only (issue 205, NAV-15): the page
+   imports them, so the style sheet of every other page stays within its
+   budget (R57). The script of the page (`src/folders/folders-page.ts`)
+   writes the rows of the tree with these classes. */
+@reference './global.css';
+
+/* The tree in a rounded box with a line. */
+.folder-tree {
+    @apply rounded-card border border-border bg-surface p-1 sm:p-2;
+}
+
+/* The rows of a folder, under its row, with a line at their left. */
+.folder-tree [role='group'] {
+    @apply ml-4 border-l border-border pl-1;
+}
+
+/* A row: 44 px high on a touch screen, for a finger (R95); smaller with a mouse. */
+.folder-row,
+.folder-note,
+.folder-more {
+    @apply flex min-h-11 w-full items-center gap-2 rounded-control px-2 py-1 sm:not-any-pointer-coarse:min-h-8;
+}
+
+.folder-row,
+.folder-more {
+    @apply cursor-pointer select-none;
+}
+
+.folder-row:hover,
+.folder-more:hover,
+.folder-note:hover {
+    @apply bg-well;
+}
+
+/* The chevron of a folder points down when its rows show. */
+.folder-chevron {
+    @apply h-4 w-4 shrink-0 text-muted motion-safe:transition-transform;
+}
+
+[aria-expanded='true'] > .folder-row .folder-chevron {
+    @apply rotate-90;
+}
+
+.folder-name {
+    @apply min-w-0 font-semibold wrap-anywhere;
+}
+
+/* The number of notes of a folder, small and quiet at the right of its row. */
+.folder-count {
+    @apply ml-auto shrink-0 pl-3 text-xs text-muted tabular-nums;
+}
+
+/* A note: a plain link, indented past the chevron of its folder. */
+.folder-note {
+    @apply pl-8 text-link wrap-anywhere;
+}
+
+.folder-note:hover {
+    @apply text-link-hover underline;
+}
+
+.folder-more {
+    @apply pl-8 text-sm text-muted;
+}
+
+/* The focus of the keys: on the row of a folder, not around its rows. */
+.folder-tree li[aria-expanded]:focus-visible {
+    @apply outline-none;
+}
+
+.folder-tree li[aria-expanded]:focus-visible > .folder-row,
+.folder-tree .folder-more:focus-visible,
+.folder-tree .folder-note:focus-visible {
+    @apply outline-2 -outline-offset-2 outline-focus;
+}

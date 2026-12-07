@@ -13,6 +13,11 @@
    too (issue 167). */
 @source not '../../ui';
 
+/* The script of the folder tree writes only classes of its own style sheet
+   (`folders-page.css`), and its words (`collapse`, `filter`) would add rules
+   too (issue 205). */
+@source not '../folders';
+
 /* The moves between two pages (issue 153, R127): both pages opt in to a view
    transition, a cross-fade of the page, and the title of a note page is a part
    of its own, as wide as its text, into which the title of the card that

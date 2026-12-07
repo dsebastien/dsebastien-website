@@ -1,5 +1,5 @@
 ---
-import { LIBRARY_PATH } from '@dsebastien-website/resolver'
+import { FOLDERS_PATH, LIBRARY_PATH } from '@dsebastien-website/resolver'
 import { HOME } from '../generated-pages.ts'
 import { RECENT_ON_HOME, statsLine } from '../home.ts'
 import NetworkBackground from '../components/NetworkBackground.astro'
@@ -10,8 +10,9 @@ import { SITE_NAME } from '../site.ts'
 
 // The home page (NAV-02, decision R62), in this order: the hero, the entry
 // points by topic (the most linked maps of content), the entry points by note
-// type (the type hubs, the library and the notes with no type: the crawl path
-// from the home page to every note, NAV-07), the notes most recently added
+// type (the type hubs, the library, the folder tree of issue 205 and the notes
+// with no type: the crawl path from the home page to every note, NAV-07),
+// the notes most recently added
 // and updated (notes only: a canvas is in the recent lists, issue 173, not
 // on the home page), and the stats line. The "start here" block stays out while no
 // note is featured; the newsletter comes with issue 57. The hero has a search
@@ -109,6 +110,11 @@ function counted(value: number, one: string, many: string): string {
                         </a>
                     </p>
                 )}
+                <p class='mt-2'>
+                    <a class='link-control' href={FOLDERS_PATH}>
+                        The folders: every note by its place
+                    </a>
+                </p>
             </section>
         )}
         {recent.length > 0 && (

@@ -13,6 +13,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
+import { folderTreeFrom } from './folders/folder-format.ts'
 import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { modeScript, modeSwitchScript } from './mode.ts'
@@ -275,8 +276,8 @@ describe('build of a content store with one published note', () => {
         // (issue 49); the names of the files of the tags are the SHA-256 of
         // "type" and of "type/note", computed with sha256sum. The recent lists
         // and the filter of the type of the note are generated pages too (issue 50),
-        // and so are the search page (issue 51), the graph (issue 52) and the
-        // offline page (issue 109).
+        // and so are the search page (issue 51), the graph (issue 52), the
+        // offline page (issue 109) and the folder tree (issue 205).
         expect(map).toEqual({
             pages: {
                 '/': 'index.html',
@@ -285,6 +286,7 @@ describe('build of a content store with one published note', () => {
                 '/-/library': '-/library.html',
                 '/-/search': '-/search.html',
                 '/-/graph': '-/graph.html',
+                '/-/folders': '-/folders.html',
                 '/-/offline': '-/offline.html',
                 '/-/recent/added': '-/recent/added.html',
                 '/-/recent/added/permanent-notes': '-/recent/added.permanent-notes.html',
@@ -404,6 +406,19 @@ describe('plain local server', () => {
         expect(data.status).toBe(200)
         expect(data.headers.get('content-type')).toBe('application/json; charset=utf-8')
         expect(graphPathsOf(graphDataFrom(await data.json()))).toEqual([NOTE_URL])
+    })
+
+    // Issue 205 (NAV-15, PERF-26): the folder tree and its data file, with the
+    // one published note; the file has the cache rule of the files of the pages.
+    test('answers 200 for the folder tree and its data file', async () => {
+        const page = await fetch(`${serverUrl()}/-/folders`)
+        expect(page.status).toBe(200)
+        expect(await page.text()).toContain('<meta name="robots" content="noindex, follow">')
+        const data = await fetch(`${serverUrl()}/-/folders/data.json`)
+        expect(data.status).toBe(200)
+        expect(data.headers.get('content-type')).toBe('application/json; charset=utf-8')
+        expect(data.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+        expect(folderTreeFrom(await data.json()).notes).toBe(1)
     })
 
     test('answers 200 for the home page', async () => {

@@ -173,6 +173,7 @@ export function workerConfiguration(
                 '!/_astro/*',
                 '!/-/search/*',
                 '!/-/graph/*',
+                '!/-/folders/*',
                 '!/-/link-previews/*'
             ]
         },
@@ -192,8 +193,8 @@ export function workerConfiguration(
  * with a hash of their bytes, and the host gives them `max-age=0,
  * must-revalidate` by default. On a preview host, it marks every static file
  * noindex; that is what covers the files that the host gives without the
- * Worker (`/_astro/`, `/-/search/`, `/-/graph/`, `/-/link-previews/`), because the Worker
- * marks its own answers. Every static file gets the security headers that
+ * Worker (`/_astro/`, `/-/search/`, `/-/graph/`, `/-/folders/`,
+ * `/-/link-previews/`), because the Worker marks its own answers. Every static file gets the security headers that
  * the Worker gives to its answers (SEC-01).
  */
 export function headersFile(target: DeployTarget): string {

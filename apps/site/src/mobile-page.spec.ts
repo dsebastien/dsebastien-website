@@ -17,6 +17,7 @@ import {
     type TestStores
 } from '@dsebastien-website/testing'
 import {
+    FOLDERS_PATH,
     GRAPH_PATH,
     LIBRARY_PATH,
     SEARCH_PATH,
@@ -189,6 +190,18 @@ async function useBoard(page: Page): Promise<void> {
         .waitFor({ state: 'attached' })
 }
 
+/**
+ * Opens the first folder of the folder tree (issue 205) and the first of its
+ * folders, so that the rules see the rows of folders and of notes.
+ */
+async function useFolderTree(page: Page): Promise<void> {
+    const first = page.locator('[data-folders-tree] > li[aria-expanded]').first()
+    await first.locator(':scope > .folder-row').tap()
+    await first.locator('[role="group"] .folder-note').first().waitFor()
+    const inside = first.locator('[role="group"] li[aria-expanded]').first()
+    if ((await inside.count()) > 0) await inside.locator(':scope > .folder-row').tap()
+}
+
 /** The pages of every page type, found from the home page and from the notes. */
 async function pagesToCheck(
     page: Page
@@ -229,6 +242,8 @@ async function pagesToCheck(
         { name: 'recent list', path: recentPath('updated', 1) },
         { name: 'search', path: `${SEARCH_PATH}?q=garden` },
         { name: 'graph', path: GRAPH_PATH },
+        // The folder tree (issue 205): its rows are 44 px high on a touch screen.
+        { name: 'folder tree', path: FOLDERS_PATH, use: useFolderTree },
         // The page of a canvas (issue 165): a board wider than a phone.
         { name: 'canvas', path: canonicalPath(`${FIXTURE_CANVASES[0] ?? ''}.md`) },
         { name: 'canvas of the budget sample', path: canonicalPath(`${BUDGET_SAMPLE_CANVAS}.md`) },
@@ -859,7 +874,7 @@ describe('the mobile rules (issue 91)', () => {
                     expect(
                         header.controls.map((control) => control.name),
                         where
-                    ).toEqual(['appearance', 'search'])
+                    ).toEqual(['appearance', 'folders', 'graph', 'search'])
                     expect(header.row.height, where).toBe(64)
                     for (const control of header.controls) {
                         expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
@@ -943,6 +958,8 @@ describe('the mobile rules (issue 91)', () => {
             expect(header.controls.map((control) => [control.name, control.height])).toEqual([
                 ['theme', 36],
                 ['mode', 36],
+                ['folders', 36],
+                ['graph', 36],
                 ['search', 36]
             ])
         } finally {
@@ -1242,6 +1259,9 @@ function HEADER_BOXES(): {
         ['appearance', '[data-appearance-button]'],
         ['theme', '[data-design-switch]'],
         ['mode', '[data-mode-switch]'],
+        // The links to the folder tree (issue 205) and to the graph.
+        ['folders', '[data-folders-link]'],
+        ['graph', '[data-graph-link]'],
         ['search', '[data-search-link]']
     ]
     const controls = []

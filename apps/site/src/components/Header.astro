@@ -1,5 +1,5 @@
 ---
-import { GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
+import { FOLDERS_PATH, GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
 import AppearanceSwitch from './AppearanceSwitch.astro'
 import DesignSwitch from './DesignSwitch.astro'
 import ModeSwitch from './ModeSwitch.astro'
@@ -30,7 +30,9 @@ import { SITE_NAME } from '../site.ts'
 // until its script runs, as the switches. Tablet and desktop keep the two
 // switches. The palette has commands for both at every size.
 // The graph button leads to the global graph (GRAPH-02, issue 52), a plain
-// link, before the search control; `g` then `g` opens it too.
+// link, before the search control; `g` then `g` opens it too. The folders
+// button before it leads to the folder tree (NAV-15, issue 205), a plain link
+// with the classes of the graph button, so the style sheet stays the same.
 interface Props {
     /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
@@ -48,6 +50,7 @@ const mark = logo.replace(
 )
 const searching = Astro.url.pathname === SEARCH_PATH || Astro.url.pathname === '/-/search.html'
 const graphing = Astro.url.pathname === GRAPH_PATH || Astro.url.pathname === '/-/graph.html'
+const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '/-/folders.html'
 ---
 
 <header class='site-header'>
@@ -61,6 +64,26 @@ const graphing = Astro.url.pathname === GRAPH_PATH || Astro.url.pathname === '/-
             {modeSwitch && <AppearanceSwitch />}
             {modeSwitch && <DesignSwitch />}
             {modeSwitch && <ModeSwitch />}
+            <a
+                class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+                href={FOLDERS_PATH}
+                aria-label='Folders'
+                title='Folders'
+                aria-current={browsing ? 'page' : undefined}
+                data-folders-link
+            >
+                <svg
+                    class='h-5 w-5'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    stroke-width='2'
+                    stroke-linejoin='round'
+                    aria-hidden='true'
+                >
+                    <path d='M3 6h6l2 2h10v11H3z'></path>
+                </svg>
+            </a>
             <a
                 class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
                 href={GRAPH_PATH}

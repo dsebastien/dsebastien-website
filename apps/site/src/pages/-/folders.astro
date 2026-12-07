@@ -1,0 +1,72 @@
+---
+import { FOLDERS_DATA_PATH, FOLDERS_PATH, LIBRARY_PATH } from '@dsebastien-website/resolver'
+import '../../styles/folders-page.css'
+import Page from '../../layouts/Page.astro'
+import { fullTitle } from '../../page-titles.ts'
+import { publishedSite } from '../../published-site.ts'
+
+// The folder tree (issue 205, NAV-15, story 52): the folders of the published
+// notes, a secondary way in. The page holds no folder and no note of the tree
+// (PERF-26): its script loads the data file when it runs, and writes the
+// rows of a folder when the reader opens it (`src/folders/folders-page.ts`).
+// The filter and the tree show only with the script; without it, a short
+// text leads to the library and to the type hubs of the home page. Search
+// engines do not index the page, as the graph (item 179).
+const site = await publishedSite()
+const { data } = site.folderTree()
+const counted = (value: number, one: string, many: string): string =>
+    `${value.toLocaleString('en')} ${value === 1 ? one : many}`
+---
+
+<Page
+    title={fullTitle('Folders')}
+    description='The folders of the notes, to browse them by their place.'
+    path={FOLDERS_PATH}
+    noindex
+>
+    <h1 class='display text-3xl sm:text-4xl'>Folders</h1>
+    <p class='mt-2 max-w-2xl text-muted' data-folders-count>
+        {counted(data.notes, 'note', 'notes')} in {counted(data.folders, 'folder', 'folders')}.
+    </p>
+    <section
+        class='mt-8'
+        aria-label='Folder tree'
+        data-folders
+        data-folders-data={FOLDERS_DATA_PATH}
+    >
+        <div hidden data-folders-ready>
+            <label for='folders-filter' class='sr-only'>
+                Filter the folders and the notes
+            </label>
+            <input
+                id='folders-filter'
+                class='field'
+                type='search'
+                placeholder='Filter the folders and the notes'
+                enterkeyhint='search'
+                autocomplete='off'
+                spellcheck='false'
+                data-folders-filter
+            />
+        </div>
+        <p class='mt-2 text-sm text-muted' role='status' aria-live='polite' data-folders-status></p>
+        <ul role='tree' aria-label='Folders' class='folder-tree mt-2' hidden data-folders-tree></ul>
+        <noscript>
+            <p class='card p-4'>
+                The folder tree needs JavaScript. Browse the notes by type on the{' '}
+                <a class='link' href='/'>
+                    home page
+                </a>{' '}
+                or in the{' '}
+                <a class='link' href={LIBRARY_PATH}>
+                    library
+                </a>
+                .
+            </p>
+        </noscript>
+    </section>
+    <script>
+        import { startFoldersPage } from '../../folders/folders-page.ts'
+        void startFoldersPage(document)
+    </script>
+</Page>

@@ -15,6 +15,13 @@ import {
 } from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
+import {
+    filteredTree,
+    folderPathIn,
+    folderTreeFrom,
+    notesOf,
+    type FolderEntry
+} from './folders/folder-format.ts'
 import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 
@@ -729,6 +736,111 @@ describe('global graph', () => {
         for (const page of [pageOf(BARREL), await graphPage()]) {
             expect(select('header a[data-graph-link]', page)?.properties['href']).toBe('/-/graph')
         }
+    })
+})
+
+// Issue 205 (NAV-15, PERF-26, story 52): the folder tree, a page of its own
+// whose data loads from a file of its own when the page runs.
+describe('folder tree', () => {
+    const treePage = async (): Promise<{ page: Root; source: string }> => {
+        const source = await readFile(join(outDir ?? '', '-', 'folders.html'), 'utf8')
+        return { page: fromHtml(source), source }
+    }
+    const treeData = async (): Promise<ReturnType<typeof folderTreeFrom>> =>
+        folderTreeFrom(
+            JSON.parse(await readFile(join(outDir ?? '', '-', 'folders', 'data.json'), 'utf8'))
+        )
+    /** Every folder of the tree with its path, and every note of it. */
+    const walk = (
+        root: FolderEntry
+    ): { folders: { path: string; entry: FolderEntry }[]; notes: string[] } => {
+        const folders: { path: string; entry: FolderEntry }[] = []
+        const notes: string[] = []
+        const visit = (entry: FolderEntry, path: string): void => {
+            notes.push(...notesOf(path, entry).map((note) => note.path))
+            for (const inside of entry[2]) {
+                const at = folderPathIn(path, inside[0])
+                folders.push({ path: at, entry: inside })
+                visit(inside, at)
+            }
+        }
+        visit(root, '')
+        return { folders, notes }
+    }
+
+    test('holds every published note and nothing else, with the count of each folder', async () => {
+        const data = await treeData()
+        const { folders, notes } = walk(data.root)
+        expect(data.notes).toBe(pages.size)
+        expect(new Set(notes)).toEqual(
+            new Set([...pages.keys()].map((path) => canonicalPath(path)))
+        )
+        expect(notes).toHaveLength(pages.size)
+        expect(notes).not.toContain(canonicalPath(NOT_PUBLISHED))
+        expect(data.folders).toBe(folders.length)
+        for (const { path, entry } of folders) {
+            const inside = [...pages.keys()].filter((note) => note.startsWith(`${path}/`))
+            expect(entry[1], path).toBe(inside.length)
+        }
+    })
+
+    test('has no folder of the deny list and no folder with no published note', async () => {
+        const { folders } = walk((await treeData()).root)
+        const paths = folders.map((folder) => folder.path)
+        expect(paths).toContain('10 Garden')
+        expect(paths.filter((path) => /^(80 Templates|90 Locked Shed)(\/|$)/u.test(path))).toEqual(
+            []
+        )
+        expect(folders.filter(({ entry }) => entry[1] === 0)).toEqual([])
+        const text = await readFile(join(outDir ?? '', '-', 'folders', 'data.json'), 'utf8')
+        expect(text).not.toContain('Locked Shed')
+        expect(text).not.toContain('Winter plan')
+    })
+
+    test('sorts the folders and the notes of each folder by number and by letter', async () => {
+        const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+        const { folders } = walk((await treeData()).root)
+        for (const { path, entry } of folders) {
+            const names = entry[2].map((inside) => inside[0])
+            expect(names, path).toEqual([...names].sort((one, two) => order.compare(one, two)))
+            const titles = notesOf(path, entry).map((note) => note.title)
+            expect(titles, path).toEqual([...titles].sort((one, two) => order.compare(one, two)))
+        }
+        expect(filteredTree((await treeData()).root, 'rain barrel')?.[1]).toBeGreaterThan(0)
+    })
+
+    test('is a page that search engines do not index, with its count of notes and no data in its HTML', async () => {
+        const { page, source } = await treePage()
+        expect(select('meta[name="robots"]', page)?.properties['content']).toBe('noindex, follow')
+        expect(textOf(select('h1', page) ?? undefined)).toBe('Folders')
+        expect(textOf(select('[data-folders-count]', page) ?? undefined)).toContain(
+            `${pages.size.toLocaleString('en')} notes`
+        )
+        const root = select('[data-folders]', page)
+        expect(root?.properties['dataFoldersData']).toBe('/-/folders/data.json')
+        expect(select('[role="tree"]', page)).not.toBeNull()
+        expect(select('input[data-folders-filter]', page)).not.toBeNull()
+        // PERF-26: no folder and no note of the tree is in the page.
+        expect(selectAll('[role="tree"] [role="treeitem"]', page)).toEqual([])
+        expect(source).not.toContain('Rain barrel')
+        expect(source).not.toContain('Field guide')
+        expect(source).not.toContain('"version":1')
+    })
+
+    test('without a script, says so and links the library and the home page', async () => {
+        const { source } = await treePage()
+        const fallback = /<noscript>([\s\S]*?)<\/noscript>/u.exec(source)?.[1] ?? ''
+        expect(fallback).toContain('href="/-/library"')
+        expect(fallback).toContain('href="/"')
+    })
+
+    test('opens from a plain link of the header of every page and from the home page', async () => {
+        const home = fromHtml(await readFile(join(outDir ?? '', 'index.html'), 'utf8'))
+        for (const page of [pageOf(BARREL), (await treePage()).page, home]) {
+            const link = select('header a[data-folders-link]', page)
+            expect(link?.properties['href']).toBe('/-/folders')
+        }
+        expect(select('main a[href="/-/folders"]', home)).not.toBeNull()
     })
 })
 

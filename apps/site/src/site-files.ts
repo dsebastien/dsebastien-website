@@ -5,6 +5,7 @@ import {
     choicesOf,
     folderPath,
     foldersOf,
+    FOLDERS_PATH,
     GRAPH_PATH,
     LIBRARY_PATH,
     MANIFEST_PATH,
@@ -161,6 +162,9 @@ export const OFFLINE_FILE = '-/offline.html'
 /** The file of the global graph (issue 52). */
 export const GRAPH_FILE = '-/graph.html'
 
+/** The file of the folder tree (issue 205). */
+export const FOLDERS_FILE = '-/folders.html'
+
 /**
  * The resolver map of the site of these published notes.
  *
@@ -193,6 +197,7 @@ export function resolverMapFor(
     generated[LIBRARY_PATH] = LIBRARY_FILE
     generated[SEARCH_PATH] = SEARCH_FILE
     generated[GRAPH_PATH] = GRAPH_FILE
+    generated[FOLDERS_PATH] = FOLDERS_FILE
     generated[OFFLINE_PATH] = OFFLINE_FILE
     for (const list of lists) {
         for (const page of list.pages) {

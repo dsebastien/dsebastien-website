@@ -764,6 +764,12 @@ describe('a file that the pages load', () => {
             '/-/graph/data.json',
             'application/json; charset=utf-8',
             'public, max-age=0, must-revalidate'
+        ],
+        // The data of the folder tree (issue 205).
+        [
+            '/-/folders/data.json',
+            'application/json; charset=utf-8',
+            'public, max-age=0, must-revalidate'
         ]
     ])('%s has its type and its cache time', async (path, type, cache) => {
         const response = await get(path, {}, { asset: () => Promise.resolve(stored('x')) })

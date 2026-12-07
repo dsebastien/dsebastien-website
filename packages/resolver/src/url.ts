@@ -159,6 +159,15 @@ export const OFFLINE_PATH = '/-/offline'
 export const GRAPH_DATA_PATH = `${GRAPH_PATH}/data.json`
 
 /**
+ * The path of the folder tree (NAV-15, issue 205). Its data file is under
+ * it, in a folder of the files that the pages load (`ASSET_FOLDERS`).
+ */
+export const FOLDERS_PATH = '/-/folders'
+
+/** The data file of the folder tree: the folders of the published notes and their notes. */
+export const FOLDERS_DATA_PATH = `${FOLDERS_PATH}/data.json`
+
+/**
  * The path of a page of the list of the notes with no note type (decision
  * R61): `/-/other`, and `/page/<number>` after page 1. It is their crawl path.
  *

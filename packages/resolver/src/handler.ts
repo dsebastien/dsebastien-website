@@ -101,8 +101,8 @@ export const LINK_PREVIEW_FOLDER = '-/link-previews'
 /**
  * The folders of the files that the pages load, in the output of the build:
  * the style sheets and the scripts, which Astro names with a hash, the
- * indexes of the search (decision R63), the data of the graph (issue 52), and
- * the images of the link cards.
+ * indexes of the search (decision R63), the data of the graph (issue 52) and
+ * of the folder tree (issue 205), and the images of the link cards.
  * Each host gives a file of these folders by the path of its URL, and every
  * other file by the resolver map.
  */
@@ -110,6 +110,7 @@ export const ASSET_FOLDERS: readonly string[] = [
     '_astro',
     '-/search',
     '-/graph',
+    '-/folders',
     LINK_PREVIEW_FOLDER
 ]
 

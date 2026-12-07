@@ -167,6 +167,7 @@ describe('the configuration of the Worker', () => {
                 '!/_astro/*',
                 '!/-/search/*',
                 '!/-/graph/*',
+                '!/-/folders/*',
                 '!/-/link-previews/*'
             ]
         })

@@ -340,6 +340,13 @@ _Avoid_: community, group, island
 **Graph data file**:
 The file of the global graph that the build writes: the nodes with their places, their types and folders, their titles, the edges, and the clusters with their discs.
 
+**Folder tree**:
+The generated page that shows the folders of the published notes as a tree, each with its number of notes. The reader opens a folder to see its folders and its notes, filters the tree by words, and opens a note. A folder that holds no published note is not in it.
+_Avoid_: file explorer, sidebar
+
+**Folder tree data file**:
+The file of the folder tree that the build writes: the folders of the published notes with their counts, and the title of each note. The page loads it when it runs.
+
 **Title index**:
 The index of the search that holds the display titles and the aliases of the published notes. It answers before the full text loads.
 
