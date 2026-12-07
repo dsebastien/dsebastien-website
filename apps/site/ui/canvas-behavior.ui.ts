@@ -239,12 +239,15 @@ test.describe('the board of a canvas page (issue 167)', () => {
         // On a screen with no hover, the board loads them once it is in view.
         await live(page)
         expect(loaded()).toHaveLength(1)
-        // Four buttons with names, 44 px on a touch screen too.
+        // Four buttons with names, 44 px on a touch screen too. Firefox places a
+        // box on a grid of 1/60 px: at a position that is not a whole pixel, a
+        // box of 44 px measures a little less.
         const bar = page.locator('[data-cv-controls]')
+        const least = 44 - 1 / 60
         for (const name of ['Zoom out', 'Zoom in', 'Show the whole canvas', 'Full screen']) {
             const box = await bar.getByRole('button', { name, exact: true }).boundingBox()
-            expect(box?.width, name).toBeGreaterThanOrEqual(44)
-            expect(box?.height, name).toBeGreaterThanOrEqual(44)
+            expect(box?.width, name).toBeGreaterThanOrEqual(least)
+            expect(box?.height, name).toBeGreaterThanOrEqual(least)
         }
         // The picture is a focus stop with a name.
         await expect(page.locator(PICTURE)).toHaveAttribute('tabindex', '0')

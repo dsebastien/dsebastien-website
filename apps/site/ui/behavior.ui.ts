@@ -78,6 +78,29 @@ test.describe('the layout', () => {
     }
 })
 
+test.describe('the breadcrumb', () => {
+    test('its items share one line: the text of the current page is centered on the links', async ({
+        page
+    }) => {
+        await openPage(page, 'long', 'light')
+        // The middle of the text itself: a box can stretch while its text stays at its top.
+        const middles = await page.evaluate(() => {
+            const middle = (element: Element | null): number => {
+                const range = document.createRange()
+                range.selectNodeContents(element ?? document.body)
+                const box = range.getBoundingClientRect()
+                return box.top + box.height / 2
+            }
+            const trail = document.querySelector('nav[aria-label="Breadcrumb"]')
+            return {
+                link: middle(trail?.querySelector('a') ?? null),
+                current: middle(trail?.querySelector('[aria-current="page"]') ?? null)
+            }
+        })
+        expect(Math.abs(middles.current - middles.link)).toBeLessThanOrEqual(1)
+    })
+})
+
 /**
  * The control that gives the next mode, found by its role and its name: the
  * mode button of the header, or, on a phone (issue 138), the radio of that
