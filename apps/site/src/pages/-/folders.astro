@@ -1,5 +1,7 @@
 ---
 import { FOLDERS_DATA_PATH, FOLDERS_PATH, LIBRARY_PATH } from '@dsebastien-website/resolver'
+import { pageTrail } from '../../breadcrumb.ts'
+import Breadcrumb from '../../components/Breadcrumb.astro'
 import '../../styles/folders-page.css'
 import Page from '../../layouts/Page.astro'
 import { fullTitle } from '../../page-titles.ts'
@@ -24,6 +26,7 @@ const counted = (value: number, one: string, many: string): string =>
     path={FOLDERS_PATH}
     noindex
 >
+    <Breadcrumb trail={pageTrail({ name: 'Folders', path: FOLDERS_PATH })} />
     <h1 class='display text-3xl sm:text-4xl'>Folders</h1>
     <p class='mt-2 max-w-2xl text-muted' data-folders-count>
         {counted(data.notes, 'note', 'notes')} in {counted(data.folders, 'folder', 'folders')}.

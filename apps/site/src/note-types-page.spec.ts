@@ -487,7 +487,8 @@ describe('the breadcrumb of a generated page (NAV-08)', () => {
         '/-/recent/added',
         '/-/other',
         '/-/library',
-        '/-/search'
+        '/-/search',
+        '/-/folders'
     ]
 
     test('is Home, then the page, with the same items as BreadcrumbList data', async () => {
