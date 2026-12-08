@@ -66,6 +66,13 @@ pub enum Recovery {
     Undone,
 }
 
+/// The words of the message of a push whose result is not known (issue 224):
+/// git did not confirm the push, and the content store cannot be reached to
+/// know whether the commit arrived. The commit of the run and its run journal
+/// stay: the recovery of the next run settles it. The tool never puts the
+/// files of such a run back.
+pub const PUSH_NOT_KNOWN: &str = "Whether the push arrived is not known";
+
 /// Why a fetch failed.
 enum FetchFailure {
     /// The content store cannot be reached: no network, or no such
@@ -1400,10 +1407,15 @@ impl ContentStore {
     ///
     /// # Errors
     ///
-    /// The commit failed, or the push was refused. Then the commit is taken
-    /// back and these paths are unstaged: other staged work of the copy stays
-    /// staged. The files of the copy stay as they are: the tool puts them
-    /// back.
+    /// The commit failed, or the push was refused. When git does not confirm
+    /// the push, the content store is fetched and asked whether the commit
+    /// arrived (issue 224): when it did, the push counts as done. When it did
+    /// not, the commit is taken back and these paths are unstaged: other
+    /// staged work of the copy stays staged. The files of the copy stay as
+    /// they are: the tool puts them back. When the content store cannot be
+    /// reached to know it, the message holds `PUSH_NOT_KNOWN` and the commit
+    /// stays (a commit with no file, which has no run journal, is taken
+    /// back): the tool then never puts the files back.
     pub fn commit_and_push(
         &self,
         message: &str,
@@ -1490,27 +1502,61 @@ impl ContentStore {
         // Never with force: when another device pushed first, git refuses.
         // The commit of this run, by its hash: another run can have moved the
         // branch of the copy.
-        if self
+        let pushed = self
             .git_output(&[
                 "push",
                 "--quiet",
                 "origin",
                 &format!("{made}:refs/heads/main"),
             ])
-            .is_ok()
-        {
-            // The mark of the copy follows its last sealed commit (R104). The
-            // push arrived: a mark that cannot be written only means that
-            // the next check moves it.
-            if seal.is_some() {
-                let _ = self.set_mark(&made);
+            .is_ok();
+        let refused = "the push to the content store was refused";
+        // Git can fail after the commit arrived (a lost answer): the content
+        // store is asked (issue 224).
+        let arrived = if pushed {
+            Ok(true)
+        } else {
+            self.arrived(&made)
+        };
+        match arrived {
+            Ok(true) => {
+                // The mark of the copy follows its last sealed commit (R104).
+                // The push arrived: a mark that cannot be written only means
+                // that the next check moves it.
+                if seal.is_some() {
+                    let _ = self.set_mark(&made);
+                }
+                Ok(())
             }
-            return Ok(());
+            // The commit and the run journal stay: the recovery of the next
+            // run asks again, and finishes the run or takes the commit back.
+            // An old commit is never pushed again. A confirmation has no run
+            // journal: it is taken back.
+            Err(unknown) if !paths.is_empty() => Err(format!(
+                "{refused}, and the content store cannot be reached to know whether the commit arrived ({unknown}). {PUSH_NOT_KNOWN}: the commit and the run journal stay, and the next publication, takedown or edit asks the content store again, then finishes the run or takes the commit back"
+            )),
+            Ok(false) | Err(_) => Err(failed(refused.to_owned(), undo(Some(&made)))),
         }
-        Err(failed(
-            "the push to the content store was refused".to_owned(),
-            undo(Some(&made)),
-        ))
+    }
+
+    /// After a push that git did not confirm (issue 224): the commit can have
+    /// arrived, and only the answer was lost (a dropped connection). The
+    /// content store is fetched and asked whether the commit is on its main.
+    ///
+    /// # Errors
+    ///
+    /// The fetch fails too: the message of its failure.
+    fn arrived(&self, commit: &str) -> Result<bool, String> {
+        self.fetch_main()
+            .map_err(|(FetchFailure::Unreachable(error) | FetchFailure::Other(error))| error)?;
+        Ok(self
+            .git_output(&[
+                "merge-base",
+                "--is-ancestor",
+                commit,
+                "refs/remotes/origin/main",
+            ])
+            .is_ok())
     }
 
     /// Takes the commit `made` back, when there is one, and unstages the

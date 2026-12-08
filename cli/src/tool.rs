@@ -19,8 +19,8 @@ use crate::canvas::{
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
 use crate::configuration::{CONFIGURATION_FILE, Configuration, is_vault_path, parse_configuration};
 use crate::device::{
-    AttachmentStorage, ContentStore, Fetch, Lock, Recovery, Vault, crash_point, overwrite_point,
-    steal_point,
+    AttachmentStorage, ContentStore, Fetch, Lock, PUSH_NOT_KNOWN, Recovery, Vault, crash_point,
+    overwrite_point, steal_point,
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
@@ -3057,8 +3057,10 @@ fn apply_current(
     ) {
         Ok(written) => written,
         // Another run took the copy: this run touches nothing of it any more,
-        // or it would put its files back over the work of the other run.
-        Err(error) if error == LOCK_LOST => return Err(error),
+        // or it would put its files back over the work of the other run. A
+        // push whose result is not known keeps its commit, its uploads and
+        // its journal: the next run settles it (issue 224).
+        Err(error) if error == LOCK_LOST || error.contains(PUSH_NOT_KNOWN) => return Err(error),
         Err(error) => {
             // An upload that stays would be public with no entry.
             let kept = uploads.take_back(
@@ -3510,7 +3512,9 @@ fn take_down_locked(
         own_lock,
     ) {
         // Another run took the copy: this run touches nothing of it any more.
-        if error == LOCK_LOST {
+        // A push whose result is not known keeps its commit and its journal:
+        // the next run settles it (issue 224).
+        if error == LOCK_LOST || error.contains(PUSH_NOT_KNOWN) {
             return Err(error);
         }
         let files = put_copy_back(
@@ -4130,7 +4134,9 @@ fn commit_edit(
     );
     if let Err(error) = write_and_push(device, &mut journal, files, &message, own_lock) {
         // Another run took the copy: this run touches nothing of it any more.
-        if error == LOCK_LOST {
+        // A push whose result is not known keeps its commit and its journal:
+        // the next run settles it (issue 224).
+        if error == LOCK_LOST || error.contains(PUSH_NOT_KNOWN) {
             return Err(error);
         }
         let files = put_copy_back(

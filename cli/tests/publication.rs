@@ -767,6 +767,142 @@ fn a_refused_push_leaves_the_vault_the_copy_and_the_content_store_as_they_were()
     assert_eq!(git(&["--git-dir", remote, "rev-parse", "main"]), before.3);
 }
 
+/// A push that arrived, but whose answer was lost (issue 224): git fails, and
+/// the program asks the content store whether the commit of the run arrived.
+/// The expectations are the ones of `publication.spec.ts`.
+fn journal_of(setup: &Setup) -> PathBuf {
+    setup
+        .copy
+        .join(".git")
+        .join("vault-publish")
+        .join("journal.json")
+}
+
+fn store_main(setup: &Setup) -> String {
+    let remote = text(setup.stores.content_store());
+    git(&["--git-dir", remote, "rev-parse", "main"])
+}
+
+#[test]
+fn a_push_whose_answer_was_lost_counts_as_done_when_the_commit_arrived() {
+    let setup = set_up();
+    let id = setup.plan(NOTE);
+    let before = store_main(&setup);
+    setup.stores.set_network(&setup.copy, "arrives", false);
+
+    let output = setup.run("publish", &["--plan", &id, "--time", TIME]);
+
+    assert!(output.status.success(), "{}", errors_of(&output));
+    assert!(read(&setup.vault.join(NOTE)).contains("public_note: true"));
+    let head = git(&["-C", text(&setup.copy), "rev-parse", "HEAD"]);
+    assert_eq!(store_main(&setup), head);
+    let remote = text(setup.stores.content_store());
+    assert_eq!(git(&["--git-dir", remote, "rev-parse", "main^"]), before);
+    assert_eq!(git(&["-C", text(&setup.copy), "status", "--porcelain"]), "");
+    assert!(!journal_of(&setup).exists());
+
+    // The same note again: it has no change, and nothing is pushed.
+    setup.stores.set_network(&setup.copy, "answers", false);
+    let again = setup.run("plan", &[]);
+    assert!(again.status.success(), "{}", errors_of(&again));
+    let plan: serde_json::Value = serde_json::from_slice(&again.stdout).expect("JSON");
+    assert_eq!(plan["plan"]["publish"], serde_json::json!([]));
+}
+
+#[test]
+fn a_push_whose_result_is_not_known_keeps_its_commit_and_the_next_run_finds_that_it_arrived() {
+    let setup = set_up();
+    let id = setup.plan(NOTE);
+    let before = store_main(&setup);
+    setup.stores.set_network(&setup.copy, "arrives", true);
+
+    let output = setup.run("publish", &["--plan", &id, "--time", TIME]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        errors_of(&output).contains("not known"),
+        "{}",
+        errors_of(&output)
+    );
+    let head = git(&["-C", text(&setup.copy), "rev-parse", "HEAD"]);
+    assert_eq!(store_main(&setup), head);
+    assert_eq!(read(&setup.copy.join("notes").join(NOTE)), NOTE_TEXT);
+    assert!(read(&journal_of(&setup)).contains(&format!("\"plan\": \"{id}\"")));
+    assert!(!read(&setup.vault.join(NOTE)).contains("public_note: true"));
+
+    // The next run reaches the content store: the push arrived, so the run is
+    // done, and the next publication corrects the property.
+    setup.stores.set_network(&setup.copy, "answers", false);
+    let next = setup.run("plan", &[]);
+    assert!(next.status.success(), "{}", errors_of(&next));
+    let plan: serde_json::Value = serde_json::from_slice(&next.stdout).expect("JSON");
+    let next_id = plan["id"].as_str().expect("an id").to_owned();
+    let published = setup.run(
+        "publish",
+        &["--plan", &next_id, "--time", "2031-04-01T09:00:00Z"],
+    );
+
+    assert!(published.status.success(), "{}", errors_of(&published));
+    assert!(read(&setup.vault.join(NOTE)).contains("public_note: true"));
+    assert_eq!(store_main(&setup), head);
+    let remote = text(setup.stores.content_store());
+    assert_eq!(git(&["--git-dir", remote, "rev-parse", "main^"]), before);
+    assert!(!journal_of(&setup).exists());
+}
+
+#[test]
+fn a_push_whose_result_is_not_known_and_did_not_arrive_is_taken_back_by_the_next_run() {
+    let setup = set_up();
+    let id = setup.plan(NOTE);
+    let before = store_main(&setup);
+    setup.stores.set_network(&setup.copy, "drops", true);
+
+    let output = setup.run("publish", &["--plan", &id, "--time", TIME]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        errors_of(&output).contains("not known"),
+        "{}",
+        errors_of(&output)
+    );
+    let made = git(&["-C", text(&setup.copy), "rev-parse", "HEAD"]);
+    assert_ne!(made, before);
+    assert!(read(&journal_of(&setup)).contains(&format!("\"plan\": \"{id}\"")));
+
+    // The next run takes the commit back, never pushes it, and publishes the
+    // note again from the vault.
+    setup.stores.set_network(&setup.copy, "answers", false);
+    let again = setup.plan(NOTE);
+    assert_eq!(git(&["-C", text(&setup.copy), "rev-parse", "HEAD"]), before);
+    // Another time of the run: the commit of this run is another commit.
+    let published = setup.run(
+        "publish",
+        &["--plan", &again, "--time", "2031-04-01T09:00:00Z"],
+    );
+
+    assert!(published.status.success(), "{}", errors_of(&published));
+    assert!(read(&setup.vault.join(NOTE)).contains("public_note: true"));
+    assert_ne!(store_main(&setup), made);
+    let remote = text(setup.stores.content_store());
+    assert_eq!(git(&["--git-dir", remote, "rev-parse", "main^"]), before);
+}
+
+#[test]
+fn a_push_that_dropped_before_it_arrived_is_taken_back_at_once() {
+    let setup = set_up();
+    let id = setup.plan(NOTE);
+    let head = git(&["-C", text(&setup.copy), "rev-parse", "HEAD"]);
+    setup.stores.set_network(&setup.copy, "drops", false);
+
+    let output = setup.run("publish", &["--plan", &id, "--time", TIME]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(errors_of(&output).contains("Nothing is published"));
+    assert_eq!(git(&["-C", text(&setup.copy), "rev-parse", "HEAD"]), head);
+    assert_eq!(git(&["-C", text(&setup.copy), "status", "--porcelain"]), "");
+    assert!(!journal_of(&setup).exists());
+}
+
 /// Another device pushes between the fetch of the publication and its push
 /// (issue 36, PUB-94, PUB-97). The author pulls, and the next run publishes on
 /// top of the other device, with no forced push.

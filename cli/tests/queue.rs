@@ -2189,10 +2189,12 @@ fn refuse_moves_after_a_commit(copy: &Path) {
         (
             "reference-transaction",
             // The first move after the commit is its seal (R104): it goes
-            // through, so that the push and the undo come after it.
+            // through, so that the push and the undo come after it. The fetch
+            // after the failed push moves only refs/remotes: it goes through
+            // too (issue 224).
             concat!(
                 "#!/bin/sh\n",
-                "if [ \"$1\" = prepared ] && [ -f .git/committed ]; then\n",
+                "if [ \"$1\" = prepared ] && [ -f .git/committed ] && grep -qv \" refs/remotes/\"; then\n",
                 "    [ -f .git/sealed ] && exit 1\n",
                 "    touch .git/sealed\n",
                 "fi\n",

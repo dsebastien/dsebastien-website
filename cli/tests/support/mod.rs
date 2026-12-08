@@ -146,6 +146,47 @@ impl TestStores {
         }
     }
 
+    /// Sets what the network does to the pushes and the fetches of the copy
+    /// (issue 224), with real git, as `setNetwork` of `packages/testing`.
+    /// `push`: `answers` (a normal push), `arrives` (the content store gets
+    /// the commit, but the answer is lost, so git fails) or `drops` (the
+    /// connection drops before the content store gets it). With
+    /// `fetch_fails`, the content store cannot be reached for a fetch from the
+    /// end of a push that fails.
+    pub fn set_network(&self, copy: &Path, push: &str, fetch_fails: bool) {
+        let in_copy = |args: &[&str]| {
+            let mut all = vec!["-C", text(copy)];
+            all.extend_from_slice(args);
+            git_unsealed(&all)
+        };
+        in_copy(&["config", "protocol.ext.allow", "always"]);
+        in_copy(&["remote", "set-url", "origin", text(&self.content_store)]);
+        if push == "answers" {
+            in_copy(&["config", "remote.origin.pushurl", text(&self.content_store)]);
+            return;
+        }
+        // The remote program of a push that fails: it runs the receive of
+        // git, or not, then cuts the fetches of the copy when it is named,
+        // then fails.
+        let script = self.root.join("lost-push.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\nif [ \"$1\" = arrives ]; then git receive-pack \"$2\"; fi\nif [ \"$3\" != - ]; then git -C \"$3\" remote set-url origin \"$4\" >/dev/null 2>&1; fi\nexit 1\n",
+        )
+        .expect("the program is written");
+        let cut = if fetch_fails {
+            format!("{} {}", text(copy), text(&self.root.join("unreachable")))
+        } else {
+            "-".to_owned()
+        };
+        let url = format!(
+            "ext::sh {} {push} {} {cut}",
+            text(&script),
+            text(&self.content_store)
+        );
+        in_copy(&["config", "remote.origin.pushurl", &url]);
+    }
+
     /// An empty folder that stands for the object storage.
     pub fn attachment_storage(&self) -> &Path {
         &self.attachment_storage
