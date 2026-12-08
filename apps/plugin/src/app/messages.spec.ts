@@ -149,9 +149,17 @@ describe('the ways out of an error', () => {
 })
 
 // The Starter Kit that gives no note types (issue 219): the view shows a
-// plain message, and the technical text goes to the console only.
+// plain message, and the technical text goes to the console only. The
+// message depends on the step that asked: a check reads only, a step that
+// would publish or change something stopped before it did, and the check
+// after a run that succeeded says that the run is done.
 describe('the message of a Starter Kit that gives no note types', () => {
     const STOPPED = 'This step stopped before it published or changed anything.'
+    const NOT_READY =
+        'The note types are not ready yet: Obsidian has not indexed all the notes. The lists refresh by themselves when it is ready.'
+    const CHECK = { kind: 'check' } as const
+    const CHANGE = { kind: 'change' } as const
+    const AFTER = { kind: 'after', done: 'The publication is done.' } as const
 
     /** The error of `noteTypesOf` when the port throws this error. */
     async function failureOf(error: Error): Promise<unknown> {
@@ -160,28 +168,53 @@ describe('the message of a Starter Kit that gives no note types', () => {
         )
     }
 
-    test('says that the notes are not indexed yet after the retries, and what to do', async () => {
+    test('a check that ends busy: the plain "not ready" line, with no call to action', async () => {
         const technical = 'the Obsidian Starter Kit plugin gave an error: Obsidian has not indexed'
         const error = await failureOf(new StarterKitProblem('busy', technical))
 
-        const message = starterKitText(error)
+        const message = starterKitText(error, CHECK)
 
-        expect(message?.text).toBe(
-            `The note types are not ready: Obsidian has not indexed all the notes yet. ${STOPPED} Wait a moment, then click Refresh.`
-        )
+        expect(message?.text).toBe(NOT_READY)
+        expect(message?.busy).toBe(true)
         expect(message?.technical).toContain(technical)
     })
 
-    test('says that the plugin is not enabled, or too old', async () => {
+    test('the check after a run that succeeded says that the run is done', async () => {
+        const busy = await failureOf(new StarterKitProblem('busy', 'not indexed'))
+        const missing = await failureOf(new StarterKitProblem('not enabled', 'not enabled'))
+
+        expect(starterKitText(busy, AFTER)?.text).toBe(`The publication is done. ${NOT_READY}`)
+        expect(starterKitText(missing, AFTER)?.text).toBe(
+            'The publication is done. The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. Enable the plugin, then click Refresh.'
+        )
+        for (const error of [busy, missing]) {
+            expect(starterKitText(error, AFTER)?.text).not.toContain(STOPPED)
+        }
+    })
+
+    test('a step that would publish or change something says that it stopped before', async () => {
+        const busy = await failureOf(new StarterKitProblem('busy', 'not indexed'))
+
+        expect(starterKitText(busy, CHANGE)?.text).toBe(
+            `The note types are not ready yet: Obsidian has not indexed all the notes. ${STOPPED} Try again in a moment.`
+        )
+        expect(starterKitText(busy, CHANGE)?.busy).toBe(true)
+    })
+
+    test('says that the plugin is not enabled, or too old, with what to do', async () => {
         const missing = await failureOf(new StarterKitProblem('not enabled', 'not enabled'))
         const old = await failureOf(new StarterKitProblem('too old', 'no recognizeNoteTypes'))
 
-        expect(starterKitText(missing)?.text).toBe(
+        expect(starterKitText(missing, CHECK)?.text).toBe(
+            'The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. Enable the plugin, then click Refresh.'
+        )
+        expect(starterKitText(missing, CHANGE)?.text).toBe(
             `The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. ${STOPPED} Enable the plugin, then click Refresh.`
         )
-        expect(starterKitText(old)?.text).toBe(
+        expect(starterKitText(old, CHANGE)?.text).toBe(
             `The Obsidian Starter Kit plugin is too old to give the note types. ${STOPPED} Update the plugin, then click Refresh.`
         )
+        expect(starterKitText(old, CHANGE)?.busy).toBe(false)
     })
 
     test('gives no technical text in the message of another error', async () => {
@@ -189,7 +222,7 @@ describe('the message of a Starter Kit that gives no note types', () => {
             new StarterKitProblem('failed', 'the plugin gave an error: not a note: "C.txt"')
         )
 
-        const message = starterKitText(error)
+        const message = starterKitText(error, CHANGE)
 
         expect(message?.text).toBe(
             `The Obsidian Starter Kit could not give the note types. ${STOPPED} Click Refresh to try again. If it fails again, the console of Obsidian shows the details.`
@@ -204,21 +237,21 @@ describe('the message of a Starter Kit that gives no note types', () => {
             ['A.md']
         ).catch((caught: unknown) => caught)
 
-        expect(starterKitText(error)?.text).toBe(
-            `The Obsidian Starter Kit gave note types that Vault Publish cannot read. ${STOPPED} Update both plugins, then click Refresh. If it fails again, the console of Obsidian shows the details.`
+        expect(starterKitText(error, CHECK)?.text).toBe(
+            'The Obsidian Starter Kit gave note types that Vault Publish cannot read. Update both plugins, then click Refresh. If it fails again, the console of Obsidian shows the details.'
         )
     })
 
     test('gives the plain message of another error of the note types, from any port', async () => {
         const error = await failureOf(new Error('the file of answers cannot be read'))
 
-        expect(starterKitText(error)?.text).toContain(
+        expect(starterKitText(error, CHECK)?.text).toContain(
             'The Obsidian Starter Kit could not give the note types.'
         )
     })
 
     test('leaves every other error as it is', () => {
-        expect(starterKitText(new Error('check the vault first'))).toBeUndefined()
-        expect(starterKitText('it failed')).toBeUndefined()
+        expect(starterKitText(new Error('check the vault first'), CHECK)).toBeUndefined()
+        expect(starterKitText('it failed', CHANGE)).toBeUndefined()
     })
 })

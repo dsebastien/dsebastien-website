@@ -156,19 +156,36 @@ export function waysOut(error: string): WaysOut {
     }
 }
 
-/** The sentence of every message of the Starter Kit: no failure of the note types writes anything. */
+/** The sentence of a step that would publish or change something: no failure of the note types writes anything. */
 const STOPPED = 'This step stopped before it published or changed anything.'
 
 /** The last sentence of a message whose cause only the technical text names. */
 const DETAILS = 'If it fails again, the console of Obsidian shows the details.'
 
 /**
- * The message for the author of a Starter Kit that gave no note types
- * (issue 219): what does not work, that nothing was written, and what to
- * do, with no technical text. `technical` is the text for the console.
- * `undefined` for every other error.
+ * The step whose question to the Starter Kit failed (issue 219): a check,
+ * which reads only; a step that would publish or change something; or the
+ * check after a run that succeeded, with the sentence that says so.
  */
-export function starterKitText(error: unknown): { text: string; technical: string } | undefined {
+export type FailedStep =
+    | { readonly kind: 'check' }
+    | { readonly kind: 'change' }
+    | { readonly kind: 'after'; readonly done: string }
+
+/**
+ * The message for the author of a Starter Kit that gave no note types
+ * (issue 219): what does not work, and what to do, with no technical text.
+ * A step that would publish or change something says that it stopped
+ * before it did; the check after a run that succeeded says that the run is
+ * done. When Obsidian still indexed the notes after every retry (`busy`), a
+ * check asks nothing of the author: the plugin checks again by itself.
+ * `technical` is the text for the console. `undefined` for every other
+ * error.
+ */
+export function starterKitText(
+    error: unknown,
+    step: FailedStep
+): { text: string; technical: string; busy: boolean } | undefined {
     const messages: string[] = []
     const seen = new Set<unknown>()
     for (let current = error; current instanceof Error && !seen.has(current);) {
@@ -185,32 +202,49 @@ export function starterKitText(error: unknown): { text: string; technical: strin
     const technical = messages
         .filter((message, index) => index === 0 || !messages[0]?.includes(message))
         .join(' <- ')
-    if (unreadable) {
-        return {
-            text: `The Obsidian Starter Kit gave note types that Vault Publish cannot read. ${STOPPED} Update both plugins, then click Refresh. ${DETAILS}`,
-            technical
-        }
-    }
+    const busy = !unreadable && kind === 'busy'
+    const [problem, action] = unreadable
+        ? [
+              'The Obsidian Starter Kit gave note types that Vault Publish cannot read.',
+              `Update both plugins, then click Refresh. ${DETAILS}`
+          ]
+        : problemOf(kind, step)
+    const parts =
+        step.kind === 'change'
+            ? [problem, STOPPED, action]
+            : step.kind === 'after'
+              ? [step.done, problem, action]
+              : [problem, action]
+    return { text: parts.join(' '), technical, busy }
+}
+
+/** What does not work, and what to do, for each kind of error of the Starter Kit. */
+function problemOf(
+    kind: ReturnType<typeof starterKitProblemOf>,
+    step: FailedStep
+): [problem: string, action: string] {
     switch (kind) {
         case 'busy':
-            return {
-                text: `The note types are not ready: Obsidian has not indexed all the notes yet. ${STOPPED} Wait a moment, then click Refresh.`,
-                technical
-            }
+            return [
+                'The note types are not ready yet: Obsidian has not indexed all the notes.',
+                step.kind === 'change'
+                    ? 'Try again in a moment.'
+                    : 'The lists refresh by themselves when it is ready.'
+            ]
         case 'not enabled':
-            return {
-                text: `The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. ${STOPPED} Enable the plugin, then click Refresh.`,
-                technical
-            }
+            return [
+                'The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types.',
+                'Enable the plugin, then click Refresh.'
+            ]
         case 'too old':
-            return {
-                text: `The Obsidian Starter Kit plugin is too old to give the note types. ${STOPPED} Update the plugin, then click Refresh.`,
-                technical
-            }
+            return [
+                'The Obsidian Starter Kit plugin is too old to give the note types.',
+                'Update the plugin, then click Refresh.'
+            ]
         default:
-            return {
-                text: `The Obsidian Starter Kit could not give the note types. ${STOPPED} Click Refresh to try again. ${DETAILS}`,
-                technical
-            }
+            return [
+                'The Obsidian Starter Kit could not give the note types.',
+                `Click Refresh to try again. ${DETAILS}`
+            ]
     }
 }

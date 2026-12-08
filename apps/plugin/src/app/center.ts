@@ -82,6 +82,7 @@ import type {
     WithheldCards
 } from '../publishing/tool.ts'
 import { isolateName, starterKitText } from './messages.ts'
+import type { FailedStep } from './messages.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
@@ -162,6 +163,26 @@ export interface CenterHost {
      * follows. Read at each check. Without it, the view does not say it.
      */
     destination?(): Promise<Destination>
+    /**
+     * Runs `run` once after `ms` milliseconds, for the background retry of a
+     * check while Obsidian indexes the notes (issue 219). It gives the cancel.
+     * Without it, there is no background retry.
+     */
+    later?(ms: number, run: () => void): () => void
+    /** True while the publication center is open. Without it, it counts as open. */
+    viewOpen?(): boolean
+}
+
+/** The wait before the background retry of a check that found the note types not ready (issue 219). */
+export const NOT_READY_RETRY = 30 * 1000
+
+/** The sentence of the check after a run that succeeded, by activity (issue 219). */
+const DONE: Partial<Record<Activity, string>> = {
+    'publishing': 'The publication is done.',
+    'taking down': 'The takedown is done.',
+    'editing': 'The change is done.',
+    'pulling': 'The pull is done.',
+    'unlocking': 'The lock is removed.'
 }
 
 /** A note whose state property a run wrote: set when `published`, else removed. */
@@ -489,6 +510,12 @@ export interface CenterState {
     /** The message of the last failure, until the next activity. */
     readonly error?: string
     /**
+     * The line of the note types that are not ready (issue 219): Obsidian
+     * still indexed the notes after every retry of a check. The plugin checks
+     * again by itself, and the line goes at the end of a check that succeeds.
+     */
+    readonly notReady?: string
+    /**
      * The message of the last publication, unpublish or takedown that
      * failed, until the author closes it or the next one starts: another
      * activity never takes it away (the run log keeps it too).
@@ -551,16 +578,21 @@ const warned = new WeakSet<object>()
  * types gets a plain message (issue 219): its technical text goes to the
  * console only, once.
  */
-function messageOf(error: unknown): string {
-    const plain = starterKitText(error)
+function messageOf(error: unknown, step: FailedStep = { kind: 'check' }): string {
+    return plainOf(error, step).text
+}
+
+/** The message of an error for the view, and whether Obsidian still indexes the notes (issue 219). */
+function plainOf(error: unknown, step: FailedStep): { text: string; busy: boolean } {
+    const plain = starterKitText(error, step)
     if (plain === undefined) {
-        return error instanceof Error ? error.message : 'it failed'
+        return { text: error instanceof Error ? error.message : 'it failed', busy: false }
     }
     if (typeof error === 'object' && error !== null && !warned.has(error)) {
         warned.add(error)
         console.warn(`Vault Publish: ${plain.technical}`)
     }
-    return plain.text
+    return plain
 }
 
 /**
@@ -731,6 +763,10 @@ export class PublicationCenter {
     #current: Promise<void> = Promise.resolve()
     /** The check that the author or a command asked and that runs now: a second request joins it (issue 149). */
     #checking: Promise<RunResult> | undefined
+    /** The cancel of the background retry that waits (issue 219). */
+    #retry: (() => void) | undefined
+    /** True during a background retry: it writes no line in the log, but its success. */
+    #quiet = false
     /** The tick of the last count of a step that the state got (`PROGRESS_INTERVAL`). */
     #progressAt = 0
     /** False after a run changed the copy, until the next check: the queue is old then. */
@@ -1445,9 +1481,21 @@ export class PublicationCenter {
                         this.host.owedRefresh?.save(false)
                     }
                 } catch (error) {
-                    failure = messageOf(error)
-                    this.#log(`${name} failed: ${failure}`)
-                    this.#set(pushes ? { error: failure, failure } : { error: failure })
+                    // A check only reads; every other step could publish or change something.
+                    const plain = plainOf(error, {
+                        kind: activity === 'checking' ? 'check' : 'change'
+                    })
+                    failure = plain.text
+                    if (plain.busy && activity === 'checking') {
+                        this.#notReady(`${name} failed: ${failure}`, failure)
+                    } else {
+                        // Another error of a check replaces the line of the note types (issue 219).
+                        if (activity === 'checking') {
+                            this.#ready()
+                        }
+                        this.#log(`${name} failed: ${failure}`)
+                        this.#set(pushes ? { error: failure, failure } : { error: failure })
+                    }
                 } finally {
                     if (waiting !== undefined) {
                         this.#duringRun = undefined
@@ -1470,10 +1518,20 @@ export class PublicationCenter {
                         await this.#check(after === 'agent')
                         seen = this.#seen
                     } catch (error) {
-                        this.#log(`Check failed: ${messageOf(error)}`)
-                        failure ??= messageOf(error)
-                        if (this.#state.error === undefined) {
-                            this.#set({ error: messageOf(error) })
+                        // After a run that succeeded, the message says that it is done (issue 219).
+                        const done = failure === undefined ? DONE[activity] : undefined
+                        const plain = plainOf(
+                            error,
+                            done === undefined ? { kind: 'check' } : { kind: 'after', done }
+                        )
+                        if (plain.busy) {
+                            this.#notReady(`Check failed: ${plain.text}`, plain.text)
+                        } else {
+                            this.#log(`Check failed: ${plain.text}`)
+                            failure ??= plain.text
+                            if (this.#state.error === undefined) {
+                                this.#set({ error: plain.text })
+                            }
                         }
                     } finally {
                         this.#seen = undefined
@@ -1532,7 +1590,9 @@ export class PublicationCenter {
      */
     async #check(keepTicked = false, full = false): Promise<void> {
         const startedAt = this.host.now()
-        this.#log(full ? 'Full check started' : 'Check started', startedAt)
+        if (!this.#quiet) {
+            this.#log(full ? 'Full check started' : 'Check started', startedAt)
+        }
         // The edits before this check: they are marks again when it fails.
         const before = this.#changed
         this.#changed = new Set()
@@ -1596,6 +1656,60 @@ export class PublicationCenter {
             }
         }
         this.#checkedSources = now
+    }
+
+    /**
+     * Shows the line of the note types that are not ready (issue 219), and
+     * asks for a retry in the background. A background retry that finds them
+     * still not ready writes nothing in the log. The first line stays: after
+     * a run, it says that the run is done.
+     */
+    #notReady(line: string, text: string): void {
+        if (!this.#quiet) {
+            this.#log(line)
+        }
+        this.#set({ notReady: this.#state.notReady ?? text })
+        this.#scheduleRetry()
+    }
+
+    /**
+     * Checks again in `NOT_READY_RETRY` milliseconds while the line of the
+     * note types that are not ready shows and the publication center is
+     * open (issue 219). A closed view needs none: its opening checks again.
+     */
+    #scheduleRetry(): void {
+        if (this.host.later === undefined || this.#retry !== undefined) {
+            return
+        }
+        this.#retry = this.host.later(NOT_READY_RETRY, () => {
+            this.#retry = undefined
+            if (this.#state.notReady === undefined || this.host.viewOpen?.() === false) {
+                return
+            }
+            if (this.#state.activity !== 'idle') {
+                this.#scheduleRetry()
+                return
+            }
+            this.#quiet = true
+            void this.check().finally(() => {
+                this.#quiet = false
+            })
+        })
+    }
+
+    /** Removes the line of the note types that are not ready, and its retry (issue 219). */
+    #ready(): void {
+        if (this.#state.notReady !== undefined) {
+            const { notReady: _ready, ...rest } = this.#state
+            this.#state = rest
+        }
+        this.stopRetries()
+    }
+
+    /** Stops the background retry that waits, when the plugin unloads (issue 219). */
+    stopRetries(): void {
+        this.#retry?.()
+        this.#retry = undefined
     }
 
     /**
@@ -1680,6 +1794,8 @@ export class PublicationCenter {
         this.#refreshedTexts.clear()
         this.#writtenWithoutHash.clear()
         this.#fresh = true
+        // The note types are ready again: the line goes, and so does the retry (issue 219).
+        this.#ready()
         this.#set({
             queue,
             edits,
@@ -1977,7 +2093,7 @@ export class PublicationCenter {
             try {
                 await this.#takedownWork(paths, shown, done)
             } catch (error) {
-                const failure = messageOf(error)
+                const failure = messageOf(error, { kind: 'change' })
                 this.#log(`Takedown failed: ${failure}`)
                 this.#set({ error: failure, failure })
             }

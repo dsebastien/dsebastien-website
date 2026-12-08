@@ -169,6 +169,14 @@ export class VaultPublishPlugin extends Plugin {
             stat: (path) => this.#statOf(path),
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
+            // The background retry of a check while Obsidian indexes the notes (issue 219).
+            later: (ms, run) => {
+                const id = window.setTimeout(run, ms)
+                return () => {
+                    window.clearTimeout(id)
+                }
+            },
+            viewOpen: () => this.app.workspace.getLeavesOfType(VIEW_TYPE).length > 0,
             // The links and the tags of the metadata cache: the refresh after
             // a run asks only the notes whose list can change (R131).
             links: () =>
@@ -337,6 +345,8 @@ export class VaultPublishPlugin extends Plugin {
     }
 
     override onunload(): void {
+        // The plugin can unload before its load made the center.
+        ;(this.center as PublicationCenter | undefined)?.stopRetries()
         // After the restart that runs, so that no server stays open.
         void this.#restarting.then(() => this.#mcp?.stop())
     }
