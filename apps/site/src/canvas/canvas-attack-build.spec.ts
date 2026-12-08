@@ -35,7 +35,7 @@ const SITEMAP_LINE =
     '  <url><loc>https://notes.dsebastien.net/50+Field+guide/Bed+layout.canvas</loc><lastmod>2031-04-01T08:00:00Z</lastmod></url>\n'
 /** The row of the published canvas in the recent list of the added pages, with its badge (issue 173, D20). */
 const RECENT_ROW =
-    '<li class="min-w-0" aria-posinset="1" aria-setsize="2"><a class="card-link h-full" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span><span class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></a></li>'
+    '<li class="min-w-0" aria-posinset="1" aria-setsize="2"><a class="card-link flex h-full flex-col justify-between gap-2" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span><span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></a></li>'
 /**
  * What the full-text index reads of the page of the stale canvas (issue 173,
  * D18): its title and its list, the text card, the label of its edge and the

@@ -338,11 +338,11 @@ describe('the lists (D20)', () => {
             ]
                 .map(
                     ([path = '', title = '']) =>
-                        `<li><a class="card-link h-full" href="${path}" data-listed-note><span class="font-semibold break-words">${title}</span><span class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-05-01" data-listed-date>2031-05-01</time></span></span></a></li>`
+                        `<li><a class="card-link flex h-full flex-col justify-between gap-2" href="${path}" data-listed-note><span class="font-semibold break-words">${title}</span><span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-05-01" data-listed-date>2031-05-01</time></span></span></a></li>`
                 )
                 .concat(
                     // The note that keeps the address of the canvas with no page: no badge.
-                    `<li><a class="card-link h-full" href="${SHADOW_PATH}" data-listed-note><span class="font-semibold break-words">Shadow board</span></a></li>`
+                    `<li><a class="card-link flex h-full flex-col justify-between gap-2" href="${SHADOW_PATH}" data-listed-note><span class="font-semibold break-words">Shadow board</span></a></li>`
                 )
         )
         // A canvas that never changed after its first publication is not in
