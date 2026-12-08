@@ -245,11 +245,14 @@ describe('properties panel of a note page (PAGE-02)', () => {
         expect(textOf(select('dd', rowOf(ADA, 'date_of_birth')) ?? undefined)).toBe('1961-04-12')
     })
 
-    test('runs the script of the panel right after the panel', () => {
+    // The panel keeps no state, so its script need not run before the first
+    // paint: it is a part of the shared script, which the page names (issue 232).
+    test('runs the script of the panel as a part of the shared script', () => {
         const html = sources.get(FILM) ?? ''
         const end = html.indexOf('</details>', html.indexOf('data-properties'))
 
-        expect(html.slice(end, end + 200)).toMatch(/^<\/details>\s*<script>/u)
+        expect(html.slice(end, end + 200)).not.toMatch(/^<\/details>\s*<script>/u)
+        expect(/data-parts="([^"]*)"/u.exec(html)?.[1]?.split(' ')).toContain('properties')
     })
 })
 

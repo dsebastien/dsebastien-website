@@ -145,18 +145,72 @@ describe('the budget of the bytes of a note page', () => {
         )
     })
 
-    test('fails when the scripts of the page, inline and in files, are above their budget', async () => {
+    // R141 (issue 232): the inline scripts, the shared script file and the
+    // other script files each have a budget of their own.
+    test('fails when the inline scripts and the other script files are above their budgets', async () => {
         const script = '/_astro/palette.js'
         const body = `<script type="module" src="${script}"></script><script>var a = "${noise(6_000, 2)}"</script>`
 
         const result = await checkNotePage(
             page({ body }),
-            files({ [script]: new TextEncoder().encode(`var b = "${noise(12_000, 3)}"`) })
+            files({ [script]: new TextEncoder().encode(`var b = "${noise(20_000, 3)}"`) })
         )
 
+        expect(result.measure.inlineScript).toBeGreaterThan(PAGE_BUDGET.inlineScriptBrotli)
         expect(result.measure.script).toBeGreaterThan(PAGE_BUDGET.scriptBrotli)
         expect(result.failures).toEqual([
+            `inline script: ${String(result.measure.inlineScript)} bytes with Brotli, the budget is 1500`,
             `script: ${String(result.measure.script)} bytes with Brotli, the budget is 10000`
+        ])
+    })
+
+    test('counts the inline scripts together, apart from the script files', async () => {
+        const script = '/_astro/palette.js'
+        const body = `<script type="module" src="${script}"></script><script>var a = 1</script>`
+        const bytes = new TextEncoder().encode(`var b = "${noise(2_000, 3)}"`)
+
+        const result = await checkNotePage(page({ body }), files({ [script]: bytes }))
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.inlineScript).toBe(
+            brotliSize(
+                new TextEncoder().encode(
+                    "document.documentElement.dataset.mode = 'dark'\nvar a = 1"
+                )
+            )
+        )
+        expect(result.measure.script).toBe(brotliSize(bytes))
+        expect(result.measure.sharedScript).toBe(0)
+    })
+
+    test('counts the shared script file (data-parts) once, in its own budget', async () => {
+        const shared = '/_astro/page.abcdefgh.js'
+        const module = '/_astro/palette.js'
+        const small = new TextEncoder().encode(`var s = "${noise(4_000, 6)}"`)
+        const body =
+            `<script defer src="${shared}" data-parts="reader"></script>` +
+            `<script type="module" src="${module}"></script>`
+        const read = files({ [shared]: small, [module]: new TextEncoder().encode('var m = 1') })
+
+        const result = await checkNotePage(page({ body }), read)
+
+        expect(result.failures).toEqual([])
+        expect(result.measure.sharedScript).toBe(brotliSize(small))
+        expect(result.measure.sharedScriptFiles).toEqual([shared])
+        expect(result.measure.scriptFiles).toEqual([module])
+        expect(result.measure.script).toBe(brotliSize(new TextEncoder().encode('var m = 1')))
+    })
+
+    test('fails when the shared script file is above its budget', async () => {
+        const shared = '/_astro/page.abcdefgh.js'
+        const body = `<script defer src="${shared}" data-parts="reader"></script>`
+        const big = new TextEncoder().encode(`var s = "${noise(12_000, 7)}"`)
+
+        const result = await checkNotePage(page({ body }), files({ [shared]: big }))
+
+        expect(result.measure.sharedScript).toBeGreaterThan(PAGE_BUDGET.sharedScriptBrotli)
+        expect(result.failures).toEqual([
+            `shared script: ${String(result.measure.sharedScript)} bytes with Brotli, the budget is 5500`
         ])
     })
 
@@ -399,7 +453,7 @@ describe('the script of a note page', () => {
 
         const result = await checkNotePage(page({ body }), files())
 
-        expect(result.failures.filter((line) => line.startsWith('script'))).toHaveLength(1)
+        expect(result.failures.filter((line) => line.startsWith('inline script'))).toHaveLength(1)
     })
 
     test('does not count data in a script element, such as structured data', async () => {
@@ -407,7 +461,7 @@ describe('the script of a note page', () => {
 
         const result = await checkNotePage(page({ body }), files())
 
-        expect(result.failures.filter((line) => line.startsWith('script'))).toEqual([])
+        expect(result.failures.filter((line) => line.includes('script'))).toEqual([])
     })
 })
 

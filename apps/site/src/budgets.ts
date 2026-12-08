@@ -30,8 +30,21 @@ export const PAGE_BUDGET = {
     stylesheets: 1,
     /** The CSS of the page, files and style elements, with Brotli (20,000 since R139; 12,350 by R133, issue 165). */
     cssBrotli: 20_000,
-    /** The script that loads with the page, inline and in files, with Brotli. */
+    /**
+     * The script files that load with the page, with Brotli, but the shared
+     * script file: the modules with their static imports, and the script of
+     * the analytics (R141, issue 232; before R141 it counted every script of
+     * the page, inline and in files).
+     */
     scriptBrotli: 10_000,
+    /** The inline scripts of the page, together, with Brotli: the scripts of the first paint (R141). */
+    inlineScriptBrotli: 1_500,
+    /**
+     * The shared script file of the pages (`page-script.ts`, the script with
+     * `data-parts`), with Brotli: counted once, as the browser keeps it
+     * between pages (R141).
+     */
+    sharedScriptBrotli: 5_500,
     /** The bytes of the one preloaded font file (WOFF2 is compressed already). */
     fontBytes: 40_000,
     /** The requests before the page shows: the page, its style sheet, its font. */
@@ -160,14 +173,21 @@ export interface PageMeasure {
     stylesheets: number
     /** The bytes of the CSS with Brotli. */
     css: number
-    /** The bytes of the script with Brotli. */
+    /** The bytes of the script files with Brotli, but the shared script file (R141). */
     script: number
+    /** The bytes of the inline scripts, together, with Brotli (R141). */
+    inlineScript: number
+    /** The bytes of the shared script file with Brotli, counted once (R141). */
+    sharedScript: number
     /**
      * The script files that count, in the order of the page: the files of the
      * script elements and of the `modulepreload` links, then the static
-     * imports of each module, followed (issue 89).
+     * imports of each module, followed (issue 89). The shared script file is
+     * apart, in `sharedScriptFiles`.
      */
     scriptFiles: string[]
+    /** The shared script files of the page (the script elements with `data-parts`): one on a page with scripts. */
+    sharedScriptFiles: string[]
     /** The preloaded font files. */
     fonts: { href: string; bytes: number }[]
     /**
@@ -267,6 +287,19 @@ export async function checkNotePage(
     const inline = scripts
         .filter((script) => typeof script.properties['src'] !== 'string')
         .map((script) => toText(script))
+    // The shared script of the pages (R141, issue 232): a classic script file
+    // with `data-parts`, which imports nothing. It has its own budget.
+    const shared = scripts.filter(
+        (script) =>
+            typeof script.properties['src'] === 'string' &&
+            script.properties['dataParts'] !== undefined
+    )
+    const sharedFiles = [
+        ...new Set(shared.map((script) => withoutFragment(String(script.properties['src']))))
+    ]
+    const sharedScript = (
+        await Promise.all(sharedFiles.map(async (address) => brotliSize(await readFile(address))))
+    ).reduce((total, bytes) => total + bytes, 0)
     // A module script loads its static imports with it, and each of them its
     // own (issue 89): every file counts once, with the files of the
     // `modulepreload` links. A dynamic `import()` loads later and does not count.
@@ -310,7 +343,9 @@ export async function checkNotePage(
     for (const element of elements) {
         const src = element.properties['src']
         const isModule = typeOf(element).trim().toLowerCase() === 'module'
-        if (scripts.includes(element) && typeof src === 'string') {
+        if (shared.includes(element)) {
+            continue
+        } else if (scripts.includes(element) && typeof src === 'string') {
             await visit(src, isModule)
         } else if (scripts.includes(element) && isModule) {
             await follow(toText(element), '', 'an inline module script')
@@ -318,8 +353,8 @@ export async function checkNotePage(
             await visit(hrefOf(element), true)
         }
     }
+    const inlineScript = inline.length === 0 ? 0 : brotliSize(encoder.encode(inline.join('\n')))
     const script =
-        (inline.length === 0 ? 0 : brotliSize(encoder.encode(inline.join('\n')))) +
         [...scriptFiles]
             .filter(([address]) => address !== analyticsScript)
             .reduce((total, [, bytes]) => total + brotliSize(bytes), 0) +
@@ -385,7 +420,10 @@ export async function checkNotePage(
         stylesheets: sheets.length,
         css,
         script,
+        inlineScript,
+        sharedScript,
         scriptFiles: [...scriptFiles.keys()],
+        sharedScriptFiles: sharedFiles,
         fonts: fonts.map(({ href, bytes }) => ({ href, bytes })),
         textFonts,
         requests,
@@ -410,6 +448,16 @@ export async function checkNotePage(
     if (measure.css > PAGE_BUDGET.cssBrotli) {
         failures.push(
             `CSS: ${String(measure.css)} bytes with Brotli, the budget is ${String(PAGE_BUDGET.cssBrotli)}`
+        )
+    }
+    if (measure.inlineScript > PAGE_BUDGET.inlineScriptBrotli) {
+        failures.push(
+            `inline script: ${String(measure.inlineScript)} bytes with Brotli, the budget is ${String(PAGE_BUDGET.inlineScriptBrotli)}`
+        )
+    }
+    if (measure.sharedScript > PAGE_BUDGET.sharedScriptBrotli) {
+        failures.push(
+            `shared script: ${String(measure.sharedScript)} bytes with Brotli, the budget is ${String(PAGE_BUDGET.sharedScriptBrotli)}`
         )
     }
     if (measure.script > PAGE_BUDGET.scriptBrotli) {

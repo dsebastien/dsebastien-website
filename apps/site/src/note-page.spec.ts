@@ -20,6 +20,7 @@ import { modeScript, modeSwitchScript } from './mode.ts'
 import { propertiesScript } from './properties-panel.ts'
 import { noteSheetsScript } from './note-sheets.ts'
 import { oldAnchorScript } from './rendering/anchors.ts'
+import { hashSource } from './page-policy.ts'
 
 // The first slice (issue 31), from the content store to a served page: the
 // build makes one page from a published note, and a plain local server serves
@@ -170,13 +171,15 @@ describe('build of a content store with one published note', () => {
     })
 
     // The page works without JavaScript (PAGE-01): its only inline scripts are
-    // the two of the mode (MODE-01), the one of the properties panel, which is
-    // a folding block without it (PAGE-02), and the one that reads an old
-    // heading anchor (URL-14), with no attribute. Its module files load after
-    // the page: the loader of the command palette (SRCH-08), whose control
-    // leads to the search page without it, and the newsletter bar (NEWS-01),
-    // which is hidden without it.
-    test('makes a page without JavaScript, but for the mode, the properties panel, the old anchors and the reader mode', async () => {
+    // the two of the first paint, the mode (MODE-01) and the reader mode
+    // (issue 4), with no attribute. The other scripts are parts of the shared
+    // script file (issue 232, R141), deferred, which the page names once: the
+    // properties panel, a folding block without it (PAGE-02), the old heading
+    // anchors (URL-14), the controls of the title band and the switches. Its
+    // module files load after the page: the loader of the command palette
+    // (SRCH-08), whose control leads to the search page without it, and the
+    // newsletter bar (NEWS-01), which is hidden without it.
+    test('makes a page without JavaScript, but for the mode, the reader mode and the shared script', async () => {
         const html = await readOutput(NOTE_FILE)
         const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)]
         // A data block is no script: its only one is the BreadcrumbList data (NAV-08).
@@ -196,14 +199,27 @@ describe('build of a content store with one published note', () => {
         const scripts = all
             .filter((match) => !modules.includes(match))
             .map(([whole, attributes = '', text = '']) => (attributes.trim() === '' ? text : whole))
-        const [head = '', readerHead = '', panel, ...rest] = scripts
-        // The script of the panel as the build wrote it (its run is tested in properties-panel.spec.ts).
-        expect(panel).toBe(propertiesScript)
-        expect(rest).toHaveLength(3)
-        expect(rest[2]).toBe(modeSwitchScript)
+        const [head = '', readerHead = '', shared = '', ...rest] = scripts
+        expect(rest).toEqual([])
+        // The shared script: a file of the build, kept for a year, named once,
+        // deferred, before the modules, with the parts of this page.
+        const sharedTag =
+            /^<script defer src="(\/_astro\/page\.[\w-]{8}\.js)" data-parts="([^"]*)"><\/script>$/u.exec(
+                shared
+            )
+        expect(sharedTag?.[2]).toBe('properties old-anchor reader note-sheets mode-switch')
+        expect(html.split(sharedTag?.[1] ?? '-')).toHaveLength(2)
+        expect(html.indexOf(shared)).toBeLessThan(html.indexOf('type="module"'))
+        const file = await readOutput(sharedTag?.[1] ?? '-')
+        // The parts as the build wrote them (their runs are tested in
+        // properties-panel.spec.ts, reader.spec.ts, note-sheets.spec.ts and
+        // build.spec.ts).
+        expect(file).toContain(propertiesScript)
+        expect(file).toContain(noteSheetsScript)
+        expect(file).toContain(modeSwitchScript)
+        expect(file).toContain('[data-reader-toggle]')
         // The reader mode (issue 4): the script of the head as the build wrote
-        // it shows the stored mode (its run is tested in reader.spec.ts), and the
-        // script of its controls comes before the script of the switches.
+        // it shows the stored mode (its run is tested in reader.spec.ts).
         const dataset: Record<string, string> = {}
         runInNewContext(readerHead, {
             localStorage: {
@@ -213,14 +229,12 @@ describe('build of a content store with one published note', () => {
             document: { documentElement: { dataset } }
         })
         expect(dataset).toMatchObject({ reader: 'on', readerSize: '24', readerFont: 'sans' })
-        expect(rest[1]).toContain('[data-reader-toggle]')
-        // The same script runs the sheets of a phone (issue 141; its run is tested in note-sheets.spec.ts).
-        expect(rest[1]?.endsWith(noteSheetsScript)).toBe(true)
         // The script of the old anchors holds a function as the build writes it
         // (its run is tested in rendering/page.spec.ts).
-        expect(rest[0]).toContain('function headingFor(headings, path)')
+        expect(file).toContain('function headingFor(headings, path)')
         expect(oldAnchorScript).toContain('function headingFor(headings, path)')
-        // The script as the build wrote it runs, and reads an old hash.
+        // The file as the build wrote it runs the part that the page names, and
+        // that part reads an old hash.
         let scrolled = ''
         const heading = {
             tagName: 'H2',
@@ -230,9 +244,10 @@ describe('build of a content store with one published note', () => {
                 scrolled = heading.id
             }
         }
-        runInNewContext(rest[0] ?? '', {
+        runInNewContext(file, {
             location: { hash: '#panels+a+review' },
             document: {
+                currentScript: { dataset: { parts: 'old-anchor' } },
                 getElementById: (id: string) => (id === heading.id ? heading : null),
                 querySelectorAll: () => [heading],
                 getElementsByName: () => []
@@ -244,6 +259,27 @@ describe('build of a content store with one published note', () => {
         // The head script holds the function as the build writes it (its run is tested in build.spec.ts).
         expect(head).toContain('localStorage.getItem("mode")')
         expect(modeScript).toContain('localStorage.getItem("mode")')
+    })
+
+    // SEC-01, issue 232: the page policy lists the hashes of the inline
+    // scripts that stay (the mode, the reader mode, and the field of the
+    // "not found" page), and none of the scripts of the shared file.
+    test('lists in the page policy only the hashes of the inline scripts that stay', async () => {
+        const html = await readOutput(NOTE_FILE)
+        const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)].map(
+            ([, text = '']) => text
+        )
+        expect(inline).toHaveLength(2)
+        const policy = await readOutput('-/page-policy.txt')
+        const hashes = (/script-src([^;]*)/u.exec(policy)?.[1] ?? '')
+            .trim()
+            .split(' ')
+            .filter((source) => source.startsWith("'sha256-"))
+        expect(hashes).toHaveLength(3)
+        for (const text of inline) expect(hashes).toContain(hashSource(text))
+        for (const text of [modeSwitchScript, propertiesScript, noteSheetsScript]) {
+            expect(hashes).not.toContain(hashSource(text))
+        }
     })
 
     // The properties are in the panel of the page (issue 48), never in the text of the note.

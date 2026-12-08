@@ -64,6 +64,13 @@ function scriptsOf(html: string): string[] {
 /** The loader of the command palette of the header (issue 122): a module file, deferred. */
 const PALETTE_LOADER = /^<script type="module" src="\/_astro\/PaletteLoader[^"]*\.js"><\/script>$/u
 
+/**
+ * The shared script of the pages (issue 232, R141): a deferred file of the
+ * build, named with the hash of its text, with the parts of the page.
+ */
+const SHARED_SCRIPT =
+    /^<script defer src="(\/_astro\/page\.[\w-]{8}\.js)" data-parts="([^"]*)"><\/script>$/u
+
 /** The text of each class attribute of a page, cut in classes. */
 function classesOf(html: string): Set<string> {
     return new Set(
@@ -88,15 +95,19 @@ describe('build of the empty site', () => {
         expect(html).toContain('<html lang="en"')
         expect(html).toContain('<h1')
         // The head script holds the function as the build writes it: the
-        // tests below run it. The switch script is the same text. The loader
-        // of the palette and the script of the network are module files:
-        // deferred, after the first paint.
-        const [head = '', palette = '', network = '', ...rest] = scriptsOf(html)
+        // tests below run it. The switch of the mode is a part of the shared
+        // script file (issue 232), in the head, deferred. The loader of the
+        // palette and the script of the network are module files: deferred,
+        // after the first paint.
+        const [head = '', shared = '', palette = '', network = '', ...rest] = scriptsOf(html)
+        const sharedTag = SHARED_SCRIPT.exec(shared)
+        expect(sharedTag?.[2]).toBe('mode-switch')
+        expect(await readOutput(sharedTag?.[1] ?? '-')).toContain(modeSwitchScript)
         expect(palette).toMatch(PALETTE_LOADER)
         expect(network).toMatch(
             /^<script type="module" src="\/_astro\/NetworkBackground[^"]+\.js"><\/script>$/u
         )
-        expect(rest).toEqual([modeSwitchScript])
+        expect(rest).toEqual([])
         expect(head).toContain('localStorage.getItem("mode")')
         expect(head.startsWith('{')).toBe(true)
         expect(modeScript.startsWith('{')).toBe(true)
@@ -318,9 +329,10 @@ describe('error pages', () => {
         expect(form?.[0] ?? '').toMatch(/<input[^>]*name="q"/u)
         expect(form?.[0] ?? '').not.toMatch(/<input[^>]*\svalue=/u)
         // The loader of the palette names nothing of a note (issue 122).
-        const [palette = '', ...rest] = scriptsOf(html).slice(1)
+        const [shared = '', palette = '', ...rest] = scriptsOf(html).slice(1)
+        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('mode-switch')
         expect(palette).toMatch(PALETTE_LOADER)
-        expect(rest).toEqual([modeSwitchScript])
+        expect(rest).toEqual([])
     })
 
     // Only the page with no script needs the mode of the system.

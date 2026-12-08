@@ -156,7 +156,7 @@ describe('the ads of the built site', () => {
         expect(productsOf(adOf(pageOf('/10 Garden/Rain barrel')))).not.toContain('barrel-workshop')
     })
 
-    test('each link of the ad carries the properties of cta_clicked, and the page runs the script', () => {
+    test('each link of the ad carries the properties of cta_clicked, and the page runs the script', async () => {
         const html = pageOf('/10 Garden/Drip irrigation')
         expect(adOf(html)).toContain(
             '<a class="card-link ad-card" href="https://store.example/product/water-wise-garden" target="_blank" rel="noopener" data-cta-product="water-wise-garden" data-cta-position="end" data-cta-slot="1" data-cta-page="10 Garden/Drip irrigation.md">'
@@ -164,7 +164,11 @@ describe('the ads of the built site', () => {
         expect(adOf(html)).toContain(
             'data-cta-product="rain-garden-kit" data-cta-position="end" data-cta-slot="0"'
         )
-        expect(html).toContain(`<script>${ctaScript}</script>`)
+        // The script of the ads is a part of the shared script (issue 232), which the page names.
+        const shared = /<script defer src="([^"]+)" data-parts="([^"]*)">/u.exec(html)
+        expect(shared?.[2]?.split(' ')).toContain('cta')
+        const file = join(outDir ?? '', 'good', 'dist', ...(shared?.[1] ?? '-').split('/'))
+        expect(await Bun.file(file).text()).toContain(ctaScript)
     })
 
     test('the ad is complete in the HTML and holds no image and no script, so it moves nothing', () => {
@@ -177,6 +181,7 @@ describe('the ads of the built site', () => {
         expect(adOf(html)).toBeUndefined()
         expect(html).not.toContain('data-cta-product')
         expect(html).not.toContain(ctaScript)
+        expect(/data-parts="([^"]*)"/u.exec(html)?.[1]?.split(' ')).not.toContain('cta')
     })
 })
 

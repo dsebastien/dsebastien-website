@@ -8,7 +8,6 @@ import {
     typeHubPath
 } from '@dsebastien-website/resolver'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
-import { ctaScript } from '../../../ads/cta.ts'
 import { BACKLINKS_ON_PAGE } from '../../../backlink-list.ts'
 import { noteTrail } from '../../../breadcrumb.ts'
 import Ad from '../../../components/Ad.astro'
@@ -23,16 +22,14 @@ import ReaderPanel from '../../../components/ReaderPanel.astro'
 import ReaderToggle from '../../../components/ReaderToggle.astro'
 import RelatedNotes from '../../../components/RelatedNotes.astro'
 import Page from '../../../layouts/Page.astro'
+import type { PagePart } from '../../../page-script.ts'
 import { propertiesOf } from '../../../properties.ts'
-import { videoPlayerScript } from '../../../link-previews/player.ts'
 import { publishedSite } from '../../../published-site.ts'
-import { oldAnchorScript } from '../../../rendering/anchors.ts'
 import { musicOf } from '../../../music/languages.ts'
 import { musicProperties } from '../../../music/page.ts'
 import { languageOf } from '../../../rendering/language.ts'
-import { sectionBarScript } from '../../../section-bar.ts'
 import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
-import { readerHeadScript, readerScript } from '../../../reader.ts'
+import { readerHeadScript } from '../../../reader.ts'
 import {
     GRAPH_SHEET_ID,
     OUTLINE_SHEET_ID,
@@ -40,7 +37,6 @@ import {
     READER_PANEL_ID
 } from '../../../rendering/anchors.ts'
 import { LOCAL_GRAPH_SHORTCUT } from '../../../graph/local-loader.ts'
-import { noteSheetsScript } from '../../../note-sheets.ts'
 import { PROPERTIES_SHORTCUT } from '../../../properties-panel.ts'
 import { STORE_CATALOG_URL } from '../../../site.ts'
 import { typeFamilyOf } from '../../../type-labels.ts'
@@ -106,6 +102,19 @@ const hub =
               path: typeHubPath(header.type.name, 1)
           }
 const trail = noteTrail({ name: header.heading, path: note.path }, hub)
+// The parts of the shared script (issue 232), each on the pages that need it,
+// as the inline scripts were: the panel and the bar of the current section,
+// an old hash, the controls of the title band (the reader mode and the sheets
+// of a phone), the ad clicks, and the player of the video cards (CARD-09).
+const parts: PagePart[] = [
+    ...(properties.length > 0 ? (['properties'] as const) : []),
+    ...(body.outline !== undefined ? (['section-bar'] as const) : []),
+    'old-anchor',
+    'reader',
+    'note-sheets',
+    ...(ad.length > 0 ? (['cta'] as const) : []),
+    ...(body.videos === true ? (['video-player'] as const) : [])
+]
 ---
 
 <Page
@@ -118,6 +127,7 @@ const trail = noteTrail({ name: header.heading, path: note.path }, hub)
     markdown={markdownPath(note.vaultPath)}
     bare
     reader
+    parts={parts}
 >
     {/* `data-heading` keeps the text of the H1 of the note, which an old hash names (URL-14). */}
     {/* The full-text search shows the title of the title index: the fallback title when */}
@@ -430,14 +440,7 @@ const trail = noteTrail({ name: header.heading, path: note.path }, hub)
             )}
         </div>
     </div>
-    {body.outline !== undefined && <script is:inline set:html={sectionBarScript} />}
     {(music.diagrams || music.tabs) && <Music properties={musicProperties(data)} />}
     {/* The newsletter bar, on note pages only (NEWS-01). */}
     <NewsletterBar />
-    <script is:inline set:html={oldAnchorScript} />
-    {/* One script for the controls of the title band: the reader mode and the sheets of a phone. */}
-    <script is:inline set:html={readerScript + noteSheetsScript} />
-    {ad.length > 0 && <script is:inline set:html={ctaScript} />}
-    {/* The player of the video cards, after a click (CARD-09). */}
-    {body.videos === true && <script is:inline set:html={videoPlayerScript} />}
 </Page>

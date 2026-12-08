@@ -165,8 +165,8 @@ export const readerHeadScript = `{
 }`
 
 /**
- * The script of the controls of the reader mode, at the end of the body of a
- * note page. Its controls keep their place from the first paint, invisible
+ * The script of the controls of the reader mode of a note page, a part of
+ * the shared script (`page-script.ts`), which runs when the page is parsed. Its controls keep their place from the first paint, invisible
  * (`invisible`) until it runs, so nothing moves when it shows them (CLS,
  * R57); a page with no script has no reader mode. Two toggles, one in the
  * title band and one in the header, which the style sheet shows only on a

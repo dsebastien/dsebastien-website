@@ -399,9 +399,13 @@ describe('the built site in a browser', () => {
         await context.close()
     })
 
-    // The gone page sends /410 with the path, like the "not found" page.
-    test('the gone page sends its view as /410', () => {
-        expect(gonePage).toContain(pageViewScript('gone'))
+    // The gone page sends /410 with the path, like the "not found" page: the
+    // part of the shared script (issue 232) that the page names.
+    test('the gone page sends its view as /410', async () => {
+        const shared = /<script defer src="([^"]+)" data-parts="([^"]*)">/u.exec(gonePage)
+        expect(shared?.[2]).toBe('gone-view mode-switch')
+        const file = join(outDir ?? '', 'dist', ...(shared?.[1] ?? '-').split('/'))
+        expect(await Bun.file(file).text()).toContain(pageViewScript('gone'))
     })
 
     test('a click on an ad sends cta_clicked with its five properties', async () => {

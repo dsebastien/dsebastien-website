@@ -5,7 +5,6 @@ import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
 import { CANVAS_LABEL, canvasDescription, holdsVideoCard } from '../../../canvas/canvas-pages.ts'
-import { videoPlayerScript } from '../../../link-previews/player.ts'
 import { fullTitle } from '../../../page-titles.ts'
 import { publishedSite } from '../../../published-site.ts'
 
@@ -18,8 +17,9 @@ import { publishedSite } from '../../../published-site.ts'
 // of a note type. It says noindex in a noindex folder only (R103).
 // Its script shows the bar of the board and loads the zoom and the pan at
 // the first use of the board, never with the page (issue 167, R57). A page
-// with the video card of a link card of a video runs the inline script of the
-// player of a note page, which loads the player after a click (issue 169).
+// with the video card of a link card of a video runs the player of a note
+// page, a part of the shared script, which loads the player after a click
+// (issue 169, issue 232).
 
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
@@ -35,6 +35,7 @@ const html = await site.canvasPageOf(canvas.vaultPath)
     description={canvasDescription(canvas.title)}
     path={canvas.path}
     noindex={site.canvasNoindex(canvas.vaultPath)}
+    parts={holdsVideoCard(html) ? ['video-player'] : []}
 >
     <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
     <Breadcrumb trail={pageTrail({ name: canvas.title, path: canvas.path })} />
@@ -51,5 +52,4 @@ const html = await site.canvasPageOf(canvas.vaultPath)
         import { startBoards } from '../../../canvas/board-loader.ts'
         startBoards(document)
     </script>
-    {holdsVideoCard(html) && <script is:inline set:html={videoPlayerScript} />}
 </Page>

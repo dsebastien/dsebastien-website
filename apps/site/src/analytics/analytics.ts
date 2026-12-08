@@ -118,7 +118,8 @@ export function analyticsTag(settings: AnalyticsSettings): Record<string, string
 }
 
 /**
- * The inline script of the page view. Before the script of the proxy loads,
+ * The script of the page view, a part of the shared script (`page-script.ts`),
+ * which runs before the script of the proxy. Before the script of the proxy loads,
  * `window.plausible` is the queue of the current site (`publish.js`), which
  * the script sends when it loads. The "not found" page and the gone page send
  * their path (`/404`, `/410`) with the path of the request as the property

@@ -160,11 +160,20 @@ describe('the video card of a link card of a video on a built site (issue 169)',
         expect(html).not.toContain('viewer')
     })
 
-    test('the page of a canvas with a video card runs the script of the player of a note page; the page of another canvas does not', () => {
+    test('the page of a canvas with a video card runs the script of the player of a note page; the page of another canvas does not', async () => {
+        // The player is a part of the shared script (issue 232): the page names it.
+        const parts = (canvas: string): string[] =>
+            selectAll('script[data-parts]', treeOf(canvas)).flatMap((script) =>
+                String(script.properties['dataParts']).split(' ')
+            )
+        expect(parts(WALL)).toContain('video-player')
+        expect(parts(BOARD)).not.toContain('video-player')
         const scripts = (canvas: string): string[] =>
             selectAll('script:not([src])', treeOf(canvas)).map(textOf)
-        expect(scripts(WALL).filter((text) => text === videoPlayerScript)).toHaveLength(1)
         expect(scripts(BOARD).filter((text) => text.includes('data-video-id'))).toEqual([])
+        const [shared] = selectAll('script[data-parts]', treeOf(WALL))
+        const file = join(outDir, 'dist', ...String(shared?.properties['src']).split('/'))
+        expect(await Bun.file(file).text()).toContain(videoPlayerScript)
     })
 
     test('the page of a canvas with a video card passes the budgets of the note page', async () => {

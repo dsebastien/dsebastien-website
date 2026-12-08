@@ -1,17 +1,14 @@
 ---
 import '../styles/global.css'
 import { MANIFEST_PATH } from '@dsebastien-website/resolver'
-import {
-    analyticsOfEnvironment,
-    analyticsTag,
-    pageViewScript,
-    type PageViewKind
-} from '../analytics/analytics.ts'
+import { analyticsOfEnvironment, analyticsTag, type PageViewKind } from '../analytics/analytics.ts'
 import Footer from '../components/Footer.astro'
 import Header from '../components/Header.astro'
 import touchIcon from '../icons/apple-touch-icon.png?url&no-inline'
 import vectorIcon from '../icons/icon.svg?url&no-inline'
-import { BAR_MEDIA, modeScript, modeSwitchScript, type Mode } from '../mode.ts'
+import { BAR_MEDIA, modeScript, type Mode } from '../mode.ts'
+import { PAGE_SCRIPT_PATH } from 'virtual:page-script'
+import { partsAttribute, type PagePart } from '../page-script.ts'
 import { shareTitle } from '../page-titles.ts'
 import { MAIN_ID } from '../rendering/anchors.ts'
 import { AUTHOR, SITE_NAME, X_ACCOUNT } from '../site.ts'
@@ -35,6 +32,9 @@ import { BAR_COLORS } from '../styles/themes/aurora-bar.ts'
 // page with scripts sends its page view to the proxy, the "not found" page as
 // `/404` and the gone page as `/410`. A build without settings has no
 // analytics tag.
+// Issue 232: the scripts that need not run before the first paint are parts
+// of one shared file (`page-script.ts`), deferred, in the head before the
+// analytics tag; the page names its parts. Only the mode stays inline here.
 interface Props {
     title: string
     /** The description of the page (IDX-05). Every indexable page has one. */
@@ -70,6 +70,11 @@ interface Props {
      * the page pad themselves with `env(safe-area-inset-*)`.
      */
     safeAreas?: boolean
+    /**
+     * The parts of the shared script that the page runs, besides those of the
+     * frame (the page view and the switch of the mode), issue 232.
+     */
+    parts?: readonly PagePart[]
 }
 
 const {
@@ -84,11 +89,22 @@ const {
     pageView = 'page',
     reader = false,
     markdown,
-    safeAreas = false
+    safeAreas = false,
+    parts = []
 } = Astro.props
 const canonical = path === undefined ? undefined : (original ?? new URL(path, Astro.site).href)
 const modes: readonly Mode[] = ['dark', 'light']
 const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
+const views: Readonly<Record<PageViewKind, PagePart>> = {
+    'page': 'page-view',
+    'not-found': 'not-found-view',
+    'gone': 'gone-view'
+}
+const pageParts = partsAttribute([
+    ...(analytics === undefined ? [] : [views[pageView]]),
+    ...parts,
+    'mode-switch'
+])
 ---
 
 <!doctype html>
@@ -142,12 +158,8 @@ const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
             </>
         )}
         <slot name='head' />
-        {analytics !== undefined && (
-            <>
-                <script is:inline set:html={pageViewScript(pageView)} />
-                <script is:inline {...analyticsTag(analytics)} />
-            </>
-        )}
+        {!scriptless && <script is:inline defer src={PAGE_SCRIPT_PATH} data-parts={pageParts} />}
+        {analytics !== undefined && <script is:inline {...analyticsTag(analytics)} />}
     </head>
     <body class='flex min-h-screen flex-col'>
         <a class='skip-link' href={`#${MAIN_ID}`}>
@@ -161,6 +173,5 @@ const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
             <slot />
         </main>
         <Footer />
-        {!scriptless && <script is:inline set:html={modeSwitchScript} />}
     </body>
 </html>

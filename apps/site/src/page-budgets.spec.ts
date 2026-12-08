@@ -367,6 +367,40 @@ describe('budgets of the note page', () => {
         expect(failures).toEqual({})
     })
 
+    // Issue 232, R141: the scripts that need not run before the first paint
+    // are one shared file, the same for every page, named once by each; a
+    // note page keeps only the two inline scripts of the first paint.
+    test('every note page names the one shared script file once, and keeps two inline scripts', () => {
+        const shared = new Set(
+            [...checks.values()].flatMap((check) => check.measure.sharedScriptFiles)
+        )
+        const counts = [...pages]
+            .filter(([file]) => file.startsWith(join('-', 'note')))
+            .map(([, page]) => {
+                const scripts = [...elementsOf(page)]
+                    .map(({ element }) => element)
+                    .filter((element) => element.tagName === 'script')
+                return {
+                    shared: scripts.filter((script) => script.properties['dataParts'] !== undefined)
+                        .length,
+                    inline: scripts.filter(
+                        (script) =>
+                            script.properties['src'] === undefined &&
+                            script.properties['type'] === undefined
+                    ).length
+                }
+            })
+        const [one] = checks.values()
+        console.warn(
+            `note pages: inline script ${String(one?.measure.inlineScript)} B, shared script ${String(one?.measure.sharedScript)} B, other script files ${String(one?.measure.script)} B (with Brotli)`
+        )
+
+        expect([...shared]).toHaveLength(1)
+        expect([...shared][0]).toMatch(/^\/_astro\/page\.[\w-]{8}\.js$/u)
+        expect(counts.length).toBe(checks.size)
+        expect(counts.filter((count) => count.shared !== 1 || count.inline !== 2)).toEqual([])
+    })
+
     // Issue 202: the build does not check the HTML budget; the command does,
     // with the cheap bound and every core. Its list is the list of the plain
     // rule (quality 11 on every note page), here on the fixture site.

@@ -256,8 +256,16 @@ describe('the search page (SRCH-01)', () => {
     test('loads its own script and the loader of the palette only, within the script budget of a page', async () => {
         const { dir } = built()
         const page = await served('/-/search')
-        const scripts = selectAll('script[src]', page).map((script) =>
+        // The shared script of the pages (issue 232) has a budget of its own (R141).
+        const scripts = selectAll('script[src]:not([data-parts])', page).map((script) =>
             String(script.properties['src'])
+        )
+        const shared = selectAll('script[data-parts]', page).map((script) =>
+            String(script.properties['src'])
+        )
+        expect(shared).toHaveLength(1)
+        expect(brotliSize(await readFile(join(dir, shared[0] ?? '-')))).toBeLessThanOrEqual(
+            PAGE_BUDGET.sharedScriptBrotli
         )
         expect(scripts).toHaveLength(2)
         expect(scripts.filter((src) => src.includes('PaletteLoader'))).toHaveLength(1)

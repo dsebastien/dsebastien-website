@@ -64,7 +64,8 @@ export const modeScript = `{
 }`
 
 /**
- * The script of the controls of the mode, at the end of the body: it shows
+ * The script of the controls of the mode, a part of the shared script
+ * (`page-script.ts`), which runs when the page is parsed: it shows
  * the mode button of a tablet and a desktop and the mode of the Appearance
  * panel of a phone (issue 138). Its function `choose` is the one way to
  * change the mode: the button, the radio group of the panel and the command

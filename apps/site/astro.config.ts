@@ -4,6 +4,7 @@ import { defineConfig } from 'astro/config'
 import { linkPreviewFiles } from './src/link-previews/build-previews.ts'
 import { resolverMapParts } from './src/map-parts.ts'
 import { pagePolicyFile } from './src/page-policy.ts'
+import { pageScriptFile } from './src/page-script.ts'
 import { serviceWorkerFile } from './src/pwa/worker-file.ts'
 import { soundsFolder } from './src/music/sounds-integration.ts'
 import { markdownProcessor } from './src/rendering/markup.ts'
@@ -37,6 +38,8 @@ export default defineConfig({
     // and the files of the offline page (issue 109). The instrument files of
     // the music go into the output (REN-07, PERF-21).
     integrations: [
+        // The shared script of the pages comes first: the steps after it read the output (issue 232).
+        pageScriptFile(),
         linkPreviewFiles(),
         siteChecks(),
         searchIndex(),

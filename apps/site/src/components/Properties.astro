@@ -1,12 +1,13 @@
 ---
 import PropertyValue from './PropertyValue.astro'
 import type { Property } from '../properties.ts'
-import { PROPERTIES_SHORTCUT, propertiesScript } from '../properties-panel.ts'
+import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
 
 // The properties panel of a note page (issue 48, PAGE-02, R59): a folding
 // block, closed in the HTML, that works with no script. It keeps no state:
 // every page loads with it closed. Its script gives it a key and removes the
-// choice that an older version stored.
+// choice that an older version stored: a part of the shared script of the
+// page (`properties`, issue 232), which the note page names.
 // The full text of the search indexes the values, not the names, and not the
 // tags: every note has its type tag, and a tag has its own page (R63).
 // The panel is also the sheet of a phone (issue 141, R111), with its id.
@@ -56,4 +57,3 @@ const { properties, id } = Astro.props
         ))}
     </dl>
 </details>
-<script is:inline set:html={propertiesScript} />
