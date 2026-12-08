@@ -79,9 +79,29 @@ export type NormalSelection = {
     readonly remove: readonly string[]
 }
 
+/**
+ * Why a path of a selection cannot become a plan, for a face that leaves the
+ * path out by itself (issue 223): a guard (`denyList`, `ignoreProperty`,
+ * `ignoredPath`), a published note that a guard takes away (`underGuard`), a
+ * path that is no note of the vault (`notInVault`), a name of a file that the
+ * site or Obsidian cannot take, whose message says what to do (`name`), or
+ * another reason.
+ */
+export type SelectionRefusal =
+    'denyList' | 'ignoreProperty' | 'ignoredPath' | 'underGuard' | 'notInVault' | 'name' | 'other'
+
 /** A selection that cannot become a plan. The message says which path and why. */
 export class SelectionError extends Error {
     override readonly name = 'SelectionError'
+    /** The path that the message names first, when the refusal is about one path of the selection. */
+    readonly path: string | undefined
+    readonly refusal: SelectionRefusal
+
+    constructor(message: string, path?: string, refusal: SelectionRefusal = 'other') {
+        super(message)
+        this.path = path
+        this.refusal = refusal
+    }
 }
 
 /**
@@ -162,18 +182,21 @@ export function normalSelection(selection: Selection): NormalSelection {
     }
 }
 
-/** Why a path that is in no list of the queue cannot be published. */
-function reasonOutOfQueue(path: string, scan: Scan): string {
+/** Why a path that is in no list of the queue cannot be published, with the kind of the refusal. */
+function reasonOutOfQueue(path: string, scan: Scan): [string, SelectionRefusal] {
     if (guardOfPath(path, scan.configuration) !== undefined) {
-        return 'is in a folder of the deny list'
+        return ['is in a folder of the deny list', 'denyList']
     }
     if (scan.ignored.has(path)) {
         // A canvas has no properties: its guard is the list of ignored paths (R129).
         return isCanvasFile(path)
-            ? 'is on the ignored paths of the configuration'
-            : `has the ${IGNORE_PROPERTY} property`
+            ? ['is on the ignored paths of the configuration', 'ignoredPath']
+            : [`has the ${IGNORE_PROPERTY} property`, 'ignoreProperty']
     }
-    return 'does not exist in the vault as a note. A symbolic link and a name that starts with a dot are not part of the vault'
+    return [
+        'does not exist in the vault as a note. A symbolic link and a name that starts with a dot are not part of the vault',
+        'notInVault'
+    ]
 }
 
 /**
@@ -194,8 +217,8 @@ export function computePlan(
     tooLarge: readonly TooLarge[] = []
 ): PublicationPlan {
     const { queue } = scan
-    const refuse = (path: string, reason: string): never => {
-        throw new SelectionError(`"${path}" ${reason}`)
+    const refuse = (path: string, reason: string, refusal?: SelectionRefusal): never => {
+        throw new SelectionError(`"${path}" ${reason}`, path, refusal)
     }
     const pairFrom = selection.pair.map((pairing) => pairing.from)
     const pairTo = selection.pair.map((pairing) => pairing.to)
@@ -239,10 +262,14 @@ export function computePlan(
     const unpublishedUnderGuard = new Set(queue.unpublishedUnderGuard)
     for (const path of selection.include) {
         if (waiting.has(path)) {
-            refuse(path, 'is published and waits for its removal: it cannot be published again')
+            refuse(
+                path,
+                'is published and waits for its removal: it cannot be published again',
+                onlyMissing.has(path) ? 'notInVault' : 'underGuard'
+            )
         }
         if (!candidates.has(path) && !changed.has(path) && !unchanged.has(path)) {
-            refuse(path, reasonOutOfQueue(path, scan))
+            refuse(path, ...reasonOutOfQueue(path, scan))
         }
     }
     for (const path of selection.hold) {
@@ -365,18 +392,24 @@ function refuseObsidianPaths(scan: Scan, plan: PublicationPlan, pairs: readonly 
     for (const path of paths) {
         if (isChangedByObsidian(path)) {
             throw new SelectionError(
-                `"${path}" cannot be published: Obsidian reads its path as "${obsidianPath(path)}" (a no-break space, a backslash, a slash too many or a name that is not in the composed Unicode form), so its links and its note type would not find it. Give the file another name, in Obsidian or outside it`
+                `"${path}" cannot be published: Obsidian reads its path as "${obsidianPath(path)}" (a no-break space, a backslash, a slash too many or a name that is not in the composed Unicode form), so its links and its note type would not find it. Give the file another name, in Obsidian or outside it`,
+                path,
+                'name'
             )
         }
         if (isRefusedByWindows(path)) {
             throw new SelectionError(
-                `"${path}" cannot be published: Windows cannot hold its path (a part with one of <>:"|?*, a control character, a dot or a space at its end, or a reserved name of Windows such as CON or NUL), so a copy of the content store on Windows could not write it. Give the file another name`
+                `"${path}" cannot be published: Windows cannot hold its path (a part with one of <>:"|?*, a control character, a dot or a space at its end, or a reserved name of Windows such as CON or NUL), so a copy of the content store on Windows could not write it. Give the file another name`,
+                path,
+                'name'
             )
         }
         const twin = scan.twins.get(path)
         if (twin !== undefined) {
             throw new SelectionError(
-                `"${path}" cannot be published: the file "${twin}" has the same path in Obsidian ("${obsidianPath(path)}"), so Obsidian can take one for the other. Give one of the two files another name`
+                `"${path}" cannot be published: the file "${twin}" has the same path in Obsidian ("${obsidianPath(path)}"), so Obsidian can take one for the other. Give one of the two files another name`,
+                path,
+                'name'
             )
         }
     }
@@ -405,12 +438,16 @@ function refuseRootNames(scan: Scan, plan: PublicationPlan, pairs: readonly Move
         const name = withoutSuffix(path.slice(path.lastIndexOf('/') + 1))
         if (isReservedRootName(name)) {
             throw new SelectionError(
-                `"${path}" cannot be published: its file name "${name}" is a reserved root name of the site`
+                `"${path}" cannot be published: its file name "${name}" is a reserved root name of the site`,
+                path,
+                'name'
             )
         }
         if (path.includes('/') && isReservedRootName(firstPart(path))) {
             throw new SelectionError(
-                `"${path}" cannot be published: its first folder "${firstPart(path)}" is a reserved root name of the site`
+                `"${path}" cannot be published: its first folder "${firstPart(path)}" is a reserved root name of the site`,
+                path,
+                'name'
             )
         }
     }

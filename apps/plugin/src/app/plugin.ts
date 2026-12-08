@@ -245,8 +245,12 @@ export class VaultPublishPlugin extends Plugin {
                     )
                 })
                 if (isNote(file)) {
+                    // A tick follows its note to the new path (issue 223).
+                    const from = this.#eventPath(oldPath)
                     this.center.forgetObsidianPath(oldPath)
-                    this.#noteChanged(this.#eventPath(file.path))
+                    const to = this.#eventPath(file.path)
+                    this.center.noteRenamed(from, to)
+                    this.#noteChanged(to)
                 }
             })
         )

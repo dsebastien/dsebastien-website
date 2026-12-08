@@ -29,6 +29,7 @@ import {
     NO_CHOICES,
     rowsOf,
     setTicks,
+    SKIP_REASONS,
     summaryOf,
     toggleRow,
     toggleTechnical,
@@ -180,6 +181,48 @@ const JOURNAL = join(
     '00000000000000aa.jsonl'
 )
 
+/**
+ * Another note takes the path of a note after the check, as Obsidian reports
+ * it: the note is deleted, another one is made at its path (issue 223).
+ */
+async function replaceNote(
+    vault: string,
+    center: PublicationCenter,
+    path: string,
+    text: string
+): Promise<void> {
+    await rm(join(vault, path))
+    await writeFile(join(vault, path), text)
+    center.noteChanged(path, await statOf(vault, path))
+}
+
+/**
+ * Renames a note of the vault after the check, as Obsidian does: the rename
+ * journal records it, and the center hears of it (issue 223).
+ */
+async function renameNote(
+    vault: string,
+    center: PublicationCenter,
+    from: string,
+    to: string
+): Promise<void> {
+    await mkdir(join(vault, to, '..'), { recursive: true })
+    await rename(join(vault, from), join(vault, to))
+    await mkdir(join(vault, JOURNAL, '..'), { recursive: true })
+    await appendFile(
+        join(vault, JOURNAL),
+        `{"from":"${from}","kind":"note","time":"2031-04-02T08:00:00Z","to":"${to}"}
+`
+    )
+    center.noteRenamed(from, to)
+    center.noteChanged(to)
+}
+
+/** The line of a ticked note that is no longer in the vault (issue 223). */
+function goneText(path: string): string {
+    return `"${path}" was not published: it is no longer in the vault. If you renamed it, tick it under its new name.`
+}
+
 describe('the publication center', () => {
     test('a check fills the four lists and says when it ran', async () => {
         await using stores = await makeTestStores()
@@ -249,34 +292,38 @@ describe('the publication center', () => {
         expect(center.label()).toBe('Nothing to publish')
     }, 60_000)
 
-    test('stops a publication whose plan is not the plan of the label, and publishes nothing', async () => {
+    test('publishes the ticked notes when the vault changed after the check, and leaves the rest for the next publication (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { vault, copy, center } = await setUp(stores)
+        const { vault, copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         await center.publish()
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
         expect(center.label()).toBe('Publish: 1 new')
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
-        // The published note is edited after the check.
+        // The published note is edited after the check: the author never
+        // saw it in the lists, so it waits.
         await writeFile(join(vault, NOTE), 'An edit after the check.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
 
         await center.publish()
 
         const { state } = center
-        expect(state.report?.kind).toBe('publication')
+        expect(state.error).toBeUndefined()
         expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
-            NOTE
+            SECOND
         ])
-        expect(state.error).toBe(
-            `The plan changed since the check, so nothing was published. The plan is now: Publish: 1 new, 1 update ("${SECOND}", "${NOTE}"). Check the lists and publish again.`
-        )
-        expect(state.dryRun?.plan).toMatchObject({ publish: [SECOND], update: [NOTE] })
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(state.report?.kind === 'publication' ? state.report.report.updated : []).toEqual([])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(state.report?.kind === 'publication' ? state.report.skipped : []).toEqual([
+            { reason: SKIP_REASONS.changedAfterCheck, paths: [NOTE] }
+        ])
+        expect(SKIP_REASONS.changedAfterCheck).not.toMatch(/\b(plan|check|source|selection)\b/u)
+        expect(started.at(-1)).toBe('Publish: 1 new')
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain('An edit after')
         expect(state.queue?.changed).toEqual([NOTE])
     }, 60_000)
 
-    test('stops a publication whose selection the vault no longer allows, and publishes nothing', async () => {
+    test('a ticked note that is gone from the vault is not published, and the message names it in plain words (issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
@@ -290,10 +337,30 @@ describe('the publication center', () => {
         const { state } = center
         expect(state.report).toBeUndefined()
         expect(state.error).toBe(
-            `The selection changed since the check, so nothing was published: "${NOTE}" does not exist in the vault as a note. A symbolic link and a name that starts with a dot are not part of the vault. Check the lists and publish again.`
+            `"${NOTE}" was not published: it is no longer in the vault. If you renamed it, tick it under its new name.`
         )
         expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
         expect(state.queue?.new).not.toContain(NOTE)
+    }, 60_000)
+
+    test('a ticked note that is gone is left out, and the other ticked notes are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await rm(join(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            `"${NOTE}" was not published: it is no longer in the vault. If you renamed it, tick it under its new name.`
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
     }, 60_000)
 
     /** Two files with the same bytes, one for each note, and the published notes that link to them. */
@@ -1193,9 +1260,8 @@ describe('the publication center', () => {
         expect(state.queue?.new).toContain(moved)
     }, 60_000)
 
-    test('publishes no ticked moved note that changed after the check', async () => {
-        await using stores = await makeTestStores()
-        const { vault, copy, center } = await setUp(stores)
+    /** A published note moved by a rename journal, whose text at the new path changed: ticked. */
+    async function tickedMovedNote(vault: string, center: PublicationCenter): Promise<string> {
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         await center.publish()
@@ -1211,17 +1277,26 @@ describe('the publication center', () => {
         await center.check()
         expect(center.state.queue?.movedEdited).toEqual([moved])
         center.choose((queue, choices) => toggleRow(queue, choices, moved))
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        return moved
+    }
+
+    test('publishes a ticked moved note edited after the check with its new text (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        const moved = await tickedMovedNote(vault, center)
         await writeFile(join(vault, moved), 'Yet another text at the new path.\n')
+        center.noteChanged(moved, await statOf(vault, moved))
 
         await center.publish()
 
-        expect(center.state.error).toContain('changed after the check')
-        expect(center.state.choices.include).toEqual([])
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.updated : []
+        ).toEqual([moved])
+        expect(await Bun.file(join(copy, 'notes', moved)).text()).toContain('Yet another text')
     }, 60_000)
 
-    test('lists a note that is older than the published version apart, unticked, and publishes no ticked one that changed after the check (R108)', async () => {
+    test('lists a note that is older than the published version apart, unticked, and publishes a ticked one edited after the check with its new text (R108, issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
@@ -1238,14 +1313,16 @@ describe('the publication center', () => {
         expect(center.label()).toBe('Nothing to publish')
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         expect(center.label()).toBe('Publish: 1 update')
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
         await writeFile(join(vault, NOTE), `${first}A third paragraph.\n`)
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
 
         await center.publish()
 
-        expect(center.state.error).toContain('changed after the check')
-        expect(center.state.choices.include).toEqual([])
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.updated : []
+        ).toEqual([NOTE])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain('A third paragraph.')
     }, 60_000)
 
     test('a takedown after a rename with no check finds the note where the content store has it', async () => {
@@ -1360,44 +1437,216 @@ describe('the publication center', () => {
         expect(center.label()).toBe('Publish: 1 removal')
     }, 60_000)
 
-    test('publishes no new note that changed after the check, and checks again', async () => {
+    test('a ticked new note that another note replaced is published as it is at the click (decision of the author, issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
         // Another note at the same path, made after the check.
-        await writeFile(join(vault, NOTE), 'Another note at the same path\n')
-        center.noteChanged(NOTE)
+        await replaceNote(vault, center, NOTE, 'Another note at the same path\n')
 
         await center.publish()
 
-        expect(center.state.report).toBeUndefined()
-        expect(center.state.error).toBe(
-            `A new note changed after the check, so nothing was published and its tick is gone: "${NOTE}". The lists are checked again: check them, tick again and publish.`
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'Another note at the same path'
         )
-        // A second click never publishes the other note unseen.
-        expect(center.state.choices.include).toEqual([])
-        expect(center.label()).toBe('Nothing to publish')
-        expect(started).toEqual([])
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
-        expect(center.stateOf(NOTE).label).toBe('Not published')
     }, 60_000)
 
-    // The check decides from the text, not from the events (issue 111): an
-    // edit whose event Obsidian reports only later, or never, still stops it.
-    test('publishes no new note edited after the check whose event never comes', async () => {
+    test('a ticked new note renamed after the check is published at its new path (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const renamed = '10 Garden/Frost calendar.md'
+        await renameNote(vault, center, NOTE, renamed)
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            renamed
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(await Bun.file(join(copy, 'notes', renamed)).exists()).toBe(true)
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+
+    test('the tick of a renamed note follows it through a check (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const renamed = '10 Garden/Frost calendar.md'
+        await renameNote(vault, center, NOTE, renamed)
+
+        await center.check()
+
+        expect(center.state.choices.include).toEqual([renamed])
+        expect(center.label()).toBe('Publish: 1 new')
+    }, 60_000)
+
+    test('a ticked note moved into a folder that is never published is left out with one plain line (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        const locked = '90 Locked Shed/Frost dates explained.md'
+        await renameNote(vault, center, NOTE, locked)
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            `"${locked}" was not published: it is now in a folder that is never published.`
+        ])
+        expect(JSON.stringify(await readdir(copy, { recursive: true }))).not.toContain('Frost')
+        expect(state.log.map((line) => line.text)).toContain(
+            `Publication: left out: "${locked}" was not published: it is now in a folder that is never published.`
+        )
+    }, 60_000)
+
+    test('a published note renamed after the check moves, and its ticked update follows it (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        expect(center.label()).toBe('Publish: 1 update')
+        const moved = '10 Garden/Moved/Frost dates explained.md'
+        await renameNote(vault, center, NOTE, moved)
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report.report : undefined
+        expect(report?.moved).toEqual([{ from: NOTE, to: moved }])
+        expect(report?.updated).toEqual([moved])
+        expect(await Bun.file(join(copy, 'notes', moved)).text()).toContain(
+            'A paragraph for the update.'
+        )
+    }, 60_000)
+
+    test('a ticked published note deleted after the check is left out with one plain line, and stays on the site (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        expect(center.label()).toBe('Publish: 1 new, 1 update')
+        await rm(join(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report.report : undefined
+        expect(report?.published).toEqual([SECOND])
+        expect(report?.removed).toEqual([])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            goneText(NOTE)
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+    }, 60_000)
+
+    test('publishes a ticked new note edited after the check with its new text, with no message (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // The author, or a plugin that writes a property, edits the note.
+        await appendFile(join(vault, NOTE), 'A line written after the check.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'A line written after the check.'
+        )
+    }, 60_000)
+
+    test('publishes a ticked new note edited after the check whose event never comes, with its new text (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await appendFile(join(vault, NOTE), 'A line written after the check.\n')
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'A line written after the check.'
+        )
+    }, 60_000)
+
+    test('a ticked new note that a guard refuses after its edit is left out with one plain line, and the others are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        const file = join(vault, NOTE)
+        await writeFile(
+            file,
+            (await readFile(file, 'utf8')).replace('ai_generated: true', 'publish_ignore: true')
+        )
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            `"${NOTE}" was not published: it now has the property publish_ignore.`
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(JSON.stringify(await readdir(copy, { recursive: true }))).not.toContain('Frost')
+    }, 60_000)
+
+    test('a ticked new note that a guard refuses after its edit is not published, alone (issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         const head = await git('-C', copy, 'rev-parse', 'HEAD')
-        await writeFile(join(vault, NOTE), 'Another note at the same path\n')
+        const file = join(vault, NOTE)
+        await writeFile(
+            file,
+            (await readFile(file, 'utf8')).replace('ai_generated: true', 'publish_ignore: true')
+        )
 
         await center.publish()
 
-        expect(center.state.error).toContain('A new note changed after the check')
-        expect(center.state.choices.include).toEqual([])
+        expect(center.state.error).toBe(
+            `"${NOTE}" was not published: it now has the property publish_ignore.`
+        )
         expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
     }, 60_000)
 
@@ -1420,10 +1669,12 @@ describe('the publication center', () => {
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        await writeFile(join(vault, NOTE), 'Another note at the same path\n')
+        // The only ticked note is deleted before the click.
+        const text = await readFile(join(vault, NOTE), 'utf8')
+        await rm(join(vault, NOTE))
         await center.publish()
         const failure = center.state.error
-        expect(failure).toContain('A new note changed after the check')
+        expect(failure).toBe(goneText(NOTE))
 
         await center.check()
 
@@ -1432,11 +1683,15 @@ describe('the publication center', () => {
         center.closeFailure()
         expect(center.state.failure).toBeUndefined()
 
+        await writeFile(join(vault, NOTE), text)
+        await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        await writeFile(join(vault, NOTE), 'A third note at the same path\n')
+        await rm(join(vault, NOTE))
         await center.publish()
         expect(center.state.failure).toBe(failure)
         // The next publication starts with no failure.
+        await writeFile(join(vault, NOTE), text)
+        await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         const publishing = center.publish()
         expect(center.state.failure).toBeUndefined()
@@ -2186,17 +2441,17 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain(ROW)
     }, 60_000)
 
-    test('an edit during the refresh of a note that the refresh did not write still stops the publication', async () => {
+    test('an edit during the refresh of a ticked note that the refresh did not write is published with it (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { center } = await setUpWithLists(stores, { editedDuring: NOTE })
+        const { center, copy } = await setUpWithLists(stores, { editedDuring: NOTE })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, FROZEN), NOTE))
 
         await center.publish()
 
-        expect(center.state.error).toContain('A new note changed after the check')
-        expect(center.state.error).toContain(NOTE)
-        expect(center.state.error).not.toContain(FROZEN)
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain('Another version')
+        expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain(ROW)
     }, 60_000)
 
     test('the log names the notes that the refresh wrote', async () => {
@@ -2228,16 +2483,16 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain(ROW)
     }, 60_000)
 
-    test('a second edit of a note that the refresh wrote is an edit', async () => {
+    test('a second edit of a note that the refresh wrote is published with it (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { center } = await setUpWithLists(stores, { editedDuring: FROZEN })
+        const { center, copy } = await setUpWithLists(stores, { editedDuring: FROZEN })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
 
         await center.publish()
 
-        expect(center.state.error).toContain('A new note changed after the check')
-        expect(center.state.error).toContain(FROZEN)
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain('Another version')
     }, 60_000)
 
     test('every event of a refresh that throws is an edit', async () => {
@@ -2264,16 +2519,18 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain(ROW)
     }, 60_000)
 
-    test('an edit after the write of the serializer whose event never comes stops the publication', async () => {
+    test('an edit after the write of the serializer whose event never comes is published with it (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { center } = await setUpWithLists(stores, { hashes: true, silentEdit: true })
+        const { center, copy } = await setUpWithLists(stores, { hashes: true, silentEdit: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
 
         await center.publish()
 
-        expect(center.state.error).toContain('A new note changed after the check')
-        expect(center.state.error).toContain(FROZEN)
+        expect(center.state.error).toBeUndefined()
+        const text = await Bun.file(join(copy, 'notes', FROZEN)).text()
+        expect(text).toContain(ROW)
+        expect(text).toContain('Another line')
     }, 60_000)
 
     test('with the hash of the serializer, a write whose events never come is no edit', async () => {
@@ -2288,9 +2545,9 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain(ROW)
     }, 60_000)
 
-    test('with the hash of the serializer, an edit before the refresh still stops the publication', async () => {
+    test('with the hash of the serializer, an edit before the refresh is published with the refreshed text (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { center, vault } = await setUpWithLists(stores, { hashes: true })
+        const { center, vault, copy } = await setUpWithLists(stores, { hashes: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
         // Another program edits the note after the check: the serializer
@@ -2301,14 +2558,16 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
 
         await center.publish()
 
-        expect(center.state.error).toContain('A new note changed after the check')
-        expect(center.state.error).toContain(FROZEN)
+        expect(center.state.error).toBeUndefined()
+        const text = await Bun.file(join(copy, 'notes', FROZEN)).text()
+        expect(text).toContain(ROW)
+        expect(text).toContain('Another line')
     }, 60_000)
 
-    test('a takedown during the refresh keeps the texts of the check that the author saw', async () => {
+    test('a takedown during the refresh leaves the ticks of the publication as the author made them (issue 223)', async () => {
         await using stores = await makeTestStores()
         const gate: { held: Promise<void> | undefined } = { held: undefined }
-        const { center, vault, asked } = await setUpWithLists(stores, { gate })
+        const { center, vault, asked, copy } = await setUpWithLists(stores, { gate })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         await center.publish()
@@ -2337,8 +2596,10 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         release()
         await publishing
 
-        expect(center.state.error).toContain('A new note changed after the check')
-        expect(center.state.error).toContain(SECOND)
+        // The ticked note goes with its text at the click.
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', SECOND)).text()).toContain('Another version')
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
     }, 90_000)
 
     // A takedown never waits (issue 111): it starts while the lists of a plan
@@ -4651,21 +4912,24 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(ticked).toBe(false)
     }, 180_000)
 
-    test('attack: a ticked new canvas that changed after the check is not published unseen', async () => {
+    // What the author ticked is published as it is at the click (decision
+    // of the author, issue 223): the ticked path, also with another canvas.
+    test('a ticked new canvas that changed after the check is published as it is at the click (issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
         // Another program writes another canvas at the same path.
+        const later = 'A card written after the check'
         await writeFile(
             join(vault, NEW_BOARD),
-            board([{ id: 't', type: 'text', text: SECRET, ...box }])
+            board([{ id: 't', type: 'text', text: later, ...box }])
         )
 
         await center.publish()
 
-        expect(center.state.error).toBeDefined()
-        expect(JSON.stringify([...(await canvasesOf(copy))])).not.toContain(SECRET)
+        expect(center.state.error).toBeUndefined()
+        expect(JSON.stringify([...(await canvasesOf(copy))])).toContain(later)
     }, 120_000)
 
     test('attack: a ticked new canvas that a run ignored after the check is not published', async () => {

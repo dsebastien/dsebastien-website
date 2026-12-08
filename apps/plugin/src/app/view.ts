@@ -1572,6 +1572,8 @@ export class PublicationCenterView extends ItemView {
         const lines: [string, readonly string[]][] =
             report.kind === 'publication'
                 ? [
+                      // The ticked notes that could not go, in plain words (issue 223).
+                      ['Not published', (report.leftOut ?? []).map(isolateNames)],
                       ['Removed', report.report.removed],
                       ['Forced removals', report.report.forcedRemoved],
                       [

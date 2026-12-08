@@ -498,9 +498,9 @@ describe('the MCP server of the plugin', () => {
         }
     }, 60_000)
 
-    test('after a run of an agent, a ticked new note that changed still stops a publication of the view', async () => {
+    test('after a run of an agent, a ticked new note that changed is published with its text at the click (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { server, call, center, vault } = await setUp(stores)
+        const { server, call, center, vault, copy } = await setUp(stores)
         try {
             await center.check()
             center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -514,16 +514,18 @@ describe('the MCP server of the plugin', () => {
 
             await center.publish()
 
-            expect(center.state.error).toContain('A new note changed after the check')
-            expect(center.state.queue?.new).toContain(NOTE)
+            expect(center.state.error).toBeUndefined()
+            expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+                'Another note at the same path'
+            )
         } finally {
             await server.stop()
         }
     }, 120_000)
 
-    test('after a run of an agent, a new note that changed and is ticked later still stops a publication', async () => {
+    test('after a run of an agent, a new note that changed and is ticked later is published with its text at the click (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { server, call, center, vault } = await setUp(stores)
+        const { server, call, center, vault, copy } = await setUp(stores)
         try {
             await center.check()
             await writeFile(join(vault, NOTE), 'Another note at the same path\n')
@@ -536,7 +538,10 @@ describe('the MCP server of the plugin', () => {
 
             await center.publish()
 
-            expect(center.state.error).toContain('A new note changed after the check')
+            expect(center.state.error).toBeUndefined()
+            expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+                'Another note at the same path'
+            )
         } finally {
             await server.stop()
         }

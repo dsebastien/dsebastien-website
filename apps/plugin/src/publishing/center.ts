@@ -728,7 +728,7 @@ export const SKIP_REASONS = {
     older: 'another device published a newer text of this note: this one waits for a tick of its own',
     tooLarge: 'held: it links a file above the size limit of an attachment',
     changedAfterCheck:
-        'changed after the check, so it was not in the plan: the next check lists it',
+        'changed after the lists were last refreshed: it waits for the next publication',
     other: 'not in the plan of the publication'
 } as const
 

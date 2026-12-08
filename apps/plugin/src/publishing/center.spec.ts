@@ -659,7 +659,7 @@ describe('the reasons of the skipped notes of a publication (issue 154)', () => 
                 paths: ['Large.md']
             },
             {
-                reason: 'changed after the check, so it was not in the plan: the next check lists it',
+                reason: 'changed after the lists were last refreshed: it waits for the next publication',
                 paths: ['Late.md']
             },
             { reason: 'not in the plan of the publication', paths: ['Other.md'] }

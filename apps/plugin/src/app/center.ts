@@ -2,6 +2,7 @@ import { canonicalPath, SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { toCanonicalJson } from '../publishing/canonical.ts'
 import {
     describePlan,
+    isEmptyPlan,
     NO_CHOICES,
     planOfChoices,
     reconcile,
@@ -11,10 +12,11 @@ import {
 } from '../publishing/center.ts'
 import type { Choices, NoteState } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
-import type { PublicationPlan } from '../publishing/plan.ts'
+import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
+import { IGNORE_PROPERTY } from '../publishing/guards.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
-import { compareCodePoints } from '../publishing/order.ts'
+import { compareCodePoints, sortByCodePoint } from '../publishing/order.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
@@ -317,6 +319,12 @@ export type Report =
               readonly reason: string
               readonly paths: readonly string[]
           }[]
+          /**
+           * The ticked notes that the publication left out, one plain line
+           * each (issue 223): a guard refuses it now, it is no longer in the
+           * vault. Absent for a publication of an agent.
+           */
+          readonly leftOut?: readonly string[]
           /**
            * The withheld cards of each canvas of the plan of the view (R129,
            * D27): the view shows them, never the run log. Absent for a
@@ -686,43 +694,222 @@ function countsOf(report: PublicationReport): string {
     return `${String(report.published.length)} new, ${String(report.updated.length)} updated, ${String(report.removed.length)} removed, ${String(report.forcedRemoved.length)} forced, ${String(report.moved.length)} moved, ${String(report.failed.length)} failed`
 }
 
-function samePlan(one: PublicationPlan, two: PublicationPlan): boolean {
-    return JSON.stringify(one) === JSON.stringify(two)
+/** The most plans that one click makes while it leaves out what changed (issue 223). */
+const CLICK_PLANS = 8
+
+/** The message of a publication whose ticked notes have nothing left to publish (issue 223). */
+const NOTHING_LEFT = 'Nothing was published: the ticked notes have no change to publish any more.'
+
+/**
+ * The message of a publication that the tool could not solve by itself
+ * (issue 223): the technical text goes to the console (rule 23).
+ */
+const NOT_SOLVED =
+    'Nothing was published: notes changed while the publication was prepared, and a note that you did not tick would have gone online. Click Refresh, look at the lists, and publish again.'
+
+/** A ticked note that a publication leaves out, with its line for the author (issue 223). */
+interface LeftOut {
+    readonly path: string
+    readonly text: string
+}
+
+/** What the author ticked, at the paths of the notes now (issue 223). */
+interface Ticked {
+    /** The notes to publish or to update. */
+    readonly notes: ReadonlySet<string>
+    /** The published notes to unpublish. */
+    readonly remove: ReadonlySet<string>
+    /** The confirmed pairings, as `from` and `to` on two lines. */
+    readonly pairs: ReadonlySet<string>
+}
+
+function pairKey(move: Move): string {
+    return `${move.from}\n${move.to}`
+}
+
+/** The line of a ticked note that is no longer in the vault (issue 223). */
+function notInVaultText(path: string): string {
+    return `"${path}" was not published: it is no longer in the vault. If you renamed it, tick it under its new name.`
+}
+
+/** The line of a ticked note that a guard now takes off the site (issue 223, rule 4). */
+function underGuardText(path: string): string {
+    return `"${path}" was not published: a rule of the vault now keeps it off the site, so it leaves the site.`
+}
+
+/** The line of a ticked note that the vault no longer lets go, from the refusal of its plan (issue 223). */
+function refusalText(path: string, error: SelectionError): string {
+    switch (error.refusal) {
+        case 'denyList':
+            return `"${path}" was not published: it is now in a folder that is never published.`
+        case 'ignoreProperty':
+            return `"${path}" was not published: it now has the property ${IGNORE_PROPERTY}.`
+        case 'ignoredPath':
+            return `"${path}" was not published: it is now on the list of files that are never published.`
+        case 'underGuard':
+            return underGuardText(path)
+        case 'notInVault':
+            return notInVaultText(path)
+        case 'name':
+            // The message names the file and says what to do.
+            return `${error.message}.`
+        default:
+            return `"${path}" was not published: it changed in a way that needs a look. Look at it in the lists, then publish again.`
+    }
 }
 
 /**
- * The plan of the label without the canvases that the plan of the vault
- * holds (rule 10 of "The cleaned canvas"): only a plan reads a canvas, so the
- * check does not know them, and the publication leaves them out (issue 164).
+ * The selection without the path that the vault no longer allows (issue
+ * 223), and the line of the ticked note that it leaves out. A held note
+ * that the vault no longer holds loses its hold with no line: a guard takes
+ * it away (rule 4), or there is nothing to hold. `undefined` when the
+ * refusal names no path of the selection.
  */
-function withoutHeldCanvases(
-    expected: PublicationPlan,
-    held: readonly { readonly path: string }[]
-): PublicationPlan {
-    if (held.length === 0) {
-        return expected
+function leaveOut(
+    selection: NormalSelection,
+    error: SelectionError
+): { selection: NormalSelection; left?: LeftOut } | undefined {
+    const { path } = error
+    if (path === undefined) {
+        return undefined
     }
-    const paths = new Set(held.map((one) => one.path))
+    if (selection.include.includes(path)) {
+        return {
+            selection: { ...selection, include: selection.include.filter((one) => one !== path) },
+            left: { path, text: refusalText(path, error) }
+        }
+    }
+    const pairing = selection.pair.find((one) => one.from === path || one.to === path)
+    if (pairing !== undefined) {
+        return {
+            selection: { ...selection, pair: selection.pair.filter((one) => one !== pairing) },
+            left: {
+                path: pairing.to,
+                text:
+                    error.refusal === 'name'
+                        ? `${error.message}.`
+                        : `"${pairing.to}" was not published as the new name of "${pairing.from}": one of the two notes changed. Look at them in the lists, and pair them again.`
+            }
+        }
+    }
+    if (selection.remove.includes(path)) {
+        return {
+            selection: { ...selection, remove: selection.remove.filter((one) => one !== path) },
+            left: {
+                path,
+                text: `"${path}" was not removed from the site: it was renamed or removed meanwhile. Look at it in the lists, and mark it again if it should go.`
+            }
+        }
+    }
+    if (selection.hold.includes(path)) {
+        return { selection: { ...selection, hold: selection.hold.filter((one) => one !== path) } }
+    }
+    return undefined
+}
+
+/** The error of a publication that the tool could not solve: plain words, and the technical text in the console (rule 23). */
+function notPublished(error: Error): Error {
+    console.warn(`Vault Publish: ${error.message}`)
+    return new Error(NOT_SOLVED, { cause: error })
+}
+
+/**
+ * The selection of the ticks with each path at the path of its note now
+ * (issue 223): a renamed note keeps its tick, and a renamed note that the
+ * plan of the ticks updates gets a tick of its own, as the note at its new
+ * path is a moved note whose update waits for one (R67).
+ */
+function followSelection(
+    selection: NormalSelection,
+    expected: PublicationPlan,
+    renames: ReadonlyMap<string, string>
+): NormalSelection {
+    if (renames.size === 0) {
+        return selection
+    }
+    const now = (path: string): string => renames.get(path) ?? path
+    const unique = (paths: readonly string[]): string[] => sortByCodePoint([...new Set(paths)])
+    const pairTo = new Set(selection.pair.map((one) => one.to))
     return {
-        ...expected,
-        publish: expected.publish.filter((path) => !paths.has(path)),
-        update: expected.update.filter((path) => !paths.has(path))
+        accept: selection.accept,
+        include: unique([
+            ...selection.include.map(now),
+            ...expected.update.filter((path) => renames.has(path) && !pairTo.has(path)).map(now)
+        ]),
+        hold: unique(selection.hold.map(now)),
+        remove: unique(selection.remove.map(now)),
+        pair: selection.pair
+            .map((one) => ({ from: one.from, to: now(one.to) }))
+            .sort((one, two) => compareCodePoints(one.from, two.from))
     }
 }
 
-/** The paths that a plan names, as the text of a message. */
-function pathsOfPlan(plan: PublicationPlan): string {
-    const paths = [
-        ...plan.publish,
-        ...plan.update,
-        ...plan.remove,
-        ...plan.forcedRemove,
-        ...plan.move.map((move) => move.to)
+/** What the author ticked, at the paths of the notes now (issue 223). */
+function tickedOf(
+    expected: PublicationPlan,
+    selection: NormalSelection,
+    renames: ReadonlyMap<string, string>
+): Ticked {
+    const now = (path: string): string => renames.get(path) ?? path
+    return {
+        notes: new Set([...expected.publish, ...expected.update].map(now)),
+        remove: new Set(selection.remove),
+        pairs: new Set(selection.pair.map(pairKey))
+    }
+}
+
+/** True when the plan publishes, updates, removes or pairs a note that the author ticked. */
+function keepsATick(plan: PublicationPlan, ticked: Ticked): boolean {
+    return (
+        plan.publish.length + plan.update.length + plan.remove.length > 0 ||
+        plan.move.some((move) => ticked.pairs.has(pairKey(move)))
+    )
+}
+
+/**
+ * The notes of the plan that the author did not tick: none may go (issue
+ * 223). The forced removals keep their rule (rule 4), and a move of a rename
+ * journal is no tick: every plan holds it.
+ */
+function untickedOf(plan: PublicationPlan, selection: NormalSelection, ticked: Ticked): string[] {
+    const pairs = new Set(selection.pair.map(pairKey))
+    return [
+        ...[...plan.publish, ...plan.update].filter((path) => !ticked.notes.has(path)),
+        ...plan.remove.filter((path) => !ticked.remove.has(path)),
+        ...plan.move
+            .filter((move) => pairs.has(pairKey(move)) && !ticked.pairs.has(pairKey(move)))
+            .map((move) => move.to)
     ]
-    const shown = paths.slice(0, 10).map((path) => `"${path}"`)
-    return paths.length > 10
-        ? `${shown.join(', ')} and ${String(paths.length - 10)} more`
-        : shown.join(', ')
+}
+
+/**
+ * The choices with each tick at the path of its note now (issue 223), for a
+ * check that read the renamed notes: the plan of the ticks before the check
+ * tells which renamed notes it updated.
+ */
+function followRenames(
+    choices: Choices,
+    renames: ReadonlyMap<string, string>,
+    ticked: PublicationPlan | undefined
+): Choices {
+    if (renames.size === 0) {
+        return choices
+    }
+    const now = (path: string): string => renames.get(path) ?? path
+    const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
+    const pairTo = new Set(choices.pair.map((one) => one.to))
+    return {
+        ...choices,
+        include: unique([
+            ...choices.include.map(now),
+            ...(ticked?.update ?? [])
+                .filter((path) => renames.has(path) && !pairTo.has(path))
+                .map(now)
+        ]),
+        hold: unique(choices.hold.map(now)),
+        unpublish: unique(choices.unpublish.map(now)),
+        pair: choices.pair.map((one) => ({ from: one.from, to: now(one.to) }))
+    }
 }
 
 export class PublicationCenter {
@@ -739,12 +926,12 @@ export class PublicationCenter {
     readonly #ownWrites = new Map<string, FileStat>()
     /** The edits that Obsidian reports while a refresh of the lists runs (R71). */
     #duringRefresh: NoteEvent[] | undefined
-    /** The source hash of each new note and moved edited note at the last check (issue 111). */
-    #checkedSources: ReadonlyMap<string, string> = new Map()
-    /** The text hashes that the serializer gave for its writes since the last check (issue 111). */
-    readonly #refreshedTexts = new Map<string, Set<string>>()
-    /** The notes that a refresh wrote since the last check with no text hash in its answer. */
-    readonly #writtenWithoutHash = new Set<string>()
+    /**
+     * The renames that Obsidian reported since the last check began (issue
+     * 223): the old path of each note, to its path now. A tick follows its
+     * note to the new path, at the click and at the next check.
+     */
+    #renames = new Map<string, string>()
     /**
      * The takedowns that started while the current refresh of the lists
      * runs (issue 111): the refresh returns only after them. `undefined`
@@ -906,6 +1093,24 @@ export class PublicationCenter {
     }
 
     /**
+     * Obsidian renamed a note from one vault path to another (issue 223): a
+     * tick of the note follows it to its new path. The click publishes the
+     * note there, and the next check keeps the tick at the new path; a note
+     * that was online becomes a move, through the rename journal.
+     */
+    noteRenamed(from: string, to: string): void {
+        if (from === to) {
+            return
+        }
+        for (const [old, now] of this.#renames) {
+            if (now === from) {
+                this.#renames.set(old, to)
+            }
+        }
+        this.#renames.set(from, to)
+    }
+
+    /**
      * Obsidian renamed or deleted the file at this Obsidian path: the names of
      * the last check no longer hold it, in both directions (issue 114).
      */
@@ -937,8 +1142,8 @@ export class PublicationCenter {
 
     /**
      * The device of the host, whose refresh of the frozen lists (PUB-35, R71)
-     * counts its writes as writes of the tool, not as edits: else a new note
-     * with a list would be refused as "changed after the check". The events
+     * counts its writes as writes of the tool, not as edits: else a note with
+     * a list would show as edited since the check. The events
      * of a refresh wait for its end: then the size and the time of each note
      * that it wrote are recorded, one event of each write that it reports is
      * that write, an event of a note as the last write of a run left it is
@@ -979,19 +1184,6 @@ export class PublicationCenter {
                         this.#duringRefreshRuns = undefined
                         await Promise.allSettled(runs)
                         const writes = new Map(result?.written ?? [])
-                        // The texts that the serializer wrote: a new note
-                        // with one of them is the note of the check (issue 111).
-                        for (const path of writes.keys()) {
-                            const hash = result?.textHashes?.get(path)
-                            if (hash === undefined) {
-                                this.#writtenWithoutHash.add(path)
-                            } else {
-                                this.#refreshedTexts.set(
-                                    path,
-                                    new Set([...(this.#refreshedTexts.get(path) ?? []), hash])
-                                )
-                            }
-                        }
                         // One event for each write of the refresh is that
                         // write; any other event is an edit, unless the note
                         // is as the last write of a run left it.
@@ -1601,8 +1793,8 @@ export class PublicationCenter {
      * `keepTicked` (a check after a run of an agent, issue 41), the new
      * notes, the moved notes whose text changed, the notes that are older
      * than the published version and the notes that the author ticked stay
-     * marked: the author did not look at the lists, and a
-     * publication of the view must stop on them.
+     * marked as edited since the check: the author did not look at the
+     * lists.
      */
     async #check(keepTicked = false, full = false): Promise<void> {
         const startedAt = this.host.now()
@@ -1612,10 +1804,6 @@ export class PublicationCenter {
         // The edits before this check: they are marks again when it fails.
         const before = this.#changed
         this.#changed = new Set()
-        // The texts of the check that the author saw (issue 111).
-        const sources = this.#checkedSources
-        const texts = new Map(this.#refreshedTexts)
-        const unhashed = new Set(this.#writtenWithoutHash)
         // Where a publication goes, read again at each check (issue 154).
         const destination = this.host.destination?.().catch(() => undefined)
         try {
@@ -1654,24 +1842,6 @@ export class PublicationCenter {
                 this.#changed.add(path)
             }
         }
-        // A kept note keeps the text of the check before the run of the
-        // agent: a publication of the view stops when the plan holds another
-        // one (issue 111).
-        const now = new Map(this.#checkedSources)
-        for (const path of kept) {
-            const source = sources.get(path)
-            if (source !== undefined) {
-                now.set(path, source)
-            }
-            const hashes = texts.get(path)
-            if (hashes !== undefined) {
-                this.#refreshedTexts.set(path, hashes)
-            }
-            if (unhashed.has(path)) {
-                this.#writtenWithoutHash.add(path)
-            }
-        }
-        this.#checkedSources = now
     }
 
     /**
@@ -1854,7 +2024,6 @@ export class PublicationCenter {
             reached,
             edits,
             guardedEntries,
-            sources,
             configurationChanged,
             configurationFolders,
             openHashes,
@@ -1868,12 +2037,20 @@ export class PublicationCenter {
         for (const path of publicationReaders) {
             this.#seen?.reader(path)
         }
-        this.#checkedSources = sources
-        this.#refreshedTexts.clear()
-        this.#writtenWithoutHash.clear()
         this.#fresh = true
         // The note types are ready again: the line goes, and so does the retry (issue 219).
         this.#ready()
+        // A tick follows its renamed note (issue 223): a rename that this
+        // check read moves the tick to the new path; a rename after the read
+        // of the note waits for the click or the next check.
+        const vaultNotes = new Set([...queue.new, ...queue.changed, ...queue.unchanged])
+        const followed = new Map<string, string>()
+        const waiting = new Map<string, string>()
+        for (const [from, to] of this.#renames) {
+            ;(vaultNotes.has(from) ? waiting : followed).set(from, to)
+        }
+        const ticks = followRenames(this.#state.choices, followed, this.plan())
+        this.#renames = waiting
         this.#set({
             queue,
             edits,
@@ -1884,7 +2061,7 @@ export class PublicationCenter {
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
             // The choices that the author made on the last known lists too.
-            choices: reconcile(queue, this.#state.choices)
+            choices: reconcile(queue, ticks)
         })
         if (this.#state.listsAsOf !== undefined) {
             const { listsAsOf: _known, ...rest } = this.#state
@@ -2041,7 +2218,13 @@ export class PublicationCenter {
         }
     }
 
-    /** One try of a publication from the lists and the ticks of now. */
+    /**
+     * One try of a publication from the lists and the ticks of now (issue
+     * 223): the ticked notes go with their text at the click, each at the
+     * path of its note now. A ticked note that can no longer go is left out
+     * with a plain line, and a note that the author did not tick waits for
+     * the next publication.
+     */
     async #publishOnce(done: { pushed: boolean }, clickedAt: number | undefined): Promise<void> {
         const { queue, choices, edits, guardedEntries, openHashes } = this.#state
         if (queue === undefined) {
@@ -2051,6 +2234,7 @@ export class PublicationCenter {
         if (this.#state.listsAsOf !== undefined) {
             throw new Error(STALE_LISTS)
         }
+        // The plan that the label states: what the author ticked.
         const expected = planOfChoices(
             queue,
             choices,
@@ -2058,32 +2242,24 @@ export class PublicationCenter {
             guardedEntries ?? [],
             openHashes
         )
-        const selection = selectionOf(queue, choices)
+        const first = followSelection(selectionOf(queue, choices), expected, new Map(this.#renames))
+        const ticked = tickedOf(expected, first, new Map(this.#renames))
         const device = this.#device()
         // The place of this run, read at the click (issue 154): the
         // report names it.
         const destination = await this.#readDestination()
-        let stored: StoredPlan
-        try {
-            stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
-        } catch (error) {
-            if (error instanceof SelectionError) {
-                throw new Error(
-                    `The selection changed since the check, so nothing was published: ${error.message}. Check the lists and publish again.`,
-                    { cause: error }
-                )
-            }
-            throw error
+        const { stored, selection, left } = await this.#planAtClick(device, first, ticked)
+        left.push(...(await this.#gone(ticked, stored, left)))
+        const leftOut = left.map((one) => one.text)
+        for (const line of leftOut) {
+            this.#log(`Publication: left out: ${line}`)
         }
-        // A new note that changed after the check can be another note at
-        // the same path: the author never saw it in the lists. The
-        // texts of the plan decide, not the events (issue 111).
-        this.#refuseChangedNewNotes(queue, expected, selection.pair, stored)
-        if (!samePlan(stored.plan, withoutHeldCanvases(expected, stored.heldCanvases))) {
-            this.#set({ dryRun: stored })
-            throw new Error(
-                `The plan changed since the check, so nothing was published. The plan is now: ${describePlan(stored.plan)} (${pathsOfPlan(stored.plan)}). Check the lists and publish again.`
-            )
+        // When no ticked note can go, nothing is published: the lines say why.
+        if (leftOut.length > 0 && !keepsATick(stored.plan, ticked)) {
+            throw new Error(leftOut.join(' '))
+        }
+        if (isEmptyPlan(stored.plan) && !isEmptyPlan(expected)) {
+            throw new Error(NOTHING_LEFT)
         }
         this.#logLists(stored)
         this.#log(`Publication started: ${describePlan(stored.plan)}`)
@@ -2110,6 +2286,7 @@ export class PublicationCenter {
                 addresses: addressesOf(report),
                 // Why each skipped note stays as it is live (issue 154).
                 skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped),
+                leftOut,
                 withheldCards: stored.withheldCards,
                 heldCanvases: stored.heldCanvases,
                 ...(destination === undefined ? {} : { destination })
@@ -2178,12 +2355,6 @@ export class PublicationCenter {
             const { error: _old, failure: _kept, ...rest } = this.#state
             this.#state = rest
             this.#log('Takedown started while the lists are refreshed')
-            // The activity that waits for the refresh decides on the texts of
-            // the check that the author saw, not on a check of this takedown:
-            // its work can check again, and that check replaces them.
-            const sources = this.#checkedSources
-            const texts = new Map(this.#refreshedTexts)
-            const unhashed = new Set(this.#writtenWithoutHash)
             try {
                 await this.#takedownWork(paths, shown, done)
             } catch (error) {
@@ -2196,13 +2367,6 @@ export class PublicationCenter {
                 await this.#check()
             } catch (error) {
                 this.#log(`Check failed: ${messageOf(error)}`)
-            }
-            this.#checkedSources = sources
-            for (const [path, hashes] of texts) {
-                this.#refreshedTexts.set(path, hashes)
-            }
-            for (const path of unhashed) {
-                this.#writtenWithoutHash.add(path)
             }
             for (const path of marks) {
                 this.#changed.add(path)
@@ -2774,67 +2938,104 @@ export class PublicationCenter {
     }
 
     /**
-     * Stops a publication when a new note of the plan, or the new note of a
-     * pairing, changed after the check: another note can have its path, which
-     * the author never saw in the lists. Its tick goes away, so a second click
-     * never publishes it unseen.
+     * The plan at the click (issue 223): made from the vault, again with
+     * each path left out that the vault no longer allows (`leaveOut`), and
+     * with each note held that it adds and that the author did not tick.
+     * Nothing that the author did not tick is published: a plan that still
+     * names one stops the publication.
      */
-    #refuseChangedNewNotes(
-        queue: PublicationQueue,
-        expected: PublicationPlan,
-        pairs: readonly Move[],
-        stored: StoredPlan
-    ): void {
-        // A ticked moved note whose text is not the published text can be
-        // another note too (R67), and a ticked note that is older than the
-        // published version is a text that the author chose (R108).
-        const moved = new Set([...queue.movedEdited, ...queue.olderThanPublished])
-        const fresh = [
-            ...new Set([
-                ...expected.publish,
-                ...expected.update.filter((path) => moved.has(path)),
-                ...pairs.map((one) => one.to)
-            ])
-        ].filter((path) => this.#changedSinceCheck(path, stored))
-        if (fresh.length === 0) {
-            return
-        }
-        const gone = new Set(fresh)
-        this.#set({
-            choices: {
-                ...this.#state.choices,
-                include: this.#state.choices.include.filter((path) => !gone.has(path)),
-                pair: this.#state.choices.pair.filter((one) => !gone.has(one.to))
+    async #planAtClick(
+        device: Device,
+        first: NormalSelection,
+        ticked: Ticked
+    ): Promise<{ stored: StoredPlan; selection: NormalSelection; left: LeftOut[] }> {
+        let selection = first
+        const left: LeftOut[] = []
+        for (let round = 0; round < CLICK_PLANS; round += 1) {
+            let stored: StoredPlan
+            try {
+                stored = await plan(device, selection, this.#pluginRun())
+            } catch (error) {
+                if (!(error instanceof SelectionError)) {
+                    throw error
+                }
+                const next = leaveOut(selection, error)
+                if (next === undefined) {
+                    throw notPublished(error)
+                }
+                // The technical text goes to the console only (rule 23).
+                console.warn(`Vault Publish: left out of the publication: ${error.message}`)
+                selection = next.selection
+                if (next.left !== undefined) {
+                    left.push(next.left)
+                }
+                continue
             }
-        })
-        throw new Error(
-            `A new note changed after the check, so nothing was published and its tick is gone: ${fresh.map((path) => `"${path}"`).join(', ')}. The lists are checked again: check them, tick again and publish.`
+            // A note that the author did not tick waits for the next publication.
+            const unticked = [...stored.plan.publish, ...stored.plan.update].filter(
+                (path) => !ticked.notes.has(path)
+            )
+            if (unticked.length > 0) {
+                const waits = new Set(unticked)
+                const included = new Set(selection.include)
+                selection = {
+                    ...selection,
+                    include: selection.include.filter((path) => !waits.has(path)),
+                    hold: sortByCodePoint([
+                        ...new Set([
+                            ...selection.hold,
+                            ...unticked.filter((path) => !included.has(path))
+                        ])
+                    ])
+                }
+                this.#log(
+                    `Publication: changed since the lists were refreshed, so it waits for the next publication: ${unticked.map((path) => `"${path}"`).join(', ')}`
+                )
+                continue
+            }
+            const extra = untickedOf(stored.plan, selection, ticked)
+            if (extra.length > 0) {
+                throw notPublished(
+                    new Error(
+                        `the plan names notes that the author did not tick: ${extra.join(', ')}`
+                    )
+                )
+            }
+            return { stored, selection, left }
+        }
+        throw notPublished(
+            new Error(`the plan of the click still changed after ${String(CLICK_PLANS)} plans`)
         )
     }
 
     /**
-     * True when the plan holds another text of the note than the check:
-     * its source is not the source of the check, and its text is not one
-     * that the serializer wrote since (issue 111). A note that the plan does
-     * not write is no change. A text of the serializer counts only when no
-     * event of an edit came for the note: the serializer also refreshes a
-     * text that another program changed after the check, and the events of
-     * its own writes are already filtered out. When the serializer gave no
-     * hash of its write, the events decide for that note, as before: an
-     * event that is not one of its writes is an edit.
+     * The ticked notes that the plan at the click does not publish and that
+     * no line names yet (issue 223): a note that a guard now takes off the
+     * site, and a note that is no longer in the vault. Nothing is removed
+     * from the site for a deleted note (rule 19). A note held for another
+     * reason (a file above the size limit, a canvas that is held) is in the
+     * skipped notes of the report.
      */
-    #changedSinceCheck(path: string, stored: StoredPlan): boolean {
-        const planned = stored.hashes.get(path)
-        if (planned === undefined || planned.source === this.#checkedSources.get(path)) {
-            return false
+    async #gone(ticked: Ticked, stored: StoredPlan, left: readonly LeftOut[]): Promise<LeftOut[]> {
+        const named = new Set(left.map((one) => one.path))
+        const planned = new Set([...stored.plan.publish, ...stored.plan.update])
+        const forced = new Set(stored.plan.forcedRemove)
+        const stat = this.host.stat?.bind(this.host)
+        const gone: LeftOut[] = []
+        for (const path of sortByCodePoint([...ticked.notes])) {
+            if (named.has(path) || planned.has(path)) {
+                continue
+            }
+            if (forced.has(path)) {
+                gone.push({ path, text: underGuardText(path) })
+            } else if (
+                stat !== undefined &&
+                (await stat(path).catch(() => undefined)) === undefined
+            ) {
+                gone.push({ path, text: notInVaultText(path) })
+            }
         }
-        if (
-            !this.#changed.has(path) &&
-            this.#refreshedTexts.get(path)?.has(planned.text) === true
-        ) {
-            return false
-        }
-        return !this.#writtenWithoutHash.has(path) || this.#changed.has(path)
+        return gone
     }
 
     /**
