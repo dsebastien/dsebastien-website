@@ -15,8 +15,8 @@ import { MEMBERS_SITE } from './newsletter/signup.ts'
 // the features allow. After each build, the hashes of the inline scripts and
 // styles of every page go into the policy, which the build writes to
 // `PAGE_POLICY_FILE`; the hosts give it to every page. Only the scripts of the
-// first paint stay inline (the mode, the reader mode of a note page): every
-// other script is a part of the shared script file (`page-script.ts`, issue
+// first paint stay inline (the mode, the reader mode of a note page), with
+// the field script of the page 404 (`suggestionScript`): every other script is a part of the shared script file (`page-script.ts`, issue
 // 232), which `'self'` covers, so the policy keeps a short fixed list.
 // The server error page is left out: it has no script, and it gets a policy
 // of its own (`SCRIPTLESS_PAGE_POLICY` of the resolver).

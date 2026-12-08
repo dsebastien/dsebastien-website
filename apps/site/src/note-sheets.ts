@@ -18,17 +18,16 @@
 // gives a focus that was in the sheet to its toggle, as it can hide the button.
 
 /**
- * The script of the sheets, a part of the script of the controls of the
- * title band (`readerScript`), so that a page keeps its count of inline
- * scripts. The bar of the current section (`sectionBarScript`) clicks the
+ * The script of the sheets, the part `note-sheets` of the shared script
+ * file (`page-script.ts`, issue 232). The bar of the current section (`sectionBarScript`) clicks the
  * button of the outline on a phone: a click on the bar is not a click outside.
  *
  * `open` reads the box of the summary before its focus: WebKit refuses the
  * focus of an element that has no box yet, and it brings the style up to date
  * before a focus only for an element that has one. After a blur (the palette
  * that closes, then runs this command), the summary of a sheet that this task
- * shows has none. No comment goes inside the string: an inline script is not
- * minified, and its bytes count in the budget of the page (R57).
+ * shows has none. No comment goes inside the string: the shared file is
+ * not minified, and its bytes count in its budget (R141).
  */
 export const noteSheetsScript = `{
     const wide = matchMedia('(min-width: 40rem)')

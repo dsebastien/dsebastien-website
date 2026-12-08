@@ -10,7 +10,7 @@ import { INSTALL_CHANGE, INSTALL_PROMPT } from './pwa/start.ts'
 
 /**
  * The script of the panel, a part of the script of the switch of the mode
- * (`modeSwitchScript`), so that a page keeps its count of inline scripts. It
+ * (`modeSwitchScript`), in the shared script file (`page-script.ts`). It
  * shows the button, hidden until it runs (CLS, R57; NAV-20). A click on the
  * button opens the panel and moves the focus to the current theme; a second
  * click, Escape anywhere in the page or a click outside closes it, and the
