@@ -12,6 +12,8 @@ import { typeFamilyOf } from '../type-labels.ts'
 // canvas with its badge in a recent list (issue 173); and a link to
 // every page of the list, so that a note is at most three links from the home
 // page (NAV-07). Above them, the breadcrumb: Home, then the page (NAV-08).
+// The meta line of a card (type, date) sits at its bottom, so the cards of a
+// row keep it aligned whatever the length of the title (issue 226).
 interface Props {
     list: NoteList
     page: ListPage
@@ -101,11 +103,15 @@ const when = list.key.startsWith('added') ? 'Added' : 'Changed'
             aria-posinset={List === 'ol' ? page.start + index : undefined}
             aria-setsize={List === 'ol' ? list.count : undefined}
         >
-            <a class='card-link h-full' href={note.path} data-listed-note>
+            <a
+                class='card-link flex h-full flex-col justify-between gap-2'
+                href={note.path}
+                data-listed-note
+            >
                 <span class='font-semibold break-words'>{note.title}</span>
                 {(list.kind === 'tag' || list.kind === 'recent') &&
                     (note.type !== undefined || note.date !== undefined || note.canvas) && (
-                        <span class='mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>
+                        <span class='flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>
                             {note.type !== undefined && (
                                 <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
                                     {note.type.one}

@@ -119,6 +119,52 @@ test.describe('the breadcrumb', () => {
     })
 })
 
+test.describe('the cards of a list page (issue 226)', () => {
+    test('the meta line sits at the bottom of each card: a row keeps it aligned with a short and a long title', async ({
+        page
+    }, info) => {
+        test.skip(!isDesktop(info.project.name), 'a row has one card on a phone')
+        await page.clock.setFixedTime(FIXED_TIME)
+        const answer = await page.goto('/-/recent/added', { waitUntil: 'load' })
+        expect(answer?.status()).toBe(200)
+        await settle(page)
+        // The titles of the fixture vault all take one line at this size: the
+        // first card gets a title of several lines, as a long real title has.
+        await page
+            .locator('[data-list] [data-listed-note] > :first-child')
+            .first()
+            .evaluate((title) => {
+                title.textContent = `${title.textContent} `.repeat(6).trim()
+            })
+        const rows = await page.evaluate(() => {
+            const found = new Map<number, { title: number; meta: number }[]>()
+            for (const card of document.querySelectorAll('[data-list] [data-listed-note]')) {
+                const title = card.firstElementChild
+                const meta = card.lastElementChild
+                if (title === null || meta === null || title === meta) continue
+                const top = Math.round(card.getBoundingClientRect().top)
+                const row = found.get(top) ?? []
+                row.push({
+                    title: title.getBoundingClientRect().height,
+                    meta: meta.getBoundingClientRect().bottom
+                })
+                found.set(top, row)
+            }
+            return [...found.values()].filter((row) => row.length > 1)
+        })
+        // A row where one title takes more lines than another: the case to check.
+        const mixed = rows.filter((row) => {
+            const heights = row.map((card) => card.title)
+            return Math.max(...heights) - Math.min(...heights) > 4
+        })
+        expect(mixed.length).toBeGreaterThan(0)
+        for (const row of rows) {
+            const bottoms = row.map((card) => card.meta)
+            expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1)
+        }
+    })
+})
+
 /**
  * The control that gives the next mode, found by its role and its name: the
  * mode button of the header, or, on a phone (issue 138), the radio of that

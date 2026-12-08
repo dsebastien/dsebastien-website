@@ -103,11 +103,14 @@ function counted(value: number, one: string, many: string): string {
                 <ul class='grid grid-cols-2 gap-3 lg:grid-cols-4' data-topics>
                     {site.topics.map((topic) => (
                         <li>
-                            <a class='card-link h-full' href={topic.note.path}>
+                            <a
+                                class='card-link flex h-full flex-col justify-between gap-1'
+                                href={topic.note.path}
+                            >
                                 <span class='font-semibold break-words hyphens-auto'>
                                     {topic.note.title}
                                 </span>
-                                <span class='mt-1 block text-sm text-muted'>
+                                <span class='text-sm text-muted'>
                                     {counted(topic.backlinks, 'note links here', 'notes link here')}
                                 </span>
                             </a>
@@ -124,11 +127,14 @@ function counted(value: number, one: string, many: string): string {
                 <ul class='grid grid-cols-2 gap-3 lg:grid-cols-4' data-type-hubs>
                     {site.typeHubs.map((hub) => (
                         <li>
-                            <a class='card-link h-full' href={hub.pages[0]?.path}>
+                            <a
+                                class='card-link flex h-full flex-col justify-between gap-1'
+                                href={hub.pages[0]?.path}
+                            >
                                 <span class='font-semibold break-words hyphens-auto'>
                                     {hub.label}
                                 </span>
-                                <span class='mt-1 block text-sm text-muted'>
+                                <span class='text-sm text-muted'>
                                     {counted(hub.count, 'note', 'notes')}
                                 </span>
                             </a>
@@ -136,11 +142,14 @@ function counted(value: number, one: string, many: string): string {
                     ))}
                     {site.otherNotes !== undefined && (
                         <li>
-                            <a class='card-link h-full' href={site.otherNotes.pages[0]?.path}>
+                            <a
+                                class='card-link flex h-full flex-col justify-between gap-1'
+                                href={site.otherNotes.pages[0]?.path}
+                            >
                                 <span class='font-semibold break-words hyphens-auto'>
                                     {site.otherNotes.label}
                                 </span>
-                                <span class='mt-1 block text-sm text-muted'>
+                                <span class='text-sm text-muted'>
                                     {counted(site.otherNotes.count, 'note', 'notes')}
                                 </span>
                             </a>

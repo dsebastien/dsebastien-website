@@ -25,9 +25,12 @@ const library = site.library
     <ul class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' data-library>
         {library.hubs.map((hub) => (
             <li>
-                <a class='card-link h-full' href={hub.pages[0]?.path}>
+                <a
+                    class='card-link flex h-full flex-col justify-between gap-1'
+                    href={hub.pages[0]?.path}
+                >
                     <span class='font-semibold'>{hub.label}</span>
-                    <span class='mt-1 block text-sm text-muted'>
+                    <span class='text-sm text-muted'>
                         {hub.count.toLocaleString('en')} {hub.count === 1 ? 'note' : 'notes'}
                     </span>
                 </a>

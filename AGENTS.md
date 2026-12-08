@@ -245,6 +245,7 @@ bun run rust:test
 - One cleaned artifact per note. Every output derives from it. Nothing reads the vault after the publication step.
 - Performance is a release criterion. Budgets are checked in CI.
 - Brand: the Knowii web palette and components. The canonical values are in the research file.
+- In a grid of cards, the meta line of a card (type, date, counts) sits at the bottom of the card, so the cards of a row stay aligned whatever the length of the title.
 
 ## Styling with Tailwind
 
