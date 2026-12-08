@@ -206,6 +206,30 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         expect((await status(device)).olderThanPublished).toEqual([PUBLIC_LIST])
     }, 60_000)
 
+    // A plugin that rewrites the date of a note changes no text that the
+    // fingerprint keeps: the note is no older text, and its list is asked
+    // (issue 230).
+    test('a note whose only change is its date is asked', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        await note(vault, PUBLIC_LIST, `---\nupdated: 2031-04-01\n---\n${PUBLIC_QUERY}`)
+        const first = await plan(device, { include: [PUBLIC_LIST, PLAIN] })
+        await publish(device, first.id, RUN)
+        const published = await readFile(join(vault, PUBLIC_LIST), 'utf8')
+        await writeFile(
+            join(vault, PUBLIC_LIST),
+            published.replace('updated: 2031-04-01', 'updated: 2031-04-09')
+        )
+        expect((await status(device)).olderThanPublished).toEqual([])
+        calls.length = 0
+
+        const after = await refreshAfterRun(device)
+
+        expect(calls).toEqual([[PUBLIC_LIST]])
+        expect(after.listsRefreshed).toEqual([PUBLIC_LIST])
+        expect(after.refreshProblems).toEqual([])
+    }, 60_000)
+
     // A missing configuration is never an empty deny list (R67).
     test('a configuration that is missing asks no note, and says so', async () => {
         await using stores = await makeTestStores()

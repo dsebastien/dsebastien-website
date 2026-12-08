@@ -117,11 +117,11 @@ export function fingerprintsAfter(
 }
 
 /**
- * True when the entry keeps this fingerprint, made with these properties left
- * out (decision R108): the note has the text of a publication of the note,
- * the current one included, but for those properties.
+ * True when this fingerprint, made with these properties left out, is the
+ * last one that the entry keeps (decision R108, issue 230): the note has the
+ * published text, but for those properties. Such a note is no change.
  */
-export function keepsFingerprint(
+export function isPublishedFingerprint(
     entry: { readonly fingerprints?: Fingerprints },
     fingerprint: string,
     ignoredProperties: readonly string[]
@@ -130,7 +130,26 @@ export function keepsFingerprint(
     return (
         fingerprints !== undefined &&
         sameNames(fingerprints.ignoredProperties, ignoredProperties) &&
-        fingerprints.hashes.includes(fingerprint)
+        fingerprints.hashes.at(-1) === fingerprint
+    )
+}
+
+/**
+ * True when the entry keeps this fingerprint, made with these properties left
+ * out, before its last one (decision R108, issue 230): the note has the text
+ * of an earlier publication, but for those properties, and another device
+ * published a newer text. The published text itself never counts.
+ */
+export function keepsOlderFingerprint(
+    entry: { readonly fingerprints?: Fingerprints },
+    fingerprint: string,
+    ignoredProperties: readonly string[]
+): boolean {
+    const { fingerprints } = entry
+    return (
+        fingerprints !== undefined &&
+        sameNames(fingerprints.ignoredProperties, ignoredProperties) &&
+        fingerprints.hashes.slice(0, -1).includes(fingerprint)
     )
 }
 

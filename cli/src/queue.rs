@@ -20,7 +20,7 @@ use crate::frontmatter::{remove_property, set_property};
 use crate::guards::{guard_of, in_deny_list};
 use crate::hash::{bytes_hash, content_hash};
 use crate::links::{LinkIndex, Targets, is_canvas, link_paths_of, resolve_links, same_links};
-use crate::manifest::{ManifestEntry, State, keeps_fingerprint};
+use crate::manifest::{ManifestEntry, State, is_published_fingerprint, keeps_older_fingerprint};
 use crate::names::{
     first_part, folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
     is_reserved_root_name, obsidian_path, obsidian_twins,
@@ -851,16 +851,27 @@ fn moves_of(
     )
 }
 
+/// True when the note has the published text: its source, or a text that
+/// differs from it only in the properties that the fingerprint leaves out. A
+/// plugin that rewrites a date makes no change (decision R108, issue 230).
+fn has_published_text(note: &ScannedNote, entry: &ManifestEntry, ignored: &[String]) -> bool {
+    note.source_hash == entry.source_hash
+        || note
+            .fingerprint
+            .as_ref()
+            .is_some_and(|fingerprint| is_published_fingerprint(entry, fingerprint, ignored))
+}
+
 /// True when the note has the text of an earlier publication, but for the
-/// properties that the fingerprint leaves out: a device that lags behind
-/// (decision R108). Its source is not the published source.
+/// properties that the fingerprint leaves out: another device published a
+/// newer text (decision R108, issue 230). The published text never counts.
 fn is_older_than_published(
     note: &ScannedNote,
     entry: &ManifestEntry,
     configuration: &Configuration,
 ) -> bool {
     note.fingerprint.as_ref().is_some_and(|fingerprint| {
-        keeps_fingerprint(
+        keeps_older_fingerprint(
             entry,
             fingerprint,
             &configuration.fingerprint_ignored_properties,
@@ -1040,7 +1051,7 @@ fn queue_of(
                 // file.
                 let held = !too_large.is_empty();
                 queue.too_large.extend(too_large);
-                if note.source_hash != entry.source_hash {
+                if !has_published_text(note, entry, &configuration.fingerprint_ignored_properties) {
                     queue.changed.push(path.clone());
                     if is_older_than_published(note, entry, &configuration) {
                         queue.older_than_published.push(path.clone());
@@ -1066,8 +1077,9 @@ fn queue_of(
     fill_guarded_lists(&mut queue, &manifest, &notes, &guards, entries);
     let waiting = waiting_for_moves(&queue.missing, &moves.applied);
     queue.pairings = pairings_of(&waiting, &pairable(&queue.new, &twins), &manifest, &notes);
-    queue.moved_edited = hold_moved_edited(&moves.applied, &queue.changed, &notes, &mut manifest);
-    let released = release_held(&moves.applied, &notes, &mut manifest);
+    let text = PublishedText::of(&notes, &configuration);
+    queue.moved_edited = hold_moved_edited(&moves.applied, &queue.changed, &text, &mut manifest);
+    let released = release_held(&moves.applied, &text, &mut manifest);
     queue.renamed = moves.applied;
     let rename_warnings = [journals.warnings.clone(), moves.warnings].concat();
     Ok(Scan {
@@ -1304,24 +1316,45 @@ fn waiting_for_moves(missing: &[String], applied: &[Move]) -> Vec<String> {
         .collect()
 }
 
-/// A held update whose note has the source of its entry again loses its
-/// mark: the next publication writes the entry without it, so a later edit
-/// is no held update (decision of the author of 2026-11-26, issue 106). The
-/// result is the entries to write, by path; a moved entry is written by its
-/// move.
+/// The notes of a scan with the properties that the fingerprint leaves out:
+/// the test of the published text of the note at a path, for the held
+/// updates (`has_published_text`).
+struct PublishedText<'a> {
+    notes: &'a BTreeMap<String, ScannedNote>,
+    ignored: &'a [String],
+}
+
+impl<'a> PublishedText<'a> {
+    fn of(notes: &'a BTreeMap<String, ScannedNote>, configuration: &'a Configuration) -> Self {
+        Self {
+            notes,
+            ignored: &configuration.fingerprint_ignored_properties,
+        }
+    }
+
+    /// True when the note at the path has the published text of the entry.
+    fn at(&self, path: &str, entry: &ManifestEntry) -> bool {
+        self.notes
+            .get(path)
+            .is_some_and(|note| has_published_text(note, entry, self.ignored))
+    }
+}
+
+/// A held update whose note has the published text again loses its mark: the
+/// next publication writes the entry without it, so a later edit is no held
+/// update (decision of the author of 2026-11-26, issue 106). The published
+/// text is the source of the entry, or a text that differs from it only in
+/// the properties that the fingerprint leaves out (issue 230). The result is
+/// the entries to write, by path; a moved entry is written by its move.
 fn release_held(
     applied: &[Move],
-    notes: &BTreeMap<String, ScannedNote>,
+    text: &PublishedText,
     manifest: &mut BTreeMap<String, ManifestEntry>,
 ) -> Vec<ManifestEntry> {
     let moved: BTreeSet<&String> = applied.iter().map(|one| &one.to).collect();
     let mut released = Vec::new();
     for (path, entry) in manifest.iter_mut() {
-        if entry.update_held
-            && notes
-                .get(path)
-                .is_some_and(|note| note.source_hash == entry.source_hash)
-        {
+        if entry.update_held && text.at(path, entry) {
             entry.update_held = false;
             if !moved.contains(path) {
                 released.push(entry.clone());
@@ -1332,23 +1365,21 @@ fn release_held(
 }
 
 /// The moved notes whose text changed (R67): a note of `changed` at the new
-/// path of a move whose source is not the published source gets the mark of
-/// a held update, which the publication of the move writes, so the hold
-/// lasts until a selection includes the note. The result is the paths of
-/// `changed` whose entry has the mark, in the order of `changed`.
+/// path of a move that does not have the published text (issue 230) gets the
+/// mark of a held update, which the publication of the move writes, so the
+/// hold lasts until a selection includes the note. The result is the paths
+/// of `changed` whose entry has the mark, in the order of `changed`.
 fn hold_moved_edited(
     applied: &[Move],
     changed: &[String],
-    notes: &BTreeMap<String, ScannedNote>,
+    text: &PublishedText,
     manifest: &mut BTreeMap<String, ManifestEntry>,
 ) -> Vec<String> {
     let listed: BTreeSet<&String> = changed.iter().collect();
     for one in applied {
-        let differs = notes.get(&one.to).map(|note| &note.source_hash)
-            != manifest.get(&one.to).map(|entry| &entry.source_hash);
         if listed.contains(&one.to)
-            && differs
             && let Some(entry) = manifest.get_mut(&one.to)
+            && !text.at(&one.to, entry)
         {
             entry.update_held = true;
         }

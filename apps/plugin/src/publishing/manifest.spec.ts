@@ -3,8 +3,9 @@ import { rejectionOf } from '@dsebastien-website/testing'
 import { contentHash } from './hash.ts'
 import {
     fingerprintsAfter,
+    isPublishedFingerprint,
     KEPT_FINGERPRINTS,
-    keepsFingerprint,
+    keepsOlderFingerprint,
     manifestFile,
     manifestOfTexts,
     noteId,
@@ -74,21 +75,29 @@ describe('the fingerprints of an entry after a publication (R108)', () => {
     })
 })
 
-describe('a fingerprint that an entry keeps (R108)', () => {
+describe('a fingerprint that an entry keeps (R108, issue 230)', () => {
     const entry = { fingerprints: { hashes: [hash('a'), hash('b')], ignoredProperties: DEFAULT } }
 
-    test('each kept fingerprint counts, the current one included', () => {
-        expect(keepsFingerprint(entry, hash('a'), DEFAULT)).toBe(true)
-        expect(keepsFingerprint(entry, hash('b'), DEFAULT)).toBe(true)
-        expect(keepsFingerprint(entry, hash('c'), DEFAULT)).toBe(false)
+    test('the last kept fingerprint is the published text, and only that one', () => {
+        expect(isPublishedFingerprint(entry, hash('b'), DEFAULT)).toBe(true)
+        expect(isPublishedFingerprint(entry, hash('a'), DEFAULT)).toBe(false)
+        expect(isPublishedFingerprint(entry, hash('c'), DEFAULT)).toBe(false)
+    })
+
+    test('an older text is a kept fingerprint before the last one, never the published text', () => {
+        expect(keepsOlderFingerprint(entry, hash('a'), DEFAULT)).toBe(true)
+        expect(keepsOlderFingerprint(entry, hash('b'), DEFAULT)).toBe(false)
+        expect(keepsOlderFingerprint(entry, hash('c'), DEFAULT)).toBe(false)
     })
 
     test('a fingerprint made with another list of properties does not count', () => {
-        expect(keepsFingerprint(entry, hash('a'), ['updated'])).toBe(false)
+        expect(isPublishedFingerprint(entry, hash('b'), ['updated'])).toBe(false)
+        expect(keepsOlderFingerprint(entry, hash('a'), ['updated'])).toBe(false)
     })
 
     test('an entry with no fingerprint yet keeps none', () => {
-        expect(keepsFingerprint({}, hash('a'), DEFAULT)).toBe(false)
+        expect(isPublishedFingerprint({}, hash('a'), DEFAULT)).toBe(false)
+        expect(keepsOlderFingerprint({}, hash('a'), DEFAULT)).toBe(false)
     })
 })
 

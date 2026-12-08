@@ -203,17 +203,38 @@ pub fn fingerprints_after(
     }
 }
 
-/// True when the entry keeps this fingerprint, made with these properties
-/// left out (decision R108): the note has the text of a publication of the
-/// note, the current one included, but for those properties.
-pub fn keeps_fingerprint(
+/// True when this fingerprint, made with these properties left out, is the
+/// last one that the entry keeps (decision R108, issue 230): the note has the
+/// published text, but for those properties. Such a note is no change.
+pub fn is_published_fingerprint(
     entry: &ManifestEntry,
     fingerprint: &str,
     ignored_properties: &[String],
 ) -> bool {
     entry.fingerprints.as_ref().is_some_and(|fingerprints| {
         fingerprints.ignored_properties == ignored_properties
-            && fingerprints.hashes.iter().any(|hash| hash == fingerprint)
+            && fingerprints
+                .hashes
+                .last()
+                .is_some_and(|hash| hash == fingerprint)
+    })
+}
+
+/// True when the entry keeps this fingerprint, made with these properties
+/// left out, before its last one (decision R108, issue 230): the note has the
+/// text of an earlier publication, but for those properties, and another
+/// device published a newer text. The published text itself never counts.
+pub fn keeps_older_fingerprint(
+    entry: &ManifestEntry,
+    fingerprint: &str,
+    ignored_properties: &[String],
+) -> bool {
+    entry.fingerprints.as_ref().is_some_and(|fingerprints| {
+        fingerprints.ignored_properties == ignored_properties
+            && fingerprints
+                .hashes
+                .split_last()
+                .is_some_and(|(_, older)| older.iter().any(|hash| hash == fingerprint))
     })
 }
 
@@ -453,8 +474,8 @@ pub fn read_manifest(store: &ContentStore) -> Result<BTreeMap<String, ManifestEn
 #[cfg(test)]
 mod tests {
     use super::{
-        Fingerprints, KEPT_FINGERPRINTS, fingerprints_after, keeps_fingerprint,
-        parse_manifest_entry,
+        Fingerprints, KEPT_FINGERPRINTS, fingerprints_after, is_published_fingerprint,
+        keeps_older_fingerprint, parse_manifest_entry,
     };
     use serde_json::Value;
 
@@ -510,16 +531,24 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_fingerprint_counts_only_with_its_list_of_properties() {
+    fn the_published_fingerprint_is_the_last_one_and_the_older_ones_come_before_it() {
         let default = names(&["created", "updated"]);
         let text = r#"{"aliases":[],"attachments":[],"cleanedHash":"sha256:00","cleaningVersion":5,"firstPublished":"2031-04-01T08:00:00Z","formerPaths":[],"id":"00000000000000aa","lastPublished":"2031-04-01T08:00:00Z","links":[],"path":"A.md","sourceHash":"sha256:00","state":"published"}"#;
         let mut entry = parse_manifest_entry(text).expect("an entry");
-        assert!(!keeps_fingerprint(&entry, &hash('a'), &default));
+        assert!(!is_published_fingerprint(&entry, &hash('a'), &default));
+        assert!(!keeps_older_fingerprint(&entry, &hash('a'), &default));
         entry.fingerprints = Some(fingerprints("ab"));
-        assert!(keeps_fingerprint(&entry, &hash('a'), &default));
-        assert!(keeps_fingerprint(&entry, &hash('b'), &default));
-        assert!(!keeps_fingerprint(&entry, &hash('c'), &default));
-        assert!(!keeps_fingerprint(&entry, &hash('a'), &names(&["updated"])));
+        // The last one is the published text, and only that one (issue 230).
+        assert!(is_published_fingerprint(&entry, &hash('b'), &default));
+        assert!(!is_published_fingerprint(&entry, &hash('a'), &default));
+        assert!(!is_published_fingerprint(&entry, &hash('c'), &default));
+        // An older text is a kept fingerprint before the last one.
+        assert!(keeps_older_fingerprint(&entry, &hash('a'), &default));
+        assert!(!keeps_older_fingerprint(&entry, &hash('b'), &default));
+        assert!(!keeps_older_fingerprint(&entry, &hash('c'), &default));
+        let updated = names(&["updated"]);
+        assert!(!is_published_fingerprint(&entry, &hash('b'), &updated));
+        assert!(!keeps_older_fingerprint(&entry, &hash('a'), &updated));
     }
 
     /// The cases that the TypeScript implementation reads too

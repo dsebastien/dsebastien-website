@@ -22,7 +22,7 @@ import type { EditEvent, EditsLog } from './edits.ts'
 import { guardOfPath } from './guards.ts'
 import { isCanvasPath, LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
 import type { Targets } from './links.ts'
-import { keepsFingerprint } from './manifest.ts'
+import { isPublishedFingerprint, keepsOlderFingerprint } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
 import {
     firstPart,
@@ -88,11 +88,12 @@ export type QueueLists = {
      */
     readonly movedEdited: readonly string[]
     /**
-     * The notes of `changed` whose source is not the published source and
-     * whose fingerprint is one that their entry keeps, the current one
-     * included: the text of an earlier publication, but for the properties
-     * that the fingerprint leaves out (decision R108). A device that lags
-     * behind has them. Their update waits until the selection includes them.
+     * The notes of `changed` whose fingerprint is one that their entry keeps
+     * before the published one: the text of an earlier publication, but for
+     * the properties that the fingerprint leaves out (decision R108). Another
+     * device published a newer text. Their update waits until the selection
+     * includes them. A note with the fingerprint of the published text is no
+     * change (issue 230).
      */
     readonly olderThanPublished: readonly string[]
     /** The candidates. */
@@ -664,6 +665,21 @@ export async function computeQueue(input: {
                 !isCanvasFile(path)
         )
     )
+    // A note has the published text when it has its source, or when it
+    // differs from it only in the properties that the fingerprint leaves out:
+    // a plugin that rewrites a date makes no change (R108, issue 230).
+    const hasPublishedText = (note: ScannedNote, entry: ManifestEntry): boolean =>
+        note.sourceHash === entry.sourceHash ||
+        (note.fingerprint !== undefined &&
+            isPublishedFingerprint(
+                entry,
+                note.fingerprint,
+                input.configuration.fingerprintIgnoredProperties
+            ))
+    const hasPublishedTextAt = (path: string, entry: ManifestEntry): boolean => {
+        const note = notes.get(path)
+        return note !== undefined && hasPublishedText(note, entry)
+    }
     const lists = {
         changed: [] as string[],
         new: [] as string[],
@@ -737,7 +753,7 @@ export async function computeQueue(input: {
             const entry = manifest.get(path)
             if (
                 entry !== undefined &&
-                notes.get(path)?.sourceHash === entry.sourceHash &&
+                hasPublishedTextAt(path, entry) &&
                 entry.cleaningVersion === cleaningVersionOf(path) &&
                 (await tooLargeOf(path, targets.files, files)).length === 0 &&
                 sameLinks(targets.links, entry.links) &&
@@ -786,13 +802,14 @@ export async function computeQueue(input: {
         // Only the sizes: a file above the limit is never read (issue 72).
         const tooLarge = await tooLargeOf(path, targets.files, files)
         lists.tooLarge.push(...tooLarge)
-        if (note.sourceHash !== entry.sourceHash) {
+        if (!hasPublishedText(note, entry)) {
             lists.changed.push(path)
             // The text of an earlier publication, but for the properties
-            // that the fingerprint leaves out: a device that lags behind (R108).
+            // that the fingerprint leaves out: another device published a
+            // newer text (R108, issue 230).
             if (
                 note.fingerprint !== undefined &&
-                keepsFingerprint(
+                keepsOlderFingerprint(
                     entry,
                     note.fingerprint,
                     input.configuration.fingerprintIgnoredProperties
@@ -871,22 +888,18 @@ export async function computeQueue(input: {
     // the hold lasts until a selection includes the note (R67).
     for (const { to } of moves.moves) {
         const entry = manifest.get(to)
-        if (
-            entry !== undefined &&
-            changedPaths.has(to) &&
-            notes.get(to)?.sourceHash !== entry.sourceHash
-        ) {
+        if (entry !== undefined && changedPaths.has(to) && !hasPublishedTextAt(to, entry)) {
             manifest.set(to, { ...entry, updateHeld: true })
         }
     }
-    // A held update whose note has the source of its entry again loses its
+    // A held update whose note has the published text again loses its
     // mark: the next publication writes the entry without it, so a later
     // edit is no held update (decision of the author of 2026-11-26, issue
     // 106). A moved entry is written by its move.
     const movedTo = new Set(moves.moves.map((move) => move.to))
     const released: ManifestEntry[] = []
     for (const [path, entry] of manifest) {
-        if (entry.updateHeld === true && notes.get(path)?.sourceHash === entry.sourceHash) {
+        if (entry.updateHeld === true && hasPublishedTextAt(path, entry)) {
             const { updateHeld: _held, ...kept } = entry
             manifest.set(path, kept)
             if (!movedTo.has(path)) {

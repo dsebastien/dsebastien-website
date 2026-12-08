@@ -89,7 +89,7 @@ The hash of the text of a note without the properties that change with no edit o
 _Avoid_: source hash (the hash of the whole source)
 
 **Older than the published version**:
-A changed note whose fingerprint is the fingerprint of a text that was already published for it, the current one included: a device that lags behind has such a text. A note whose only change is in `created` or `updated` is one too. It waits until the author ticks it: an agent never publishes it.
+A changed note whose fingerprint is the fingerprint of an earlier text that was published for it, never the current one: another device published a newer text. A note whose only change is in `created` or `updated` is no change. It waits until the author ticks it: an agent never publishes it.
 _Avoid_: stale note, outdated note
 
 **Publication plan**:

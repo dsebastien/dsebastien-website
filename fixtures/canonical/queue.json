@@ -15924,26 +15924,26 @@
                 },
                 {
                     "do": "status",
-                    "why": "the notes with a text that was published are older than the published version",
+                    "why": "the note with an earlier published text is older than the published version, and the note whose only change is a property that the fingerprint leaves out is no change (issue 230)",
                     "queue": {
                         "behind": 0,
-                        "changed": ["Pear.md", "Plum.md", "Quince.md"],
+                        "changed": ["Pear.md", "Quince.md"],
                         "counts": {
-                            "changed": 3,
+                            "changed": 2,
                             "new": 0,
                             "toRemove": 0,
-                            "unchanged": 0
+                            "unchanged": 1
                         },
                         "missing": [],
                         "movedEdited": [],
                         "new": [],
-                        "olderThanPublished": ["Pear.md", "Plum.md"],
+                        "olderThanPublished": ["Pear.md"],
                         "pairings": [],
                         "proposals": [],
                         "renamed": [],
                         "technicalUpdates": [],
                         "toRemove": [],
-                        "unchanged": [],
+                        "unchanged": ["Plum.md"],
                         "unpublishedUnderGuard": []
                     }
                 },
@@ -15970,6 +15970,24 @@
                     "why": "a path of include takes it",
                     "selection": {
                         "hold": [],
+                        "include": ["Pear.md"],
+                        "remove": []
+                    },
+                    "plan": {
+                        "edits": [],
+                        "forcedRemove": [],
+                        "guardedAttachments": [],
+                        "move": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": ["Pear.md", "Quince.md"]
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a path of include takes no note whose only change is a property that the fingerprint leaves out (issue 230)",
+                    "selection": {
+                        "hold": [],
                         "include": ["Plum.md"],
                         "remove": []
                     },
@@ -15980,12 +15998,12 @@
                         "move": [],
                         "publish": [],
                         "remove": [],
-                        "update": ["Plum.md", "Quince.md"]
+                        "update": ["Quince.md"]
                     }
                 },
                 {
                     "do": "publish",
-                    "why": "the author ticks one of them by hand",
+                    "why": "the author ticks the note whose only change is its date, which publishes nothing of it",
                     "selection": {
                         "hold": [],
                         "include": ["Plum.md"],
@@ -16002,17 +16020,17 @@
                         "published": [],
                         "removed": [],
                         "skipped": ["Pear.md"],
-                        "updated": ["Plum.md", "Quince.md"],
+                        "updated": ["Quince.md"],
                         "warnings": [],
                         "moved": []
                     }
                 },
                 {
                     "do": "expect",
-                    "why": "a text with the fingerprint of the published one keeps its fingerprints, and its date moves",
+                    "why": "a note whose only change is a property that the fingerprint leaves out is not written again: its entry keeps its text and its date (issue 230)",
                     "vault": {},
                     "store": {
-                        "manifest/b86d0af3896f6ee1.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:9c4b96584c5623a352f0c4d7d92df1e0d2b5b12e2cc27b5276e7b5cc6a8bd913\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"b86d0af3896f6ee1\",\n  \"lastPublished\": \"2031-06-03T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Plum.md\",\n  \"sourceHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"state\": \"published\"\n}\n",
+                        "manifest/b86d0af3896f6ee1.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:f10620b1dc413c8c638ca4809a0ad8c97e3f36684ff37eeef3355b5f3c83b920\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:9c4b96584c5623a352f0c4d7d92df1e0d2b5b12e2cc27b5276e7b5cc6a8bd913\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"b86d0af3896f6ee1\",\n  \"lastPublished\": \"2031-06-01T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Plum.md\",\n  \"sourceHash\": \"sha256:f10620b1dc413c8c638ca4809a0ad8c97e3f36684ff37eeef3355b5f3c83b920\",\n  \"state\": \"published\"\n}\n",
                         "manifest/99b715d9dc56535d.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:cfc1cf69f33d79ec89e03f12d6418e9ac5c2775cc0c9ffe0974551cb9bb4fcb4\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:56b36e8664960be9e21ac122a1cf0ad166b243dc4c3f6b38bb0fd5fb24773bdc\",\n      \"sha256:cfc1cf69f33d79ec89e03f12d6418e9ac5c2775cc0c9ffe0974551cb9bb4fcb4\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"99b715d9dc56535d\",\n  \"lastPublished\": \"2031-06-03T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Quince.md\",\n  \"sourceHash\": \"sha256:cfc1cf69f33d79ec89e03f12d6418e9ac5c2775cc0c9ffe0974551cb9bb4fcb4\",\n  \"state\": \"published\"\n}\n"
                     }
                 },
@@ -16050,15 +16068,15 @@
                 },
                 {
                     "do": "status",
-                    "why": "the fingerprints made with another list do not count: the protection starts again at the next publication of each note",
+                    "why": "the fingerprints made with another list do not count: the protection starts again at the next publication of each note, and the note whose only change is its date is changed again",
                     "queue": {
                         "behind": 0,
-                        "changed": ["Pear.md"],
+                        "changed": ["Pear.md", "Plum.md"],
                         "counts": {
-                            "changed": 1,
+                            "changed": 2,
                             "new": 0,
                             "toRemove": 0,
-                            "unchanged": 2
+                            "unchanged": 1
                         },
                         "missing": [],
                         "movedEdited": [],
@@ -16069,7 +16087,7 @@
                         "renamed": [],
                         "technicalUpdates": [],
                         "toRemove": [],
-                        "unchanged": ["Plum.md", "Quince.md"],
+                        "unchanged": ["Quince.md"],
                         "unpublishedUnderGuard": []
                     }
                 },
@@ -16092,18 +16110,221 @@
                         "published": [],
                         "removed": [],
                         "skipped": [],
-                        "updated": ["Pear.md"],
+                        "updated": ["Pear.md", "Plum.md"],
                         "warnings": [],
                         "moved": []
                     }
                 },
                 {
                     "do": "expect",
-                    "why": "the publication clears the kept fingerprints of the note, and the entries that it does not write keep theirs",
+                    "why": "the publication clears the kept fingerprints of the notes that it writes, and the entries that it does not write keep theirs",
                     "vault": {},
                     "store": {
                         "manifest/8c16137bb49f0bf0.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:281ed66eceb63cb968dffcf2fe810530c88e3037cddacc2666ced29ba38e6520\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:c5b12ef5475074e290e00185687f2d88ca531a1434bd6afe6a424a2b31e4fc04\"\n    ],\n    \"ignoredProperties\": [\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"8c16137bb49f0bf0\",\n  \"lastPublished\": \"2031-06-04T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Pear.md\",\n  \"sourceHash\": \"sha256:281ed66eceb63cb968dffcf2fe810530c88e3037cddacc2666ced29ba38e6520\",\n  \"state\": \"published\"\n}\n",
-                        "manifest/b86d0af3896f6ee1.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:9c4b96584c5623a352f0c4d7d92df1e0d2b5b12e2cc27b5276e7b5cc6a8bd913\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"b86d0af3896f6ee1\",\n  \"lastPublished\": \"2031-06-03T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Plum.md\",\n  \"sourceHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"state\": \"published\"\n}\n"
+                        "manifest/b86d0af3896f6ee1.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:9c4b96584c5623a352f0c4d7d92df1e0d2b5b12e2cc27b5276e7b5cc6a8bd913\"\n    ],\n    \"ignoredProperties\": [\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"b86d0af3896f6ee1\",\n  \"lastPublished\": \"2031-06-04T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Plum.md\",\n  \"sourceHash\": \"sha256:08c058abf0dbeb95399013b3979abee1a6e1d701d936791217f9bf3c123a442a\",\n  \"state\": \"published\"\n}\n",
+                        "manifest/99b715d9dc56535d.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:cfc1cf69f33d79ec89e03f12d6418e9ac5c2775cc0c9ffe0974551cb9bb4fcb4\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:56b36e8664960be9e21ac122a1cf0ad166b243dc4c3f6b38bb0fd5fb24773bdc\",\n      \"sha256:cfc1cf69f33d79ec89e03f12d6418e9ac5c2775cc0c9ffe0974551cb9bb4fcb4\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"99b715d9dc56535d\",\n  \"lastPublished\": \"2031-06-03T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Quince.md\",\n  \"sourceHash\": \"sha256:cfc1cf69f33d79ec89e03f12d6418e9ac5c2775cc0c9ffe0974551cb9bb4fcb4\",\n  \"state\": \"published\"\n}\n"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "a note whose only change is in the properties that the fingerprint leaves out is no change, a technical update still publishes it, and a guard still removes it (issue 230)",
+            "denyList": [],
+            "vault": {
+                "Apple.md": "---\ncreated: 2031-04-01\nupdated: 2031-04-01\n---\nApple\n",
+                "Cherry.md": "---\nupdated: 2031-04-01\n---\nCherry, see [[Fig]]\n",
+                "Shed/Damson.md": "---\nupdated: 2031-04-01\n---\nDamson\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "the first publication of three notes",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "remove": []
+                    },
+                    "time": "2031-07-01T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "published": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a plugin rewrites the dates of the three notes, and nothing else",
+                    "files": {
+                        "Apple.md": "---\ncreated: 2031-04-02\nupdated: 2031-04-09\npublic_note: true\n---\nApple\n",
+                        "Cherry.md": "---\nupdated: 2031-04-09\npublic_note: true\n---\nCherry, see [[Fig]]\n",
+                        "Shed/Damson.md": "---\nupdated: 2031-04-09\npublic_note: true\n---\nDamson\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "a note whose only change is in the properties that the fingerprint leaves out is unchanged, and is not older than the published version",
+                    "queue": {
+                        "behind": 0,
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 3
+                        },
+                        "missing": [],
+                        "movedEdited": [],
+                        "new": [],
+                        "olderThanPublished": [],
+                        "pairings": [],
+                        "proposals": [],
+                        "renamed": [],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "unpublishedUnderGuard": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan without paths takes none of them",
+                    "selection": {
+                        "hold": [],
+                        "include": [],
+                        "remove": []
+                    },
+                    "plan": {
+                        "edits": [],
+                        "forcedRemove": [],
+                        "guardedAttachments": [],
+                        "move": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a path of include takes none of them either",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Apple.md"],
+                        "remove": []
+                    },
+                    "plan": {
+                        "edits": [],
+                        "forcedRemove": [],
+                        "guardedAttachments": [],
+                        "move": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "the target of a link of a note is made",
+                    "files": {
+                        "Fig.md": "Fig\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the note that links to it is a technical update, also when its only change is its date",
+                    "queue": {
+                        "behind": 0,
+                        "changed": ["Cherry.md"],
+                        "counts": {
+                            "changed": 1,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 2
+                        },
+                        "missing": [],
+                        "movedEdited": [],
+                        "new": ["Fig.md"],
+                        "olderThanPublished": [],
+                        "pairings": [],
+                        "proposals": [],
+                        "renamed": [],
+                        "technicalUpdates": ["Cherry.md"],
+                        "toRemove": [],
+                        "unchanged": ["Apple.md", "Shed/Damson.md"],
+                        "unpublishedUnderGuard": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "the technical update publishes the text of now, with its date",
+                    "selection": {
+                        "hold": [],
+                        "include": [],
+                        "remove": []
+                    },
+                    "time": "2031-07-03T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": ["Cherry.md"],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the store has the new date of the updated note, and the old date of the note that was not written again",
+                    "vault": {},
+                    "store": {
+                        "notes/Apple.md": "---\ncreated: 2031-04-01\nupdated: 2031-04-01\n---\nApple\n",
+                        "notes/Cherry.md": "---\nupdated: 2031-04-09\n---\nCherry, see [[Fig]]\n"
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the folder of a note whose only change is its date enters the deny list",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\"Shed\"]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the guard wins: the note waits for its removal",
+                    "queue": {
+                        "behind": 0,
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 1,
+                            "unchanged": 2
+                        },
+                        "missing": [],
+                        "movedEdited": [],
+                        "new": ["Fig.md"],
+                        "olderThanPublished": [],
+                        "pairings": [],
+                        "proposals": [],
+                        "renamed": [],
+                        "technicalUpdates": [],
+                        "toRemove": ["Shed/Damson.md"],
+                        "unchanged": ["Apple.md", "Cherry.md"],
+                        "unpublishedUnderGuard": []
                     }
                 }
             ]

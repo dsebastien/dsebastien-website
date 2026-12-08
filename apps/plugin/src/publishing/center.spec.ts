@@ -10,6 +10,7 @@ import {
     reconcile,
     setTicks,
     skippedReasons,
+    SKIP_REASONS,
     rowsOf,
     selectionOf,
     stateOfNote,
@@ -650,7 +651,7 @@ describe('the reasons of the skipped notes of a publication (issue 154)', () => 
                 paths: ['Moved.md']
             },
             {
-                reason: 'older than the published version: it waits for a tick of its own',
+                reason: 'another device published a newer text of this note: this one waits for a tick of its own',
                 paths: ['Older.md']
             },
             {
@@ -808,11 +809,15 @@ describe('a note that is older than the published version (R108)', () => {
         expect(rowsOf(both, NO_CHOICES).changed).toEqual([])
     })
 
-    test('says that its text is older than the published version', () => {
-        expect(stateOfNote(OLDER, NO_CHOICES, 'Lagging.md', false)).toEqual({
+    // In plain words, with no internal term (issue 230).
+    test('says that another device published a newer text of the note', () => {
+        const state = stateOfNote(OLDER, NO_CHOICES, 'Lagging.md', false)
+        expect(state).toEqual({
             kind: 'older',
-            label: 'Live: its text is older than the published version, and waits for a tick'
+            label: 'Live: another device published a newer text of this note, and this one waits for a tick'
         })
+        expect(state.label).not.toMatch(/fingerprint|plan|check|source/u)
+        expect(SKIP_REASONS.older).not.toMatch(/fingerprint|plan|check|source/u)
     })
 })
 

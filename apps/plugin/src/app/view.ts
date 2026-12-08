@@ -82,7 +82,7 @@ const GROUP_TEXT: Record<RowGroup, string> = {
     changed: '',
     technical: 'technical update',
     movedEdited: 'moved, its new text waits for a tick',
-    older: 'older than the published version',
+    older: 'another device published a newer text',
     forced: 'a guard excludes it: every publication removes it',
     unpublishedUnderGuard: 'unpublished, a guard excludes it: its entry leaves the store',
     unpublish: 'will be unpublished',

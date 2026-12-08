@@ -6,7 +6,7 @@ import type { Configuration } from './configuration.ts'
 import { readsPublication } from './frozen.ts'
 import { guardOf } from './guards.ts'
 import { contentHash } from './hash.ts'
-import { keepsFingerprint, readManifest } from './manifest.ts'
+import { keepsOlderFingerprint, readManifest } from './manifest.ts'
 import { obsidianTwins } from './names.ts'
 import { sortByCodePoint } from './order.ts'
 import type { Device, Vault } from './ports.ts'
@@ -88,7 +88,8 @@ export const OLDER_NOT_REFRESHED = 'older than the published version, not refres
  * The test of a note that is older than the published version, for the
  * refresh (R108): it is in the list of the check after the run, or a
  * published entry with another source keeps the fingerprint of the text read
- * just before the call, at any path. A check can be older than that text: the
+ * just before the call before its published one, at any path. A text with
+ * the fingerprint of the published text is no older text (issue 230). A check can be older than that text: the
  * refresh waits for the index, and a sync can bring the older text meanwhile.
  */
 async function olderTest(
@@ -108,7 +109,8 @@ async function olderTest(
         const fingerprint = fingerprintOf(text, ignored)
         const source = contentHash(sourceOf(text))
         return published.some(
-            (entry) => entry.sourceHash !== source && keepsFingerprint(entry, fingerprint, ignored)
+            (entry) =>
+                entry.sourceHash !== source && keepsOlderFingerprint(entry, fingerprint, ignored)
         )
     }
 }
@@ -160,8 +162,8 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
  * next plan would take it by default. `check` is the check after the run:
  * the notes that it read and its list `olderThanPublished`. Without it, a
  * note is older when a published entry with another source keeps its
- * fingerprint, at any path (a move of a journal is not applied): it fails
- * closed. With `changes`, a note whose list cannot change is left out
+ * fingerprint before its published one, at any path (a move of a journal is
+ * not applied): it fails closed. With `changes`, a note whose list cannot change is left out
  * (R131, rule 11 of "The frozen lists of a note"), before the test of an
  * older note; without it, none is.
  */

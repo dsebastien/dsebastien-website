@@ -610,7 +610,7 @@ const LABELS: Record<NoteStateKind, string> = {
     moved: 'Live: moves to this path at the next publication',
     movedEdited:
         'Live: moves to this path at the next publication, and its new text waits for a tick',
-    older: 'Live: its text is older than the published version, and waits for a tick',
+    older: 'Live: another device published a newer text of this note, and this one waits for a tick',
     new: 'Not published',
     unpublish: 'Will be unpublished',
     forced: 'Removal forced: a guard excludes it',
@@ -725,7 +725,7 @@ export const SKIP_REASONS = {
     held: 'not ticked: you unticked it',
     technical: 'a technical update, and the line "Technical updates" was not ticked',
     movedEdited: 'moved, and its text changed: it waits for a tick of its own',
-    older: 'older than the published version: it waits for a tick of its own',
+    older: 'another device published a newer text of this note: this one waits for a tick of its own',
     tooLarge: 'held: it links a file above the size limit of an attachment',
     changedAfterCheck:
         'changed after the check, so it was not in the plan: the next check lists it',
