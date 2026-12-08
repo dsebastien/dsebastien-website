@@ -76,12 +76,14 @@ import {
 } from './plan.ts'
 import type { NormalSelection, PublicationPlan, Selection } from './plan.ts'
 import { hasListToRefresh, listsNotRefreshed, liveQueries } from './frozen.ts'
+import { PushNotKnown } from './ports.ts'
 import type {
     Device,
     Fetch,
     FileStat,
     LockHolder,
     NoteTypes,
+    Recovery,
     RefreshResult,
     Sealer,
     Verified
@@ -618,9 +620,17 @@ async function recover(
     device: Device,
     ownLock: () => Promise<void>
 ): Promise<RunJournal | undefined> {
+    return (await recoverRun(device, ownLock)).after
+}
+
+/** `recover`, with what the copy did: no result when no run stopped halfway. */
+async function recoverRun(
+    device: Device,
+    ownLock: () => Promise<void>
+): Promise<{ after: RunJournal | undefined; result?: Recovery }> {
     const journal = await readJournal(device)
     if (journal?.step !== 'write') {
-        return journal
+        return { after: journal }
     }
     const result = await device.store.recover(journal.head, journal.paths, journal.plan, ownLock)
     // The journal is the one of the run only while the lock is its own (issue 75).
@@ -628,10 +638,33 @@ async function recover(
     if (result === 'pushed' || journal.correctionOwed) {
         const after: RunJournal = { step: 'correct' }
         await device.local.saveJournal(journalText(after))
-        return after
+        return { after, result }
     }
     await device.local.removeJournal()
-    return undefined
+    return { after: undefined, result }
+}
+
+/**
+ * Settles a run of this device that stopped halfway, with nothing else
+ * (issue 224): the publication center calls it after a push whose result was
+ * not known, once the content store answers. `pushed` when the commit of the
+ * run arrived: the run is done, and the next publication corrects the
+ * property. `undone` when it did not: the copy is as before the run, and the
+ * run can go again. `undefined` when no run stopped halfway. It throws
+ * `PushNotKnown` while the content store cannot be reached.
+ */
+export async function settle(given: Device, run: Run): Promise<Recovery | undefined> {
+    const device = forRun(given)
+    checkRun(run)
+    const holder: LockHolder = {
+        command: 'publish',
+        device: run.device,
+        face: run.face,
+        time: run.time
+    }
+    return await withLock(device, holder, async (ownLock) => {
+        return (await recoverRun(device, ownLock)).result
+    })
 }
 
 /**
@@ -2922,7 +2955,9 @@ async function takeDownLocked(
         )
     } catch (error) {
         // Another run took the copy: this run touches nothing of it any more.
-        if (error instanceof LockLost) {
+        // A push whose result is not known keeps its commit and its journal:
+        // the next run settles it (issue 224).
+        if (error instanceof LockLost || error instanceof PushNotKnown) {
             throw error
         }
         const files = await putCopyBack(device, journal, head, async () => {
@@ -3335,8 +3370,10 @@ async function applyCurrent(
         })
     } catch (error) {
         // Another run took the copy: this run touches nothing of it any more,
-        // or it would put its files back over the work of the other run.
-        if (error instanceof LockLost) {
+        // or it would put its files back over the work of the other run. A
+        // push whose result is not known keeps its commit, its uploads and
+        // its journal: the next run settles it (issue 224).
+        if (error instanceof LockLost || error instanceof PushNotKnown) {
             throw error
         }
         // An upload that stays would be public with no entry.
@@ -4185,7 +4222,9 @@ async function commitEvent(
         )
     } catch (error) {
         // Another run took the copy: this run touches nothing of it any more.
-        if (error instanceof LockLost) {
+        // A push whose result is not known keeps its commit and its journal:
+        // the next run settles it (issue 224).
+        if (error instanceof LockLost || error instanceof PushNotKnown) {
             throw error
         }
         const files = await putCopyBack(

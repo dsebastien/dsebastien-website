@@ -10,6 +10,7 @@ import {
     refusePushes,
     rejectionOf,
     sealHead,
+    setNetwork,
     type TestStores
 } from '@dsebastien-website/testing'
 import { nodeDevice } from './node/device.ts'
@@ -737,6 +738,124 @@ describe('commit of a publication', () => {
             NOTE_TEXT.trimEnd()
         )
     })
+})
+
+// A push that arrived, but whose answer was lost (issue 224): git fails, and
+// the tool asks the content store whether the commit of the run arrived.
+// Every write of a publication is idempotent: nothing is published twice, and
+// no old commit is ever pushed.
+describe('a push whose answer was lost', () => {
+    const NORMAL = { push: 'answers', fetch: 'answers' } as const
+    const journalOf = (copy: string) => join(copy, '.git', 'vault-publish', 'journal.json')
+    /** The commits of the branch main of the content store. */
+    const storeCommits = async (stores: TestStores) =>
+        (await git('--git-dir', stores.contentStore, 'rev-list', '--count', 'main')).trim()
+
+    test('counts as done when the commit arrived: the vault is corrected, and nothing goes twice', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const planned = await plan(setup.device, { include: [NOTE] })
+        const before = await storeCommits(stores)
+        await setNetwork(stores, setup.copy, { push: 'arrives', fetch: 'answers' })
+
+        const report = await publish(setup.device, planned.id, RUN)
+
+        expect(report.published).toEqual([NOTE])
+        expect(report.propertySet).toEqual([NOTE])
+        expect(await Bun.file(join(setup.vault, NOTE)).text()).toContain('public_note: true')
+        const head = await git('-C', setup.copy, 'rev-parse', 'HEAD')
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(head)
+        expect(await git('-C', setup.copy, 'rev-parse', 'refs/remotes/origin/main')).toBe(head)
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+        expect(await exists(journalOf(setup.copy))).toBe(false)
+        expect(Number(await storeCommits(stores))).toBe(Number(before) + 1)
+
+        // The same ticks again: the note has no change, and nothing is pushed.
+        await setNetwork(stores, setup.copy, NORMAL)
+        const again = await plan(setup.device, { include: [] })
+        expect(again.plan.publish).toEqual([])
+        await publish(setup.device, again.id, { ...RUN, time: '2031-04-01T09:00:00Z' })
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(head)
+    }, 60_000)
+
+    test('keeps the commit and the journal when the content store cannot be reached, and the next run finds that it arrived', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const planned = await plan(setup.device, { include: [NOTE] })
+        const before = await storeCommits(stores)
+        const vault = await picture(setup.vault)
+        await setNetwork(stores, setup.copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        const message = await rejectionOf(publish(setup.device, planned.id, RUN))
+
+        expect(message).toContain('not known')
+        // The commit stays, with its files, and the journal names its plan.
+        const head = await git('-C', setup.copy, 'rev-parse', 'HEAD')
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(head)
+        expect(await Bun.file(join(setup.copy, 'notes', NOTE)).text()).toBe(NOTE_TEXT)
+        expect(await Bun.file(journalOf(setup.copy)).text()).toContain(`"plan": "${planned.id}"`)
+        expect(await picture(setup.vault)).toEqual(vault)
+
+        // The next run reaches the content store: the push arrived, so the
+        // run is done, and the next publication corrects the property.
+        await setNetwork(stores, setup.copy, NORMAL)
+        const next = await plan(setup.device, { include: [] })
+        expect(next.plan.publish).toEqual([])
+        const report = await publish(setup.device, next.id, {
+            ...RUN,
+            time: '2031-04-01T09:00:00Z'
+        })
+
+        expect(report.propertySet).toEqual([NOTE])
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(head)
+        expect(Number(await storeCommits(stores))).toBe(Number(before) + 1)
+        expect(await exists(journalOf(setup.copy))).toBe(false)
+    }, 60_000)
+
+    test('keeps the commit and the journal when the content store cannot be reached, and the next run takes back a commit that did not arrive', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const planned = await plan(setup.device, { include: [NOTE] })
+        const remote = await git('--git-dir', stores.contentStore, 'rev-parse', 'main')
+        await setNetwork(stores, setup.copy, { push: 'drops', fetch: 'fails after the push' })
+
+        expect(await rejectionOf(publish(setup.device, planned.id, RUN))).toContain('not known')
+
+        const made = await git('-C', setup.copy, 'rev-parse', 'HEAD')
+        expect(made).not.toBe(remote)
+        expect(await Bun.file(journalOf(setup.copy)).text()).toContain(`"plan": "${planned.id}"`)
+
+        // The next run takes the commit back, never pushes it, and publishes
+        // the note again from the vault.
+        await setNetwork(stores, setup.copy, NORMAL)
+        const next = await plan(setup.device, { include: [NOTE] })
+        expect(await git('-C', setup.copy, 'rev-parse', 'HEAD')).toBe(remote)
+        const report = await publish(setup.device, next.id, {
+            ...RUN,
+            time: '2031-04-01T09:00:00Z'
+        })
+
+        expect(report.published).toEqual([NOTE])
+        expect(report.propertySet).toEqual([NOTE])
+        const pushed = await git('--git-dir', stores.contentStore, 'rev-parse', 'main')
+        expect(pushed).not.toBe(made)
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main^')).toBe(remote)
+    }, 60_000)
+
+    test('a refusal where the commit did not arrive still takes the commit back', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const planned = await plan(setup.device, { include: [NOTE] })
+        const head = await git('-C', setup.copy, 'rev-parse', 'HEAD')
+        await setNetwork(stores, setup.copy, { push: 'drops', fetch: 'answers' })
+
+        const message = await rejectionOf(publish(setup.device, planned.id, RUN))
+
+        expect(message).toContain('Nothing is published')
+        expect(await git('-C', setup.copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+        expect(await exists(journalOf(setup.copy))).toBe(false)
+    }, 60_000)
 })
 
 // The takedown (issue 38, PUB-81, PUB-99): one commit with the removals, and

@@ -1939,10 +1939,12 @@ describe('commit that fails', () => {
             await writeFile(
                 join(hooks, 'reference-transaction'),
                 // The first move after the commit is its seal (R104): it goes
-                // through, so that the push and the undo come after it.
+                // through, so that the push and the undo come after it. The
+                // fetch after the failed push moves only refs/remotes: it
+                // goes through too (issue 224).
                 [
                     '#!/bin/sh',
-                    'if [ "$1" = prepared ] && [ -f .git/committed ]; then',
+                    'if [ "$1" = prepared ] && [ -f .git/committed ] && grep -qv " refs/remotes/"; then',
                     '    [ -f .git/sealed ] && exit 1',
                     '    touch .git/sealed',
                     'fi',

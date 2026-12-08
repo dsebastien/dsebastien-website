@@ -35,6 +35,7 @@ import type {
     Vault,
     VaultEntry
 } from '../ports.ts'
+import { PushNotKnown } from '../ports.ts'
 import { JOURNAL_FOLDER } from '../renames.ts'
 import { parseTreeListing, SEAL_KEY_VARIABLE, sealedFiles, withSeal } from '../seal.ts'
 import { gitSealedHistory } from './sealed-history.ts'
@@ -580,7 +581,8 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
     }
     /**
      * The push of a commit of a run, at most `PUSH_LIMIT`. The message says
-     * whether git refused it or did not end.
+     * whether git refused it or did not end. Git can fail after the commit
+     * arrived (a lost answer): the caller asks the content store (issue 224).
      */
     const push = async (commit: string): Promise<string | undefined> => {
         try {
@@ -593,7 +595,7 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
             return undefined
         } catch (error) {
             return error instanceof TimedOut
-                ? `the push to the content store did not end within ${String(Math.round(PUSH_LIMIT / 1000))} s, so it was stopped: fetch, and check whether it arrived`
+                ? `the push to the content store did not end within ${String(Math.round(PUSH_LIMIT / 1000))} s, so it was stopped`
                 : 'the push to the content store was refused'
         }
     }
@@ -1162,7 +1164,7 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
             try {
                 await fetchMain()
             } catch (error) {
-                throw new Error(
+                throw new PushNotKnown(
                     `a publication stopped halfway after its commit, and the tool must reach the content store to know whether its push arrived: ${error instanceof Error ? error.message : 'git failed'}`,
                     { cause: error }
                 )
@@ -1324,6 +1326,31 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
             const markSealed = async (commit: string): Promise<void> => {
                 await sealed.setMark(commit).catch(() => undefined)
             }
+            /**
+             * After a push that git did not confirm (issue 224): the commit can
+             * have arrived, and only the answer was lost (a time-out, a dropped
+             * connection). The tool fetches main and asks whether the commit is
+             * on it. `unknown` with the cause when the fetch fails too.
+             */
+            const arrival = async (
+                commit: string
+            ): Promise<{ arrived: boolean } | { unknown: string }> => {
+                try {
+                    await fetchMain()
+                } catch (error) {
+                    return { unknown: error instanceof Error ? error.message.trim() : 'git failed' }
+                }
+                const arrived = await git(
+                    'merge-base',
+                    '--is-ancestor',
+                    commit,
+                    'refs/remotes/origin/main'
+                ).then(
+                    () => true,
+                    () => false
+                )
+                return { arrived }
+            }
             /** Makes a commit of this tree on top of the commit before the run, with the sealed message. */
             const sealedCommit = async (
                 tree: string,
@@ -1357,7 +1384,13 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                     )
                 }
                 const refused = await push(made)
-                if (refused !== undefined) {
+                // A confirmation has no run journal: unless it arrived, it is
+                // taken back, also when the content store cannot be reached.
+                // When it arrived all the same, the copy is only behind.
+                const arrived =
+                    refused === undefined ||
+                    (await arrival(made).then((known) => 'arrived' in known && known.arrived))
+                if (refused !== undefined && !arrived) {
                     // No path to unstage: only the branch goes back.
                     const commit = made
                     const failures = await git('update-ref', 'HEAD', last, commit).then(
@@ -1446,7 +1479,18 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
             // have moved the branch of the copy.
             const refused = await push(made)
             if (refused !== undefined) {
-                throw failed(refused, await undo(true))
+                const known = await arrival(made)
+                if ('unknown' in known) {
+                    // The commit and the run journal stay: the recovery of the
+                    // next run asks again, and finishes the run or takes the
+                    // commit back. An old commit is never pushed again.
+                    throw new PushNotKnown(
+                        `${refused}, and the content store cannot be reached to know whether the commit arrived (${known.unknown}). Whether the push arrived is not known: the commit and the run journal stay, and the next publication, takedown or edit asks the content store again, then finishes the run or takes the commit back`
+                    )
+                }
+                if (!known.arrived) {
+                    throw failed(refused, await undo(true))
+                }
             }
             if (seal !== undefined) {
                 await markSealed(made)

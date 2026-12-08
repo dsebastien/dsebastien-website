@@ -149,3 +149,64 @@ export async function refusePushes(contentStore: string): Promise<void> {
     await writeFile(hook, '#!/bin/sh\necho "another device pushed first" >&2\nexit 1\n')
     await chmod(hook, 0o755)
 }
+
+/**
+ * What the network does to the git commands of a copy (issue 224). `push`:
+ * `answers` (a normal push), `arrives` (the content store gets the commit,
+ * but the answer is lost, so git fails), `drops` (the connection drops
+ * before the content store gets it, so git fails). `fetch`: `answers`, or
+ * `fails after the push` (from the end of a push that fails, the content
+ * store cannot be reached any more).
+ */
+export interface Network {
+    readonly push: 'answers' | 'arrives' | 'drops'
+    readonly fetch: 'answers' | 'fails after the push'
+}
+
+/**
+ * The remote program of a push that fails: it runs the receive of git, or
+ * not, then cuts the fetches of the copy when it is named, then fails.
+ */
+const LOST_PUSH = `const [mode, store, copy, unreachable] = process.argv.slice(2)
+const io = { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const
+if (mode === 'arrives' && store !== undefined) {
+    await Bun.spawn(['git', 'receive-pack', store], io).exited
+}
+if (copy !== undefined && copy !== '-' && unreachable !== undefined) {
+    const cut = ['git', '-C', copy, 'remote', 'set-url', 'origin', unreachable]
+    await Bun.spawn(cut, { stdout: 'ignore', stderr: 'ignore' }).exited
+}
+process.exit(1)
+`
+
+/**
+ * Sets what the network does to the pushes and the fetches of the copy, with
+ * real git: a push that fails goes through a remote program of git (`ext::`)
+ * that loses the answer, and a fetch that fails reads a content store that
+ * does not exist.
+ */
+export async function setNetwork(
+    stores: TestStores,
+    copy: string,
+    network: Network
+): Promise<void> {
+    const slash = (path: string) => path.replaceAll('\\', '/')
+    await git(copy, 'config', 'protocol.ext.allow', 'always')
+    await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
+    if (network.push === 'answers') {
+        await git(copy, 'config', 'remote.origin.pushurl', stores.contentStore)
+        return
+    }
+    const program = join(stores.root, 'lost-push.ts')
+    await writeFile(program, LOST_PUSH)
+    const cut =
+        network.fetch === 'answers'
+            ? '-'
+            : `${slash(copy)} ${slash(join(stores.root, 'unreachable'))}`
+    await git(
+        copy,
+        'config',
+        'remote.origin.pushurl',
+        `ext::bun ${slash(program)} ${network.push} ${slash(stores.contentStore)} ${cut}`
+    )
+}

@@ -9,6 +9,7 @@ import {
     rejectionOf,
     sealHead,
     sealOfCommit,
+    setNetwork,
     type TestStores
 } from '@dsebastien-website/testing'
 import { sealRefusal } from '../../../site/worker/content-copy.ts'
@@ -226,6 +227,40 @@ describe('the seal of the content store', () => {
         )
         expect((await plan(device, { include: [NOTE] })).plan.publish).toEqual([NOTE])
         expect(await confirmState(device, sealed, LATER)).toEqual({ confirmed: false })
+    }, 60_000)
+
+    // Issue 224: a confirmation whose push arrived, but whose answer was lost.
+    test('a confirmation whose push arrived but whose answer was lost is done, and moves the mark', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const device: Device = {
+            ...setup.device,
+            seal: { environment: () => '6f'.repeat(32), envFile: () => Promise.resolve(undefined) }
+        }
+        const last = await git(setup.copy, 'rev-parse', 'HEAD')
+        await setNetwork(stores, setup.copy, { push: 'arrives', fetch: 'answers' })
+
+        expect((await confirmState(device, last, RUN)).confirmed).toBe(true)
+
+        const sealed = await git(stores.contentStore, 'rev-parse', 'main')
+        expect(await git(setup.copy, 'rev-parse', 'HEAD')).toBe(sealed)
+        expect((await readFile(markFile(setup.copy), 'utf8')).trim()).toBe(sealed)
+    }, 60_000)
+
+    test('a confirmation whose result is not known is taken back: it has no run journal', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const device: Device = {
+            ...setup.device,
+            seal: { environment: () => '6f'.repeat(32), envFile: () => Promise.resolve(undefined) }
+        }
+        const last = await git(setup.copy, 'rev-parse', 'HEAD')
+        await setNetwork(stores, setup.copy, { push: 'drops', fetch: 'fails after the push' })
+
+        expect(await rejectionOf(confirmState(device, last, RUN))).toContain('the push')
+
+        expect(await git(setup.copy, 'rev-parse', 'HEAD')).toBe(last)
+        expect(await git(stores.contentStore, 'rev-parse', 'main')).toBe(last)
     }, 60_000)
 
     test('without a key, nothing is planned, and the message says how to make one', async () => {

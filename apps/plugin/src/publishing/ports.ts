@@ -126,6 +126,15 @@ export interface Verified {
 /** What the copy did with the files of a publication that stopped halfway. */
 export type Recovery = 'pushed' | 'undone'
 
+/**
+ * A push whose result is not known (issue 224): git did not confirm it, and
+ * the content store cannot be reached to know whether the commit arrived.
+ * The commit of the run and its run journal stay, so the recovery of the next
+ * run settles it: it finishes the run when the commit arrived, else it takes
+ * the commit back. The run never puts its files back.
+ */
+export class PushNotKnown extends Error {}
+
 /** The copy of the content store on this device. */
 export interface ContentStore {
     /**
@@ -146,8 +155,9 @@ export interface ContentStore {
      * store: nothing is put back. `undone` when each path is as the last
      * commit has it, and a commit of the run that did not arrive is taken
      * back. Throws when the copy is not the root of its own git repository,
-     * when its history cannot be put back by the rules, or when the tool must
-     * know whether the push arrived and the content store cannot be reached.
+     * when its history cannot be put back by the rules, or (`PushNotKnown`)
+     * when the tool must know whether the push arrived and the content store
+     * cannot be reached.
      * It calls `ownLock` before each step that writes into the copy, and stops
      * with its error when the lock of the run is not its own any more.
      */
@@ -176,10 +186,15 @@ export interface ContentStore {
     remove(path: string): Promise<boolean>
     /**
      * Puts exactly these files in one commit and pushes it, without force. A
-     * file that was removed is removed by the commit. When the commit fails or
-     * the push is refused, it takes the commit back and unstages these paths,
-     * and throws. It leaves the files of the copy as they are: the tool puts
-     * them back. Other staged work of the copy stays staged.
+     * file that was removed is removed by the commit. When git does not
+     * confirm the push, it fetches the content store and asks whether the
+     * commit arrived (issue 224): when it did, the push counts as done. When
+     * the commit fails or the push did not arrive, it takes the commit back
+     * and unstages these paths, and throws. When the content store cannot be
+     * reached to know it, it throws `PushNotKnown` and keeps the commit (a
+     * commit with no file, which has no run journal, is taken back). It
+     * leaves the files of the copy as they are: the tool puts them back, but
+     * never after `PushNotKnown`. Other staged work of the copy stays staged.
      */
     commitAndPush(message: string, paths: readonly string[], seal?: Sealer): Promise<void>
     /** The history of the copy as the check of the seal reads it, with the mark of the copy (R104). */

@@ -15,6 +15,8 @@ export {
     copyFixtureVault,
     makeContentStoreCopy,
     refusePushes,
+    setNetwork,
+    type Network,
     sealHead,
     sealOfCommit,
     testSealKey
