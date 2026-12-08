@@ -305,9 +305,9 @@ Taken on 2026-12-08 (issue 232):
 
 Also decided: before any build work, a small prototype proves that Astro renders on request and Pele runs inside the Worker.
 
-Open:
+Taken on 2026-12-09:
 
-14. Option E (no content store, R2 as the store of record, with the three compensations of the author). Recommended: not now. Decide it after the timing table of issue 231 and after step 5, and keep it open by storing new objects under the hash of their content.
+14. Option E (no content store, R2 as the store of record, with the three compensations of the author): later. The author decides it after the timing table of issue 231 and after step 5. Until then, the new objects of steps 1 and 5 are stored under the hash of their content, so that E stays open.
 
 ## The One Thing
 
