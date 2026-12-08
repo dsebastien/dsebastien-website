@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { isolateName, isolateNames, lockState, waysOut } from './messages.ts'
+import { noteTypesOf } from '../publishing/queue.ts'
+import { isolateName, isolateNames, lockState, starterKitText, waysOut } from './messages.ts'
+import { StarterKitProblem } from './starter-kit.ts'
 
 // The messages of the publication center in the view and the notices (issue
 // 106). A right-to-left mark (U+200F) in an invented file name stands for a
@@ -143,5 +145,80 @@ describe('the ways out of an error', () => {
                 `the content store has no sealed state yet: ... confirm the state of commit ${head} (the command confirm-state --head ${head} or the action of the publication center: only the author confirms, never an agent)`
             )
         ).toEqual({ settings: false, pull: false, unlock: false, confirmState: head })
+    })
+})
+
+// The Starter Kit that gives no note types (issue 219): the view shows a
+// plain message, and the technical text goes to the console only.
+describe('the message of a Starter Kit that gives no note types', () => {
+    const STOPPED = 'This step stopped before it published or changed anything.'
+
+    /** The error of `noteTypesOf` when the port throws this error. */
+    async function failureOf(error: Error): Promise<unknown> {
+        return await noteTypesOf({ recognize: () => Promise.reject(error) }, ['A.md']).catch(
+            (caught: unknown) => caught
+        )
+    }
+
+    test('says that the notes are not indexed yet after the retries, and what to do', async () => {
+        const technical = 'the Obsidian Starter Kit plugin gave an error: Obsidian has not indexed'
+        const error = await failureOf(new StarterKitProblem('busy', technical))
+
+        const message = starterKitText(error)
+
+        expect(message?.text).toBe(
+            `The note types are not ready: Obsidian has not indexed all the notes yet. ${STOPPED} Wait a moment, then click Refresh.`
+        )
+        expect(message?.technical).toContain(technical)
+    })
+
+    test('says that the plugin is not enabled, or too old', async () => {
+        const missing = await failureOf(new StarterKitProblem('not enabled', 'not enabled'))
+        const old = await failureOf(new StarterKitProblem('too old', 'no recognizeNoteTypes'))
+
+        expect(starterKitText(missing)?.text).toBe(
+            `The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. ${STOPPED} Enable the plugin, then click Refresh.`
+        )
+        expect(starterKitText(old)?.text).toBe(
+            `The Obsidian Starter Kit plugin is too old to give the note types. ${STOPPED} Update the plugin, then click Refresh.`
+        )
+    })
+
+    test('gives no technical text in the message of another error', async () => {
+        const error = await failureOf(
+            new StarterKitProblem('failed', 'the plugin gave an error: not a note: "C.txt"')
+        )
+
+        const message = starterKitText(error)
+
+        expect(message?.text).toBe(
+            `The Obsidian Starter Kit could not give the note types. ${STOPPED} Click Refresh to try again. If it fails again, the console of Obsidian shows the details.`
+        )
+        expect(message?.text).not.toContain('C.txt')
+        expect(message?.technical).toContain('not a note: "C.txt"')
+    })
+
+    test('says so when the answer of the Starter Kit cannot be read', async () => {
+        const error = await noteTypesOf(
+            { recognize: () => Promise.resolve({ noteTypes: 'none' }) },
+            ['A.md']
+        ).catch((caught: unknown) => caught)
+
+        expect(starterKitText(error)?.text).toBe(
+            `The Obsidian Starter Kit gave note types that Vault Publish cannot read. ${STOPPED} Update both plugins, then click Refresh. If it fails again, the console of Obsidian shows the details.`
+        )
+    })
+
+    test('gives the plain message of another error of the note types, from any port', async () => {
+        const error = await failureOf(new Error('the file of answers cannot be read'))
+
+        expect(starterKitText(error)?.text).toContain(
+            'The Obsidian Starter Kit could not give the note types.'
+        )
+    })
+
+    test('leaves every other error as it is', () => {
+        expect(starterKitText(new Error('check the vault first'))).toBeUndefined()
+        expect(starterKitText('it failed')).toBeUndefined()
     })
 })

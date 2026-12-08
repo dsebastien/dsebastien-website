@@ -81,7 +81,7 @@ import type {
     TakedownReport,
     WithheldCards
 } from '../publishing/tool.ts'
-import { isolateName } from './messages.ts'
+import { isolateName, starterKitText } from './messages.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
@@ -543,8 +543,24 @@ export const STALE_LISTS =
 /** The most lines that the run log keeps. */
 const LOG_LINES = 200
 
+/** The errors whose technical text went to the console already: one line per error. */
+const warned = new WeakSet<object>()
+
+/**
+ * The message of an error for the view. A Starter Kit that gave no note
+ * types gets a plain message (issue 219): its technical text goes to the
+ * console only, once.
+ */
 function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : 'it failed'
+    const plain = starterKitText(error)
+    if (plain === undefined) {
+        return error instanceof Error ? error.message : 'it failed'
+    }
+    if (typeof error === 'object' && error !== null && !warned.has(error)) {
+        warned.add(error)
+        console.warn(`Vault Publish: ${plain.technical}`)
+    }
+    return plain.text
 }
 
 /**

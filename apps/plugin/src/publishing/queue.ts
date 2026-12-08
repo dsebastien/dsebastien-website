@@ -314,10 +314,13 @@ export interface Progress {
 /** Takes the progress of a run. It must be cheap: the scan calls it once per note. */
 export type ProgressListener = (progress: Progress) => void
 
+/** The start of the message of a Starter Kit that cannot give the note types. */
+export const NO_NOTE_TYPES = 'the Obsidian Starter Kit cannot give the note types'
+
 /** The message of a Starter Kit that cannot give the note types. */
 function noteTypesError(error: unknown): Error {
     return new Error(
-        `the Obsidian Starter Kit cannot give the note types: ${error instanceof Error ? error.message : 'it failed'}. Nothing can be planned or published without it`,
+        `${NO_NOTE_TYPES}: ${error instanceof Error ? error.message : 'it failed'}. Nothing can be planned or published without it`,
         { cause: error }
     )
 }

@@ -2,6 +2,10 @@
 // them (issue 106): the names in a message isolated from the text around
 // them, and the buttons that lead out of an error. It imports no Obsidian.
 
+import { REFUSED } from '../publishing/note-types.ts'
+import { NO_NOTE_TYPES } from '../publishing/queue.ts'
+import { starterKitProblemOf } from './starter-kit.ts'
+
 /** First strong isolate and pop directional isolate (Unicode bidirectional algorithm). */
 const FSI = '⁨'
 const PDI = '⁩'
@@ -149,5 +153,64 @@ export function waysOut(error: string): WaysOut {
             error.includes('configuration.json in its last commit'),
         unlock: error.includes('a publication runs on this device, or one stopped halfway'),
         ...(head === undefined ? {} : { confirmState: head })
+    }
+}
+
+/** The sentence of every message of the Starter Kit: no failure of the note types writes anything. */
+const STOPPED = 'This step stopped before it published or changed anything.'
+
+/** The last sentence of a message whose cause only the technical text names. */
+const DETAILS = 'If it fails again, the console of Obsidian shows the details.'
+
+/**
+ * The message for the author of a Starter Kit that gave no note types
+ * (issue 219): what does not work, that nothing was written, and what to
+ * do, with no technical text. `technical` is the text for the console.
+ * `undefined` for every other error.
+ */
+export function starterKitText(error: unknown): { text: string; technical: string } | undefined {
+    const messages: string[] = []
+    const seen = new Set<unknown>()
+    for (let current = error; current instanceof Error && !seen.has(current);) {
+        seen.add(current)
+        messages.push(current.message)
+        current = current.cause
+    }
+    const kind = starterKitProblemOf(error)
+    const unreadable = messages.some((message) => message.includes(REFUSED))
+    if (kind === undefined && !unreadable && !messages.some((m) => m.includes(NO_NOTE_TYPES))) {
+        return undefined
+    }
+    // The causes that the first message does not repeat.
+    const technical = messages
+        .filter((message, index) => index === 0 || !messages[0]?.includes(message))
+        .join(' <- ')
+    if (unreadable) {
+        return {
+            text: `The Obsidian Starter Kit gave note types that Vault Publish cannot read. ${STOPPED} Update both plugins, then click Refresh. ${DETAILS}`,
+            technical
+        }
+    }
+    switch (kind) {
+        case 'busy':
+            return {
+                text: `The note types are not ready: Obsidian has not indexed all the notes yet. ${STOPPED} Wait a moment, then click Refresh.`,
+                technical
+            }
+        case 'not enabled':
+            return {
+                text: `The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. ${STOPPED} Enable the plugin, then click Refresh.`,
+                technical
+            }
+        case 'too old':
+            return {
+                text: `The Obsidian Starter Kit plugin is too old to give the note types. ${STOPPED} Update the plugin, then click Refresh.`,
+                technical
+            }
+        default:
+            return {
+                text: `The Obsidian Starter Kit could not give the note types. ${STOPPED} Click Refresh to try again. ${DETAILS}`,
+                technical
+            }
     }
 }

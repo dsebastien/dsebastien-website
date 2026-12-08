@@ -32,7 +32,7 @@ export function askable(paths: readonly string[]): string[] {
 }
 
 /** The message of every answer that the tool refuses. */
-const REFUSED = 'the Obsidian Starter Kit gave an answer that the tool cannot read'
+export const REFUSED = 'the Obsidian Starter Kit gave an answer that the tool cannot read'
 
 /** A canonical name of a note type: a small letter, then small letters, digits, `-` and `_`, 64 characters at most. */
 const CANONICAL_NAME = /^[a-z][a-z0-9_-]{0,63}$/

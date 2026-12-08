@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import {
     appendFile,
     mkdir,
@@ -82,7 +82,8 @@ import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
-import { starterKitNoteTypes } from './starter-kit.ts'
+import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
+import type { RetryClock } from './starter-kit.ts'
 import { REFRESH_LIMIT } from './serializer.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
@@ -580,10 +581,19 @@ describe('the publication center', () => {
             noteTypes: starterKitNoteTypes({ plugins: { plugins: {} } })
         }))
 
-        const result = await center.check()
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        let result: Awaited<ReturnType<typeof center.check>>
+        let warnings: string[]
+        try {
+            result = await center.check()
+            warnings = warned.mock.calls.map((call) => String(call[0]))
+        } finally {
+            warned.mockRestore()
+        }
 
+        // A plain message in the view (issue 219), the technical text in the console only.
         const message =
-            'the Obsidian Starter Kit cannot give the note types: the Obsidian Starter Kit plugin is not enabled in this vault. Nothing can be planned or published without it'
+            'The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. This step stopped before it published or changed anything. Enable the plugin, then click Refresh.'
         expect(result).toEqual({ failure: message })
         expect(center.state.error).toBe(message)
         expect(touched).toEqual([])
@@ -591,7 +601,99 @@ describe('the publication center', () => {
             'Check started',
             `Check failed: ${message}`
         ])
+        expect(warnings).toEqual([
+            'Vault Publish: the Obsidian Starter Kit cannot give the note types: the Obsidian Starter Kit plugin is not enabled in this vault. Nothing can be planned or published without it'
+        ])
     }, 60_000)
+
+    // Obsidian can still index a note that a check asks about (issue 219).
+    describe('while Obsidian indexes the notes', () => {
+        const BUSY = {
+            success: false,
+            error: 'Obsidian has not indexed the note yet: "A.md" (no metadata after 10 s). Try again once Obsidian has indexed the vault'
+        }
+
+        /** A clock that goes forward only when the retries wait: no test sleeps. */
+        function fakeClock(): RetryClock & { readonly waits: number[] } {
+            let time = 0
+            const waits: number[] = []
+            return {
+                waits,
+                now: () => time,
+                wait: (ms) => {
+                    waits.push(ms)
+                    time += ms
+                    return Promise.resolve()
+                }
+            }
+        }
+
+        /** The Starter Kit of Obsidian that is busy for `busy` questions, then answers from the fixture. */
+        function busyKit(busy: number, clock: RetryClock): Device['noteTypes'] {
+            const answers = fileNoteTypes(FIXTURE_NOTE_TYPES)
+            let asked = 0
+            const api = {
+                async recognizeNoteTypes(paths: string[]) {
+                    asked += 1
+                    return asked <= busy
+                        ? BUSY
+                        : { success: true, data: await answers.recognize(paths) }
+                }
+            }
+            return starterKitNoteTypes(
+                { plugins: { plugins: { [STARTER_KIT_ID]: { api } } } },
+                undefined,
+                clock
+            )
+        }
+
+        async function checkWith(
+            stores: TestStores,
+            busy: number,
+            clock: RetryClock
+        ): Promise<{ center: PublicationCenter; warnings: string[] }> {
+            const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+                ...device,
+                noteTypes: busyKit(busy, clock)
+            }))
+            const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+            try {
+                await center.check()
+                return { center, warnings: warned.mock.calls.map((call) => String(call[0])) }
+            } finally {
+                warned.mockRestore()
+            }
+        }
+
+        test('a busy answer then a good one: the check ends with no message', async () => {
+            await using stores = await makeTestStores()
+            const clock = fakeClock()
+
+            const { center, warnings } = await checkWith(stores, 1, clock)
+
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.queue).toBeDefined()
+            expect(warnings).toEqual([])
+        }, 60_000)
+
+        test('busy answers until the bound: one plain message, the technical text in the console', async () => {
+            await using stores = await makeTestStores()
+            const clock = fakeClock()
+
+            const { center, warnings } = await checkWith(stores, Number.MAX_SAFE_INTEGER, clock)
+
+            const message =
+                'The note types are not ready: Obsidian has not indexed all the notes yet. This step stopped before it published or changed anything. Wait a moment, then click Refresh.'
+            expect(clock.waits).toEqual([1000, 2000, 4000, 8000, 16000])
+            expect(center.state.error).toBe(message)
+            expect(center.state.log.map((line) => line.text)).toEqual([
+                'Check started',
+                `Check failed: ${message}`
+            ])
+            expect(warnings).toHaveLength(1)
+            expect(warnings[0]).toContain('Obsidian has not indexed the note yet')
+        }, 60_000)
+    })
 
     test('a check whose attachment storage is missing stops before it reads the vault, and names the setting', async () => {
         await using stores = await makeTestStores()
