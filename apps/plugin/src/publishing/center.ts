@@ -729,7 +729,7 @@ export const SKIP_REASONS = {
     tooLarge: 'held: it links a file above the size limit of an attachment',
     changedAfterCheck:
         'changed after the lists were last refreshed: it waits for the next publication',
-    other: 'not in the plan of the publication'
+    other: 'not part of this publication'
 } as const
 
 /**

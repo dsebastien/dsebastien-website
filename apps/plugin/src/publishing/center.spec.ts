@@ -662,7 +662,7 @@ describe('the reasons of the skipped notes of a publication (issue 154)', () => 
                 reason: 'changed after the lists were last refreshed: it waits for the next publication',
                 paths: ['Late.md']
             },
-            { reason: 'not in the plan of the publication', paths: ['Other.md'] }
+            { reason: 'not part of this publication', paths: ['Other.md'] }
         ])
     })
 
@@ -681,7 +681,7 @@ describe('the reasons of the skipped notes of a publication (issue 154)', () => 
                 reason: 'held: it links a file above the size limit of an attachment',
                 paths: ['Moved.md']
             },
-            { reason: 'not in the plan of the publication', paths: ['Older.md'] }
+            { reason: 'not part of this publication', paths: ['Older.md'] }
         ])
         expect(skippedReasons(queue, selection, [], [])).toEqual([])
     })
