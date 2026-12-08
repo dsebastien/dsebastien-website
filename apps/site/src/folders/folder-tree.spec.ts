@@ -1,10 +1,21 @@
 import { describe, expect, test } from 'bun:test'
 import { canonicalPath } from '@dsebastien-website/resolver'
-import { filteredTree, folderTreeFrom, notesOf, type FolderEntry } from './folder-format.ts'
-import { folderTreeOf, folderTreeText } from './folder-tree.ts'
+import {
+    filteredTree,
+    folderListFrom,
+    folderNodesOf,
+    folderNotesFile,
+    folderNotesFrom,
+    folderPathIn,
+    notesOf,
+    type FolderNode
+} from './folder-format.ts'
+import { folderFilesOf, folderTreeOf, type FolderEntry } from './folder-tree.ts'
 
 // The data of the folder tree (issue 205, NAV-15): the folders of the
 // published notes only, each with its number of notes, sorted for a reader.
+// Issue 211: a list of the folders with no note, and the notes of each
+// folder in a file of their own, which the page loads when a folder opens.
 
 /** A published note of an invented vault, with its canonical path. */
 function note(
@@ -37,6 +48,16 @@ function folder(entry: FolderEntry | undefined, name: string): FolderEntry | und
     return entry?.[2].find((inside) => inside[0] === name)
 }
 
+/** The sub-folder of a node by its name. */
+function node(entry: FolderNode | undefined, name: string): FolderNode | undefined {
+    return entry?.folders.find((inside) => inside.name === name)
+}
+
+/** Every folder of a node, the node first, in the order of the page. */
+function everyNode(root: FolderNode): FolderNode[] {
+    return [root, ...root.folders.flatMap(everyNode)]
+}
+
 describe('the data of the folder tree', () => {
     test('counts every note of a folder and of the folders under it', () => {
         const tree = folderTreeOf(NOTES)
@@ -57,7 +78,7 @@ describe('the data of the folder tree', () => {
         // "2 Kitchen" before "10 Garden"; "Émile" with the E, not after Z.
         expect(names(tree.root)).toEqual(['2 Kitchen', '10 Garden', 'Émile'])
         const beds = folder(folder(tree.root, '10 Garden'), 'Beds')
-        expect(notesOf('10 Garden/Beds', beds ?? ['', 0, [], []]).map((one) => one.title)).toEqual([
+        expect(notesOf('10 Garden/Beds', beds?.[3] ?? []).map((one) => one.title)).toEqual([
             'bed 2',
             'Bed 9',
             'Bed 10'
@@ -81,67 +102,120 @@ describe('the data of the folder tree', () => {
         expect(drafts?.[3]).toEqual([])
     })
 
-    test('gives each note its canonical path and its display title', () => {
-        const all: { title: string; path: string }[] = []
-        const walk = (entry: FolderEntry, path: string): void => {
-            all.push(...notesOf(path, entry))
-            for (const inside of entry[2]) {
-                walk(inside, path === '' ? inside[0] : `${path}/${inside[0]}`)
-            }
+    test('keeps the path of a note whose path does not follow from its folder and its name', () => {
+        const odd = { vaultPath: '10 Garden/Odd.md', path: '/10+Garden/Odd-1', title: 'Odd' }
+        const tree = folderTreeOf([odd])
+        expect(notesOf('10 Garden', folder(tree.root, '10 Garden')?.[3] ?? [])).toEqual([
+            { title: 'Odd', path: '/10+Garden/Odd-1' }
+        ])
+    })
+})
+
+describe('the files of the folder tree (issue 211)', () => {
+    const files = folderFilesOf(folderTreeOf(NOTES))
+    const root = folderNodesOf(files.list.root)
+
+    test('the list holds every folder with its count and no note', () => {
+        const list = folderListFrom(JSON.parse(files.listText))
+        expect(list).toEqual(files.list)
+        expect(list.notes).toBe(NOTES.length)
+        expect(list.folders).toBe(6)
+        expect(root.count).toBe(NOTES.length)
+        expect(node(root, '10 Garden')?.count).toBe(5)
+        expect(node(node(root, '10 Garden'), 'Beds')?.count).toBe(3)
+        expect(root.folders.map((one) => one.name)).toEqual(['2 Kitchen', '10 Garden', 'Émile'])
+        for (const one of NOTES) {
+            expect(files.listText).not.toContain(one.title)
         }
-        walk(folderTreeOf(NOTES).root, '')
+    })
+
+    test('gives each folder its path, its own notes and its number in the order of the page', () => {
+        const all = everyNode(root)
+        expect(all.map((one) => one.file)).toEqual(all.map((_, at) => at))
+        expect(all.map((one) => one.path)).toEqual([
+            '',
+            '2 Kitchen',
+            '2 Kitchen/Drafts',
+            '2 Kitchen/Drafts/Deep',
+            '10 Garden',
+            '10 Garden/Beds',
+            'Émile'
+        ])
+        expect(all.map((one) => one.own)).toEqual([1, 1, 0, 1, 2, 3, 1])
+    })
+
+    test('writes the notes of each folder with notes of its own in a file named by its number', () => {
+        const withNotes = everyNode(root).filter((one) => one.own > 0)
+        expect(files.notes.map((one) => one.file)).toEqual(withNotes.map((one) => one.file))
+        const all: { title: string; path: string }[] = []
+        for (const one of withNotes) {
+            const text = files.notes.find((file) => file.file === one.file)?.text ?? ''
+            const data = folderNotesFrom(JSON.parse(text))
+            expect(data.key).toBe(files.list.key)
+            expect(data.notes).toHaveLength(one.own)
+            all.push(...notesOf(one.path, data.notes))
+        }
         expect(all.map((one) => one.path).sort()).toEqual(NOTES.map((one) => one.path).sort())
         expect(all).toContainEqual({
             title: 'Pumpkin soup',
             path: canonicalPath('2 Kitchen/Soup.md')
         })
+        expect(folderNotesFile(12)).toBe('12.json')
     })
 
-    test('keeps the path of a note whose path does not follow from its folder and its name', () => {
-        const odd = { vaultPath: '10 Garden/Odd.md', path: '/10+Garden/Odd-1', title: 'Odd' }
-        const tree = folderTreeOf([odd])
-        expect(notesOf('10 Garden', folder(tree.root, '10 Garden') ?? ['', 0, [], []])).toEqual([
-            { title: 'Odd', path: '/10+Garden/Odd-1' }
-        ])
-    })
-
-    test('is the same text for the same notes in any order, and reads back', () => {
-        const one = folderTreeText(folderTreeOf(NOTES))
-        const two = folderTreeText(folderTreeOf([...NOTES].reverse()))
-        expect(two).toBe(one)
-        expect(folderTreeFrom(JSON.parse(one))).toEqual(folderTreeOf(NOTES))
+    test('is the same text for the same notes in any order, and a new key for other folders', () => {
+        const again = folderFilesOf(folderTreeOf([...NOTES].reverse()))
+        expect(again.listText).toBe(files.listText)
+        expect(again.notes).toEqual(files.notes)
+        const other = folderFilesOf(folderTreeOf([...NOTES, note('30 Shed/Tools.md')]))
+        expect(other.list.key).not.toBe(files.list.key)
+        expect(files.list.key).toMatch(/^[0-9a-f]{12}$/u)
     })
 
     test('refuses a file of another form', () => {
-        expect(() => folderTreeFrom({ version: 2 })).toThrow()
-        expect(() => folderTreeFrom({ version: 1, notes: 1, folders: 0, root: ['', 1] })).toThrow()
-        expect(() => folderTreeFrom(null)).toThrow()
+        expect(() => folderListFrom({ version: 1 })).toThrow()
+        expect(() =>
+            folderListFrom({ version: 2, key: 'a', notes: 1, folders: 0, root: ['', 1, [], []] })
+        ).toThrow()
+        expect(() => folderListFrom(null)).toThrow()
+        expect(() => folderNotesFrom({ key: 'a', notes: [1] })).toThrow()
+        expect(() => folderNotesFrom({ notes: [] })).toThrow()
     })
 })
 
 describe('the filter of the folder tree', () => {
-    const root = folderTreeOf(NOTES).root
+    const root = folderNodesOf(folderFilesOf(folderTreeOf(NOTES)).list.root)
 
-    test('keeps the notes whose titles hold the words, in their folders, with the count of the matches', () => {
-        const kept = filteredTree(root, 'bed')
-        expect(kept?.[1]).toBe(3)
-        expect(names(kept ?? root)).toEqual(['10 Garden'])
-        expect(folder(kept, '10 Garden')?.[3]).toEqual([])
-        expect(folder(folder(kept, '10 Garden'), 'Beds')?.[1]).toBe(3)
+    test('keeps the whole of each folder whose name holds the words, in its folders', () => {
+        const kept = filteredTree(root, 'beds')
+        expect(kept?.count).toBe(3)
+        expect(kept?.folders.map((one) => one.name)).toEqual(['10 Garden'])
+        // The folder above a match shows the way to it, with none of its own notes.
+        expect(node(kept, '10 Garden')?.own).toBe(0)
+        expect(node(kept, '10 Garden')?.count).toBe(3)
+        expect(node(node(kept, '10 Garden'), 'Beds')).toBe(node(node(root, '10 Garden'), 'Beds'))
     })
 
-    test('ignores the letter case and the accents', () => {
-        expect(filteredTree(root, 'PUMPKIN')?.[1]).toBe(1)
-        expect(filteredTree(root, 'emile')?.[1]).toBe(1)
-    })
-
-    test('keeps a whole folder whose name matches', () => {
+    test('keeps every folder under a folder that matches', () => {
         const kept = filteredTree(root, 'kitchen')
-        expect(folder(kept, '2 Kitchen')?.[1]).toBe(2)
+        expect(node(kept, '2 Kitchen')).toBe(node(root, '2 Kitchen'))
+        expect(kept?.count).toBe(2)
+    })
+
+    test('ignores the letter case and the accents, and reads no title of a note', () => {
+        expect(filteredTree(root, 'GARDEN')?.count).toBe(5)
+        expect(filteredTree(root, 'emile')?.count).toBe(1)
+        expect(filteredTree(root, 'pumpkin')).toBeUndefined()
     })
 
     test('gives nothing when nothing matches, and the whole tree for no words', () => {
         expect(filteredTree(root, 'zebra')).toBeUndefined()
         expect(filteredTree(root, '  ')).toBe(root)
+    })
+
+    test('keeps the paths and the numbers of the files', () => {
+        const deep = node(node(filteredTree(root, 'deep'), '2 Kitchen'), 'Drafts')
+        expect(deep?.path).toBe(folderPathIn('2 Kitchen', 'Drafts'))
+        expect(deep?.file).toBe(node(node(root, '2 Kitchen'), 'Drafts')?.file)
     })
 })

@@ -17,7 +17,8 @@
 /* A row: 44 px high on a touch screen, for a finger (R95); smaller with a mouse. */
 .folder-row,
 .folder-note,
-.folder-more {
+.folder-more,
+.folder-wait {
     @apply flex min-h-11 w-full items-center gap-2 rounded-control px-2 py-1 sm:not-any-pointer-coarse:min-h-8;
 }
 
@@ -59,7 +60,9 @@
     @apply text-link-hover underline;
 }
 
-.folder-more {
+/* The row of "Show all N notes", and the line of the notes of a folder that load (issue 211). */
+.folder-more,
+.folder-wait {
     @apply pl-8 text-sm text-muted;
 }
 

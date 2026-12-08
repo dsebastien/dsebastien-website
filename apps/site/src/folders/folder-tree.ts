@@ -1,17 +1,47 @@
+import { createHash } from 'node:crypto'
 import { compareEachCodePoint as compareCodePoints } from '../../../plugin/src/publishing/order.ts'
 import { graphPathOf } from '../graph/graph-format.ts'
 import {
     FOLDER_TREE_FORMAT,
+    folderNodesOf,
     folderPathIn,
-    type FolderEntry,
-    type FolderNoteEntry,
-    type FolderTreeData
+    type FolderListData,
+    type FolderListEntry,
+    type FolderNode,
+    type FolderNoteEntry
 } from './folder-format.ts'
 
 // The data of the folder tree of a build (issue 205, NAV-15): the folders of
 // the published notes, and nothing else. The build sees only published notes,
 // so a folder of the deny list, or a folder that holds no published note, is
-// never in it. The page loads it from a file of its own (PERF-26).
+// never in it. The page loads it from files of its own (PERF-26): the folder
+// list, then the notes of a folder when the reader opens it (issue 211).
+
+/** A folder of the whole tree: its name, its count at any depth, its folders and its notes, each sorted. */
+export type FolderEntry = readonly [
+    name: string,
+    count: number,
+    folders: readonly FolderEntry[],
+    notes: readonly FolderNoteEntry[]
+]
+
+/** The whole folder tree of a build, which the build cuts into its files. */
+export interface FolderTreeData {
+    /** The number of published notes. */
+    readonly notes: number
+    /** The number of folders, at any depth. */
+    readonly folders: number
+    /** The root of the vault: no name, its folders and the notes at the root. */
+    readonly root: FolderEntry
+}
+
+/** The files of the folder tree: the folder list, and the notes of each folder with notes of its own. */
+export interface FolderFiles {
+    readonly list: FolderListData
+    readonly listText: string
+    /** By the number of the folder, in the order of the numbers. */
+    readonly notes: readonly { readonly file: number; readonly text: string }[]
+}
 
 /** A published note as the folder tree reads it. */
 export interface FolderTreeNote {
@@ -80,10 +110,41 @@ export function folderTreeOf(notes: readonly FolderTreeNote[]): FolderTreeData {
         return [name, count, inside, listed]
     }
     const tree = entryOf('', '', root)
-    return { version: FOLDER_TREE_FORMAT, notes: tree[1], folders, root: tree }
+    return { notes: tree[1], folders, root: tree }
 }
 
-/** The text of the data file. */
-export function folderTreeText(data: FolderTreeData): string {
-    return JSON.stringify(data)
+/** The length of the key of a folder list: hexadecimal digits of its SHA-256. */
+const KEY_LENGTH = 12
+
+/** The files of a folder tree: the list with no note, and the notes of each folder in its own file. */
+export function folderFilesOf(tree: FolderTreeData): FolderFiles {
+    const listOf = (entry: FolderEntry): FolderListEntry => [
+        entry[0],
+        entry[1],
+        entry[2].map(listOf)
+    ]
+    const counted: Omit<FolderListData, 'key' | 'root'> = {
+        version: FOLDER_TREE_FORMAT,
+        notes: tree.notes,
+        folders: tree.folders
+    }
+    const root = listOf(tree.root)
+    const key = createHash('sha256')
+        .update(JSON.stringify({ ...counted, root }))
+        .digest('hex')
+        .slice(0, KEY_LENGTH)
+    const list: FolderListData = { ...counted, key, root }
+    const notes: { file: number; text: string }[] = []
+    // The numbers come from the reader of the page, so that both agree.
+    const walk = (entry: FolderEntry, node: FolderNode): void => {
+        if (entry[3].length > 0) {
+            notes.push({ file: node.file, text: JSON.stringify({ key, notes: entry[3] }) })
+        }
+        entry[2].forEach((inside, at) => {
+            const child = node.folders[at]
+            if (child !== undefined) walk(inside, child)
+        })
+    }
+    walk(tree.root, folderNodesOf(root))
+    return { list, listText: JSON.stringify(list), notes }
 }

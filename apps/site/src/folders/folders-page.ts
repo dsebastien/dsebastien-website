@@ -1,16 +1,20 @@
 import {
     filteredTree,
-    folderPathIn,
-    folderTreeFrom,
+    folderListFrom,
+    folderNodesOf,
+    folderNotesFile,
+    folderNotesFrom,
     notesOf,
-    type FolderEntry,
-    type FolderTreeData
+    type FolderListData,
+    type FolderNode,
+    type FolderNoteEntry
 } from './folder-format.ts'
 import { treeKey, type TreeRow } from './tree-keys.ts'
 
-// The script of the folder tree page (issue 205, NAV-15): it loads the data
-// file (PERF-26), shows the filter and the tree, and writes the rows of a
-// folder only when the reader opens it. A folder shows its first notes and a
+// The script of the folder tree page (issue 205, NAV-15): it loads the folder
+// list (PERF-26), shows the filter and the tree, and loads the notes of a
+// folder and writes its rows only when the reader opens it (issue 211). A
+// folder shows its first notes and a
 // row that shows them all, so a folder with thousands of notes stays fast.
 // The tree follows the tree pattern of WAI-ARIA: `tree`, `treeitem` and
 // `group`, `aria-expanded` on a folder, one row in the tab order, and the
@@ -27,17 +31,27 @@ const FILTER_DELAY = 150
 
 const SVG = 'http://www.w3.org/2000/svg'
 
+/** The notes of a folder that came from another folder list: a deploy came after the page loaded. */
+class OtherList extends Error {}
+
 interface Shown {
-    readonly entry: FolderEntry
-    readonly path: string
+    readonly node: FolderNode
+    readonly notes: readonly FolderNoteEntry[]
 }
 
 function counted(value: number, one: string, many: string): string {
     return `${value.toLocaleString('en')} ${value === 1 ? one : many}`
 }
 
-/** Starts the folder tree page. */
-export async function startFoldersPage(document: Document): Promise<void> {
+/**
+ * Starts the folder tree page.
+ *
+ * @param load the fetch of a file of the tree, by its path.
+ */
+export async function startFoldersPage(
+    document: Document,
+    load: (path: string) => Promise<Response> = (path) => fetch(path)
+): Promise<void> {
     const root = document.querySelector<HTMLElement>('[data-folders]')
     const tree = root?.querySelector<HTMLUListElement>('[data-folders-tree]')
     const ready = root?.querySelector<HTMLElement>('[data-folders-ready]')
@@ -48,16 +62,44 @@ export async function startFoldersPage(document: Document): Promise<void> {
         if (status != null) status.textContent = text
     }
     say('Loading the folders…')
-    let data: FolderTreeData
+    const listPath = root.dataset['foldersData'] ?? ''
+    let data: FolderListData
     try {
-        const response = await fetch(root.dataset['foldersData'] ?? '')
+        const response = await load(listPath)
         if (!response.ok) throw new Error(String(response.status))
-        data = folderTreeFrom(await response.json())
+        data = folderListFrom(await response.json())
     } catch {
         say('The folders could not load. Reload the page to try again.')
         return
     }
-    const folders = new WeakMap<Element, Shown>()
+    const top = folderNodesOf(data.root)
+    // The folders of the list itself; a filter makes new ones for the folders above a match.
+    const listed = new WeakSet<FolderNode>()
+    const remember = (node: FolderNode): void => {
+        listed.add(node)
+        node.folders.forEach(remember)
+    }
+    remember(top)
+    const folders = new WeakMap<Element, FolderNode>()
+    const mores = new WeakMap<Element, Shown>()
+
+    // The notes of each folder, loaded one time, beside the folder list.
+    const notesFolder = listPath.slice(0, listPath.lastIndexOf('/') + 1)
+    const loads = new Map<number, Promise<readonly FolderNoteEntry[]>>()
+    const notesOfFolder = (node: FolderNode): Promise<readonly FolderNoteEntry[]> => {
+        let loading = loads.get(node.file)
+        if (loading === undefined) {
+            loading = load(`${notesFolder}${folderNotesFile(node.file)}`).then(async (response) => {
+                if (!response.ok) throw new Error(String(response.status))
+                const notes = folderNotesFrom(await response.json())
+                if (notes.key !== data.key) throw new OtherList()
+                return notes.notes
+            })
+            loads.set(node.file, loading)
+            loading.catch(() => loads.delete(node.file))
+        }
+        return loading
+    }
 
     const chevron = (): SVGSVGElement => {
         const svg = document.createElementNS(SVG, 'svg')
@@ -75,28 +117,28 @@ export async function startFoldersPage(document: Document): Promise<void> {
         return svg
     }
 
-    const folderItem = (entry: FolderEntry, path: string): HTMLLIElement => {
+    const folderItem = (node: FolderNode): HTMLLIElement => {
         const item = document.createElement('li')
         item.setAttribute('role', 'treeitem')
         item.setAttribute('aria-expanded', 'false')
-        item.setAttribute('aria-label', `${entry[0]}, ${counted(entry[1], 'note', 'notes')}`)
+        item.setAttribute('aria-label', `${node.name}, ${counted(node.count, 'note', 'notes')}`)
         item.tabIndex = -1
         const row = document.createElement('div')
         row.className = 'folder-row'
         const name = document.createElement('span')
         name.className = 'folder-name'
-        name.textContent = entry[0]
+        name.textContent = node.name
         const count = document.createElement('span')
         count.className = 'folder-count'
-        count.textContent = entry[1].toLocaleString('en')
+        count.textContent = node.count.toLocaleString('en')
         row.append(chevron(), name, count)
         item.append(row)
-        folders.set(item, { entry, path })
+        folders.set(item, node)
         return item
     }
 
     const noteItems = (shown: Shown, from: number, to: number): HTMLLIElement[] =>
-        notesOf(shown.path, shown.entry)
+        notesOf(shown.node.path, shown.notes)
             .slice(from, to)
             .map((note) => {
                 const item = document.createElement('li')
@@ -117,32 +159,52 @@ export async function startFoldersPage(document: Document): Promise<void> {
         item.className = 'folder-more'
         item.tabIndex = -1
         item.dataset['more'] = ''
-        item.textContent = `Show all ${counted(shown.entry[3].length, 'note', 'notes')}`
-        folders.set(item, shown)
+        item.textContent = `Show all ${counted(shown.notes.length, 'note', 'notes')}`
+        mores.set(item, shown)
         return item
     }
 
-    /** The rows of a folder: its folders, then its first notes, then the row that shows them all. */
-    const fill = (list: HTMLUListElement, shown: Shown): number => {
-        list.append(
-            ...shown.entry[2].map((inside) =>
-                folderItem(inside, folderPathIn(shown.path, inside[0]))
-            ),
-            ...noteItems(shown, 0, NOTES_SHOWN)
-        )
-        if (shown.entry[3].length > NOTES_SHOWN) list.append(moreItem(shown))
-        return shown.entry[2].length + Math.min(shown.entry[3].length, NOTES_SHOWN + 1)
+    /**
+     * The rows of a folder: its folders, then its first notes, then the row
+     * that shows them all. The notes come when their file has loaded; until
+     * then a line that is not a row of the tree says so.
+     */
+    const fill = (list: HTMLUListElement, node: FolderNode): number => {
+        list.append(...node.folders.map(folderItem))
+        if (node.own > 0) {
+            const waiting = document.createElement('li')
+            waiting.setAttribute('role', 'none')
+            waiting.className = 'folder-wait'
+            waiting.textContent = 'Loading the notes…'
+            list.append(waiting)
+            notesOfFolder(node).then(
+                (notes) => {
+                    const shown = { node, notes }
+                    waiting.replaceWith(
+                        ...noteItems(shown, 0, NOTES_SHOWN),
+                        ...(notes.length > NOTES_SHOWN ? [moreItem(shown)] : [])
+                    )
+                },
+                (error: unknown) => {
+                    waiting.textContent =
+                        error instanceof OtherList
+                            ? 'The folders changed since this page loaded. Reload the page.'
+                            : 'The notes could not load. Reload the page to try again.'
+                }
+            )
+        }
+        return node.folders.length + Math.min(node.own, NOTES_SHOWN + 1)
     }
 
     const expand = (item: Element): number => {
-        const shown = folders.get(item)
-        if (shown === undefined || item.getAttribute('aria-expanded') !== 'false') return 0
+        const node = folders.get(item)
+        if (node === undefined || item.getAttribute('aria-expanded') !== 'false') return 0
         let group = item.querySelector<HTMLUListElement>(':scope > [role="group"]')
         let rows = 0
         if (group === null) {
             group = document.createElement('ul')
             group.setAttribute('role', 'group')
-            rows = fill(group, shown)
+            rows = fill(group, node)
             item.append(group)
         }
         group.hidden = false
@@ -172,9 +234,9 @@ export async function startFoldersPage(document: Document): Promise<void> {
 
     /** Shows every note of the folder of a row "Show all N notes", and gives the focus to the first new one. */
     const showAll = (more: HTMLElement): void => {
-        const shown = folders.get(more)
+        const shown = mores.get(more)
         if (shown === undefined) return
-        const rest = noteItems(shown, NOTES_SHOWN, shown.entry[3].length)
+        const rest = noteItems(shown, NOTES_SHOWN, shown.notes.length)
         more.replaceWith(...rest)
         focus(rest[0]?.querySelector<HTMLElement>('[role="treeitem"]') ?? undefined)
     }
@@ -197,16 +259,23 @@ export async function startFoldersPage(document: Document): Promise<void> {
         return { items, rows }
     }
 
-    /** Writes the tree of this folder: its top rows, and the folders that a filter opens by itself. */
-    const show = (top: FolderEntry, open: boolean): void => {
+    /**
+     * Writes the tree of this folder: its top rows, and the folders that a
+     * filter opens by itself: the folders above a match, never a match, so
+     * that a filter loads no notes.
+     */
+    const show = (shown: FolderNode, open: boolean): void => {
         tree.replaceChildren()
-        let rows = fill(tree, { entry: top, path: '' })
+        let rows = fill(tree, shown)
         if (open) {
             // The folders in the order of the page, while the rows stay few.
             for (let at = 0; at < tree.querySelectorAll('[aria-expanded]').length; at += 1) {
                 if (rows >= FILTER_ROWS) break
                 const item = tree.querySelectorAll('[aria-expanded]')[at]
-                if (item !== undefined) rows += expand(item)
+                const node = item === undefined ? undefined : folders.get(item)
+                if (item !== undefined && node !== undefined && !listed.has(node)) {
+                    rows += expand(item)
+                }
             }
         }
         const first = tree.querySelector<HTMLElement>('[role="treeitem"]')
@@ -267,7 +336,7 @@ export async function startFoldersPage(document: Document): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const apply = (): void => {
         const query = filter.value
-        const kept = filteredTree(data.root, query)
+        const kept = filteredTree(top, query)
         if (kept === undefined) {
             tree.replaceChildren()
             tree.hidden = true
@@ -275,16 +344,16 @@ export async function startFoldersPage(document: Document): Promise<void> {
             return
         }
         tree.hidden = false
-        const filtered = kept !== data.root
+        const filtered = kept !== top
         show(kept, filtered)
-        say(filtered ? `${counted(kept[1], 'note matches', 'notes match')}.` : '')
+        say(filtered ? `${counted(kept.count, 'note', 'notes')} in the folders that match.` : '')
     }
     filter.addEventListener('input', () => {
         clearTimeout(timer)
         timer = setTimeout(apply, FILTER_DELAY)
     })
 
-    show(data.root, false)
+    show(top, false)
     ready.hidden = false
     tree.hidden = false
     say('')

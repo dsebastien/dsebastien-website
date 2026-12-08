@@ -17,13 +17,17 @@ import { canonicalPath } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import {
     filteredTree,
-    folderPathIn,
-    folderTreeFrom,
+    folderListFrom,
+    folderNodesOf,
+    folderNotesFile,
+    folderNotesFrom,
     notesOf,
-    type FolderEntry
+    type FolderNode,
+    type TreeNote
 } from './folders/folder-format.ts'
 import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
+import { brotliSize, FIRST_FOLDERS_BROTLI } from './budgets.ts'
 
 // The parts of a note page that come from data (issue 48, PAGE-02 to PAGE-04,
 // R59): the properties panel, the backlinks with the sentence around each
@@ -740,73 +744,109 @@ describe('global graph', () => {
 })
 
 // Issue 205 (NAV-15, PERF-26, story 52): the folder tree, a page of its own
-// whose data loads from a file of its own when the page runs.
+// whose data loads from files of its own when the page runs: the folder list,
+// and the notes of each folder when the reader opens it (issue 211).
 describe('folder tree', () => {
     const treePage = async (): Promise<{ page: Root; source: string }> => {
         const source = await readFile(join(outDir ?? '', '-', 'folders.html'), 'utf8')
         return { page: fromHtml(source), source }
     }
-    const treeData = async (): Promise<ReturnType<typeof folderTreeFrom>> =>
-        folderTreeFrom(
-            JSON.parse(await readFile(join(outDir ?? '', '-', 'folders', 'data.json'), 'utf8'))
-        )
-    /** Every folder of the tree with its path, and every note of it. */
-    const walk = (
-        root: FolderEntry
-    ): { folders: { path: string; entry: FolderEntry }[]; notes: string[] } => {
-        const folders: { path: string; entry: FolderEntry }[] = []
-        const notes: string[] = []
-        const visit = (entry: FolderEntry, path: string): void => {
-            notes.push(...notesOf(path, entry).map((note) => note.path))
-            for (const inside of entry[2]) {
-                const at = folderPathIn(path, inside[0])
-                folders.push({ path: at, entry: inside })
-                visit(inside, at)
-            }
+    const folderFile = (name: string): Promise<string> =>
+        readFile(join(outDir ?? '', '-', 'folders', name), 'utf8')
+    const treeData = async (): Promise<ReturnType<typeof folderListFrom>> =>
+        folderListFrom(JSON.parse(await folderFile('data.json')))
+    /** Every folder of the list with its path, the root first, and every note of their files. */
+    const walk = async (): Promise<{ folders: FolderNode[]; notes: TreeNote[] }> => {
+        const data = await treeData()
+        const folders: FolderNode[] = []
+        const visit = (node: FolderNode): void => {
+            folders.push(node)
+            node.folders.forEach(visit)
         }
-        visit(root, '')
+        visit(folderNodesOf(data.root))
+        const notes: TreeNote[] = []
+        for (const node of folders.filter((one) => one.own > 0)) {
+            const file = folderNotesFrom(JSON.parse(await folderFile(folderNotesFile(node.file))))
+            expect(file.key, node.path).toBe(data.key)
+            expect(file.notes, node.path).toHaveLength(node.own)
+            notes.push(...notesOf(node.path, file.notes))
+        }
         return { folders, notes }
     }
 
     test('holds every published note and nothing else, with the count of each folder', async () => {
         const data = await treeData()
-        const { folders, notes } = walk(data.root)
+        const { folders, notes } = await walk()
         expect(data.notes).toBe(pages.size)
-        expect(new Set(notes)).toEqual(
+        const paths = notes.map((note) => note.path)
+        expect(new Set(paths)).toEqual(
             new Set([...pages.keys()].map((path) => canonicalPath(path)))
         )
-        expect(notes).toHaveLength(pages.size)
-        expect(notes).not.toContain(canonicalPath(NOT_PUBLISHED))
-        expect(data.folders).toBe(folders.length)
-        for (const { path, entry } of folders) {
+        expect(paths).toHaveLength(pages.size)
+        expect(paths).not.toContain(canonicalPath(NOT_PUBLISHED))
+        expect(data.folders).toBe(folders.length - 1)
+        for (const { path, count } of folders.slice(1)) {
             const inside = [...pages.keys()].filter((note) => note.startsWith(`${path}/`))
-            expect(entry[1], path).toBe(inside.length)
+            expect(count, path).toBe(inside.length)
         }
     })
 
+    test('has no note in the folder list, and a file of notes only for a folder with notes of its own', async () => {
+        const list = await folderFile('data.json')
+        expect(list).not.toContain('Rain barrel')
+        expect(list).not.toContain('Welcome')
+        const { folders } = await walk()
+        const named = (await readdir(join(outDir ?? '', '-', 'folders'))).sort()
+        expect(named).toEqual(
+            [
+                'data.json',
+                ...folders.filter((one) => one.own > 0).map((one) => folderNotesFile(one.file))
+            ].sort()
+        )
+        // A file name is the number of a folder of the list, and publishes nothing else.
+        for (const name of named) expect(name).toMatch(/^(data|\d+)\.json$/u)
+    })
+
     test('has no folder of the deny list and no folder with no published note', async () => {
-        const { folders } = walk((await treeData()).root)
+        const { folders } = await walk()
         const paths = folders.map((folder) => folder.path)
         expect(paths).toContain('10 Garden')
         expect(paths.filter((path) => /^(80 Templates|90 Locked Shed)(\/|$)/u.test(path))).toEqual(
             []
         )
-        expect(folders.filter(({ entry }) => entry[1] === 0)).toEqual([])
-        const text = await readFile(join(outDir ?? '', '-', 'folders', 'data.json'), 'utf8')
-        expect(text).not.toContain('Locked Shed')
-        expect(text).not.toContain('Winter plan')
+        expect(folders.filter((folder) => folder.count === 0)).toEqual([])
+        const dir = join(outDir ?? '', '-', 'folders')
+        for (const name of await readdir(dir)) {
+            const text = await readFile(join(dir, name), 'utf8')
+            expect(text, name).not.toContain('Locked Shed')
+            expect(text, name).not.toContain('Winter plan')
+        }
     })
 
     test('sorts the folders and the notes of each folder by number and by letter', async () => {
         const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
-        const { folders } = walk((await treeData()).root)
-        for (const { path, entry } of folders) {
-            const names = entry[2].map((inside) => inside[0])
-            expect(names, path).toEqual([...names].sort((one, two) => order.compare(one, two)))
-            const titles = notesOf(path, entry).map((note) => note.title)
-            expect(titles, path).toEqual([...titles].sort((one, two) => order.compare(one, two)))
+        const { folders } = await walk()
+        for (const node of folders) {
+            const names = node.folders.map((inside) => inside.name)
+            expect(names, node.path).toEqual([...names].sort((one, two) => order.compare(one, two)))
+            if (node.own === 0) continue
+            const file = folderNotesFrom(JSON.parse(await folderFile(folderNotesFile(node.file))))
+            const titles = notesOf(node.path, file.notes).map((note) => note.title)
+            expect(titles, node.path).toEqual(
+                [...titles].sort((one, two) => order.compare(one, two))
+            )
         }
-        expect(filteredTree((await treeData()).root, 'rain barrel')?.[1]).toBeGreaterThan(0)
+        expect(
+            filteredTree(folderNodesOf((await treeData()).root), 'garden')?.count
+        ).toBeGreaterThan(0)
+    })
+
+    // R138: the first opening of the folder tree loads the folder list (and,
+    // later, the code of the drawer) within its budget with Brotli.
+    test('keeps the folder list within the budget of the first opening of the folder tree', async () => {
+        const bytes = brotliSize(new TextEncoder().encode(await folderFile('data.json')))
+        expect(bytes).toBeGreaterThan(0)
+        expect(bytes).toBeLessThanOrEqual(FIRST_FOLDERS_BROTLI)
     })
 
     test('is a page that search engines do not index, with its count of notes and no data in its HTML', async () => {
@@ -824,7 +864,7 @@ describe('folder tree', () => {
         expect(selectAll('[role="tree"] [role="treeitem"]', page)).toEqual([])
         expect(source).not.toContain('Rain barrel')
         expect(source).not.toContain('Field guide')
-        expect(source).not.toContain('"version":1')
+        expect(source).not.toContain('"version":2')
     })
 
     test('without a script, says so and links the library and the home page', async () => {

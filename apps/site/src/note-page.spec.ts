@@ -13,7 +13,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
-import { folderTreeFrom } from './folders/folder-format.ts'
+import { folderListFrom, folderNotesFrom } from './folders/folder-format.ts'
 import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { modeScript, modeSwitchScript } from './mode.ts'
@@ -426,9 +426,10 @@ describe('plain local server', () => {
         expect(graphPathsOf(graphDataFrom(await data.json()))).toEqual([NOTE_URL])
     })
 
-    // Issue 205 (NAV-15, PERF-26): the folder tree and its data file, with the
-    // one published note; the file has the cache rule of the files of the pages.
-    test('answers 200 for the folder tree and its data file', async () => {
+    // Issue 205 (NAV-15, PERF-26): the folder tree and its folder list, with the
+    // one published note, and the notes of its folder (issue 211); the files
+    // have the cache rule of the files of the pages.
+    test('answers 200 for the folder tree, its folder list and the notes of a folder', async () => {
         const page = await fetch(`${serverUrl()}/-/folders`)
         expect(page.status).toBe(200)
         expect(await page.text()).toContain('<meta name="robots" content="noindex, follow">')
@@ -436,7 +437,13 @@ describe('plain local server', () => {
         expect(data.status).toBe(200)
         expect(data.headers.get('content-type')).toBe('application/json; charset=utf-8')
         expect(data.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
-        expect(folderTreeFrom(await data.json()).notes).toBe(1)
+        const list = folderListFrom(await data.json())
+        expect(list.notes).toBe(1)
+        const notes = await fetch(`${serverUrl()}/-/folders/1.json`)
+        expect(notes.status).toBe(200)
+        expect(notes.headers.get('content-type')).toBe('application/json; charset=utf-8')
+        expect(notes.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+        expect(folderNotesFrom(await notes.json()).key).toBe(list.key)
     })
 
     test('answers 200 for the home page', async () => {

@@ -164,7 +164,11 @@ export const GRAPH_DATA_PATH = `${GRAPH_PATH}/data.json`
  */
 export const FOLDERS_PATH = '/-/folders'
 
-/** The data file of the folder tree: the folders of the published notes and their notes. */
+/**
+ * The folder list of the folder tree: the folders of the published notes
+ * with their counts. The notes of each folder are in a file beside it, named
+ * by the number of the folder (issue 211).
+ */
 export const FOLDERS_DATA_PATH = `${FOLDERS_PATH}/data.json`
 
 /**

@@ -765,9 +765,15 @@ describe('a file that the pages load', () => {
             'application/json; charset=utf-8',
             'public, max-age=0, must-revalidate'
         ],
-        // The data of the folder tree (issue 205).
+        // The data of the folder tree (issue 205): the folder list and the
+        // notes of a folder (issue 211).
         [
             '/-/folders/data.json',
+            'application/json; charset=utf-8',
+            'public, max-age=0, must-revalidate'
+        ],
+        [
+            '/-/folders/12.json',
             'application/json; charset=utf-8',
             'public, max-age=0, must-revalidate'
         ]

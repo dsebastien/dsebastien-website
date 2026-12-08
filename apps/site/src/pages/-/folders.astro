@@ -9,13 +9,14 @@ import { publishedSite } from '../../published-site.ts'
 
 // The folder tree (issue 205, NAV-15, story 52): the folders of the published
 // notes, a secondary way in. The page holds no folder and no note of the tree
-// (PERF-26): its script loads the data file when it runs, and writes the
-// rows of a folder when the reader opens it (`src/folders/folders-page.ts`).
+// (PERF-26): its script loads the folder list when it runs, and loads the
+// notes of a folder and writes its rows when the reader opens it (issue 211,
+// `src/folders/folders-page.ts`).
 // The filter and the tree show only with the script; without it, a short
 // text leads to the library and to the type hubs of the home page. Search
 // engines do not index the page, as the graph (item 179).
 const site = await publishedSite()
-const { data } = site.folderTree()
+const data = site.folderTree().list
 const counted = (value: number, one: string, many: string): string =>
     `${value.toLocaleString('en')} ${value === 1 ? one : many}`
 ---

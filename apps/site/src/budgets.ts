@@ -62,6 +62,13 @@ export const FIRST_SEARCH_BROTLI = 350_000
 export const FIRST_PALETTE_BROTLI = 12_500
 
 /**
+ * The budget of the first opening of the folder tree (issue 211, R138): the
+ * folder list with its counts, and the code of the drawer, with Brotli. The
+ * notes of a folder load when the reader opens it, outside this budget.
+ */
+export const FIRST_FOLDERS_BROTLI = 30_000
+
+/**
  * The budget of the music of a note page (R57, PERF-21, issue 53), loaded
  * after the page shows and only on a page with a music block (REN-07): the
  * diagram part of the library (its code and its style sheet), with Brotli;

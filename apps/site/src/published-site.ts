@@ -62,8 +62,7 @@ import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from '
 import { hrefOfAddress } from './site-checks.ts'
 import { resolverMapFor } from './site-files.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
-import type { FolderTreeData } from './folders/folder-format.ts'
-import { folderTreeOf, folderTreeText } from './folders/folder-tree.ts'
+import { folderFilesOf, folderTreeOf, type FolderFiles } from './folders/folder-tree.ts'
 import { graphDataOf, graphDataText } from './graph/graph-data.ts'
 import type { GraphData } from './graph/graph-format.ts'
 import { graphLinksOf, type NeighborWay } from './graph/neighbors.ts'
@@ -176,7 +175,7 @@ export interface PublishedSite {
     /** The data of the global graph (GRAPH-01, issue 52), made at its first question. */
     graph(): { readonly data: GraphData; readonly text: string }
     /** The data of the folder tree (NAV-15, issue 205), made at its first question. */
-    folderTree(): { readonly data: FolderTreeData; readonly text: string }
+    folderTree(): FolderFiles
 }
 
 /** A neighbor of a note in its local graph. */
@@ -558,8 +557,8 @@ async function read(): Promise<PublishedSite> {
         graph = { data, text: graphDataText(data) }
         return graph
     }
-    let folderTree: { data: FolderTreeData; text: string } | undefined
-    const folderTreeOfSite = (): { data: FolderTreeData; text: string } => {
+    let folderTree: FolderFiles | undefined
+    const folderTreeOfSite = (): FolderFiles => {
         if (folderTree !== undefined) return folderTree
         const data = folderTreeOf(
             notes.map((note) => ({
@@ -568,7 +567,7 @@ async function read(): Promise<PublishedSite> {
                 title: headers.get(note.vaultPath)?.title ?? note.title
             }))
         )
-        folderTree = { data, text: folderTreeText(data) }
+        folderTree = folderFilesOf(data)
         return folderTree
     }
     const neighborsOf = (vaultPath: string): GraphNeighbor[] =>
