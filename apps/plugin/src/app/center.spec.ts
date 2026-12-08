@@ -1517,6 +1517,100 @@ describe('the publication center', () => {
         )
     }, 60_000)
 
+    test('attack: a rename moves no tick to a note made after it at the old path (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        const draft = '10 Garden/Drafts/Private draft.md'
+        await renameNote(vault, center, NOTE, draft)
+        await writeFile(join(vault, NOTE), '# A new public note\n\nPublic text.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(await Bun.file(join(copy, 'notes', draft)).exists()).toBe(false)
+    }, 60_000)
+
+    test('attack: a tick given after a rename stays on its path, and the tick of before follows the note (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const renamed = '10 Garden/Frost calendar.md'
+        await renameNote(vault, center, NOTE, renamed)
+        // Another note is made at the old path, with no check since.
+        await writeFile(join(vault, NOTE), '# Another note\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            renamed
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+
+    test('attack: a rename and a rename back move no tick to an unticked note (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        const aside = '10 Garden/Aside.md'
+        await renameNote(vault, center, NOTE, aside)
+        await renameNote(vault, center, aside, NOTE)
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+
+    test('many ticked notes moved into a folder that is never published are all left out, and the others are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        const texts = (center.state.queue?.new ?? [])
+            .filter((path) => path.startsWith('50 Field guide/Text/') && path.endsWith('.md'))
+            .slice(0, 9)
+        expect(texts).toHaveLength(9)
+        center.choose((queue, choices) =>
+            texts.reduce(
+                (ticks, path) => toggleRow(queue, ticks, path),
+                toggleRow(queue, choices, SECOND)
+            )
+        )
+        for (const path of texts) {
+            await renameNote(
+                vault,
+                center,
+                path,
+                path.replace('50 Field guide/', '90 Locked Shed/')
+            )
+        }
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut?.length : 0).toBe(9)
+    }, 120_000)
+
     test('a published note renamed after the check moves, and its ticked update follows it (issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)

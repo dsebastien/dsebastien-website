@@ -694,7 +694,12 @@ function countsOf(report: PublicationReport): string {
     return `${String(report.published.length)} new, ${String(report.updated.length)} updated, ${String(report.removed.length)} removed, ${String(report.forcedRemoved.length)} forced, ${String(report.moved.length)} moved, ${String(report.failed.length)} failed`
 }
 
-/** The most plans that one click makes while it leaves out what changed (issue 223). */
+/**
+ * The most preparations again that one click makes for notes that changed
+ * meanwhile (issue 223): after a write that found the vault changed, or to
+ * hold a note that the author did not tick. Leaving out a refused note
+ * spends none.
+ */
 const CLICK_PLANS = 8
 
 /** The message of a publication whose ticked notes have nothing left to publish (issue 223). */
@@ -831,33 +836,57 @@ function notPublished(error: Error, text: string): Error {
 }
 
 /**
- * The selection of the ticks with each path at the path of its note now
- * (issue 223): a renamed note keeps its tick, and a renamed note that the
- * plan of the ticks updates gets a tick of its own, as the note at its new
- * path is a moved note whose update waits for one (R67).
+ * The ticks that a rename took from the old path of a note (issue 223), kept
+ * at the path of the note now until a check reads that path. Only a tick
+ * that existed at the rename moves: a tick given later stays on its path.
  */
-function followSelection(
+interface MovedTicks {
+    /** Ticked to go online: a ticked candidate or moved note, or a changed note that the plan of the ticks updated. */
+    readonly publish: boolean
+    /** Unticked: held. */
+    readonly hold: boolean
+    /** Marked to leave the site. */
+    readonly unpublish: boolean
+    /** The published notes that a confirmed pairing names with this note. */
+    readonly pairedWith: readonly string[]
+}
+
+/**
+ * The selection of the ticks with the ticks that renames moved, at the
+ * paths of their notes now (issue 223). A moved note whose update waits for
+ * a tick of its own at the new path (R67) gets it.
+ */
+function withMovedTicks(
     selection: NormalSelection,
-    expected: PublicationPlan,
-    renames: ReadonlyMap<string, string>
+    moved: ReadonlyMap<string, MovedTicks>
 ): NormalSelection {
-    if (renames.size === 0) {
+    if (moved.size === 0) {
         return selection
     }
-    const now = (path: string): string => renames.get(path) ?? path
     const unique = (paths: readonly string[]): string[] => sortByCodePoint([...new Set(paths)])
-    const pairTo = new Set(selection.pair.map((one) => one.to))
+    const entries = [...moved]
     return {
         accept: selection.accept,
         include: unique([
-            ...selection.include.map(now),
-            ...expected.update.filter((path) => renames.has(path) && !pairTo.has(path)).map(now)
+            ...selection.include,
+            ...entries
+                .filter(([, ticks]) => ticks.publish && ticks.pairedWith.length === 0)
+                .map(([path]) => path)
         ]),
-        hold: unique(selection.hold.map(now)),
-        remove: unique(selection.remove.map(now)),
-        pair: selection.pair
-            .map((one) => ({ from: one.from, to: now(one.to) }))
-            .sort((one, two) => compareCodePoints(one.from, two.from))
+        hold: unique([
+            ...selection.hold,
+            ...entries.filter(([, t]) => t.hold).map(([path]) => path)
+        ]),
+        remove: unique([
+            ...selection.remove,
+            ...entries.filter(([, ticks]) => ticks.unpublish).map(([path]) => path)
+        ]),
+        pair: [
+            ...selection.pair,
+            ...entries.flatMap(([path, ticks]) =>
+                ticks.pairedWith.map((from) => ({ from, to: path }))
+            )
+        ].sort((one, two) => compareCodePoints(one.from, two.from))
     }
 }
 
@@ -865,11 +894,14 @@ function followSelection(
 function tickedOf(
     expected: PublicationPlan,
     selection: NormalSelection,
-    renames: ReadonlyMap<string, string>
+    moved: ReadonlyMap<string, MovedTicks>
 ): Ticked {
-    const now = (path: string): string => renames.get(path) ?? path
     return {
-        notes: new Set([...expected.publish, ...expected.update].map(now)),
+        notes: new Set([
+            ...expected.publish,
+            ...expected.update,
+            ...[...moved].filter(([, ticks]) => ticks.publish).map(([path]) => path)
+        ]),
         remove: new Set(selection.remove),
         pairs: new Set(selection.pair.map(pairKey))
     }
@@ -899,33 +931,32 @@ function untickedOf(plan: PublicationPlan, selection: NormalSelection, ticked: T
     ]
 }
 
-/**
- * The choices with each tick at the path of its note now (issue 223), for a
- * check that read the renamed notes: the plan of the ticks before the check
- * tells which renamed notes it updated.
- */
-function followRenames(
-    choices: Choices,
-    renames: ReadonlyMap<string, string>,
-    ticked: PublicationPlan | undefined
-): Choices {
-    if (renames.size === 0) {
+/** The choices with the ticks that renames moved to these paths (issue 223), for a check that read them. */
+function withMovedChoices(choices: Choices, moved: ReadonlyMap<string, MovedTicks>): Choices {
+    if (moved.size === 0) {
         return choices
     }
-    const now = (path: string): string => renames.get(path) ?? path
+    const entries = [...moved]
     const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
-    const pairTo = new Set(choices.pair.map((one) => one.to))
     return {
         ...choices,
         include: unique([
-            ...choices.include.map(now),
-            ...(ticked?.update ?? [])
-                .filter((path) => renames.has(path) && !pairTo.has(path))
-                .map(now)
+            ...choices.include,
+            ...entries
+                .filter(([, ticks]) => ticks.publish && ticks.pairedWith.length === 0)
+                .map(([path]) => path)
         ]),
-        hold: unique(choices.hold.map(now)),
-        unpublish: unique(choices.unpublish.map(now)),
-        pair: choices.pair.map((one) => ({ from: one.from, to: now(one.to) }))
+        hold: unique([...choices.hold, ...entries.filter(([, t]) => t.hold).map(([path]) => path)]),
+        unpublish: unique([
+            ...choices.unpublish,
+            ...entries.filter(([, ticks]) => ticks.unpublish).map(([path]) => path)
+        ]),
+        pair: [
+            ...choices.pair,
+            ...entries.flatMap(([path, ticks]) =>
+                ticks.pairedWith.map((from) => ({ from, to: path }))
+            )
+        ]
     }
 }
 
@@ -944,11 +975,13 @@ export class PublicationCenter {
     /** The edits that Obsidian reports while a refresh of the lists runs (R71). */
     #duringRefresh: NoteEvent[] | undefined
     /**
-     * The renames that Obsidian reported since the last check began (issue
-     * 223): the old path of each note, to its path now. A tick follows its
-     * note to the new path, at the click and at the next check.
+     * The ticks that renames moved since the last check (issue 223), by the
+     * path of each note now: the click publishes them there, and the check
+     * that reads that path puts them into the choices.
      */
-    #renames = new Map<string, string>()
+    #moved = new Map<string, MovedTicks>()
+    /** The old paths that renames took a tick from since the last check: no line says that they are gone. */
+    #movedFrom = new Set<string>()
     /**
      * The takedowns that started while the current refresh of the lists
      * runs (issue 111): the refresh returns only after them. `undefined`
@@ -1119,12 +1152,35 @@ export class PublicationCenter {
         if (from === to) {
             return
         }
-        for (const [old, now] of this.#renames) {
-            if (now === from) {
-                this.#renames.set(old, to)
-            }
+        const before = this.#moved.get(from)
+        this.#moved.delete(from)
+        const { choices } = this.#state
+        const pairs = choices.pair.filter((one) => one.to === from)
+        // A changed note that the plan of the ticks updates by default.
+        const updated = pairs.length === 0 && this.plan()?.update.includes(from) === true
+        const ticks: MovedTicks = {
+            publish: before?.publish === true || choices.include.includes(from) || updated,
+            hold: before?.hold === true || choices.hold.includes(from),
+            unpublish: before?.unpublish === true || choices.unpublish.includes(from),
+            pairedWith: [...(before?.pairedWith ?? []), ...pairs.map((one) => one.from)]
         }
-        this.#renames.set(from, to)
+        if (!ticks.publish && !ticks.hold && !ticks.unpublish && ticks.pairedWith.length === 0) {
+            return
+        }
+        this.#moved.set(to, ticks)
+        this.#movedFrom.add(from)
+        // The ticks leave the old path at once: a note made there later, and
+        // a tick given there later, are another note and another tick. The
+        // default tick of a changed note leaves through a hold.
+        this.#set({
+            choices: {
+                ...choices,
+                include: choices.include.filter((path) => path !== from),
+                hold: [...choices.hold.filter((path) => path !== from), ...(updated ? [from] : [])],
+                unpublish: choices.unpublish.filter((path) => path !== from),
+                pair: choices.pair.filter((one) => one.to !== from)
+            }
+        })
     }
 
     /**
@@ -2057,17 +2113,18 @@ export class PublicationCenter {
         this.#fresh = true
         // The note types are ready again: the line goes, and so does the retry (issue 219).
         this.#ready()
-        // A tick follows its renamed note (issue 223): a rename that this
-        // check read moves the tick to the new path; a rename after the read
-        // of the note waits for the click or the next check.
+        // A tick follows its renamed note (issue 223): a check that read the
+        // new path puts the tick there; a rename after the read of the note
+        // waits for the click or the next check.
         const vaultNotes = new Set([...queue.new, ...queue.changed, ...queue.unchanged])
-        const followed = new Map<string, string>()
-        const waiting = new Map<string, string>()
-        for (const [from, to] of this.#renames) {
-            ;(vaultNotes.has(from) ? waiting : followed).set(from, to)
+        const arrived = new Map<string, MovedTicks>()
+        const waiting = new Map<string, MovedTicks>()
+        for (const [path, moved] of this.#moved) {
+            ;(vaultNotes.has(path) ? arrived : waiting).set(path, moved)
         }
-        const ticks = followRenames(this.#state.choices, followed, this.plan())
-        this.#renames = waiting
+        const ticks = withMovedChoices(this.#state.choices, arrived)
+        this.#moved = waiting
+        this.#movedFrom.clear()
         this.#set({
             queue,
             edits,
@@ -2259,14 +2316,16 @@ export class PublicationCenter {
             guardedEntries ?? [],
             openHashes
         )
-        const first = followSelection(selectionOf(queue, choices), expected, new Map(this.#renames))
-        const ticked = tickedOf(expected, first, new Map(this.#renames))
+        const moved = new Map(this.#moved)
+        const movedFrom = new Set(this.#movedFrom)
+        const first = withMovedTicks(selectionOf(queue, choices), moved)
+        const ticked = tickedOf(expected, first, moved)
         const device = this.#device()
         // The place of this run, read at the click (issue 154): the
         // report names it.
         const destination = await this.#readDestination()
-        // One budget of preparations for the click: the leaving out, the
-        // holds and the preparations again after a stale write share it.
+        // One budget of preparations again for the click: the holds and the
+        // preparations again after a stale write share it.
         const tries = { left: CLICK_PLANS }
         let started = false
         for (;;) {
@@ -2276,7 +2335,7 @@ export class PublicationCenter {
                 ticked,
                 tries
             )
-            left.push(...(await this.#gone(ticked, stored, left)))
+            left.push(...(await this.#gone(ticked, stored, left, movedFrom)))
             const leftOut = left.map((one) => one.text)
             for (const line of leftOut) {
                 this.#log(`Publication: left out: ${line}`)
@@ -2319,6 +2378,7 @@ export class PublicationCenter {
                 if (tries.left === 0) {
                     throw new Error(KEPT_CHANGING, { cause: error })
                 }
+                tries.left -= 1
                 this.#log(
                     'Publication: the notes changed while it was prepared, so it is prepared again'
                 )
@@ -3004,7 +3064,9 @@ export class PublicationCenter {
      * each path left out that the vault no longer allows (`leaveOut`), and
      * with each note held that it adds and that the author did not tick.
      * Nothing that the author did not tick is published: a plan that still
-     * names one stops the publication.
+     * names one stops the publication. A leaving out takes one path out of
+     * the selection, so it ends by itself and spends none of `tries`; a
+     * preparation again for notes that changed spends one.
      */
     async #planAtClick(
         device: Device,
@@ -3014,8 +3076,10 @@ export class PublicationCenter {
     ): Promise<{ stored: StoredPlan; selection: NormalSelection; left: LeftOut[] }> {
         let selection = first
         const left: LeftOut[] = []
-        while (tries.left > 0) {
-            tries.left -= 1
+        // The holds that the vault refused: a note that comes back is no
+        // change that a hold solves.
+        const refusedHolds = new Set<string>()
+        for (;;) {
             let stored: StoredPlan
             try {
                 stored = await plan(device, selection, this.#pluginRun())
@@ -3029,6 +3093,12 @@ export class PublicationCenter {
                 }
                 // The technical text goes to the console only (rule 23).
                 console.warn(`Vault Publish: left out of the publication: ${error.message}`)
+                if (
+                    next.selection.hold.length < selection.hold.length &&
+                    error.path !== undefined
+                ) {
+                    refusedHolds.add(error.path)
+                }
                 selection = next.selection
                 if (next.left !== undefined) {
                     left.push(next.left)
@@ -3040,6 +3110,23 @@ export class PublicationCenter {
                 (path) => !ticked.notes.has(path)
             )
             if (unticked.length > 0) {
+                if (unticked.some((path) => refusedHolds.has(path))) {
+                    throw notPublished(
+                        new Error(
+                            `a note that the author did not tick cannot be held: ${unticked.join(', ')}`
+                        ),
+                        UNTICKED
+                    )
+                }
+                if (tries.left === 0) {
+                    throw notPublished(
+                        new Error(
+                            `the plan of the click still changed after ${String(CLICK_PLANS)} plans`
+                        ),
+                        KEPT_CHANGING
+                    )
+                }
+                tries.left -= 1
                 const waits = new Set(unticked)
                 const included = new Set(selection.include)
                 selection = {
@@ -3068,10 +3155,6 @@ export class PublicationCenter {
             }
             return { stored, selection, left }
         }
-        throw notPublished(
-            new Error(`the plan of the click still changed after ${String(CLICK_PLANS)} plans`),
-            KEPT_CHANGING
-        )
     }
 
     /**
@@ -3082,8 +3165,14 @@ export class PublicationCenter {
      * reason (a file above the size limit, a canvas that is held) is in the
      * skipped notes of the report.
      */
-    async #gone(ticked: Ticked, stored: StoredPlan, left: readonly LeftOut[]): Promise<LeftOut[]> {
-        const named = new Set(left.map((one) => one.path))
+    async #gone(
+        ticked: Ticked,
+        stored: StoredPlan,
+        left: readonly LeftOut[],
+        movedFrom: ReadonlySet<string>
+    ): Promise<LeftOut[]> {
+        // A path that a rename took the tick from is no gone note.
+        const named = new Set([...left.map((one) => one.path), ...movedFrom])
         const planned = new Set([...stored.plan.publish, ...stored.plan.update])
         const forced = new Set(stored.plan.forcedRemove)
         const stat = this.host.stat?.bind(this.host)

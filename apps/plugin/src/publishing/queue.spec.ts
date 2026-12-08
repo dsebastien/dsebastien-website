@@ -942,9 +942,10 @@ describe('status of the fixture vault', () => {
                 noteTypes: fileNoteTypes(answers, asked)
             })
 
-            expect(await rejectionOf(plan(device, { include: ['A.md', 'a\nb.md'] }))).toContain(
-                'Windows cannot hold its path'
-            )
+            const refusal = await rejectionOf(plan(device, { include: ['A.md', 'a\nb.md'] }))
+            expect(refusal).toContain('Windows cannot hold its path')
+            // In plain words: the publication center shows it as it is (issue 223).
+            expect(refusal).toContain('so the site could not store a file of this name')
             const planned = await plan(device, { include: ['A.md'] })
             await publish(device, planned.id, {
                 time: '2031-06-01T08:00:00Z',

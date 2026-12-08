@@ -399,7 +399,7 @@ function refuseObsidianPaths(scan: Scan, plan: PublicationPlan, pairs: readonly 
         }
         if (isRefusedByWindows(path)) {
             throw new SelectionError(
-                `"${path}" cannot be published: Windows cannot hold its path (a part with one of <>:"|?*, a control character, a dot or a space at its end, or a reserved name of Windows such as CON or NUL), so a copy of the content store on Windows could not write it. Give the file another name`,
+                `"${path}" cannot be published: Windows cannot hold its path (a part with one of <>:"|?*, a control character, a dot or a space at its end, or a reserved name of Windows such as CON or NUL), so the site could not store a file of this name. Give the file another name`,
                 path,
                 'name'
             )
