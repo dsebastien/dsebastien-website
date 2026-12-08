@@ -16128,20 +16128,21 @@
             ]
         },
         {
-            "name": "a note whose only change is in the properties that the fingerprint leaves out is no change, a technical update still publishes it, and a guard still removes it (issue 230)",
+            "name": "a note whose only change is in the properties that the fingerprint leaves out is no change, a technical update still publishes it without a new date, also after a move, and a guard still removes it (issue 230)",
             "denyList": [],
             "vault": {
                 "Apple.md": "---\ncreated: 2031-04-01\nupdated: 2031-04-01\n---\nApple\n",
                 "Cherry.md": "---\nupdated: 2031-04-01\n---\nCherry, see [[Fig]]\n",
+                "Elder.md": "---\nupdated: 2031-04-01\n---\nElder, see [[Fig]]\n",
                 "Shed/Damson.md": "---\nupdated: 2031-04-01\n---\nDamson\n"
             },
             "steps": [
                 {
                     "do": "publish",
-                    "why": "the first publication of three notes",
+                    "why": "the first publication of four notes",
                     "selection": {
                         "hold": [],
-                        "include": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "include": ["Apple.md", "Cherry.md", "Elder.md", "Shed/Damson.md"],
                         "remove": []
                     },
                     "time": "2031-07-01T08:00:00Z",
@@ -16151,8 +16152,8 @@
                         "failed": [],
                         "forcedRemoved": [],
                         "propertyRemoved": [],
-                        "propertySet": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
-                        "published": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "propertySet": ["Apple.md", "Cherry.md", "Elder.md", "Shed/Damson.md"],
+                        "published": ["Apple.md", "Cherry.md", "Elder.md", "Shed/Damson.md"],
                         "removed": [],
                         "skipped": [],
                         "updated": [],
@@ -16179,7 +16180,7 @@
                             "changed": 0,
                             "new": 0,
                             "toRemove": 0,
-                            "unchanged": 3
+                            "unchanged": 4
                         },
                         "missing": [],
                         "movedEdited": [],
@@ -16190,7 +16191,7 @@
                         "renamed": [],
                         "technicalUpdates": [],
                         "toRemove": [],
-                        "unchanged": ["Apple.md", "Cherry.md", "Shed/Damson.md"],
+                        "unchanged": ["Apple.md", "Cherry.md", "Elder.md", "Shed/Damson.md"],
                         "unpublishedUnderGuard": []
                     }
                 },
@@ -16232,19 +16233,26 @@
                 },
                 {
                     "do": "write",
-                    "why": "the target of a link of a note is made",
+                    "why": "the target of a link of two notes is made, and Obsidian renames one of them while a plugin rewrites its date",
                     "files": {
-                        "Fig.md": "Fig\n"
+                        "Fig.md": "Fig\n",
+                        "Moved/Elder.md": "---\nupdated: 2031-04-09\npublic_note: true\n---\nElder, see [[Fig]]\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Elder.md\",\"kind\":\"note\",\"time\":\"2031-07-02T08:00:00Z\",\"to\":\"Moved/Elder.md\"}\n"
                     }
                 },
                 {
+                    "do": "delete",
+                    "why": "the old file of the renamed note is gone",
+                    "paths": ["Elder.md"]
+                },
+                {
                     "do": "status",
-                    "why": "the note that links to it is a technical update, also when its only change is its date",
+                    "why": "the notes that link to it are technical updates, also when their only change is their date, and the moved one waits for no tick",
                     "queue": {
                         "behind": 0,
-                        "changed": ["Cherry.md"],
+                        "changed": ["Cherry.md", "Moved/Elder.md"],
                         "counts": {
-                            "changed": 1,
+                            "changed": 2,
                             "new": 1,
                             "toRemove": 0,
                             "unchanged": 2
@@ -16255,8 +16263,13 @@
                         "olderThanPublished": [],
                         "pairings": [],
                         "proposals": [],
-                        "renamed": [],
-                        "technicalUpdates": ["Cherry.md"],
+                        "renamed": [
+                            {
+                                "from": "Elder.md",
+                                "to": "Moved/Elder.md"
+                            }
+                        ],
+                        "technicalUpdates": ["Cherry.md", "Moved/Elder.md"],
                         "toRemove": [],
                         "unchanged": ["Apple.md", "Shed/Damson.md"],
                         "unpublishedUnderGuard": []
@@ -16281,18 +16294,26 @@
                         "published": [],
                         "removed": [],
                         "skipped": [],
-                        "updated": ["Cherry.md"],
+                        "updated": ["Cherry.md", "Moved/Elder.md"],
                         "warnings": [],
-                        "moved": []
+                        "moved": [
+                            {
+                                "from": "Elder.md",
+                                "to": "Moved/Elder.md"
+                            }
+                        ]
                     }
                 },
                 {
                     "do": "expect",
-                    "why": "the store has the new date of the updated note, and the old date of the note that was not written again",
+                    "why": "the store has the new date of the updated notes, and the old date of the note that was not written again; a technical update keeps the last date of publication, also after a move (PUB-24)",
                     "vault": {},
                     "store": {
                         "notes/Apple.md": "---\ncreated: 2031-04-01\nupdated: 2031-04-01\n---\nApple\n",
-                        "notes/Cherry.md": "---\nupdated: 2031-04-09\n---\nCherry, see [[Fig]]\n"
+                        "notes/Cherry.md": "---\nupdated: 2031-04-09\n---\nCherry, see [[Fig]]\n",
+                        "notes/Moved/Elder.md": "---\nupdated: 2031-04-09\n---\nElder, see [[Fig]]\n",
+                        "manifest/15b934992be1c713.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:8b15d408bb886b73ce9a846e389df8cb2bcc0c5c20e527f5d5d13a8a3fd920e5\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:4197ddad64803164c547a094a6a0764a05c1c0591a07ac2b8a3e9a70c6894814\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-07-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"15b934992be1c713\",\n  \"lastPublished\": \"2031-07-01T08:00:00Z\",\n  \"links\": [\n    {\n      \"link\": \"Fig\",\n      \"path\": \"Fig.md\"\n    }\n  ],\n  \"path\": \"Cherry.md\",\n  \"sourceHash\": \"sha256:8b15d408bb886b73ce9a846e389df8cb2bcc0c5c20e527f5d5d13a8a3fd920e5\",\n  \"state\": \"published\"\n}\n",
+                        "manifest/5c09ecf0dee06533.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:b6c209d189a8db02cebc6d1e5729219221242f5002b21dfc67bcc955028cb0ef\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:3d4f2ef928327300b6ebbef110a9bc2cf4bc22af0f805e9765e0f8e768dd75d8\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-07-01T08:00:00Z\",\n  \"formerPaths\": [\n    {\n      \"path\": \"Elder.md\",\n      \"time\": \"2031-07-02T08:00:00Z\"\n    }\n  ],\n  \"id\": \"5c09ecf0dee06533\",\n  \"lastPublished\": \"2031-07-01T08:00:00Z\",\n  \"links\": [\n    {\n      \"link\": \"Fig\",\n      \"path\": \"Fig.md\"\n    }\n  ],\n  \"path\": \"Moved/Elder.md\",\n  \"sourceHash\": \"sha256:b6c209d189a8db02cebc6d1e5729219221242f5002b21dfc67bcc955028cb0ef\",\n  \"state\": \"published\"\n}\n"
                     }
                 },
                 {
@@ -16312,7 +16333,7 @@
                             "changed": 0,
                             "new": 1,
                             "toRemove": 1,
-                            "unchanged": 2
+                            "unchanged": 3
                         },
                         "missing": [],
                         "movedEdited": [],
@@ -16323,7 +16344,7 @@
                         "renamed": [],
                         "technicalUpdates": [],
                         "toRemove": ["Shed/Damson.md"],
-                        "unchanged": ["Apple.md", "Cherry.md"],
+                        "unchanged": ["Apple.md", "Cherry.md", "Moved/Elder.md"],
                         "unpublishedUnderGuard": []
                     }
                 }

@@ -35,8 +35,8 @@ use crate::hash::{bytes_hash, content_hash, sha256_hex};
 use crate::json::parse_json;
 use crate::links::{NoteLink, links_of};
 use crate::manifest::{
-    MANIFEST_FOLDER, ManifestEntry, NOTES_FOLDER, State, fingerprints_after, manifest_file,
-    note_id, read_manifest,
+    MANIFEST_FOLDER, ManifestEntry, NOTES_FOLDER, State, fingerprints_after,
+    is_published_fingerprint, manifest_file, note_id, read_manifest,
 };
 use crate::names::folded_form;
 use crate::note_types::{NoteType, StarterKit, note_type_of_entry, note_types_of};
@@ -1405,8 +1405,13 @@ fn entry_of(
     };
     // The identity and the first date stay. A technical update does not move
     // the last date, nor a publication again of a text that did not change:
-    // the author did not edit the note (PUB-24, PUB-71).
-    let edited = before.source_hash != source_hash;
+    // the author did not edit the note (PUB-24, PUB-71). A text that differs
+    // from the published text only in the properties that the fingerprint
+    // leaves out is no edit either (issue 230).
+    let edited = before.source_hash != source_hash
+        && !texts.fingerprint.as_ref().is_some_and(|fingerprint| {
+            is_published_fingerprint(before, fingerprint, &texts.fingerprint_ignored)
+        });
     ManifestEntry {
         aliases,
         attachments: texts.attachments.clone(),

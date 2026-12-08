@@ -85,11 +85,12 @@ pub struct PublicationQueue {
     pub moved_edited: Vec<String>,
     /// The candidates.
     pub new: Vec<String>,
-    /// The notes of `changed` whose source is not the published source and
-    /// whose fingerprint is one that their entry keeps, the current one
-    /// included: the text of an earlier publication, but for the properties
-    /// that the fingerprint leaves out (decision R108). A device that lags
-    /// behind has them. Their update waits until the selection includes them.
+    /// The notes of `changed` whose fingerprint is one that their entry keeps
+    /// before the published one: the text of an earlier publication, but for
+    /// the properties that the fingerprint leaves out (decision R108). Another
+    /// device published a newer text. Their update waits until the selection
+    /// includes them. A note with the fingerprint of the published text is no
+    /// change (issue 230).
     pub older_than_published: Vec<String>,
     /// The pairings to confirm: a published note that is missing and a
     /// candidate with no manifest entry, with the same source (PUB-62).

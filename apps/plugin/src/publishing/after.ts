@@ -88,9 +88,10 @@ export const OLDER_NOT_REFRESHED = 'older than the published version, not refres
  * The test of a note that is older than the published version, for the
  * refresh (R108): it is in the list of the check after the run, or a
  * published entry with another source keeps the fingerprint of the text read
- * just before the call before its published one, at any path. A text with
- * the fingerprint of the published text is no older text (issue 230). A check can be older than that text: the
- * refresh waits for the index, and a sync can bring the older text meanwhile.
+ * just before the call as an older fingerprint than the published one, at
+ * any path. A text with the fingerprint of the published text is no older
+ * text (issue 230). A check can be older than that text: the refresh waits
+ * for the index, and a sync can bring the older text meanwhile.
  */
 async function olderTest(
     device: Device,
@@ -162,10 +163,10 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
  * next plan would take it by default. `check` is the check after the run:
  * the notes that it read and its list `olderThanPublished`. Without it, a
  * note is older when a published entry with another source keeps its
- * fingerprint before its published one, at any path (a move of a journal is
- * not applied): it fails closed. With `changes`, a note whose list cannot change is left out
- * (R131, rule 11 of "The frozen lists of a note"), before the test of an
- * older note; without it, none is.
+ * fingerprint as an older fingerprint than the published one, at any path (a
+ * move of a journal is not applied): it fails closed. With `changes`, a note
+ * whose list cannot change is left out (R131, rule 11 of "The frozen lists of
+ * a note"), before the test of an older note; without it, none is.
  */
 export async function notesToRefreshAfter(
     device: Device,

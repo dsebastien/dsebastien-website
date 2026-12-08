@@ -51,6 +51,7 @@ import { inexactNumberOf, parseJson } from './json.ts'
 import type { NoteLink } from './links.ts'
 import {
     fingerprintsAfter,
+    isPublishedFingerprint,
     MANIFEST_FOLDER,
     manifestFile,
     NOTES_FOLDER,
@@ -1697,8 +1698,13 @@ function entryOf(
     }
     // The identity and the first date stay. A technical update does not move
     // the last date, nor a publication again of a text that did not change:
-    // the author did not edit the note (PUB-24, PUB-71).
-    const edited = before.sourceHash !== hashes.sourceHash
+    // the author did not edit the note (PUB-24, PUB-71). A text that differs
+    // from the published text only in the properties that the fingerprint
+    // leaves out is no edit either (issue 230).
+    const edited =
+        before.sourceHash !== hashes.sourceHash &&
+        (texts.fingerprint === undefined ||
+            !isPublishedFingerprint(before, texts.fingerprint, texts.fingerprintIgnored))
     // A note that has no type now loses the type of its entry, an update
     // ends a held update (R67), and only the check of this run gives an
     // original (PUB-100).
