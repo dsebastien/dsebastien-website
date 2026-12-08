@@ -17,12 +17,6 @@ export const REFRESH_LIMIT = 10 * 60 * 1000
 /** The outcomes of a note that count as refreshed (rule 7 of "The frozen lists of a note"). */
 const REFRESHED: ReadonlySet<string> = new Set(['updated', 'unchanged'])
 
-/**
- * The form of `textHash` of a note of the answer: the hash of the text after
- * the last write of the call (issue 111). An older serializer gives none.
- */
-const TEXT_HASH = /^sha256:[0-9a-f]{64}$/u
-
 /** Why a note with another outcome is not refreshed. */
 const NOT_REFRESHED: ReadonlyMap<string, string> = new Map([
     ['no-queries', 'the Dataview Serializer found no query to run in this note'],
@@ -111,7 +105,6 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
     }
     const refreshed = new Set<string>()
     const written = new Map<string, number>()
-    const textHashes = new Map<string, string>()
     const problems: { path: string; message: string }[] = []
     // A note of a ready answer was reached, whatever its outcome, but a note
     // whose refresh did not run (R131).
@@ -127,9 +120,7 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
             (entry['writes'] as number) < 0 ||
             typeof entry['outcome'] !== 'string' ||
             !isListOf(entry['errors'], ['query', 'message']) ||
-            !isListOf(entry['skipped'], ['query', 'reason']) ||
-            (entry['textHash'] !== undefined &&
-                (typeof entry['textHash'] !== 'string' || !TEXT_HASH.test(entry['textHash'])))
+            !isListOf(entry['skipped'], ['query', 'reason'])
         ) {
             return undefined
         }
@@ -148,9 +139,6 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
         }
         if (writes > 0 && typeof entry['resolvedPath'] === 'string') {
             written.set(entry['resolvedPath'], writes)
-            if (typeof entry['textHash'] === 'string') {
-                textHashes.set(entry['resolvedPath'], entry['textHash'])
-            }
         }
         if (state === 'ready' && outcome !== 'not-run') {
             answered.add(path)
@@ -180,7 +168,7 @@ function readAnswer(paths: readonly string[], answer: unknown): RefreshResult | 
             problems.push({ path, message: NOT_REFRESHED.get(outcome) ?? outcome })
         }
     }
-    return { refreshed, written, textHashes, wrote, problems, answered }
+    return { refreshed, written, wrote, problems, answered }
 }
 
 /**

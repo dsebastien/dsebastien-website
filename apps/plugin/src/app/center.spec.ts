@@ -62,7 +62,7 @@ import type {
     TakedownEntry,
     TakedownMarker
 } from '../publishing/deploy.ts'
-import { contentHash, sha256Hex } from '../publishing/hash.ts'
+import { sha256Hex } from '../publishing/hash.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
@@ -1589,6 +1589,95 @@ describe('the publication center', () => {
         )
     }, 60_000)
 
+    /**
+     * A center whose vault changes right after each preparation of a
+     * publication, the given number of times: the write then finds that the
+     * vault changed (issue 223).
+     */
+    async function setUpWithEditsAfterPreparation(
+        stores: TestStores,
+        edits: { left: number }
+    ): Promise<Setup> {
+        return await setUp(stores, true, undefined, undefined, (device, vault) => ({
+            ...device,
+            local: {
+                ...device.local,
+                save: async (id: string, record: string) => {
+                    await device.local.save(id, record)
+                    if (edits.left > 0) {
+                        edits.left -= 1
+                        await appendFile(join(vault, NOTE), 'Written after the preparation.\n')
+                    }
+                }
+            }
+        }))
+    }
+
+    test('a note edited between the preparation and the write is published with its newer text, with no message (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const edits = { left: 0 }
+        const { copy, center, started } = await setUpWithEditsAfterPreparation(stores, edits)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        edits.left = 1
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'Written after the preparation.'
+        )
+    }, 60_000)
+
+    test('a vault that changes at each preparation stops the publication with one plain message (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const edits = { left: 0 }
+        const { copy, center } = await setUpWithEditsAfterPreparation(stores, edits)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        edits.left = 1000
+
+        await center.publish()
+
+        expect(center.state.error).toBe(
+            'Nothing was published: the notes kept changing while the publication was prepared. Publish again once they are still.'
+        )
+        expect(center.state.error).not.toMatch(/\b(plan|check|stale|source|selection)\b/u)
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 120_000)
+
+    test('a ticked new note whose address is the address of another note is left out with what to do, and the others are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        // A folder that differs from a note only in letter case: one URL.
+        const rows = '10 Garden/garden plan/Rows.md'
+        await mkdir(join(vault, '10 Garden', 'garden plan'), { recursive: true })
+        await writeFile(join(vault, rows), '# Rows\n')
+        await center.check()
+        center.choose((queue, choices) =>
+            toggleRow(queue, toggleRow(queue, toggleRow(queue, choices, PLAN), rows), SECOND)
+        )
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND,
+            PLAN
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            '"10 Garden/Garden plan" and "10 Garden/garden plan" cannot both be published: they differ only in letter case or in Unicode form, and the site gives them one URL.'
+        ])
+    }, 60_000)
+
     test('publishes a ticked new note edited after the check whose event never comes, with its new text (issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)
@@ -2312,8 +2401,6 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
             throws?: boolean
             /** The serializer writes the frozen note this many times (passes). */
             writes?: number
-            /** The answer gives the hash of the text that the serializer wrote (issue 111). */
-            hashes?: boolean
             /** Another program edits the frozen note after the write of the serializer, and Obsidian reports no event of it. */
             silentEdit?: boolean
             /** The refresh waits for the promise of the gate after it was asked, as a slow serializer does. */
@@ -2333,7 +2420,6 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
             lateEvent = false,
             throws = false,
             writes = 1,
-            hashes = false,
             silentEdit = false,
             gate
         } = options
@@ -2355,7 +2441,6 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
                         asked.push([...paths])
                         await gate?.held
                         let wrote = false
-                        const textHashes = new Map<string, string>()
                         if (refreshes && paths.includes(FROZEN)) {
                             const file = join(vault, FROZEN)
                             const text = await Bun.file(file).text()
@@ -2364,9 +2449,6 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
                                 `${ROW}\n<!-- SerializedQuery END`
                             )
                             await writeFile(file, refreshed)
-                            if (hashes) {
-                                textHashes.set(FROZEN, contentHash(refreshed))
-                            }
                             // Obsidian reports the write of the serializer as an edit.
                             for (let count = 0; count < writes; count += 1) {
                                 if (lateEvent) {
@@ -2392,7 +2474,6 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
                         return {
                             refreshed: new Set(refreshes ? paths : []),
                             written: new Map(wrote ? [[FROZEN, writes]] : []),
-                            ...(hashes ? { textHashes } : {}),
                             wrote,
                             problems: refreshes
                                 ? []
@@ -2521,7 +2602,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
 
     test('an edit after the write of the serializer whose event never comes is published with it (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { center, copy } = await setUpWithLists(stores, { hashes: true, silentEdit: true })
+        const { center, copy } = await setUpWithLists(stores, { silentEdit: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
 
@@ -2533,25 +2614,13 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         expect(text).toContain('Another line')
     }, 60_000)
 
-    test('with the hash of the serializer, a write whose events never come is no edit', async () => {
+    test('an edit before the refresh is published with the refreshed text (issue 223)', async () => {
         await using stores = await makeTestStores()
-        const { center, copy } = await setUpWithLists(stores, { hashes: true, lateEvent: true })
-        await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
-
-        await center.publish()
-
-        expect(center.state.error).toBeUndefined()
-        expect(await Bun.file(join(copy, 'notes', FROZEN)).text()).toContain(ROW)
-    }, 60_000)
-
-    test('with the hash of the serializer, an edit before the refresh is published with the refreshed text (issue 223)', async () => {
-        await using stores = await makeTestStores()
-        const { center, vault, copy } = await setUpWithLists(stores, { hashes: true })
+        const { center, vault, copy } = await setUpWithLists(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
         // Another program edits the note after the check: the serializer
-        // then refreshes that text, and gives the hash of its own write.
+        // then refreshes that text.
         const file = join(vault, FROZEN)
         await writeFile(file, `${await Bun.file(file).text()}Another line\n`)
         center.noteChanged(FROZEN, await statOf(vault, FROZEN))

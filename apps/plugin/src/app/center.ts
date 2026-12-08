@@ -701,11 +701,28 @@ const CLICK_PLANS = 8
 const NOTHING_LEFT = 'Nothing was published: the ticked notes have no change to publish any more.'
 
 /**
- * The message of a publication that the tool could not solve by itself
- * (issue 223): the technical text goes to the console (rule 23).
+ * The message of a publication whose notes changed at each of its
+ * preparations (issue 223, `CLICK_PLANS`).
  */
-const NOT_SOLVED =
-    'Nothing was published: notes changed while the publication was prepared, and a note that you did not tick would have gone online. Click Refresh, look at the lists, and publish again.'
+const KEPT_CHANGING =
+    'Nothing was published: the notes kept changing while the publication was prepared. Publish again once they are still.'
+
+/**
+ * The message of a publication whose preparation still named a note that the
+ * author did not tick (issue 223): the guard of the ticks stops it. The check
+ * after the run refreshes the lists by itself.
+ */
+const UNTICKED =
+    'Nothing was published: a note that you did not tick would have gone online with the others. The lists are refreshed: look at them, then publish again.'
+
+/** The message of a preparation that failed in a way that the tool cannot solve (issue 223). */
+const NOT_PREPARED =
+    'Nothing was published: the publication could not be prepared. The lists are refreshed: look at them, then publish again. If it fails again, the console of Obsidian shows the details.'
+
+/** True when the write of a publication found that the vault changed since its preparation (`publish` of `tool.ts`). */
+function isStale(error: unknown, id: string): boolean {
+    return error instanceof Error && error.message.startsWith(`the plan ${id} is stale:`)
+}
 
 /** A ticked note that a publication leaves out, with its line for the author (issue 223). */
 interface LeftOut {
@@ -808,9 +825,9 @@ function leaveOut(
 }
 
 /** The error of a publication that the tool could not solve: plain words, and the technical text in the console (rule 23). */
-function notPublished(error: Error): Error {
+function notPublished(error: Error, text: string): Error {
     console.warn(`Vault Publish: ${error.message}`)
-    return new Error(NOT_SOLVED, { cause: error })
+    return new Error(text, { cause: error })
 }
 
 /**
@@ -2248,36 +2265,81 @@ export class PublicationCenter {
         // The place of this run, read at the click (issue 154): the
         // report names it.
         const destination = await this.#readDestination()
-        const { stored, selection, left } = await this.#planAtClick(device, first, ticked)
-        left.push(...(await this.#gone(ticked, stored, left)))
-        const leftOut = left.map((one) => one.text)
-        for (const line of leftOut) {
-            this.#log(`Publication: left out: ${line}`)
-        }
-        // When no ticked note can go, nothing is published: the lines say why.
-        if (leftOut.length > 0 && !keepsATick(stored.plan, ticked)) {
-            throw new Error(leftOut.join(' '))
-        }
-        if (isEmptyPlan(stored.plan) && !isEmptyPlan(expected)) {
-            throw new Error(NOTHING_LEFT)
-        }
-        this.#logLists(stored)
-        this.#log(`Publication started: ${describePlan(stored.plan)}`)
-        this.host.started?.(describePlan(stored.plan), clickedAt)
-        this.#fresh = false
-        const report = await this.#pushing(
-            device,
-            () =>
-                publish(device, stored.id, {
-                    time: canonicalTime(this.host.now()),
-                    device: this.host.deviceName,
-                    face: 'plugin'
-                }),
-            () => {
-                done.pushed = true
+        // One budget of preparations for the click: the leaving out, the
+        // holds and the preparations again after a stale write share it.
+        const tries = { left: CLICK_PLANS }
+        let started = false
+        for (;;) {
+            const { stored, selection, left } = await this.#planAtClick(
+                device,
+                first,
+                ticked,
+                tries
+            )
+            left.push(...(await this.#gone(ticked, stored, left)))
+            const leftOut = left.map((one) => one.text)
+            for (const line of leftOut) {
+                this.#log(`Publication: left out: ${line}`)
             }
-        )
-        done.pushed = true
+            // When no ticked note can go, nothing is published: the lines say why.
+            if (leftOut.length > 0 && !keepsATick(stored.plan, ticked)) {
+                throw new Error(leftOut.join(' '))
+            }
+            if (isEmptyPlan(stored.plan) && !isEmptyPlan(expected)) {
+                throw new Error(NOTHING_LEFT)
+            }
+            this.#logLists(stored)
+            this.#log(`Publication started: ${describePlan(stored.plan)}`)
+            if (!started) {
+                started = true
+                this.host.started?.(describePlan(stored.plan), clickedAt)
+            }
+            this.#fresh = false
+            let report: PublicationReport
+            try {
+                report = await this.#pushing(
+                    device,
+                    () =>
+                        publish(device, stored.id, {
+                            time: canonicalTime(this.host.now()),
+                            device: this.host.deviceName,
+                            face: 'plugin'
+                        }),
+                    () => {
+                        done.pushed = true
+                    }
+                )
+            } catch (error) {
+                // The vault changed between the preparation and the write
+                // (issue 223): the click prepares again, with no message.
+                if (done.pushed || !isStale(error, stored.id)) {
+                    throw error
+                }
+                console.warn(`Vault Publish: ${messageOf(error)}`)
+                if (tries.left === 0) {
+                    throw new Error(KEPT_CHANGING, { cause: error })
+                }
+                this.#log(
+                    'Publication: the notes changed while it was prepared, so it is prepared again'
+                )
+                continue
+            }
+            done.pushed = true
+            await this.#published(device, report, queue, selection, stored, leftOut, destination)
+            return
+        }
+    }
+
+    /** The report of a publication of the view, and what follows its push. */
+    async #published(
+        device: Device,
+        report: PublicationReport,
+        queue: PublicationQueue,
+        selection: NormalSelection,
+        stored: StoredPlan,
+        leftOut: readonly string[],
+        destination: Destination | undefined
+    ): Promise<void> {
         await this.#wrote([...report.propertySet, ...report.propertyRemoved])
         this.#set({
             report: {
@@ -2947,11 +3009,13 @@ export class PublicationCenter {
     async #planAtClick(
         device: Device,
         first: NormalSelection,
-        ticked: Ticked
+        ticked: Ticked,
+        tries: { left: number }
     ): Promise<{ stored: StoredPlan; selection: NormalSelection; left: LeftOut[] }> {
         let selection = first
         const left: LeftOut[] = []
-        for (let round = 0; round < CLICK_PLANS; round += 1) {
+        while (tries.left > 0) {
+            tries.left -= 1
             let stored: StoredPlan
             try {
                 stored = await plan(device, selection, this.#pluginRun())
@@ -2961,7 +3025,7 @@ export class PublicationCenter {
                 }
                 const next = leaveOut(selection, error)
                 if (next === undefined) {
-                    throw notPublished(error)
+                    throw notPublished(error, NOT_PREPARED)
                 }
                 // The technical text goes to the console only (rule 23).
                 console.warn(`Vault Publish: left out of the publication: ${error.message}`)
@@ -2998,13 +3062,15 @@ export class PublicationCenter {
                 throw notPublished(
                     new Error(
                         `the plan names notes that the author did not tick: ${extra.join(', ')}`
-                    )
+                    ),
+                    UNTICKED
                 )
             }
             return { stored, selection, left }
         }
         throw notPublished(
-            new Error(`the plan of the click still changed after ${String(CLICK_PLANS)} plans`)
+            new Error(`the plan of the click still changed after ${String(CLICK_PLANS)} plans`),
+            KEPT_CHANGING
         )
     }
 

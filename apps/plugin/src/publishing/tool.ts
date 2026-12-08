@@ -170,12 +170,6 @@ export interface StoredPlan {
     readonly listsRefreshed: readonly string[]
     /** Why the refresh did not refresh a note, for the author. Outside the parity rule. */
     readonly refreshProblems: readonly { readonly path: string; readonly message: string }[]
-    /**
-     * The source hash and the text hash of each note of `publish` and
-     * `update`, as the record holds it: the publication center compares
-     * them with the texts of its check (issue 111). Outside the parity rule.
-     */
-    readonly hashes: ReadonlyMap<string, { readonly source: string; readonly text: string }>
 }
 
 export { FACES } from './run.ts'
@@ -1440,13 +1434,7 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
         configurationChanged: configurationChanged(computed.scan.edits, computed.configurationHash),
         ...(await foldersSincePublication(device, computed.scan.edits, computed.configurationHash)),
         listsRefreshed: sortByCodePoint([...refresh.written.keys()]),
-        refreshProblems: refresh.problems,
-        hashes: new Map(
-            [...computed.texts].map(([path, texts]) => [
-                path,
-                { source: contentHash(texts.source), text: texts.textHash }
-            ])
-        )
+        refreshProblems: refresh.problems
     }
 }
 

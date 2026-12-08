@@ -423,6 +423,18 @@ function withoutSuffix(path: string): string {
     return isCanvasFile(path) ? path : path.slice(0, -'.md'.length)
 }
 
+/** The new note of a plan, or the new note of a pairing, whose URL text is this text or is below it. */
+function newNoteOf(
+    text: string,
+    plan: PublicationPlan,
+    pairs: readonly Move[]
+): string | undefined {
+    return [...plan.publish, ...pairs.map((pairing) => pairing.to)].find((path) => {
+        const own = withoutSuffix(path)
+        return own === text || own.startsWith(`${text}/`)
+    })
+}
+
 /**
  * Stops a plan that publishes a note when a note would take a reserved root
  * name of the site, or when two published paths after the plan would be one
@@ -478,8 +490,13 @@ function refuseRootNames(scan: Scan, plan: PublicationPlan, pairs: readonly Move
         const folded = foldedForm(text)
         const other = byFolded.get(folded)
         if (other !== undefined) {
+            // The new note of the plan that holds one of the two texts: a
+            // face can leave it out (issue 223).
+            const owner = newNoteOf(text, plan, pairs) ?? newNoteOf(other, plan, pairs)
             throw new SelectionError(
-                `"${other}" and "${text}" cannot both be published: they differ only in letter case or in Unicode form, and the site gives them one URL`
+                `"${other}" and "${text}" cannot both be published: they differ only in letter case or in Unicode form, and the site gives them one URL`,
+                owner,
+                owner === undefined ? 'other' : 'name'
             )
         }
         byFolded.set(folded, text)
