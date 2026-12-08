@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { noteTypesOf } from '../publishing/queue.ts'
-import { isolateName, isolateNames, lockState, starterKitText, waysOut } from './messages.ts'
+import {
+    isolateName,
+    isolateNames,
+    lockState,
+    LONG_WAIT_MINUTES,
+    starterKitText,
+    waysOut
+} from './messages.ts'
 import { StarterKitProblem } from './starter-kit.ts'
 
 // The messages of the publication center in the view and the notices (issue
@@ -196,9 +203,28 @@ describe('the message of a Starter Kit that gives no note types', () => {
         const busy = await failureOf(new StarterKitProblem('busy', 'not indexed'))
 
         expect(starterKitText(busy, CHANGE)?.text).toBe(
-            `The note types are not ready yet: Obsidian has not indexed all the notes. ${STOPPED} Try again in a moment.`
+            `The note types are not ready yet: Obsidian has not indexed all the notes. ${STOPPED} Try again once the lists refresh by themselves.`
         )
         expect(starterKitText(busy, CHANGE)?.busy).toBe(true)
+    })
+
+    // The background checks have an end for the author (issue 219): after a
+    // long wait, the message names the note that Obsidian does not index.
+    test('after a long wait, names the note that Obsidian has not indexed, and what to do', async () => {
+        const busy = await failureOf(
+            new StarterKitProblem('busy', 'not indexed', 'Garden/Seed trays.md')
+        )
+        const unnamed = await failureOf(new StarterKitProblem('busy', 'not indexed'))
+
+        expect(starterKitText(busy, CHECK, true)?.text).toBe(
+            `Obsidian has still not indexed the note "Garden/Seed trays.md" after ${String(LONG_WAIT_MINUTES)} minutes, so the note types are not ready. Open the note in Obsidian so that it gets indexed, or exclude it from the publication. The lists refresh by themselves once it is indexed.`
+        )
+        expect(starterKitText(busy, CHANGE, true)?.text).toBe(
+            `Obsidian has still not indexed the note "Garden/Seed trays.md" after ${String(LONG_WAIT_MINUTES)} minutes, so the note types are not ready. ${STOPPED} Open the note in Obsidian so that it gets indexed, or exclude it from the publication, then try again.`
+        )
+        expect(starterKitText(unnamed, CHECK, true)?.text).toBe(
+            `Obsidian has still not indexed all the notes after ${String(LONG_WAIT_MINUTES)} minutes, so the note types are not ready. Restart Obsidian if this stays. The lists refresh by themselves once it is indexed.`
+        )
     })
 
     test('says that the plugin is not enabled, or too old, with what to do', async () => {

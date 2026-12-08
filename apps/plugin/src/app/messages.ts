@@ -4,7 +4,7 @@
 
 import { REFUSED } from '../publishing/note-types.ts'
 import { NO_NOTE_TYPES } from '../publishing/queue.ts'
-import { starterKitProblemOf } from './starter-kit.ts'
+import { StarterKitProblem, starterKitProblemOf } from './starter-kit.ts'
 
 /** First strong isolate and pop directional isolate (Unicode bidirectional algorithm). */
 const FSI = '⁨'
@@ -163,6 +163,17 @@ const STOPPED = 'This step stopped before it published or changed anything.'
 const DETAILS = 'If it fails again, the console of Obsidian shows the details.'
 
 /**
+ * The minutes of busy answers after which a message names the note that
+ * Obsidian does not index (issue 219): the background checks go on, but the
+ * author learns what he can do.
+ */
+export const LONG_WAIT_MINUTES = 10
+
+/** The line of a publication that waits for the index of Obsidian (issue 219, rule of issue 224). */
+export const PUBLICATION_WAITS =
+    'Waiting for Obsidian to finish indexing the notes, then the publication continues.'
+
+/**
  * The step whose question to the Starter Kit failed (issue 219): a check,
  * which reads only; a step that would publish or change something; or the
  * check after a run that succeeded, with the sentence that says so.
@@ -184,7 +195,8 @@ export type FailedStep =
  */
 export function starterKitText(
     error: unknown,
-    step: FailedStep
+    step: FailedStep,
+    long = false
 ): { text: string; technical: string; busy: boolean } | undefined {
     const messages: string[] = []
     const seen = new Set<unknown>()
@@ -203,6 +215,9 @@ export function starterKitText(
         .filter((message, index) => index === 0 || !messages[0]?.includes(message))
         .join(' <- ')
     const busy = !unreadable && kind === 'busy'
+    if (busy && long) {
+        return { text: longWaitText(noteOf(error), step), technical, busy }
+    }
     const [problem, action] = unreadable
         ? [
               'The Obsidian Starter Kit gave note types that Vault Publish cannot read.',
@@ -218,6 +233,37 @@ export function starterKitText(
     return { text: parts.join(' '), technical, busy }
 }
 
+/** The note that a busy answer named, in this error or in its causes. */
+function noteOf(error: unknown): string | undefined {
+    const seen = new Set<unknown>()
+    for (let current = error; current instanceof Error && !seen.has(current);) {
+        seen.add(current)
+        if (current instanceof StarterKitProblem) {
+            return current.note
+        }
+        current = current.cause
+    }
+    return undefined
+}
+
+/** The message after `LONG_WAIT_MINUTES` of busy answers: the note, and what the author can do. */
+function longWaitText(note: string | undefined, step: FailedStep): string {
+    const minutes = String(LONG_WAIT_MINUTES)
+    const problem =
+        note === undefined
+            ? `Obsidian has still not indexed all the notes after ${minutes} minutes, so the note types are not ready.`
+            : `Obsidian has still not indexed the note "${note}" after ${minutes} minutes, so the note types are not ready.`
+    const action =
+        note === undefined
+            ? 'Restart Obsidian if this stays'
+            : 'Open the note in Obsidian so that it gets indexed, or exclude it from the publication'
+    if (step.kind === 'change') {
+        return `${problem} ${STOPPED} ${action}, then try again.`
+    }
+    const parts = [problem, `${action}.`, 'The lists refresh by themselves once it is indexed.']
+    return (step.kind === 'after' ? [step.done, ...parts] : parts).join(' ')
+}
+
 /** What does not work, and what to do, for each kind of error of the Starter Kit. */
 function problemOf(
     kind: ReturnType<typeof starterKitProblemOf>,
@@ -228,7 +274,7 @@ function problemOf(
             return [
                 'The note types are not ready yet: Obsidian has not indexed all the notes.',
                 step.kind === 'change'
-                    ? 'Try again in a moment.'
+                    ? 'Try again once the lists refresh by themselves.'
                     : 'The lists refresh by themselves when it is ready.'
             ]
         case 'not enabled':

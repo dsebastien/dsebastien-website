@@ -53,11 +53,14 @@ export type StarterKitProblemKind = 'not enabled' | 'too old' | 'busy' | 'failed
 /** An error of the Starter Kit in Obsidian, with its kind. Its message is the technical text. */
 export class StarterKitProblem extends Error {
     readonly kind: StarterKitProblemKind
+    /** For a busy answer: the note that Obsidian has not indexed, when the answer names it. */
+    readonly note: string | undefined
 
-    constructor(kind: StarterKitProblemKind, message: string) {
+    constructor(kind: StarterKitProblemKind, message: string, note?: string) {
         super(message)
         this.name = 'StarterKitProblem'
         this.kind = kind
+        this.note = note
     }
 }
 
@@ -85,6 +88,11 @@ const BUSY_ANSWERS: readonly string[] = ['Obsidian has not indexed the note yet'
 /** True when this error text of the Starter Kit says that a later question can succeed. */
 export function isBusyAnswer(error: string): boolean {
     return BUSY_ANSWERS.some((start) => error.startsWith(start))
+}
+
+/** The note that a busy answer names: `Obsidian has not indexed the note yet: "<path>" (…`. */
+export function busyNoteOf(error: string): string | undefined {
+    return /^Obsidian has not indexed the note yet: "(.+?)" \(/u.exec(error)?.[1]
 }
 
 /** The first wait before the Starter Kit is asked again after a busy answer. Each next wait is twice as long. */
@@ -161,7 +169,8 @@ export function starterKitNoteTypes(
                 if (elapsed + wait > NOTE_TYPES_RETRY_BOUND) {
                     throw new StarterKitProblem(
                         'busy',
-                        `${text} (asked ${String(asked)} times in ${String(Math.round(elapsed / 1000))} s)`
+                        `${text} (asked ${String(asked)} times in ${String(Math.round(elapsed / 1000))} s)`,
+                        busyNoteOf(error)
                     )
                 }
                 await clock.wait(wait)

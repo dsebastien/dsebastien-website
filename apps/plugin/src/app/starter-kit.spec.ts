@@ -2,11 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
 import { noteTypesOf, noteTypesReady } from '../publishing/queue.ts'
 import {
+    busyNoteOf,
     isBusyAnswer,
     NOTE_TYPES_LIMIT,
     NOTE_TYPES_RETRY_BOUND,
     STARTER_KIT_ID,
     starterKitNoteTypes,
+    StarterKitProblem,
     starterKitProblemOf
 } from './starter-kit.ts'
 import type { PluginHost, RetryClock } from './starter-kit.ts'
@@ -141,8 +143,10 @@ describe('the Starter Kit while Obsidian indexes the notes', () => {
         return { api, asked: () => count }
     }
 
-    test('knows the answer that says that Obsidian has not indexed a note yet', () => {
+    test('knows the answer that says that Obsidian has not indexed a note yet, and its note', () => {
         expect(isBusyAnswer(BUSY)).toBe(true)
+        expect(busyNoteOf(BUSY)).toBe('A.md')
+        expect(busyNoteOf('Obsidian has not indexed the note yet')).toBeUndefined()
         expect(isBusyAnswer('not a note: C.txt')).toBe(false)
         expect(isBusyAnswer('')).toBe(false)
     })
@@ -182,6 +186,11 @@ describe('the Starter Kit while Obsidian indexes the notes', () => {
         )
         expect(starterKitProblemOf(error)).toBe('busy')
         expect(error instanceof Error ? error.message : '').toContain(BUSY)
+        expect(
+            error instanceof Error && error.cause instanceof StarterKitProblem
+                ? error.cause.note
+                : ''
+        ).toBe('A.md')
     })
 
     test('counts the time of the questions in the bound', async () => {

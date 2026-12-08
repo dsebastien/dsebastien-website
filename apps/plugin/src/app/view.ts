@@ -559,7 +559,10 @@ export class PublicationCenterView extends ItemView {
         // The note types are not ready (issue 219): a plain line with no
         // button, which goes when a check of the background succeeds.
         if (state.notReady !== undefined) {
-            this.#message.createDiv({ cls: 'vault-publish-info', text: state.notReady })
+            this.#message.createDiv({
+                cls: 'vault-publish-info',
+                text: isolateNames(state.notReady)
+            })
         }
         if (state.error !== undefined) {
             this.#message.createDiv({ cls: 'vault-publish-error', text: isolateNames(state.error) })

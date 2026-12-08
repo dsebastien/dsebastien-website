@@ -81,8 +81,9 @@ import type {
     TakedownReport,
     WithheldCards
 } from '../publishing/tool.ts'
-import { isolateName, starterKitText } from './messages.ts'
+import { isolateName, LONG_WAIT_MINUTES, PUBLICATION_WAITS, starterKitText } from './messages.ts'
 import type { FailedStep } from './messages.ts'
+import { starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
@@ -175,6 +176,9 @@ export interface CenterHost {
 
 /** The wait before the background retry of a check that found the note types not ready (issue 219). */
 export const NOT_READY_RETRY = 30 * 1000
+
+/** The wait after which a message names the note that Obsidian does not index (issue 219). */
+const LONG_WAIT = LONG_WAIT_MINUTES * 60 * 1000
 
 /** The sentence of the check after a run that succeeded, by activity (issue 219). */
 const DONE: Partial<Record<Activity, string>> = {
@@ -583,8 +587,8 @@ function messageOf(error: unknown, step: FailedStep = { kind: 'check' }): string
 }
 
 /** The message of an error for the view, and whether Obsidian still indexes the notes (issue 219). */
-function plainOf(error: unknown, step: FailedStep): { text: string; busy: boolean } {
-    const plain = starterKitText(error, step)
+function plainOf(error: unknown, step: FailedStep, long = false): { text: string; busy: boolean } {
+    const plain = starterKitText(error, step, long)
     if (plain === undefined) {
         return { text: error instanceof Error ? error.message : 'it failed', busy: false }
     }
@@ -767,6 +771,12 @@ export class PublicationCenter {
     #retry: (() => void) | undefined
     /** True during a background retry: it writes no line in the log, but its success. */
     #quiet = false
+    /** True once the plugin unloads: nothing is scheduled any more (issue 219). */
+    #stopped = false
+    /** The ticks of the first busy answer since the note types were last ready (issue 219). */
+    #busySince: number | undefined
+    /** Ends the wait of a publication for the index of Obsidian, at the unload. */
+    #wake: (() => void) | undefined
     /** The tick of the last count of a step that the state got (`PROGRESS_INTERVAL`). */
     #progressAt = 0
     /** False after a run changed the copy, until the next check: the queue is old then. */
@@ -1452,7 +1462,9 @@ export class PublicationCenter {
         // publication or a takedown stays until the next one starts.
         const pushes = activity === 'publishing' || activity === 'taking down'
         // The refresh after a run keeps the error of its run too (R84).
-        if (activity !== 'answering' && activity !== 'refreshing the lists') {
+        // A background check keeps the error of an earlier run (issue 219).
+        const background = this.#quiet && activity === 'checking'
+        if (activity !== 'answering' && activity !== 'refreshing the lists' && !background) {
             const { error: _old, failure: kept, ...rest } = this.#state
             this.#state = pushes || kept === undefined ? rest : { ...rest, failure: kept }
         }
@@ -1482,12 +1494,12 @@ export class PublicationCenter {
                     }
                 } catch (error) {
                     // A check only reads; every other step could publish or change something.
-                    const plain = plainOf(error, {
-                        kind: activity === 'checking' ? 'check' : 'change'
-                    })
+                    const reads = activity === 'checking' || activity === 'answering'
+                    const plain = this.#plain(error, { kind: reads ? 'check' : 'change' })
                     failure = plain.text
-                    if (plain.busy && activity === 'checking') {
-                        this.#notReady(`${name} failed: ${failure}`, failure)
+                    if (plain.busy && reads) {
+                        // A busy answer is no failure: the check is postponed (issue 219).
+                        this.#notReady(`${name} postponed: ${failure}`, plain)
                     } else {
                         // Another error of a check replaces the line of the note types (issue 219).
                         if (activity === 'checking') {
@@ -1495,6 +1507,10 @@ export class PublicationCenter {
                         }
                         this.#log(`${name} failed: ${failure}`)
                         this.#set(pushes ? { error: failure, failure } : { error: failure })
+                        // The lists refresh by themselves meanwhile.
+                        if (plain.busy) {
+                            this.#notReady(undefined, this.#plain(error, { kind: 'check' }))
+                        }
                     }
                 } finally {
                     if (waiting !== undefined) {
@@ -1520,12 +1536,12 @@ export class PublicationCenter {
                     } catch (error) {
                         // After a run that succeeded, the message says that it is done (issue 219).
                         const done = failure === undefined ? DONE[activity] : undefined
-                        const plain = plainOf(
+                        const plain = this.#plain(
                             error,
                             done === undefined ? { kind: 'check' } : { kind: 'after', done }
                         )
                         if (plain.busy) {
-                            this.#notReady(`Check failed: ${plain.text}`, plain.text)
+                            this.#notReady(`Check postponed: ${plain.text}`, plain)
                         } else {
                             this.#log(`Check failed: ${plain.text}`)
                             failure ??= plain.text
@@ -1659,16 +1675,34 @@ export class PublicationCenter {
     }
 
     /**
+     * The message of an error for the view (issue 219). A busy answer starts
+     * the count of the long wait: after `LONG_WAIT_MINUTES`, the message names
+     * the note that Obsidian does not index, and what the author can do.
+     */
+    #plain(error: unknown, step: FailedStep): { text: string; busy: boolean; long: boolean } {
+        const plain = plainOf(error, step)
+        if (!plain.busy) {
+            return { ...plain, long: false }
+        }
+        const now = this.host.ticks?.() ?? performance.now()
+        this.#busySince ??= now
+        return now - this.#busySince < LONG_WAIT
+            ? { ...plain, long: false }
+            : { ...plainOf(error, step, true), long: true }
+    }
+
+    /**
      * Shows the line of the note types that are not ready (issue 219), and
      * asks for a retry in the background. A background retry that finds them
-     * still not ready writes nothing in the log. The first line stays: after
-     * a run, it says that the run is done.
+     * still not ready writes nothing in the log and keeps the line, which
+     * after a run says that the run is done; a new run sets its own line.
      */
-    #notReady(line: string, text: string): void {
-        if (!this.#quiet) {
+    #notReady(line: string | undefined, plain: { text: string; long: boolean }): void {
+        if (!this.#quiet && line !== undefined) {
             this.#log(line)
         }
-        this.#set({ notReady: this.#state.notReady ?? text })
+        const kept = this.#quiet && !plain.long ? this.#state.notReady : undefined
+        this.#set({ notReady: kept ?? plain.text })
         this.#scheduleRetry()
     }
 
@@ -1676,14 +1710,19 @@ export class PublicationCenter {
      * Checks again in `NOT_READY_RETRY` milliseconds while the line of the
      * note types that are not ready shows and the publication center is
      * open (issue 219). A closed view needs none: its opening checks again.
+     * Nothing is scheduled after the unload.
      */
     #scheduleRetry(): void {
-        if (this.host.later === undefined || this.#retry !== undefined) {
+        if (this.host.later === undefined || this.#retry !== undefined || this.#stopped) {
             return
         }
         this.#retry = this.host.later(NOT_READY_RETRY, () => {
             this.#retry = undefined
-            if (this.#state.notReady === undefined || this.host.viewOpen?.() === false) {
+            if (
+                this.#stopped ||
+                this.#state.notReady === undefined ||
+                this.host.viewOpen?.() === false
+            ) {
                 return
             }
             if (this.#state.activity !== 'idle') {
@@ -1697,19 +1736,58 @@ export class PublicationCenter {
         })
     }
 
+    /**
+     * Waits for the index of Obsidian after a busy answer of a publication
+     * (issue 219, rule of issue 224): the publication does not stop, it shows
+     * a plain line and goes on after `NOT_READY_RETRY` milliseconds. False
+     * when it must stop: another error, no scheduler, the unload, or a wait
+     * of `LONG_WAIT_MINUTES` already.
+     */
+    async #waitForIndex(error: unknown): Promise<boolean> {
+        const later = this.host.later?.bind(this.host)
+        if (starterKitProblemOf(error) !== 'busy' || later === undefined || this.#stopped) {
+            return false
+        }
+        if (this.#plain(error, { kind: 'change' }).long) {
+            return false
+        }
+        if (this.#state.notReady !== PUBLICATION_WAITS) {
+            this.#log(`Publication waits: ${PUBLICATION_WAITS}`)
+            this.#set({ notReady: PUBLICATION_WAITS })
+        }
+        return await new Promise<boolean>((resolve) => {
+            const cancel = later(NOT_READY_RETRY, () => {
+                this.#wake = undefined
+                resolve(true)
+            })
+            this.#wake = () => {
+                this.#wake = undefined
+                cancel()
+                resolve(false)
+            }
+        })
+    }
+
     /** Removes the line of the note types that are not ready, and its retry (issue 219). */
     #ready(): void {
         if (this.#state.notReady !== undefined) {
             const { notReady: _ready, ...rest } = this.#state
             this.#state = rest
         }
-        this.stopRetries()
-    }
-
-    /** Stops the background retry that waits, when the plugin unloads (issue 219). */
-    stopRetries(): void {
+        this.#busySince = undefined
         this.#retry?.()
         this.#retry = undefined
+    }
+
+    /**
+     * At the unload of the plugin (issue 219): cancels the retry that waits,
+     * stops the wait of a publication, and schedules nothing any more.
+     */
+    stopRetries(): void {
+        this.#stopped = true
+        this.#retry?.()
+        this.#retry = undefined
+        this.#wake?.()
     }
 
     /**
@@ -1943,86 +2021,102 @@ export class PublicationCenter {
             'publishing',
             'Publication',
             async () => {
-                const { queue, choices, edits, guardedEntries, openHashes } = this.#state
-                if (queue === undefined) {
-                    throw new Error('check the vault first')
-                }
-                // A publication never runs from the last known lists (R121).
-                if (this.#state.listsAsOf !== undefined) {
-                    throw new Error(STALE_LISTS)
-                }
-                const expected = planOfChoices(
-                    queue,
-                    choices,
-                    edits ?? [],
-                    guardedEntries ?? [],
-                    openHashes
-                )
-                const selection = selectionOf(queue, choices)
-                const device = this.#device()
-                // The place of this run, read at the click (issue 154): the
-                // report names it.
-                const destination = await this.#readDestination()
-                let stored: StoredPlan
-                try {
-                    stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
-                } catch (error) {
-                    if (error instanceof SelectionError) {
-                        throw new Error(
-                            `The selection changed since the check, so nothing was published: ${error.message}. Check the lists and publish again.`,
-                            { cause: error }
-                        )
+                // A publication waits by itself while Obsidian indexes the
+                // notes (issue 219): nothing was written before the question.
+                for (;;) {
+                    try {
+                        await this.#publishOnce(done, clickedAt)
+                        return
+                    } catch (error) {
+                        if (!(await this.#waitForIndex(error))) {
+                            throw error
+                        }
                     }
-                    throw error
                 }
-                // A new note that changed after the check can be another note at
-                // the same path: the author never saw it in the lists. The
-                // texts of the plan decide, not the events (issue 111).
-                this.#refuseChangedNewNotes(queue, expected, selection.pair, stored)
-                if (!samePlan(stored.plan, withoutHeldCanvases(expected, stored.heldCanvases))) {
-                    this.#set({ dryRun: stored })
-                    throw new Error(
-                        `The plan changed since the check, so nothing was published. The plan is now: ${describePlan(stored.plan)} (${pathsOfPlan(stored.plan)}). Check the lists and publish again.`
-                    )
-                }
-                this.#logLists(stored)
-                this.#log(`Publication started: ${describePlan(stored.plan)}`)
-                this.host.started?.(describePlan(stored.plan), clickedAt)
-                this.#fresh = false
-                const report = await this.#pushing(
-                    device,
-                    () =>
-                        publish(device, stored.id, {
-                            time: canonicalTime(this.host.now()),
-                            device: this.host.deviceName,
-                            face: 'plugin'
-                        }),
-                    () => {
-                        done.pushed = true
-                    }
-                )
-                done.pushed = true
-                await this.#wrote([...report.propertySet, ...report.propertyRemoved])
-                this.#set({
-                    report: {
-                        kind: 'publication',
-                        report,
-                        addresses: addressesOf(report),
-                        // Why each skipped note stays as it is live (issue 154).
-                        skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped),
-                        withheldCards: stored.withheldCards,
-                        heldCanvases: stored.heldCanvases,
-                        ...(destination === undefined ? {} : { destination })
-                    }
-                })
-                this.#log(`Publication done: ${countsOf(report)}`)
-                this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
             },
             'author'
         )
         if (done.pushed) {
             void this.#deploy({ push: 'ok', takedown: false })
         }
+    }
+
+    /** One try of a publication from the lists and the ticks of now. */
+    async #publishOnce(done: { pushed: boolean }, clickedAt: number | undefined): Promise<void> {
+        const { queue, choices, edits, guardedEntries, openHashes } = this.#state
+        if (queue === undefined) {
+            throw new Error('check the vault first')
+        }
+        // A publication never runs from the last known lists (R121).
+        if (this.#state.listsAsOf !== undefined) {
+            throw new Error(STALE_LISTS)
+        }
+        const expected = planOfChoices(
+            queue,
+            choices,
+            edits ?? [],
+            guardedEntries ?? [],
+            openHashes
+        )
+        const selection = selectionOf(queue, choices)
+        const device = this.#device()
+        // The place of this run, read at the click (issue 154): the
+        // report names it.
+        const destination = await this.#readDestination()
+        let stored: StoredPlan
+        try {
+            stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
+        } catch (error) {
+            if (error instanceof SelectionError) {
+                throw new Error(
+                    `The selection changed since the check, so nothing was published: ${error.message}. Check the lists and publish again.`,
+                    { cause: error }
+                )
+            }
+            throw error
+        }
+        // A new note that changed after the check can be another note at
+        // the same path: the author never saw it in the lists. The
+        // texts of the plan decide, not the events (issue 111).
+        this.#refuseChangedNewNotes(queue, expected, selection.pair, stored)
+        if (!samePlan(stored.plan, withoutHeldCanvases(expected, stored.heldCanvases))) {
+            this.#set({ dryRun: stored })
+            throw new Error(
+                `The plan changed since the check, so nothing was published. The plan is now: ${describePlan(stored.plan)} (${pathsOfPlan(stored.plan)}). Check the lists and publish again.`
+            )
+        }
+        this.#logLists(stored)
+        this.#log(`Publication started: ${describePlan(stored.plan)}`)
+        this.host.started?.(describePlan(stored.plan), clickedAt)
+        this.#fresh = false
+        const report = await this.#pushing(
+            device,
+            () =>
+                publish(device, stored.id, {
+                    time: canonicalTime(this.host.now()),
+                    device: this.host.deviceName,
+                    face: 'plugin'
+                }),
+            () => {
+                done.pushed = true
+            }
+        )
+        done.pushed = true
+        await this.#wrote([...report.propertySet, ...report.propertyRemoved])
+        this.#set({
+            report: {
+                kind: 'publication',
+                report,
+                addresses: addressesOf(report),
+                // Why each skipped note stays as it is live (issue 154).
+                skipped: skippedReasons(queue, selection, stored.tooLarge, report.skipped),
+                withheldCards: stored.withheldCards,
+                heldCanvases: stored.heldCanvases,
+                ...(destination === undefined ? {} : { destination })
+            }
+        })
+        this.#log(`Publication done: ${countsOf(report)}`)
+        this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
     }
 
     /**
@@ -2233,9 +2327,16 @@ export class PublicationCenter {
             const deployment = pushed ? this.#deploy(kind) : undefined
             return deployment === undefined ? outcome : { ...outcome, deploy: startedText(kind) }
         }
-        throw failure instanceof Error
+        if (!(failure instanceof Error)) {
+            throw new Error(`a ${ACTIVITY_NAMES[this.#state.activity]} runs already: try again`)
+        }
+        // An agent gets the plain message and the technical details (issue 219).
+        const plain = starterKitText(failure, {
+            kind: activity === 'answering' ? 'check' : 'change'
+        })
+        throw plain === undefined
             ? failure
-            : new Error(`a ${ACTIVITY_NAMES[this.#state.activity]} runs already: try again`)
+            : new Error(`${plain.text}\n\nDetails: ${plain.technical}`, { cause: failure })
     }
 
     /**

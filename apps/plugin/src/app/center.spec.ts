@@ -18,6 +18,7 @@ import {
     gitEnvironment,
     makeContentStoreCopy,
     makeTestStores,
+    rejectionOf,
     sealHead
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
@@ -83,6 +84,7 @@ import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
+import { LONG_WAIT_MINUTES, PUBLICATION_WAITS } from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { RetryClock } from './starter-kit.ts'
 import { REFRESH_LIMIT } from './serializer.ts'
@@ -608,6 +610,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     // Obsidian can still index a note that a check asks about (issue 219).
+    // The center solves it by itself, in the background (rule of issue 224).
     describe('while Obsidian indexes the notes', () => {
         const BUSY = {
             success: false,
@@ -615,33 +618,51 @@ describe('the publication center', () => {
         }
         const NOT_READY =
             'The note types are not ready yet: Obsidian has not indexed all the notes. The lists refresh by themselves when it is ready.'
-
-        /** A clock that goes forward only when the retries wait: no test sleeps. */
-        function fakeClock(onWait: () => void): RetryClock & { readonly waits: number[] } {
-            let time = 0
-            const waits: number[] = []
-            return {
-                waits,
-                now: () => time,
-                wait: (ms) => {
-                    waits.push(ms)
-                    time += ms
-                    onWait()
-                    return Promise.resolve()
-                }
-            }
-        }
+        const LONG_WAIT = (LONG_WAIT_MINUTES + 1) * 60 * 1000
 
         /** The Starter Kit of Obsidian: busy while `busy` is set, else it answers from the fixture. */
         interface Kit {
             busy: boolean
             asked: number
-            readonly port: Device['noteTypes']
         }
 
-        function busyKit(busy: boolean, clock: RetryClock): Kit {
+        /** A scheduler that the test runs: `fire` runs the retry that waits. */
+        interface Later {
+            readonly asked: number[]
+            pending: (() => void) | undefined
+            cancelled: number
+            open: boolean
+            fire(): void
+        }
+
+        interface Busy {
+            readonly center: PublicationCenter
+            readonly kit: Kit
+            readonly later: Later
+            /** The waits of the retries of one question (`RetryClock`). */
+            readonly waits: number[]
+            /** The milliseconds of the clock of the center (`ticks`). */
+            readonly time: { ms: number }
+        }
+
+        async function setUpBusy(
+            stores: TestStores,
+            busy: boolean,
+            options: { readyAfterWait?: boolean; pull?: CenterHost['pull'] } = {}
+        ): Promise<Busy> {
+            const kit: Kit = { busy, asked: 0 }
+            const waits: number[] = []
+            const clock: RetryClock = {
+                now: () => waits.reduce((sum, ms) => sum + ms, 0),
+                wait: (ms) => {
+                    waits.push(ms)
+                    if (options.readyAfterWait === true) {
+                        kit.busy = false
+                    }
+                    return Promise.resolve()
+                }
+            }
             const answers = fileNoteTypes(FIXTURE_NOTE_TYPES)
-            const kit: { busy: boolean; asked: number } = { busy, asked: 0 }
             const api = {
                 async recognizeNoteTypes(paths: string[]) {
                     kit.asked += 1
@@ -653,61 +674,51 @@ describe('the publication center', () => {
                 undefined,
                 clock
             )
-            return Object.assign(kit, { port })
-        }
-
-        /** The background retries that the center asked for, run by the test. */
-        interface Later {
-            readonly asked: number[]
-            pending: (() => void) | undefined
-            open: boolean
-        }
-
-        async function setUpBusy(
-            stores: TestStores,
-            busy: boolean,
-            /** Called after each write of a run: the push is done. */
-            wrote?: () => void
-        ): Promise<{
-            center: PublicationCenter
-            kit: Kit
-            later: Later
-            clock: RetryClock & { readonly waits: number[] }
-            ready: { afterWait: boolean }
-        }> {
-            const ready = { afterWait: false }
-            const clock = fakeClock(() => {
-                if (ready.afterWait) {
-                    kit.busy = false
+            const later: Later = {
+                asked: [],
+                pending: undefined,
+                cancelled: 0,
+                open: true,
+                fire() {
+                    const run = later.pending
+                    later.pending = undefined
+                    run?.()
                 }
-            })
-            const kit = busyKit(busy, clock)
-            const later: Later = { asked: [], pending: undefined, open: true }
-            const root = { vault: '' }
-            const { center, vault } = await setUp(
+            }
+            const time = { ms: 0 }
+            const { center } = await setUp(
                 stores,
                 true,
                 undefined,
                 undefined,
-                (device) => ({ ...device, noteTypes: kit.port }),
+                (device) => ({ ...device, noteTypes: port }),
                 {
                     later: (ms, run) => {
                         later.asked.push(ms)
                         later.pending = run
                         return () => {
-                            later.pending = undefined
+                            if (later.pending === run) {
+                                later.pending = undefined
+                            }
+                            later.cancelled += 1
                         }
                     },
                     viewOpen: () => later.open,
-                    // The writes of a run come after its push.
-                    stat: (path) => {
-                        wrote?.()
-                        return statOf(root.vault, path)
-                    }
+                    ticks: () => time.ms,
+                    ...(options.pull === undefined ? {} : { pull: options.pull })
                 }
             )
-            root.vault = vault
-            return { center, kit, later, clock, ready }
+            return { center, kit, later, waits, time }
+        }
+
+        /** Makes the Starter Kit busy once the run log gets a line that starts with `start`. */
+        function busyFrom(center: PublicationCenter, kit: Kit, start: string): void {
+            const off = center.subscribe(() => {
+                if (center.state.log.at(-1)?.text.startsWith(start) === true) {
+                    kit.busy = true
+                    off()
+                }
+            })
         }
 
         /** Runs `work` with the console warnings caught: it gives them. */
@@ -721,47 +732,49 @@ describe('the publication center', () => {
             }
         }
 
-        /** Runs the background retry that waits, and the check that it starts. */
-        async function retry(center: PublicationCenter, later: Later): Promise<void> {
-            const run = later.pending
-            later.pending = undefined
-            // The refresh of the lists after a run can still run: the retry waits for it.
+        /** Waits until the center is idle: a refresh of the lists after a run can still run. */
+        async function idle(center: PublicationCenter): Promise<void> {
             while (center.state.activity !== 'idle') {
                 await new Promise((resolve) => setTimeout(resolve, 10))
             }
-            run?.()
-            // The retry starts a check: wait for its end.
-            await center.check()
+        }
+
+        /** Runs the background retry that waits, and waits for the check that it starts. */
+        async function retry({ center, later }: Busy): Promise<void> {
+            await idle(center)
+            await quietly(async () => {
+                later.fire()
+                await idle(center)
+            })
         }
 
         test('a busy answer then a good one: the check ends with no message', async () => {
             await using stores = await makeTestStores()
-            const { center, later, clock, ready } = await setUpBusy(stores, true)
-            // The Starter Kit is ready after the first wait of the retries.
-            ready.afterWait = true
+            const busy = await setUpBusy(stores, true, { readyAfterWait: true })
 
-            const warnings = await quietly(() => center.check())
+            const warnings = await quietly(() => busy.center.check())
 
-            expect(center.state.error).toBeUndefined()
-            expect(center.state.notReady).toBeUndefined()
-            expect(center.state.queue).toBeDefined()
-            expect(clock.waits).toEqual([1000])
-            expect(later.asked).toEqual([])
+            expect(busy.center.state.error).toBeUndefined()
+            expect(busy.center.state.notReady).toBeUndefined()
+            expect(busy.center.state.queue).toBeDefined()
+            expect(busy.waits).toEqual([1000])
+            expect(busy.later.asked).toEqual([])
             expect(warnings).toEqual([])
         }, 60_000)
 
-        test('busy answers until the bound: the plain line with no call to action, and a retry in the background', async () => {
+        test('busy answers until the bound: the plain line with no call to action, no failure in the log, and a retry', async () => {
             await using stores = await makeTestStores()
-            const { center, later, clock } = await setUpBusy(stores, true)
+            const { center, later, waits } = await setUpBusy(stores, true)
 
             const warnings = await quietly(() => center.check())
 
-            expect(clock.waits).toEqual([1000, 2000, 4000, 8000, 16000])
+            expect(waits).toEqual([1000, 2000, 4000, 8000, 16000])
             expect(center.state.notReady).toBe(NOT_READY)
             expect(center.state.error).toBeUndefined()
+            // A busy answer is no failure (issue 219).
             expect(center.state.log.map((line) => line.text)).toEqual([
                 'Check started',
-                `Check failed: ${NOT_READY}`
+                `Check postponed: ${NOT_READY}`
             ])
             expect(later.asked).toEqual([NOT_READY_RETRY])
             expect(warnings).toHaveLength(1)
@@ -770,25 +783,81 @@ describe('the publication center', () => {
 
         test('the background retry removes the line as soon as the answer comes', async () => {
             await using stores = await makeTestStores()
-            const { center, kit, later } = await setUpBusy(stores, true)
+            const busy = await setUpBusy(stores, true)
+            const { center, kit, later } = busy
             await quietly(() => center.check())
             const lines = center.state.log.length
 
             // Still busy: the line stays, the log says nothing more, and it tries again.
-            await quietly(() => retry(center, later))
+            await retry(busy)
             expect(center.state.notReady).toBe(NOT_READY)
-            expect(center.state.error).toBeUndefined()
             expect(center.state.log).toHaveLength(lines)
             expect(later.asked).toEqual([NOT_READY_RETRY, NOT_READY_RETRY])
 
             kit.busy = false
-            await quietly(() => retry(center, later))
+            await retry(busy)
 
             expect(center.state.notReady).toBeUndefined()
             expect(center.state.error).toBeUndefined()
-            expect(center.state.queue).toBeDefined()
+            expect(center.state.log.at(-1)?.text).toStartWith('Check done:')
             expect(later.pending).toBeUndefined()
             expect(later.asked).toHaveLength(2)
+        }, 60_000)
+
+        test('a check that succeeds cancels the retry that waits', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+            expect(later.pending).toBeDefined()
+
+            kit.busy = false
+            await center.check()
+
+            expect(later.pending).toBeUndefined()
+            expect(later.cancelled).toBe(1)
+            expect(center.state.notReady).toBeUndefined()
+        }, 60_000)
+
+        test('the unload of the plugin cancels the retry that waits, and nothing is scheduled after it', async () => {
+            await using stores = await makeTestStores()
+            const { center, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+
+            center.stopRetries()
+            expect(later.pending).toBeUndefined()
+
+            // A check that runs during the unload schedules nothing either.
+            await quietly(() => center.check())
+            expect(later.asked).toEqual([NOT_READY_RETRY])
+            expect(later.pending).toBeUndefined()
+        }, 60_000)
+
+        test('a check that runs while the plugin unloads schedules nothing', async () => {
+            await using stores = await makeTestStores()
+            const { center, later } = await setUpBusy(stores, true)
+
+            await quietly(async () => {
+                const running = center.check()
+                center.stopRetries()
+                await running
+            })
+
+            expect(later.asked).toEqual([])
+        }, 60_000)
+
+        test('a retry while another activity runs waits for its end', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+            kit.busy = false
+
+            const running = center.check()
+            later.fire()
+
+            expect(center.state.activity).toBe('checking')
+            expect(later.asked).toEqual([NOT_READY_RETRY, NOT_READY_RETRY])
+            await running
+            expect(later.pending).toBeUndefined()
         }, 60_000)
 
         test('no background retry while the publication center is closed', async () => {
@@ -798,7 +867,7 @@ describe('the publication center', () => {
             const asked = kit.asked
             later.open = false
 
-            later.pending?.()
+            later.fire()
 
             // The opening of the view checks again: the retry asks nothing.
             expect(center.state.activity).toBe('idle')
@@ -806,14 +875,47 @@ describe('the publication center', () => {
             expect(later.asked).toEqual([NOT_READY_RETRY])
         }, 60_000)
 
+        test('a background retry keeps the error of an earlier run', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, false, {
+                pull: () => Promise.reject(new Error('the network is down'))
+            })
+            const { center, kit } = busy
+            await center.check()
+            kit.busy = true
+
+            await quietly(() => center.pull())
+            expect(center.state.error).toContain('the network is down')
+            expect(center.state.notReady).toBe(NOT_READY)
+
+            kit.busy = false
+            await retry(busy)
+
+            expect(center.state.notReady).toBeUndefined()
+            expect(center.state.error).toContain('the network is down')
+        }, 60_000)
+
+        test('after a long wait, the line names the note, and the retries go on', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, true)
+            const { center, later, time } = busy
+            await quietly(() => center.check())
+
+            time.ms += LONG_WAIT
+            await retry(busy)
+
+            expect(center.state.notReady).toContain('the note "A.md"')
+            expect(center.state.notReady).toContain('Open the note in Obsidian')
+            expect(later.pending).toBeDefined()
+        }, 60_000)
+
         test('the check after a publication that succeeded says that the publication is done', async () => {
             await using stores = await makeTestStores()
-            const { center, kit, later } = await setUpBusy(stores, false, () => {
-                // Obsidian indexes the notes that the publication writes.
-                kit.busy = true
-            })
+            const busy = await setUpBusy(stores, false)
+            const { center, kit } = busy
             await center.check()
             center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            busyFrom(center, kit, 'Publication done')
 
             await quietly(() => center.publish())
 
@@ -821,12 +923,89 @@ describe('the publication center', () => {
             expect(center.state.error).toBeUndefined()
             expect(center.state.failure).toBeUndefined()
             expect(center.state.notReady).toBe(`The publication is done. ${NOT_READY}`)
-            expect(center.state.notReady).not.toContain('stopped before')
-            expect(later.asked).toEqual([NOT_READY_RETRY])
 
             kit.busy = false
-            await quietly(() => retry(center, later))
+            await retry(busy)
             expect(center.state.notReady).toBeUndefined()
+        }, 60_000)
+
+        test('the check after a change of the settings says that the change is done, until a new run', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit } = await setUpBusy(stores, false)
+            await center.check()
+            const review = await center.reviewSetting({ action: 'noindex', path: '10 Garden' })
+            if (review === undefined) throw new Error('no review')
+            busyFrom(center, kit, 'Settings done')
+
+            await quietly(() => center.changeSetting(review))
+
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.notReady).toBe(`The change is done. ${NOT_READY}`)
+
+            // A new run sets its own line: the sentence of the change goes.
+            await quietly(() => center.check())
+            expect(center.state.notReady).toBe(NOT_READY)
+        }, 60_000)
+
+        test('a publication waits by itself while Obsidian indexes the notes, then goes on', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, false)
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            busyFrom(center, kit, 'Publication started')
+
+            const warnings = quietly(() => center.publish())
+            while (later.pending === undefined) {
+                await new Promise((resolve) => setTimeout(resolve, 10))
+            }
+
+            expect(center.state.activity).toBe('publishing')
+            expect(center.state.notReady).toBe(PUBLICATION_WAITS)
+            expect(center.state.error).toBeUndefined()
+
+            kit.busy = false
+            later.fire()
+            await warnings
+
+            expect(center.state.report?.kind).toBe('publication')
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.notReady).toBeUndefined()
+        }, 60_000)
+
+        test('a publication that waits too long stops, names the note, and says that nothing was published', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later, time } = await setUpBusy(stores, false)
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            busyFrom(center, kit, 'Publication started')
+
+            const warnings = quietly(() => center.publish())
+            while (later.pending === undefined) {
+                await new Promise((resolve) => setTimeout(resolve, 10))
+            }
+            time.ms += LONG_WAIT
+            later.fire()
+            await warnings
+
+            expect(center.state.report).toBeUndefined()
+            expect(center.state.error).toContain('the note "A.md"')
+            expect(center.state.error).toContain(
+                'This step stopped before it published or changed anything.'
+            )
+        }, 60_000)
+
+        test('an agent gets the plain text and the technical details', async () => {
+            await using stores = await makeTestStores()
+            const { center } = await setUpBusy(stores, true)
+
+            let message = ''
+            await quietly(async () => {
+                message = await rejectionOf(center.serve({ tool: 'status' }))
+            })
+
+            expect(message).toStartWith(NOT_READY)
+            expect(message).toContain('Details: ')
+            expect(message).toContain('Obsidian has not indexed the note yet')
         }, 60_000)
     })
 
