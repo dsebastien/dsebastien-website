@@ -596,7 +596,7 @@ fn refuse_obsidian_paths(
         }
         if is_refused_by_windows(path) {
             return Err(format!(
-                "\"{path}\" cannot be published: Windows cannot hold its path (a part with one of <>:\"|?*, a control character, a dot or a space at its end, or a reserved name of Windows such as CON or NUL), so a copy of the content store on Windows could not write it. Give the file another name"
+                "\"{path}\" cannot be published: Windows cannot hold its path (a part with one of <>:\"|?*, a control character, a dot or a space at its end, or a reserved name of Windows such as CON or NUL), so the site could not store a file of this name. Give the file another name"
             ));
         }
         if let Some(twin) = scan.twins.get(path) {
