@@ -19,7 +19,8 @@ import {
     makeContentStoreCopy,
     makeTestStores,
     rejectionOf,
-    sealHead
+    sealHead,
+    setNetwork
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import {
@@ -85,7 +86,7 @@ import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
-import { LONG_WAIT_MINUTES, PUBLICATION_WAITS } from './messages.ts'
+import { LONG_WAIT_MINUTES, PUBLICATION_WAITS, PUSH_NOT_KNOWN, PUSH_WAITS } from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { RetryClock } from './starter-kit.ts'
 import { REFRESH_LIMIT } from './serializer.ts'
@@ -3203,6 +3204,157 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
             )
         })
         expect(fake.runs).toEqual([{ push: 'skipped', takedown: false }])
+    }, 60_000)
+})
+
+// A push that arrived, but whose answer was lost (issue 224): the center
+// finishes the publication, or waits for the content store in the background
+// with one plain line, and never publishes a note twice.
+describe('a push whose answer was lost, in the publication center (issue 224)', () => {
+    /** A scheduler that the test runs: `fire` runs the wait that is pending. */
+    function scheduler() {
+        const later = {
+            pending: undefined as (() => void) | undefined,
+            fire() {
+                const run = later.pending
+                later.pending = undefined
+                run?.()
+            },
+            host: {
+                later: (_ms: number, run: () => void) => {
+                    later.pending = run
+                    return () => {
+                        if (later.pending === run) {
+                            later.pending = undefined
+                        }
+                    }
+                },
+                viewOpen: () => true,
+                ticks: () => 0
+            } satisfies Partial<CenterHost>
+        }
+        return later
+    }
+
+    /** Runs `work` with the console warnings caught: the technical text goes there. */
+    async function quietly(work: () => Promise<unknown>): Promise<void> {
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await work()
+        } finally {
+            warned.mockRestore()
+        }
+    }
+
+    async function pending(later: { pending: (() => void) | undefined }): Promise<void> {
+        while (later.pending === undefined) {
+            await Bun.sleep(10)
+        }
+    }
+
+    const mainOf = (stores: TestStores) =>
+        git('--git-dir', stores.contentStore, 'rev-parse', 'main')
+
+    test('a push that arrived is done: the vault is corrected, the deploy starts, nothing goes twice', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const { center, copy, vault } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const before = await mainOf(stores)
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'answers' })
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        await deployEnd(center)
+        expect(center.state.report?.kind).toBe('publication')
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(await Bun.file(join(vault, NOTE)).text()).toContain('public_note: true')
+        const after = await mainOf(stores)
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(after)
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main^')).toBe(before)
+        expect(center.state.queue?.new ?? []).not.toContain(NOTE)
+    }, 60_000)
+
+    test('a content store that stops answering after the push: the center waits, then finishes the publication', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const later = scheduler()
+        const { center, copy } = await setUp(
+            stores,
+            true,
+            fake.deploy,
+            undefined,
+            (device) => device,
+            later.host
+        )
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        const publishing = quietly(() => center.publish())
+        await pending(later)
+
+        expect(center.state.activity).toBe('publishing')
+        expect(center.state.notReady).toBe(PUSH_WAITS)
+        expect(center.state.error).toBeUndefined()
+        expect(fake.runs).toEqual([])
+
+        await setNetwork(stores, copy, { push: 'answers', fetch: 'answers' })
+        later.fire()
+        await publishing
+        await deployEnd(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.notReady).toBeUndefined()
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(await mainOf(stores))
+    }, 60_000)
+
+    test('a push that did not arrive, while the content store stopped answering, is published once when it answers', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const later = scheduler()
+        const { center, copy } = await setUp(
+            stores,
+            true,
+            fake.deploy,
+            undefined,
+            (device) => device,
+            later.host
+        )
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const before = await mainOf(stores)
+        await setNetwork(stores, copy, { push: 'drops', fetch: 'fails after the push' })
+
+        const publishing = quietly(() => center.publish())
+        await pending(later)
+        await setNetwork(stores, copy, { push: 'answers', fetch: 'answers' })
+        later.fire()
+        await publishing
+        await deployEnd(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.report?.kind).toBe('publication')
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main^')).toBe(before)
+    }, 60_000)
+
+    test('with no way to wait, a push whose result is not known shows one plain line', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const { center, copy } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        await quietly(() => center.publish())
+
+        expect(center.state.error).toBe(PUSH_NOT_KNOWN)
+        expect(center.state.failure).toBe(PUSH_NOT_KNOWN)
+        expect(fake.runs).toEqual([])
     }, 60_000)
 })
 

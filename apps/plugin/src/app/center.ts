@@ -21,7 +21,7 @@ import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
-import type { Device, RefreshResult } from '../publishing/ports.ts'
+import type { Device, Recovery, RefreshResult } from '../publishing/ports.ts'
 import {
     lastText,
     reportOfStartError,
@@ -65,6 +65,7 @@ import {
     plan,
     publish,
     rejectProposal,
+    settle,
     status,
     statusWithEdits,
     takedown,
@@ -83,7 +84,14 @@ import type {
     TakedownReport,
     WithheldCards
 } from '../publishing/tool.ts'
-import { isolateName, LONG_WAIT_MINUTES, PUBLICATION_WAITS, starterKitText } from './messages.ts'
+import {
+    isolateName,
+    LONG_WAIT_MINUTES,
+    PUBLICATION_WAITS,
+    PUSH_WAITS,
+    pushNotKnownText,
+    starterKitText
+} from './messages.ts'
 import type { FailedStep } from './messages.ts'
 import { starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
@@ -594,9 +602,13 @@ function messageOf(error: unknown, step: FailedStep = { kind: 'check' }): string
     return plainOf(error, step).text
 }
 
-/** The message of an error for the view, and whether Obsidian still indexes the notes (issue 219). */
+/**
+ * The message of an error for the view, and whether Obsidian still indexes
+ * the notes (issue 219). A push whose result is not known gets one plain line
+ * too (issue 224).
+ */
 function plainOf(error: unknown, step: FailedStep, long = false): { text: string; busy: boolean } {
-    const plain = starterKitText(error, step, long)
+    const plain = starterKitText(error, step, long) ?? pushNotKnownText(error)
     if (plain === undefined) {
         return { text: error instanceof Error ? error.message : 'it failed', busy: false }
     }
@@ -1994,9 +2006,22 @@ export class PublicationCenter {
         if (this.#plain(error, { kind: 'change' }).long) {
             return false
         }
-        if (this.#state.notReady !== PUBLICATION_WAITS) {
-            this.#log(`Publication waits: ${PUBLICATION_WAITS}`)
-            this.#set({ notReady: PUBLICATION_WAITS })
+        return await this.#waitWith(PUBLICATION_WAITS)
+    }
+
+    /**
+     * Shows the line of a publication that waits, and waits
+     * `NOT_READY_RETRY` milliseconds. False when the wait was stopped (the
+     * unload) or there is no scheduler.
+     */
+    async #waitWith(line: string): Promise<boolean> {
+        const later = this.host.later?.bind(this.host)
+        if (later === undefined || this.#stopped) {
+            return false
+        }
+        if (this.#state.notReady !== line) {
+            this.#log(`Publication waits: ${line}`)
+            this.#set({ notReady: line })
         }
         return await new Promise<boolean>((resolve) => {
             const cancel = later(NOT_READY_RETRY, () => {
@@ -2009,6 +2034,57 @@ export class PublicationCenter {
                 resolve(false)
             }
         })
+    }
+
+    /**
+     * Waits for the content store after a push whose result is not known
+     * (issue 224), as a publication waits for the index of Obsidian: one
+     * plain line, and the content store is asked again every
+     * `NOT_READY_RETRY` milliseconds, for `LONG_WAIT_MINUTES` at most.
+     * `pushed` when the commit arrived: the publication is done. `undone`
+     * when it did not, or no run stopped halfway any more: the publication
+     * goes again, and nothing goes twice. `undefined` when it must stop
+     * with the error: another error, no scheduler, the unload, or the end of
+     * the wait. The next publication then settles it.
+     */
+    async #waitForStore(error: unknown): Promise<Recovery | undefined> {
+        if (pushNotKnownText(error) === undefined) {
+            return undefined
+        }
+        // The technical text goes to the console, once (business rule 23).
+        plainOf(error, { kind: 'change' })
+        const since = this.host.ticks?.() ?? performance.now()
+        for (;;) {
+            if (!(await this.#waitWith(PUSH_WAITS))) {
+                this.#endWait(undefined)
+                return undefined
+            }
+            try {
+                return this.#endWait((await settle(this.#device(), this.#pluginRun())) ?? 'undone')
+            } catch (next) {
+                const now = this.host.ticks?.() ?? performance.now()
+                if (pushNotKnownText(next) === undefined || now - since >= LONG_WAIT) {
+                    this.#endWait(undefined)
+                    throw next
+                }
+                plainOf(next, { kind: 'change' })
+            }
+        }
+    }
+
+    /** Removes the line of the wait for the content store (issue 224), and gives the result. */
+    #endWait<T>(result: T): T {
+        if (this.#state.notReady === PUSH_WAITS) {
+            const { notReady: _waited, ...rest } = this.#state
+            this.#state = rest
+            this.#set({})
+        }
+        if (result === 'pushed') {
+            this.#log('Publication done: the content store has the notes')
+        } else if (result === 'undone') {
+            this.#log('Publication: the content store did not get the notes, so they go again')
+        }
+        return result
     }
 
     /** Removes the line of the note types that are not ready, and its retry (issue 219). */
@@ -2274,12 +2350,23 @@ export class PublicationCenter {
             async () => {
                 // A publication waits by itself while Obsidian indexes the
                 // notes (issue 219): nothing was written before the question.
+                // After a push whose answer was lost, it waits for the
+                // content store (issue 224): when the commit arrived, the
+                // publication is done; when it did not, it goes again.
                 for (;;) {
                     try {
                         await this.#publishOnce(done, clickedAt)
                         return
                     } catch (error) {
-                        if (!(await this.#waitForIndex(error))) {
+                        if (await this.#waitForIndex(error)) {
+                            continue
+                        }
+                        const settled = await this.#waitForStore(error)
+                        if (settled === 'pushed') {
+                            done.pushed = true
+                            return
+                        }
+                        if (settled === undefined) {
                             throw error
                         }
                     }
@@ -2617,9 +2704,10 @@ export class PublicationCenter {
             throw new Error(`a ${ACTIVITY_NAMES[this.#state.activity]} runs already: try again`)
         }
         // An agent gets the plain message and the technical details (issue 219).
-        const plain = starterKitText(failure, {
-            kind: activity === 'answering' ? 'check' : 'change'
-        })
+        const plain =
+            starterKitText(failure, {
+                kind: activity === 'answering' ? 'check' : 'change'
+            }) ?? pushNotKnownText(failure)
         throw plain === undefined
             ? failure
             : new Error(`${plain.text}\n\nDetails: ${plain.technical}`, { cause: failure })

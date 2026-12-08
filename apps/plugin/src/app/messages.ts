@@ -3,6 +3,7 @@
 // them, and the buttons that lead out of an error. It imports no Obsidian.
 
 import { REFUSED } from '../publishing/note-types.ts'
+import { PushNotKnown } from '../publishing/ports.ts'
 import { NO_NOTE_TYPES } from '../publishing/queue.ts'
 import { StarterKitProblem, starterKitProblemOf } from './starter-kit.ts'
 
@@ -172,6 +173,42 @@ export const LONG_WAIT_MINUTES = 10
 /** The line of a publication that waits for the index of Obsidian (issue 219, rule of issue 224). */
 export const PUBLICATION_WAITS =
     'Waiting for Obsidian to finish indexing the notes, then the publication continues.'
+
+/**
+ * The line of a publication whose push was sent, but whose answer was lost,
+ * while the center waits for the content store (issue 224).
+ */
+export const PUSH_WAITS =
+    'The notes were sent, but the content store did not answer. Waiting for it, then the publication finishes. Nothing is published twice.'
+
+/**
+ * The message of a push whose result is not known (issue 224): the content
+ * store did not answer, and the next run asks it again.
+ */
+export const PUSH_NOT_KNOWN =
+    'The notes were sent, but the content store did not answer, so it is not known yet whether they arrived. The next publication asks it again and finishes the work. Nothing is published twice.'
+
+/**
+ * The plain message of a push whose result is not known (issue 224), and
+ * its technical text for the console. `undefined` for every other error.
+ */
+export function pushNotKnownText(
+    error: unknown
+): { text: string; technical: string; busy: false } | undefined {
+    const seen = new Set<unknown>()
+    for (let current = error; current instanceof Error && !seen.has(current);) {
+        if (current instanceof PushNotKnown) {
+            return {
+                text: PUSH_NOT_KNOWN,
+                technical: error instanceof Error ? error.message : current.message,
+                busy: false
+            }
+        }
+        seen.add(current)
+        current = current.cause
+    }
+    return undefined
+}
 
 /**
  * The step whose question to the Starter Kit failed (issue 219): a check,
