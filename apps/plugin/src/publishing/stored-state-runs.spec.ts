@@ -709,7 +709,8 @@ describe('the stored state of a check (issue 151, R121)', () => {
         expect(withState).not.toContain(`"update":["${note}"]`)
     }, 120_000)
 
-    test('a change of updated alone reads one note and lists it as today; a change of the list of the fingerprint reads every note (R108)', async () => {
+    // A change of updated alone is no change (issue 230): the note is in no list.
+    test('a change of updated alone reads one note and lists it as unchanged; a change of the list of the fingerprint reads every note (R108)', async () => {
         await using stores = await makeTestStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Frost dates explained.md'
@@ -734,8 +735,9 @@ describe('the stored state of a check (issue 151, R121)', () => {
         const edited = await check(world.stored)
         expect(edited.notes?.read).toBe(1)
         expect(edited.text).toBe((await check(world.none)).text)
-        expect(edited.status.queue.olderThanPublished).toEqual([note])
-        expect(edited.status.queue.changed).toEqual([note])
+        expect(edited.status.queue.olderThanPublished).toEqual([])
+        expect(edited.status.queue.changed).toEqual([])
+        expect(edited.status.queue.unchanged).toContain(note)
 
         // Another list of the fingerprint in the configuration of the content store.
         await writeFile(
