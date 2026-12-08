@@ -681,17 +681,30 @@ function newestFirst(dates: readonly string[]): boolean {
 }
 
 describe('the home page (NAV-02, R62)', () => {
-    test('has its blocks in order: topics, note types, recent notes, the stats line', async () => {
+    test('has its blocks in order: the hero, recent notes, topics, note types, the stats line', async () => {
+        // The recent notes come before the topics (issue 226).
         const html = await readFile(join(outDir ?? '', 'index.html'), 'utf8')
         const at = [
-            'data-topics',
-            'data-type-hubs',
+            'id="home-search"',
             'data-recent="added"',
             'data-recent="updated"',
+            'data-topics',
+            'data-type-hubs',
             'data-stats'
         ].map((mark) => html.indexOf(mark))
         expect(at.every((position) => position > 0)).toBe(true)
         expect([...at].sort((one, two) => one - two)).toEqual(at)
+    })
+
+    test('has its headings in order: one h1 first, and no level skipped', async () => {
+        const levels = selectAll('h1, h2, h3, h4, h5, h6', await served('/')).map((heading) =>
+            Number(heading.tagName.slice(1))
+        )
+        expect(levels[0]).toBe(1)
+        expect(levels.filter((level) => level === 1)).toHaveLength(1)
+        expect(
+            levels.every((level, index) => index === 0 || level <= (levels[index - 1] ?? 0) + 1)
+        ).toBe(true)
     })
 
     test('leads to the maps of content as topics, but not to one that no note links to', async () => {

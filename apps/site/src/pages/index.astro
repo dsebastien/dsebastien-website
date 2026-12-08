@@ -8,13 +8,13 @@ import Page from '../layouts/Page.astro'
 import { publishedSite } from '../published-site.ts'
 import { SITE_NAME } from '../site.ts'
 
-// The home page (NAV-02, decision R62), in this order: the hero, the entry
-// points by topic (the most linked maps of content), the entry points by note
-// type (the type hubs, the library, the folder tree of issue 205 and the notes
-// with no type: the crawl path from the home page to every note, NAV-07),
-// the notes most recently added
-// and updated (notes only: a canvas is in the recent lists, issue 173, not
-// on the home page), and the stats line. The "start here" block stays out while no
+// The home page (NAV-02, decision R62), in this order: the hero, the notes
+// most recently added and updated (notes only: a canvas is in the recent
+// lists, issue 173, not on the home page; before the topics since issue 226),
+// the entry points by topic (the most linked maps of content), the entry
+// points by note type (the type hubs, the library, the folder tree of issue
+// 205 and the notes with no type: the crawl path from the home page to every
+// note, NAV-07), and the stats line. The "start here" block stays out while no
 // note is featured; the newsletter comes with issue 57. The hero has a search
 // form that opens the search page (R63), and the command palette when scripts
 // run (R101). Behind the hero, across the whole width of the page, a network
@@ -51,6 +51,45 @@ function counted(value: number, one: string, many: string): string {
         </div>
     </section>
     <div class='mx-auto w-full max-w-7xl px-4 pb-10 sm:px-6'>
+        {recent.length > 0 && (
+            <div class='grid gap-12 pb-12 lg:grid-cols-2'>
+                {recent.map((list) => (
+                    <section aria-labelledby={`recent-${list.key}`} data-recent={list.key}>
+                        <h2 id={`recent-${list.key}`} class='section-title'>
+                            {list.label}
+                        </h2>
+                        <ol class='grid gap-2'>
+                            {(list.pages[0]?.notes ?? [])
+                                .filter((note) => note.canvas !== true)
+                                .slice(0, RECENT_ON_HOME)
+                                .map((note) => (
+                                    <li class='flex items-baseline justify-between gap-4'>
+                                        <a class='link-control min-w-0' href={note.path}>
+                                            {note.title}
+                                        </a>
+                                        {note.date !== undefined && (
+                                            <span
+                                                class='shrink-0 text-sm text-muted tabular-nums'
+                                                data-listed-when
+                                            >
+                                                {list.key === 'added' ? 'Added' : 'Changed'}{' '}
+                                                <time datetime={note.date.datetime}>
+                                                    {note.date.shown}
+                                                </time>
+                                            </span>
+                                        )}
+                                    </li>
+                                ))}
+                        </ol>
+                        <p class='mt-4'>
+                            <a class='link-control' href={list.pages[0]?.path}>
+                                All {list.label.toLowerCase()}
+                            </a>
+                        </p>
+                    </section>
+                ))}
+            </div>
+        )}
         {site.topics.length > 0 && (
             <section class='pb-12' aria-labelledby='topics'>
                 <h2 id='topics' class='section-title'>
@@ -116,45 +155,6 @@ function counted(value: number, one: string, many: string): string {
                     </a>
                 </p>
             </section>
-        )}
-        {recent.length > 0 && (
-            <div class='grid gap-12 pb-12 lg:grid-cols-2'>
-                {recent.map((list) => (
-                    <section aria-labelledby={`recent-${list.key}`} data-recent={list.key}>
-                        <h2 id={`recent-${list.key}`} class='section-title'>
-                            {list.label}
-                        </h2>
-                        <ol class='grid gap-2'>
-                            {(list.pages[0]?.notes ?? [])
-                                .filter((note) => note.canvas !== true)
-                                .slice(0, RECENT_ON_HOME)
-                                .map((note) => (
-                                    <li class='flex items-baseline justify-between gap-4'>
-                                        <a class='link-control min-w-0' href={note.path}>
-                                            {note.title}
-                                        </a>
-                                        {note.date !== undefined && (
-                                            <span
-                                                class='shrink-0 text-sm text-muted tabular-nums'
-                                                data-listed-when
-                                            >
-                                                {list.key === 'added' ? 'Added' : 'Changed'}{' '}
-                                                <time datetime={note.date.datetime}>
-                                                    {note.date.shown}
-                                                </time>
-                                            </span>
-                                        )}
-                                    </li>
-                                ))}
-                        </ol>
-                        <p class='mt-4'>
-                            <a class='link-control' href={list.pages[0]?.path}>
-                                All {list.label.toLowerCase()}
-                            </a>
-                        </p>
-                    </section>
-                ))}
-            </div>
         )}
         {site.notes.length > 0 && (
             <p class='border-t border-border pt-6 pb-4 text-sm text-muted' data-stats>
