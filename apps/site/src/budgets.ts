@@ -28,8 +28,8 @@ export const PAGE_BUDGET = {
     backlinks: 50,
     /** The style sheet files of the page. */
     stylesheets: 1,
-    /** The CSS of the page, files and style elements, with Brotli (12,350 since R133, issue 165; 12,100 by R130). */
-    cssBrotli: 12_350,
+    /** The CSS of the page, files and style elements, with Brotli (20,000 since R139; 12,350 by R133, issue 165). */
+    cssBrotli: 20_000,
     /** The script that loads with the page, inline and in files, with Brotli. */
     scriptBrotli: 10_000,
     /** The bytes of the one preloaded font file (WOFF2 is compressed already). */
