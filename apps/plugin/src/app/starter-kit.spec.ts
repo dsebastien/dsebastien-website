@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
 import { noteTypesOf, noteTypesReady } from '../publishing/queue.ts'
-import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
-import type { PluginHost } from './starter-kit.ts'
+import {
+    isBusyAnswer,
+    NOTE_TYPES_LIMIT,
+    NOTE_TYPES_RETRY_BOUND,
+    STARTER_KIT_ID,
+    starterKitNoteTypes,
+    starterKitProblemOf
+} from './starter-kit.ts'
+import type { PluginHost, RetryClock } from './starter-kit.ts'
 
 // The face of the Starter Kit in Obsidian (decision R61). A fake `app` stands
 // for Obsidian: the real plugin is checked by hand inside Obsidian.
@@ -96,5 +103,137 @@ describe('the Starter Kit in Obsidian', () => {
         const message = await rejectionOf(noteTypesOf(starterKitNoteTypes(host(failing)), ['A.md']))
         expect(message).toContain('the Obsidian Starter Kit cannot give the note types')
         expect(message).toContain('not a note: C.txt')
+    })
+})
+
+// Obsidian can still index a note that a check asks about (issue 219): the
+// Starter Kit then says so, and a later question can succeed. The check asks
+// again in the background, with a growing wait, for a bounded time.
+describe('the Starter Kit while Obsidian indexes the notes', () => {
+    const BUSY =
+        'Obsidian has not indexed the note yet: "A.md" (no metadata after 10 s). Try again once Obsidian has indexed the vault'
+
+    /** A clock that goes forward only when the logic waits: no test sleeps. */
+    function fakeClock(): RetryClock & { readonly waits: number[] } {
+        let time = 0
+        const waits: number[] = []
+        return {
+            waits,
+            now: () => time,
+            wait: (ms) => {
+                waits.push(ms)
+                time += ms
+                return Promise.resolve()
+            }
+        }
+    }
+
+    /** A Starter Kit that gives these answers in turn, then the last one again. */
+    function answering(...answers: unknown[]): { api: unknown; asked: () => number } {
+        let count = 0
+        const api = {
+            recognizeNoteTypes: () => {
+                const answer = answers[Math.min(count, answers.length - 1)]
+                count += 1
+                return Promise.resolve(answer)
+            }
+        }
+        return { api, asked: () => count }
+    }
+
+    test('knows the answer that says that Obsidian has not indexed a note yet', () => {
+        expect(isBusyAnswer(BUSY)).toBe(true)
+        expect(isBusyAnswer('not a note: C.txt')).toBe(false)
+        expect(isBusyAnswer('')).toBe(false)
+    })
+
+    test('asks again after a busy answer, and gives the good answer with no error', async () => {
+        const clock = fakeClock()
+        const kit = answering(
+            { success: false, error: BUSY },
+            { success: false, error: BUSY },
+            { success: true, data: ANSWER }
+        )
+
+        const types = await noteTypesOf(
+            starterKitNoteTypes(host({ api: kit.api }), NOTE_TYPES_LIMIT, clock),
+            ['A.md', 'B.md']
+        )
+
+        expect(kit.asked()).toBe(3)
+        expect(clock.waits).toEqual([1000, 2000])
+        expect([...types.keys()]).toEqual(['A.md'])
+    })
+
+    test('stops after the bound of the retries, with one error that says that the notes are not indexed', async () => {
+        const clock = fakeClock()
+        const kit = answering({ success: false, error: BUSY })
+
+        const error = await noteTypesOf(
+            starterKitNoteTypes(host({ api: kit.api }), NOTE_TYPES_LIMIT, clock),
+            ['A.md']
+        ).catch((caught: unknown) => caught)
+
+        // 1 + 2 + 4 + 8 + 16 s: the next wait of 32 s goes past the bound.
+        expect(clock.waits).toEqual([1000, 2000, 4000, 8000, 16000])
+        expect(kit.asked()).toBe(6)
+        expect(clock.waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(
+            NOTE_TYPES_RETRY_BOUND
+        )
+        expect(starterKitProblemOf(error)).toBe('busy')
+        expect(error instanceof Error ? error.message : '').toContain(BUSY)
+    })
+
+    test('counts the time of the questions in the bound', async () => {
+        const clock = fakeClock()
+        const slow = {
+            api: {
+                recognizeNoteTypes: async () => {
+                    // Each question takes 10 s, as the wait of the Starter Kit.
+                    await clock.wait(10_000)
+                    return { success: false, error: BUSY }
+                }
+            }
+        }
+
+        await noteTypesOf(starterKitNoteTypes(host(slow), NOTE_TYPES_LIMIT, clock), ['A.md']).catch(
+            () => undefined
+        )
+
+        expect(clock.waits).toEqual([10_000, 1000, 10_000, 2000, 10_000, 4000, 10_000])
+    })
+
+    test('does not ask again after an error that a retry cannot fix', async () => {
+        const clock = fakeClock()
+        const kit = answering({ success: false, error: 'not a note: C.txt' })
+
+        const error = await noteTypesOf(
+            starterKitNoteTypes(host({ api: kit.api }), NOTE_TYPES_LIMIT, clock),
+            ['A.md']
+        ).catch((caught: unknown) => caught)
+
+        expect(kit.asked()).toBe(1)
+        expect(clock.waits).toEqual([])
+        expect(starterKitProblemOf(error)).toBe('failed')
+    })
+
+    test('does not ask again when the plugin is not enabled or too old', async () => {
+        const clock = fakeClock()
+        const missing = await noteTypesOf(
+            starterKitNoteTypes(host(undefined), NOTE_TYPES_LIMIT, clock),
+            ['A.md']
+        ).catch((caught: unknown) => caught)
+        const old = await noteTypesOf(
+            starterKitNoteTypes(
+                host({ api: { recognizeNoteType: () => Promise.resolve(null) } }),
+                NOTE_TYPES_LIMIT,
+                clock
+            ),
+            ['A.md']
+        ).catch((caught: unknown) => caught)
+
+        expect(clock.waits).toEqual([])
+        expect(starterKitProblemOf(missing)).toBe('not enabled')
+        expect(starterKitProblemOf(old)).toBe('too old')
     })
 })

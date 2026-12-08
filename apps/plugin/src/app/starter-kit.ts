@@ -30,13 +30,87 @@ function recognizerOf(app: PluginHost): { api: unknown; recognize: Recognize } {
     const api = isRecord(plugin) ? plugin['api'] : undefined
     const recognize = isRecord(api) ? api['recognizeNoteTypes'] : undefined
     if (typeof recognize !== 'function') {
-        throw new Error(
-            plugin === undefined
-                ? 'the Obsidian Starter Kit plugin is not enabled in this vault'
-                : 'the Obsidian Starter Kit plugin has no recognizeNoteTypes: it needs a newer version'
-        )
+        throw plugin === undefined
+            ? new StarterKitProblem(
+                  'not enabled',
+                  'the Obsidian Starter Kit plugin is not enabled in this vault'
+              )
+            : new StarterKitProblem(
+                  'too old',
+                  'the Obsidian Starter Kit plugin has no recognizeNoteTypes: it needs a newer version'
+              )
     }
     return { api, recognize: recognize as Recognize }
+}
+
+/**
+ * Why the Starter Kit gave no note types (issue 219): it is not enabled, it
+ * is too old, Obsidian still indexed the notes after every retry, or another
+ * error. The view shows a plain message for each kind.
+ */
+export type StarterKitProblemKind = 'not enabled' | 'too old' | 'busy' | 'failed'
+
+/** An error of the Starter Kit in Obsidian, with its kind. Its message is the technical text. */
+export class StarterKitProblem extends Error {
+    readonly kind: StarterKitProblemKind
+
+    constructor(kind: StarterKitProblemKind, message: string) {
+        super(message)
+        this.name = 'StarterKitProblem'
+        this.kind = kind
+    }
+}
+
+/** The kind of the error of the Starter Kit in this error or in its causes, if one is there. */
+export function starterKitProblemOf(error: unknown): StarterKitProblemKind | undefined {
+    const seen = new Set<unknown>()
+    let current = error
+    while (current instanceof Error && !seen.has(current)) {
+        if (current instanceof StarterKitProblem) {
+            return current.kind
+        }
+        seen.add(current)
+        current = current.cause
+    }
+    return undefined
+}
+
+/**
+ * The answers of the Starter Kit that say "busy, ask again later" (issue
+ * 219): a later question can succeed. Each one is the start of its error
+ * text, as the plugin of the Starter Kit gives it. Every other error is final.
+ */
+const BUSY_ANSWERS: readonly string[] = ['Obsidian has not indexed the note yet']
+
+/** True when this error text of the Starter Kit says that a later question can succeed. */
+export function isBusyAnswer(error: string): boolean {
+    return BUSY_ANSWERS.some((start) => error.startsWith(start))
+}
+
+/** The first wait before the Starter Kit is asked again after a busy answer. Each next wait is twice as long. */
+export const NOTE_TYPES_RETRY_FIRST = 1000
+
+/**
+ * The longest time from the first question to the start of the last retry
+ * (issue 219). The Starter Kit waits up to 10 s for the metadata of a note in
+ * each question, so a question that is busy every time ends in less than a
+ * minute.
+ */
+export const NOTE_TYPES_RETRY_BOUND = 45 * 1000
+
+/** The clock of the retries: the tests give one that does not sleep. */
+export interface RetryClock {
+    /** Milliseconds of a clock that only goes forward. */
+    now(): number
+    wait(ms: number): Promise<void>
+}
+
+const REAL_CLOCK: RetryClock = {
+    now: () => performance.now(),
+    wait: (ms) =>
+        new Promise((resolve) => {
+            setTimeout(resolve, ms)
+        })
 }
 
 /**
@@ -51,10 +125,16 @@ export const NOTE_TYPES_LIMIT = 5 * 60 * 1000
  * throws when the plugin is not enabled, when it has no `recognizeNoteTypes`
  * (a version before the batch API), when it gives no success, and when it
  * does not answer within `limit` milliseconds: every wait of a run has an end
- * (issue 151). `ready` makes the same first two tests, with no question
- * (issue 149).
+ * (issue 151). An answer that says that Obsidian still indexes a note is no
+ * failure (issue 219): the question is asked again after 1 s, 2 s, 4 s and
+ * so on, until `NOTE_TYPES_RETRY_BOUND`. `ready` makes the same first two
+ * tests, with no question (issue 149).
  */
-export function starterKitNoteTypes(app: PluginHost, limit = NOTE_TYPES_LIMIT): NoteTypes {
+export function starterKitNoteTypes(
+    app: PluginHost,
+    limit = NOTE_TYPES_LIMIT,
+    clock: RetryClock = REAL_CLOCK
+): NoteTypes {
     return {
         // A throw in the executor rejects the promise.
         ready: () =>
@@ -63,34 +143,55 @@ export function starterKitNoteTypes(app: PluginHost, limit = NOTE_TYPES_LIMIT): 
                 resolve()
             }),
         async recognize(paths) {
-            const { api, recognize } = recognizerOf(app)
-            let timer: ReturnType<typeof setTimeout> | undefined
-            const late = new Promise<never>((_, reject) => {
-                timer = setTimeout(() => {
-                    reject(
-                        new Error(
-                            `the Obsidian Starter Kit plugin did not answer within ${String(Math.round(limit / 1000))} s`
-                        )
-                    )
-                }, limit)
-            })
-            let result: unknown
-            try {
-                // A throw of the API becomes a rejection of the question.
-                result = await Promise.race([
-                    Promise.resolve().then<unknown>(() => recognize.call(api, [...paths])),
-                    late
-                ])
-            } finally {
-                clearTimeout(timer)
-            }
-            if (!isRecord(result) || result['success'] !== true) {
+            const started = clock.now()
+            let wait = NOTE_TYPES_RETRY_FIRST
+            let asked = 0
+            for (;;) {
+                const result = await askOnce(app, paths, limit)
+                asked += 1
+                if (isRecord(result) && result['success'] === true) {
+                    return result['data']
+                }
                 const error = isRecord(result) ? result['error'] : undefined
-                throw new Error(
-                    `the Obsidian Starter Kit plugin gave an error: ${typeof error === 'string' ? error : 'no message'}`
-                )
+                const text = `the Obsidian Starter Kit plugin gave an error: ${typeof error === 'string' ? error : 'no message'}`
+                if (typeof error !== 'string' || !isBusyAnswer(error)) {
+                    throw new StarterKitProblem('failed', text)
+                }
+                const elapsed = clock.now() - started
+                if (elapsed + wait > NOTE_TYPES_RETRY_BOUND) {
+                    throw new StarterKitProblem(
+                        'busy',
+                        `${text} (asked ${String(asked)} times in ${String(Math.round(elapsed / 1000))} s)`
+                    )
+                }
+                await clock.wait(wait)
+                wait *= 2
             }
-            return result['data']
         }
+    }
+}
+
+/** One question to the Starter Kit, with its time limit: the answer as the plugin gives it. */
+async function askOnce(app: PluginHost, paths: readonly string[], limit: number): Promise<unknown> {
+    const { api, recognize } = recognizerOf(app)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(
+                new StarterKitProblem(
+                    'failed',
+                    `the Obsidian Starter Kit plugin did not answer within ${String(Math.round(limit / 1000))} s`
+                )
+            )
+        }, limit)
+    })
+    try {
+        // A throw of the API becomes a rejection of the question.
+        return await Promise.race([
+            Promise.resolve().then<unknown>(() => recognize.call(api, [...paths])),
+            late
+        ])
+    } finally {
+        clearTimeout(timer)
     }
 }
