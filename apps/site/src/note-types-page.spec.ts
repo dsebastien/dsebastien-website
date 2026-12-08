@@ -734,6 +734,25 @@ describe('the home page (NAV-02, R62)', () => {
         }
     })
 
+    test('marks the link to each recent list with an emoji that a screen reader does not read (issue 226)', async () => {
+        const home = await served('/')
+        for (const [kind, emoji] of [
+            ['added', '🆕'],
+            ['updated', '🔄']
+        ] as const) {
+            const link = select(`[data-recent="${kind}"] a[href="/-/recent/${kind}"]`, home)
+            const hidden = link === undefined ? undefined : select('span[aria-hidden="true"]', link)
+            expect(textOf(hidden), kind).toBe(emoji)
+            // The first child of the link: the emoji comes before the text.
+            expect(
+                link?.children.find((child) => child.type === 'element'),
+                kind
+            ).toBe(hidden)
+            const name = textOf(link).replace(emoji, '').trim()
+            expect(name, kind).toBe(`All recently ${kind} notes`)
+        }
+    })
+
     test('ends with the stats line, whose last update is the newest day of the two lists', async () => {
         const stats = textOf(select('[data-stats]', await served('/')))
         expect(stats).toMatch(

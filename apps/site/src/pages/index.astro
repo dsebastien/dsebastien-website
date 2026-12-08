@@ -82,7 +82,12 @@ function counted(value: number, one: string, many: string): string {
                                 ))}
                         </ol>
                         <p class='mt-4'>
-                            <a class='link-control' href={list.pages[0]?.path}>
+                            {/* The gap, not a space: a flex link (a touch screen) drops the space. */}
+                            <a
+                                class='link-control inline-flex items-center gap-1.5'
+                                href={list.pages[0]?.path}
+                            >
+                                <span aria-hidden='true'>{list.key === 'added' ? '🆕' : '🔄'}</span>
                                 All {list.label.toLowerCase()}
                             </a>
                         </p>
