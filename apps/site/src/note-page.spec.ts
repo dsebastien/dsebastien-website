@@ -347,6 +347,24 @@ describe('build of a content store with one published note', () => {
     })
 })
 
+describe('the Markdown form of a page (issue 212)', () => {
+    const alternates = (html: string): string[] =>
+        [...html.matchAll(/<link\b[^>]*\brel="alternate"[^>]*>/gu)]
+            .map(([tag]) => tag)
+            .filter((tag) => tag.includes('type="text/markdown"'))
+            .map((tag) => /\bhref="([^"]*)"/u.exec(tag)?.[1] ?? '')
+
+    test('a note page names its Markdown file in its head, once', async () => {
+        const html = await readOutput(NOTE_FILE)
+        const head = html.slice(0, html.indexOf('</head>'))
+        expect(alternates(head)).toEqual(['/-/md/10+Garden/Frost+dates+explained.md'])
+    })
+
+    test('a generated page has none', async () => {
+        expect(alternates(await readOutput('-/search.html'))).toEqual([])
+    })
+})
+
 describe('plain local server', () => {
     test('answers 200 with the page for the canonical URL of the note', async () => {
         const response = await fetch(`${serverUrl()}${NOTE_URL}`)

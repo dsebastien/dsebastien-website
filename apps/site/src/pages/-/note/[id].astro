@@ -4,6 +4,7 @@ import {
     backlinksPath,
     downloadName,
     markdownDownloadPath,
+    markdownPath,
     typeHubPath
 } from '@dsebastien-website/resolver'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
@@ -114,6 +115,7 @@ const trail = noteTrail({ name: header.heading, path: note.path }, hub)
     {...(signals.original === undefined ? {} : { original: signals.original })}
     noindex={signals.noindex}
     lang={languageOf(data)}
+    markdown={markdownPath(note.vaultPath)}
     bare
     reader
 >

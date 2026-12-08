@@ -61,6 +61,8 @@ interface Props {
     pageView?: PageViewKind
     /** True on a note page: the header holds the toggle of the reader mode of a phone (issue 4). */
     reader?: boolean
+    /** The path of the Markdown form of a note page: the head names it for agents (issue 212). */
+    markdown?: string
     /**
      * True on a page that fills the screen to its edges (the graph, issue 52):
      * the viewport covers the safe areas (`viewport-fit=cover`), and the root
@@ -81,6 +83,7 @@ const {
     scriptless = false,
     pageView = 'page',
     reader = false,
+    markdown,
     safeAreas = false
 } = Astro.props
 const canonical = path === undefined ? undefined : (original ?? new URL(path, Astro.site).href)
@@ -113,6 +116,7 @@ const analytics = scriptless ? undefined : analyticsOfEnvironment(process.env)
         {description !== undefined && <meta name='description' content={description} />}
         {noindex && <meta name='robots' content='noindex, follow' />}
         {canonical !== undefined && <link rel='canonical' href={canonical} />}
+        {markdown !== undefined && <link rel='alternate' type='text/markdown' href={markdown} />}
         <meta name='author' content={AUTHOR} />
         {!scriptless && (
             <>
