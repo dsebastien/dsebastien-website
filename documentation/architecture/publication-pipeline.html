@@ -1,0 +1,2451 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
+        <title>The publication pipeline: from the publication center to the live site</title>
+        <style>
+            :root {
+                --bg: #f6f7f9;
+                --panel: #ffffff;
+                --text: #1c1e23;
+                --muted: #5a6070;
+                --line: #d8dbe2;
+                --soft: #eef0f4;
+                --lane-plugin: #6a48d6;
+                --lane-store: #1d8656;
+                --lane-build: #b8620f;
+                --lane-cloud: #1b6bcc;
+                --lane-search: #b3305f;
+                --repeat: #cf3434;
+                --wait: #a87b00;
+                --unknown: #8a90a0;
+                --bar: #2e3442;
+                --focus: #1b6bcc;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #121418;
+                    --panel: #1b1e25;
+                    --text: #e5e7ec;
+                    --muted: #a1a7b5;
+                    --line: #333845;
+                    --soft: #242833;
+                    --lane-plugin: #a58cff;
+                    --lane-store: #4fcf95;
+                    --lane-build: #f0a04c;
+                    --lane-cloud: #6ea9ff;
+                    --lane-search: #ff80b0;
+                    --repeat: #ff6b6b;
+                    --wait: #f0c445;
+                    --unknown: #7b8294;
+                    --bar: #cfd4de;
+                    --focus: #6ea9ff;
+                }
+            }
+            * {
+                box-sizing: border-box;
+            }
+            html {
+                -webkit-text-size-adjust: 100%;
+            }
+            body {
+                margin: 0;
+                background: var(--bg);
+                color: var(--text);
+                font:
+                    15px/1.5 system-ui,
+                    -apple-system,
+                    'Segoe UI',
+                    Roboto,
+                    sans-serif;
+            }
+            main {
+                max-width: 1280px;
+                margin: 0 auto;
+                padding: 12px 16px 48px;
+            }
+            h1 {
+                font-size: 1.5rem;
+                line-height: 1.25;
+                margin: 8px 0;
+            }
+            h2 {
+                font-size: 1.15rem;
+                margin: 0 0 8px;
+            }
+            h3 {
+                font-size: 1rem;
+                margin: 10px 0 4px;
+            }
+            p {
+                margin: 6px 0;
+            }
+            ol,
+            ul {
+                margin: 6px 0;
+                padding-left: 22px;
+            }
+            li {
+                margin: 3px 0;
+            }
+            code {
+                font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+                font-size: 0.85em;
+                background: var(--soft);
+                padding: 1px 4px;
+                border-radius: 4px;
+                overflow-wrap: anywhere;
+            }
+            .muted {
+                color: var(--muted);
+            }
+            .small {
+                font-size: 0.85rem;
+            }
+            .card {
+                background: var(--panel);
+                border: 1px solid var(--line);
+                border-radius: 10px;
+                padding: 14px 16px;
+                margin: 14px 0;
+            }
+            .grid2 {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 14px;
+            }
+            .grid2 > .card {
+                margin: 0;
+            }
+            @media (max-width: 860px) {
+                .grid2 {
+                    grid-template-columns: 1fr;
+                }
+            }
+
+            /* The clock strips, to scale. */
+            .strip {
+                display: flex;
+                width: 100%;
+                height: 46px;
+                border-radius: 6px;
+                overflow: hidden;
+                border: 1px solid var(--line);
+                margin: 8px 0 4px;
+            }
+            .seg {
+                position: relative;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-width: 0;
+                color: #fff;
+                font-size: 0.75rem;
+                font-weight: 600;
+                text-align: center;
+                line-height: 1.1;
+                padding: 0 2px;
+                overflow: hidden;
+                border-right: 1px solid var(--panel);
+                cursor: pointer;
+            }
+            .seg span {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .seg.unknown {
+                color: var(--text);
+                background: repeating-linear-gradient(
+                    45deg,
+                    var(--soft),
+                    var(--soft) 5px,
+                    transparent 5px,
+                    transparent 10px
+                );
+            }
+            .strip-keys {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px 14px;
+                font-size: 0.82rem;
+                margin: 4px 0;
+            }
+            .strip-keys button {
+                all: unset;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .strip-keys button:focus-visible {
+                outline: 2px solid var(--focus);
+            }
+            .dot {
+                display: inline-block;
+                width: 10px;
+                height: 10px;
+                border-radius: 2px;
+                flex: none;
+            }
+
+            /* The list of time sinks. */
+            .sinks {
+                list-style: none;
+                padding: 0;
+                counter-reset: sink;
+            }
+            .sinks li {
+                counter-increment: sink;
+                display: grid;
+                grid-template-columns: 1.6em minmax(0, 1fr) 5.5em;
+                gap: 6px;
+                align-items: center;
+                margin: 6px 0;
+                font-size: 0.9rem;
+            }
+            .sinks li::before {
+                content: counter(sink) '.';
+                color: var(--muted);
+            }
+            .sinks button {
+                all: unset;
+                cursor: pointer;
+                min-width: 0;
+            }
+            .sinks button:focus-visible {
+                outline: 2px solid var(--focus);
+            }
+            .sinkbar {
+                height: 8px;
+                border-radius: 4px;
+                margin-top: 3px;
+            }
+            .sinks .num {
+                text-align: right;
+                font-variant-numeric: tabular-nums;
+                font-weight: 600;
+            }
+
+            /* Controls and legend. */
+            .sticky {
+                position: sticky;
+                top: 0;
+                z-index: 5;
+                background: var(--bg);
+                border-bottom: 1px solid var(--line);
+            }
+            .controls {
+                padding: 8px 0;
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+                align-items: center;
+            }
+            .controls .label {
+                font-size: 0.85rem;
+                color: var(--muted);
+                margin-right: 4px;
+            }
+            .chip {
+                font: inherit;
+                font-size: 0.85rem;
+                border: 1px solid var(--line);
+                background: var(--panel);
+                color: var(--text);
+                border-radius: 999px;
+                padding: 4px 11px;
+                cursor: pointer;
+            }
+            .chip[aria-pressed='true'] {
+                background: var(--text);
+                color: var(--bg);
+                border-color: var(--text);
+            }
+            .chip:focus-visible,
+            .step:focus-visible {
+                outline: 3px solid var(--focus);
+                outline-offset: 2px;
+            }
+            .legend {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+                gap: 6px 18px;
+                font-size: 0.85rem;
+            }
+            .legend div {
+                display: flex;
+                gap: 8px;
+                align-items: center;
+            }
+            .badge {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 0.68rem;
+                font-weight: 700;
+                border-radius: 4px;
+                padding: 0 5px;
+                height: 17px;
+                border: 1px solid currentColor;
+                white-space: nowrap;
+            }
+            .b-repeat {
+                color: var(--repeat);
+            }
+            .b-wait {
+                color: var(--wait);
+            }
+            .b-rust {
+                color: var(--muted);
+            }
+            .b-unknown {
+                color: var(--unknown);
+            }
+
+            /* The swimlanes. */
+            .lanes-head,
+            .row {
+                display: grid;
+                grid-template-columns: repeat(5, minmax(0, 1fr));
+                gap: 8px;
+            }
+            .lanes-head {
+                padding: 2px 0 6px;
+                font-size: 0.78rem;
+                font-weight: 700;
+            }
+            .lanes-head div {
+                border-top: 4px solid;
+                padding-top: 3px;
+            }
+            .lanes {
+                position: relative;
+            }
+            .phase {
+                margin: 18px 0 6px;
+                padding: 8px 10px;
+                background: var(--soft);
+                border-radius: 8px;
+            }
+            .phase h2 {
+                margin: 0;
+                font-size: 1.05rem;
+            }
+            .phase p {
+                margin: 2px 0 0;
+                font-size: 0.85rem;
+                color: var(--muted);
+            }
+            .row {
+                margin: 5px 0;
+                background-image: repeating-linear-gradient(
+                    to right,
+                    transparent 0,
+                    transparent calc(10% - 1px),
+                    var(--line) calc(10% - 1px),
+                    var(--line) 10%,
+                    transparent 10%,
+                    transparent 20%
+                );
+            }
+            .step {
+                font: inherit;
+                text-align: left;
+                color: var(--text);
+                background: var(--panel);
+                border: 1px solid var(--line);
+                border-left: 5px solid var(--lane);
+                border-radius: 8px;
+                padding: 6px 8px 7px;
+                cursor: pointer;
+                min-width: 0;
+                transition: opacity 0.15s;
+            }
+            .step:hover {
+                box-shadow: 0 1px 6px rgb(0 0 0 / 0.15);
+            }
+            .step .t {
+                display: block;
+                font-weight: 650;
+                font-size: 0.86rem;
+                line-height: 1.25;
+            }
+            .step .s {
+                display: block;
+                font-size: 0.76rem;
+                color: var(--muted);
+                line-height: 1.3;
+                margin-top: 2px;
+            }
+            .step .badges {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 3px;
+                margin-top: 4px;
+            }
+            .step .time {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                margin-top: 5px;
+                font-size: 0.74rem;
+                font-variant-numeric: tabular-nums;
+            }
+            .track {
+                flex: 1;
+                height: 7px;
+                background: var(--soft);
+                border-radius: 4px;
+                overflow: hidden;
+                min-width: 30px;
+            }
+            .fill {
+                height: 100%;
+                background: var(--bar);
+                border-radius: 4px;
+            }
+            .fill.group {
+                background: repeating-linear-gradient(
+                    90deg,
+                    var(--bar),
+                    var(--bar) 4px,
+                    transparent 4px,
+                    transparent 7px
+                );
+            }
+            .fill.unknown {
+                width: 100%;
+                background: repeating-linear-gradient(
+                    45deg,
+                    var(--unknown),
+                    var(--unknown) 2px,
+                    transparent 2px,
+                    transparent 6px
+                );
+                opacity: 0.6;
+            }
+            .step.dim {
+                opacity: 0.22;
+            }
+            .step.hit {
+                box-shadow: 0 0 0 2px var(--text);
+            }
+            .lane-tag {
+                display: none;
+            }
+            @media (max-width: 760px) {
+                .lanes-head {
+                    display: none;
+                }
+                .row {
+                    grid-template-columns: 1fr;
+                    background-image: none;
+                }
+                .row .gap {
+                    display: none;
+                }
+                .step {
+                    grid-column: 1 !important;
+                }
+                .lane-tag {
+                    display: inline-block;
+                    font-size: 0.68rem;
+                    font-weight: 700;
+                    color: var(--lane);
+                    margin-bottom: 2px;
+                }
+            }
+
+            /* The details. */
+            dialog {
+                width: min(760px, 100vw - 16px);
+                max-height: min(88vh, 900px);
+                border: 1px solid var(--line);
+                border-top: 6px solid var(--lane, var(--line));
+                border-radius: 12px;
+                background: var(--panel);
+                color: var(--text);
+                padding: 0;
+            }
+            dialog::backdrop {
+                background: rgb(0 0 0 / 0.45);
+            }
+            .dlg {
+                padding: 14px 18px 18px;
+            }
+            .dlg-head {
+                display: flex;
+                gap: 10px;
+                align-items: flex-start;
+                justify-content: space-between;
+            }
+            .dlg-head h2 {
+                margin: 0;
+            }
+            .close {
+                font: inherit;
+                font-size: 1.2rem;
+                line-height: 1;
+                border: 1px solid var(--line);
+                background: var(--soft);
+                color: var(--text);
+                border-radius: 8px;
+                padding: 4px 10px;
+                cursor: pointer;
+            }
+            .dlg dl {
+                margin: 8px 0 0;
+            }
+            .dlg dt {
+                font-weight: 700;
+                font-size: 0.82rem;
+                text-transform: uppercase;
+                letter-spacing: 0.03em;
+                color: var(--muted);
+                margin-top: 12px;
+            }
+            .dlg dd {
+                margin: 3px 0 0;
+            }
+            .dlg dd.scratch {
+                border-left: 3px solid var(--repeat);
+                padding-left: 8px;
+            }
+            .dlg ul {
+                padding-left: 18px;
+            }
+            @media (max-width: 760px) {
+                dialog {
+                    margin: auto 0 0;
+                    width: 100vw;
+                    max-width: 100vw;
+                    max-height: 85vh;
+                    border-radius: 12px 12px 0 0;
+                }
+            }
+            a {
+                color: var(--focus);
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <h1>The publication pipeline: from the publication center to the live site</h1>
+                <p>
+                    What happens, step by step, from the moment the author opens the publication
+                    center in Obsidian to the moment notes.dsebastien.net serves the new version.
+                    Each box is one step of the real code. Tap or click a box for its details: what
+                    it does, why it exists, where the code is, what it reads and writes, and what it
+                    does again from scratch.
+                </p>
+                <p class="muted small">
+                    Traced from the code of <code>main</code> at <code>627e1598</code> (2026-12-08).
+                    Times come from the comments of issue 232 and from issue 207. A time with no
+                    source is marked "unknown": no number here is a guess. "Rule N" is a business
+                    rule of <code>documentation/Business Rules.md</code>; "R" numbers are decisions
+                    of the author.
+                </p>
+            </header>
+
+            <section class="card" aria-labelledby="clock-title">
+                <h2 id="clock-title">The clock of one publication (2026-12-08, to scale)</h2>
+                <p class="small">
+                    About <strong>20 minutes</strong> from the click to the site online (issue 232).
+                    The measured parts add up to 16.6 minutes. The two hatched parts are not
+                    measured: together they hold the other 3.4 minutes or so (a difference with a
+                    rounded total, so only a rough size). Their widths are not to scale.
+                </p>
+                <div class="strip" id="strip-real" role="list"></div>
+                <div class="strip-keys" id="keys-real"></div>
+                <h3>The deploy alone, in a measured dry run (681 s, to scale)</h3>
+                <p class="small muted">
+                    A full deploy with <code>--dry-run</code> (nothing sent to Cloudflare), cold
+                    caches, on the 16-core machine of the author, while two other jobs ran (numbers
+                    can be 10 to 20 % high). Source: issue 232, the baseline inventory.
+                </p>
+                <div class="strip" id="strip-dry" role="list"></div>
+                <div class="strip-keys" id="keys-dry"></div>
+            </section>
+
+            <div class="grid2">
+                <section class="card" aria-labelledby="sinks-title">
+                    <h2 id="sinks-title">The biggest time sinks (measured)</h2>
+                    <ol class="sinks" id="sinks"></ol>
+                    <p class="small muted">
+                        Not a step, but a tax on every step that touches many files: the real-time
+                        scan of Windows Defender. One plain read and hash of the 1.6 GB output took
+                        about 35 minutes at almost no CPU, about 0.8 MB/s (issue 232). The build
+                        needs 4.7 GB of memory (real deploy) and peaked at 9.2 GB (dry run).
+                    </p>
+                </section>
+                <section class="card" aria-labelledby="scratch-title">
+                    <h2 id="scratch-title">Done again from scratch at every publication</h2>
+                    <p class="small">
+                        Even when one note changed, a publication does all of this again:
+                    </p>
+                    <ol class="small" id="scratch-list"></ol>
+                </section>
+            </div>
+
+            <section class="card" aria-labelledby="legend-title">
+                <h2 id="legend-title">Legend</h2>
+                <div class="legend" id="legend"></div>
+            </section>
+
+            <div class="sticky">
+                <div class="controls" role="toolbar" aria-label="Highlight steps">
+                    <span class="label">Highlight:</span>
+                    <button class="chip" type="button" data-filter="all" aria-pressed="true">
+                        All steps
+                    </button>
+                    <button class="chip" type="button" data-filter="repeat" aria-pressed="false">
+                        Repeated from scratch
+                    </button>
+                    <button class="chip" type="button" data-filter="wait" aria-pressed="false">
+                        Waiting
+                    </button>
+                    <button class="chip" type="button" data-filter="unknown" aria-pressed="false">
+                        Time unknown
+                    </button>
+                    <button class="chip" type="button" data-filter="rust" aria-pressed="false">
+                        Has a Rust twin
+                    </button>
+                </div>
+                <div class="lanes-head" id="lanes-head" aria-hidden="true"></div>
+            </div>
+
+            <section aria-label="The steps, in swimlanes">
+                <div class="lanes" id="lanes"></div>
+            </section>
+
+            <section class="card" aria-labelledby="shape-title">
+                <h2 id="shape-title">What the shape of the picture says</h2>
+                <ol class="small" id="shape-list"></ol>
+            </section>
+
+            <section class="card small muted" aria-labelledby="sources-title">
+                <h2 id="sources-title">Sources</h2>
+                <ol id="sources"></ol>
+            </section>
+
+            <noscript>
+                <p class="card">
+                    This page draws its steps with a script. Turn scripts on to see the map.
+                </p>
+            </noscript>
+        </main>
+
+        <dialog id="details" aria-labelledby="d-title">
+            <div class="dlg">
+                <div class="dlg-head">
+                    <h2 id="d-title"></h2>
+                    <button class="close" type="button" id="d-close" aria-label="Close">×</button>
+                </div>
+                <div id="d-body"></div>
+            </div>
+        </dialog>
+
+        <script>
+            'use strict'
+
+            const SOURCES = {
+                dry: 'Issue 232, comment "Inventory of the time of a publication, baseline": a full dry-run deploy, cold caches, 2026-12-08.',
+                real: 'Issue 232, comment "First measure": the deploy started by a real publication, 2026-12-08 (start 15:41:40, build 15:42:09 to the record builtAt 15:50:32).',
+                plugin: 'Issue 232, baseline inventory, "Plugin side": the write ended 15:33:54 (content store commit), the deploy started 15:41:40.',
+                more: 'Issue 232, comment "Inventory, more numbers of the same run": output size and the Defender read.',
+                fix: 'Issue 232, comment "Corrections to the inventory".',
+                total: 'Issue 232, baseline inventory: "From the click to the site online: about 20 minutes."',
+                i207: 'Issue 207, comments of the author and of the merge (2026-12-07).',
+                i220: 'Issue 220 (open): a change of the settings of the content store takes far too long.',
+                astro: 'Astro 7.4.12 in apps/site/node_modules: defaults.js (build.concurrency 1, experimental.incrementalBuild false), static-build.js line 67 (emptyDir of the output).'
+            }
+
+            const LANES = [
+                { id: 'plugin', name: 'Obsidian and the plugin', color: 'var(--lane-plugin)' },
+                {
+                    id: 'store',
+                    name: 'Content store (git copy, GitHub) and attachment folder',
+                    color: 'var(--lane-store)'
+                },
+                {
+                    id: 'build',
+                    name: 'Deploy script and build (this machine)',
+                    color: 'var(--lane-build)'
+                },
+                { id: 'cloud', name: 'Cloudflare: Worker, assets, R2', color: 'var(--lane-cloud)' },
+                {
+                    id: 'search',
+                    name: 'Search engines and other sites',
+                    color: 'var(--lane-search)'
+                }
+            ]
+
+            const PHASES = [
+                {
+                    id: 'open',
+                    name: '1. Open the publication center: the first check',
+                    note: 'Starts on every open from the command, the ribbon or the status bar. A view that Obsidian restores at its start runs no check.'
+                },
+                {
+                    id: 'center',
+                    name: '2. In the center: ticks, lists, settings',
+                    note: 'Most actions are in memory. A change of the settings of the content store is a full run of its own.'
+                },
+                {
+                    id: 'publish',
+                    name: '3. Click on Publish',
+                    note: 'The plan, the guards, the write, the seal commit, the push, the writes back into the vault, and the check after the run. The deploy starts only after that check.'
+                },
+                {
+                    id: 'deploy',
+                    name: '4. The deploy: a full build of the site on this machine',
+                    note: 'A child process of the plugin: bun run deploy --from-main, in the clone of the deploys. Attachments and image variants go to R2 before the build.'
+                },
+                {
+                    id: 'serve',
+                    name: '5. The Worker serves the new version',
+                    note: 'Briefly: how a request finds its page, its policy and its files.'
+                }
+            ]
+
+            // The scale of the bars inside the boxes: a full bar is 500 seconds.
+            const FULL_BAR = 500
+
+            /*
+             * One step. `t.s` is the time in seconds when it is known; `t.kind`
+             * is measured, group (a share of a time measured for several steps)
+             * or unknown. Flags: repeat (done again from scratch), wait (the
+             * pipeline waits here), rust (a twin in cli/src, business rule 17).
+             */
+            const STEPS = [
+                // 1. Opening and the first check
+                {
+                    id: 'open-view',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Open the view',
+                    sub: 'The tab opens, then a check starts',
+                    t: {
+                        kind: 'unknown',
+                        note: 'The plugin records it (PERF-01, measure "open"), but no value is published.'
+                    },
+                    flags: [],
+                    what: 'The command, the ribbon icon or the status bar opens or reveals the tab of the publication center. The view subscribes to the center (one render per frame) and starts a 1 s timer that redraws its header. Then the plugin starts a check.',
+                    why: 'PUB-30: the lists must show the state of now. Issue 39 made the publication center.',
+                    code: [
+                        'apps/plugin/src/app/plugin.ts, #openView (lines 418-437), check at line 436',
+                        'apps/plugin/src/app/view.ts, onOpen (lines 278-337)',
+                        'apps/plugin/src/app/measures.ts, the measure "open" (PERF-01)'
+                    ],
+                    reads: 'The state of the center in memory.',
+                    writes: 'Nothing.',
+                    scratch:
+                        'Every open from the command starts a new check, even a second after the last one (a running check is joined, not repeated).'
+                },
+                {
+                    id: 'last-known',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Show the last known lists',
+                    sub: 'Only on the first check after Obsidian starts',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'While the first check of this load runs, the view shows the lists that the last check stored, marked as old. A publication from these lists is refused.',
+                    why: 'R121 and PERF-01: the author sees something at once.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, #showLastKnown (lines 1905-1927)',
+                        'apps/plugin/src/publishing/tool.ts, lastKnownStatus (lines 803-812)',
+                        'apps/plugin/src/publishing/stored-state.ts, lastLists (lines 710-726)'
+                    ],
+                    reads: 'check-lists.json in .git/vault-publish/ of the content store copy.',
+                    writes: 'Nothing.'
+                },
+                {
+                    id: 'prereq',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Prerequisites',
+                    sub: 'Device settings, note types ready, attachment folder',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat'],
+                    what: 'Builds the "device" (the folders and the ports of this machine) again from the local settings of Obsidian. Waits until the Starter Kit can answer, and checks that the attachment folder exists.',
+                    why: 'Issue 149: test what a check needs before the fetch and the read of the vault.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, #checkWith (lines 1811-1898)',
+                        'apps/plugin/src/app/settings.ts, deviceOf (lines 95-116)',
+                        'apps/plugin/src/publishing/queue.ts, noteTypesReady (lines 333-339)',
+                        'apps/plugin/src/publishing/node/device.ts, attachments.ready (lines 1481-1488)'
+                    ],
+                    reads: 'The local settings of the plugin.',
+                    writes: 'Nothing.',
+                    scratch: 'The device object is made again at every check.'
+                },
+                {
+                    id: 'lock-state',
+                    phase: 'open',
+                    lane: 'store',
+                    title: 'Lock and open the stored state',
+                    sub: 'One run at a time on the copy',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'Takes the lock of the copy, checks the run journal (a run that stopped halfway), and opens the stored state of the last check. A "full check" removes the stored state first.',
+                    why: 'R121: a check reuses the facts of the files that did not change.',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, statusWithEdits (lines 675-732)',
+                        'apps/plugin/src/publishing/node/device.ts, folderLocalStore.lock (lines 1722-1769)',
+                        'apps/plugin/src/publishing/stored-state.ts, StoredState.open (lines 522-562)'
+                    ],
+                    reads: '.git/vault-publish/check-state.json, check-files.json, check-manifest.json, check-lists.json',
+                    writes: 'The lock file, a probe file for the clock of the file system.',
+                    scratch:
+                        'The version of the stored state holds the hash of the plugin build: after each new plugin version, the next check reads every file again.'
+                },
+                {
+                    id: 'fetch',
+                    phase: 'open',
+                    lane: 'store',
+                    title: 'Fetch and verify the copy',
+                    sub: 'git ls-remote, fetch, status, hash of every manifest file',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust'],
+                    what: 'git ls-remote and git fetch of main (with no network, the check goes on with the last fetch), rev-list for behind and ahead, ls-tree for symbolic links, two git status, ls-files, then git hash-object --stdin-paths over the configuration, the edits, the renames, the withdrawn list and every file of manifest/. No pull: a pull happens only on a click of Pull.',
+                    why: 'PUB-30 and PERF-16: "behind" must be the state of now. Issue 151: one check of the copy per check.',
+                    code: [
+                        'apps/plugin/src/publishing/node/device.ts, verify (lines 778-1056), fetchMain (lines 629-675), hash-object (lines 961-1026)'
+                    ],
+                    reads: 'GitHub (the remote of the content store), the git objects of the copy, every manifest file.',
+                    writes: 'The remote-tracking ref of the copy.',
+                    scratch:
+                        'A network round trip to GitHub and a hash of every manifest file (one per published note) at every check.',
+                    rust: 'cli/src/device.rs, verify (line 467), fetch_main (line 940). The CLI does no fetch by default on status.'
+                },
+                {
+                    id: 'seal-check',
+                    phase: 'open',
+                    lane: 'store',
+                    title: 'Seal check of the state',
+                    sub: 'Rule 21: trust only a sealed state',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust'],
+                    what: 'Walks the first-parent history of the copy (git log, then an ls-tree per commit walked, up to 100 commits) and checks the HMAC seal of the state against the seal key. A state that the tool did not seal is listed against the last sealed state and waits for a confirmation of the author.',
+                    why: 'Business rule 21 (decision R104): every commit of the tool carries a seal; another pusher cannot put content live.',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, refuseUnsealed (lines 461-466)',
+                        'apps/plugin/src/publishing/seal.ts, checkSeal (lines 294-355)',
+                        'apps/plugin/src/publishing/node/sealed-history.ts, gitSealedHistory'
+                    ],
+                    reads: 'The git history of the copy, the seal key (environment or the .env file of the vault).',
+                    writes: 'Nothing.',
+                    scratch: 'The walk and the tree listing run at every check.',
+                    rust: 'cli/src/seal.rs, check_seal (line 458).'
+                },
+                {
+                    id: 'read-state',
+                    phase: 'open',
+                    lane: 'store',
+                    title: 'Read the state of the copy',
+                    sub: 'Configuration, edits, renames, withdrawn, manifest',
+                    t: { kind: 'unknown' },
+                    flags: ['rust'],
+                    what: 'Reads renames.json and the journals, configuration.json (the deny list, the noindex folders, the ignored vault paths, the list of fingerprint-ignored properties; it also checks that each deny-list folder exists), edits.json and withdrawn.json. The manifest comes from the stored state when the commit and the git blob id of each line match; else every manifest file is read again.',
+                    why: 'The manifest records what is live (ADR 0002, ADR 0008). R114: the settings of the view come from the configuration that the check reads.',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, readState (lines 387-445), readConfiguration (lines 268-298), manifestOf (lines 359-377)',
+                        'apps/plugin/src/publishing/stored-state.ts, StoredState.manifestOf (lines 598-640)',
+                        'apps/plugin/src/publishing/manifest.ts, readManifestWithHash (lines 385-406)'
+                    ],
+                    reads: 'The files of the content store copy.',
+                    writes: 'Nothing.',
+                    rust: 'cli/src/tool.rs, read_state (lines 187-228); cli/src/manifest.rs, read_manifest (line 450). The CLI has no stored state: it always reads every manifest file (R97).'
+                },
+                {
+                    id: 'scan',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Scan the vault',
+                    sub: 'Full listing, a stat of every note, every canvas read',
+                    t: {
+                        kind: 'unknown',
+                        note: 'Not measured on the real vault (about 20,800 published notes).'
+                    },
+                    flags: ['repeat', 'rust'],
+                    what: 'Lists the whole vault tree with Node fs (not the Obsidian index): notes, canvases and other files; skips dot folders and the deny-list folders. Then a stat of every note, 32 at a time. A note whose size, times and file id match the stored record (and are older than 2 s) keeps its stored facts; any other note is read in full and gets its text hash, source hash, fingerprint (rule 22), links and post properties. Every canvas is read and hashed in full. Attachments that published notes link get a size check, and a hash only when needed.',
+                    why: 'PUB-30, PUB-31: the lists of the queue. Rule 22 (R108, issue 230): fingerprints that ignore created and updated. R121: the stored facts.',
+                    code: [
+                        'apps/plugin/src/publishing/queue.ts, computeQueue (lines 469-1049), scanVault (lines 373-398), scanDenied (lines 407-438), noteFactsAt (lines 261-285), canvases (lines 591-607)',
+                        'apps/plugin/src/publishing/stored-state.ts, noteFactsOf (lines 97-110), CheckRecords usable (lines 179-190)',
+                        'apps/plugin/src/publishing/attachments.ts, FileReader (lines 136-254)',
+                        'apps/plugin/src/publishing/pool.ts (POOL_LIMIT 32)'
+                    ],
+                    reads: 'The whole folder tree of the vault, the stat of every note, the text of every changed note and of every canvas.',
+                    writes: 'Nothing (the facts go to the stored state at the end).',
+                    scratch:
+                        'The full listing of the vault, a stat of every note and a full read of every canvas, at every check. The facts of an unchanged note are reused.',
+                    rust: 'cli/src/queue.rs, compute_queue (line 528), scan_vault (line 331). The CLI has no stored state: it reads and hashes every note at every run.'
+                },
+                {
+                    id: 'note-types',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Ask the Starter Kit for the note types',
+                    sub: 'One batch for all published notes, no cache',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust', 'wait'],
+                    what: 'Asks the Obsidian Starter Kit plugin, inside Obsidian (its API recognizeNoteTypes, no child process), for the note type of every published note, in one batch. While Obsidian indexes the notes, the question is asked again after 1 s, 2 s, 4 s and so on, up to 45 s; then the check is postponed and a quiet check runs again after 30 s. The plugin does not call osk-cli: only the Rust CLI does.',
+                    why: 'The manifest entry of a note holds its type (the site shows the type and builds the type hubs). Rule 23 (issue 224, issue 219): a passing state is retried with no message.',
+                    code: [
+                        'apps/plugin/src/app/starter-kit.ts, starterKitNoteTypes (lines 141-181), askOnce (lines 184-206), retries (lines 99-107, 153-179)',
+                        'apps/plugin/src/publishing/queue.ts, noteTypesOf (lines 347-359), call at lines 657-667'
+                    ],
+                    reads: 'The Starter Kit plugin (in memory, its note type registry).',
+                    writes: 'Nothing.',
+                    scratch:
+                        'The types of all published notes are asked again at every check, with no cache.',
+                    rust: 'cli/src/note_types.rs: runs osk-cli recognize as a child process (lines 332-339).'
+                },
+                {
+                    id: 'compare',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Compare with the manifest',
+                    sub: 'The lists of the queue: new, changed, to remove, older',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust'],
+                    what: 'Builds the link index again, applies the moves (rename journal), finds twins, then compares every published entry with its note: text, links, attachments, note type, post. Gives the lists: new, changed, technical updates, unchanged, to remove (missing or unpublished), older than the published version, and the pairings of moves. When guarded entries exist, every new and changed note is read again for its open hash.',
+                    why: 'Rule 19 (a removal is a choice), rule 22 (an older text is listed apart), rule 4 (guards), ADR 0007 (renames outside the notes).',
+                    code: [
+                        'apps/plugin/src/publishing/queue.ts, lists (lines 782-853), new notes and pairings (lines 964-998), LinkIndex.inParts (line 644), applyMoves (line 633)',
+                        'apps/plugin/src/publishing/tool.ts, statusOf (lines 851-876), openHashesOf (lines 910-927)'
+                    ],
+                    reads: 'The facts of the scan, the manifest.',
+                    writes: 'Nothing.',
+                    scratch:
+                        'The link index, the moves, the twins and the comparison of every published entry, at every check.',
+                    rust: 'cli/src/queue.rs, compute_queue (line 528).'
+                },
+                {
+                    id: 'save-state',
+                    phase: 'open',
+                    lane: 'store',
+                    title: 'Save the stored state',
+                    sub: 'Facts per file, manifest texts, the lists',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'Under the lock, writes the records of each file (stat and facts), the manifest texts with their commit, and the lists. Parts that did not change are not written again.',
+                    why: 'R121: the next check reads only what changed.',
+                    code: [
+                        'apps/plugin/src/publishing/stored-state.ts, save (lines 657-698)',
+                        'apps/plugin/src/publishing/tool.ts, saveStored (lines 740-754)'
+                    ],
+                    reads: 'The results of the check.',
+                    writes: '.git/vault-publish/check-*.json in the content store copy.',
+                    rust: 'None: the CLI keeps no state between runs (R97).'
+                },
+                {
+                    id: 'show-lists',
+                    phase: 'open',
+                    lane: 'plugin',
+                    title: 'Show the lists',
+                    sub: 'The ticks of the author are kept',
+                    t: {
+                        kind: 'unknown',
+                        note: 'PERF-01 is recorded in memory only (command "Show the measures").'
+                    },
+                    flags: [],
+                    what: 'Sets the queue and the time of the check, reconciles the ticks that the author made on the last known lists, and logs "Check done: n new, n changed, n to remove, n unchanged".',
+                    why: 'PUB-30, PUB-31.',
+                    code: ['apps/plugin/src/app/center.ts, #checkWith (lines 1877-1897)'],
+                    reads: 'The status of the check.',
+                    writes: 'The state of the view.'
+                },
+                // 2. In the center
+                {
+                    id: 'ticks',
+                    phase: 'center',
+                    lane: 'plugin',
+                    title: 'Ticks, lists, filters',
+                    sub: 'In memory only',
+                    t: {
+                        kind: 'unknown',
+                        note: 'PERF-07 (measure "filter") is recorded in memory only.'
+                    },
+                    flags: [],
+                    what: 'A tick, a pairing or an unpublish mark makes the plan of the choices again, in memory, with no file read. A switch of list only draws. A filter waits 120 ms after the last key, then draws.',
+                    why: 'Rule 7: the author chooses per note (publish, skip, unpublish).',
+                    code: [
+                        'apps/plugin/src/app/center.ts, choose (lines 827-835), plan (lines 838-857)',
+                        'apps/plugin/src/publishing/center.ts, planOfChoices (lines 139-155)',
+                        'apps/plugin/src/app/view.ts, filter (lines 446-452), list switch (lines 614-623)'
+                    ],
+                    reads: 'The queue in memory.',
+                    writes: 'The choices in memory.'
+                },
+                {
+                    id: 'edits-open',
+                    phase: 'center',
+                    lane: 'plugin',
+                    title: 'The author edits notes meanwhile',
+                    sub: 'Only marks the path, no new check',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'A rename, a change or a new file in the vault only marks its path as changed. No check runs by itself: the next check, or the check after a run, sees the change.',
+                    why: 'Rule 6: nothing goes live by itself.',
+                    code: [
+                        'apps/plugin/src/app/plugin.ts, vault events (lines 237-252, 262-286)',
+                        'apps/plugin/src/app/center.ts, noteChanged (lines 873-889)'
+                    ],
+                    reads: 'The events of Obsidian.',
+                    writes: 'A set of changed paths in memory.'
+                },
+                {
+                    id: 'refresh-btn',
+                    phase: 'center',
+                    lane: 'plugin',
+                    title: 'Refresh, Full check, Pull',
+                    sub: 'A new check; a full check reads every file',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat'],
+                    what: 'Refresh runs the same check as at the open. Full check removes the stored state first, so every file of the vault is read and hashed. Pull runs git pull --ff-only on the copy, then a check.',
+                    why: 'R121 (a full check on demand); the copy can lag behind another device.',
+                    code: [
+                        'apps/plugin/src/app/view.ts, buttons (lines 701-713)',
+                        'apps/plugin/src/app/center.ts, check (lines 1951-1957), fullCheck (lines 1963-1970), pull (lines 2762-2774)',
+                        'apps/plugin/src/publishing/node/device.ts, pullContentStore (lines 2060-2118)'
+                    ],
+                    reads: 'As the check.',
+                    writes: 'As the check; the pull moves the copy.',
+                    scratch: 'A full check reads every note of the vault.'
+                },
+                {
+                    id: 'device-settings',
+                    phase: 'center',
+                    lane: 'plugin',
+                    title: 'Settings of this machine',
+                    sub: 'Saved only; the next check reads them',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'The folders of the copy, of the attachments and of the clone of the deploys, the target file, the env file and the time limit of a deploy. A save runs no check; the Check button of the tab asks for a fresh one.',
+                    why: 'Issue 32 (the deploy after a push), issue 154 (where a publication goes).',
+                    code: [
+                        'apps/plugin/src/app/settings.ts (lines 9-72)',
+                        'apps/plugin/src/app/plugin.ts, saveSettings (lines 819-821), Check button (lines 863-876)'
+                    ],
+                    reads: 'The settings tab.',
+                    writes: 'The local storage of Obsidian (never the vault).'
+                },
+                {
+                    id: 'store-settings',
+                    phase: 'center',
+                    lane: 'store',
+                    title: 'Change a setting of the content store',
+                    sub: 'Deny, noindex, ignore a canvas (issue 220)',
+                    t: {
+                        kind: 'unknown',
+                        note: 'Real vault: unknown today (issue 220 is open). Before the fix of issue 207 the author measured about 2 minutes of a blocked center before the review showed. After it, on an invented corpus of 20,735 notes: review 5.4 s, change 6.4 s (issue 207).'
+                    },
+                    flags: ['repeat', 'rust', 'wait'],
+                    what: 'The review: a check of the copy with no fetch, the seal check, and two or more full scans of the vault (with the stored records, no note types) to show what the change would do. On confirm: the lock, a fetch that must succeed, the scans again, a write of configuration.json, a sealed commit and a push. Then a new check of the whole vault.',
+                    why: 'Rule 4: the guards win, and a note that comes under a guard leaves at the next publication. Rule 21: the commit is sealed. Issue 220: this takes far too long.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, reviewSetting (lines 2536-2544), changeSetting (lines 2649-2672)',
+                        'apps/plugin/src/publishing/tool.ts, reviewStoreSetting (lines 4641-4665), changeStoreSetting (line 4680 on), scansOfOneRead (lines 3642-3718), checkEdit (line 3902 on), commitEvent (about lines 4130-4200)'
+                    ],
+                    reads: 'The vault (full listing), the copy, GitHub.',
+                    writes: 'configuration.json, a sealed commit, a push to GitHub.',
+                    scratch:
+                        'A settings change, which changes the bytes of no note, runs 2 or more full scans, a fetch, a commit and a push, then a full check: about 4 scans of the vault for one line of configuration.',
+                    rust: 'Business rule 17: the files that an edit of the guards writes (configuration.json, edits.json, the ignore property) have parity; see cli/src/edits.rs and cli/src/configuration.rs.'
+                },
+                {
+                    id: 'dry-run',
+                    phase: 'center',
+                    lane: 'plugin',
+                    title: 'Dry run',
+                    sub: 'The plan of the ticks, written nowhere',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust'],
+                    what: 'Makes the plan from the vault, as the Publish click does, and shows it. It writes only the frozen lists that its refresh updates.',
+                    why: 'PUB-33, R71.',
+                    code: ['apps/plugin/src/app/center.ts, dryRun (lines 1991-2012)'],
+                    reads: 'As the plan of a publication.',
+                    writes: 'The frozen lists.',
+                    scratch: 'One to three full scans, as the plan of a publication.',
+                    rust: 'cli/src/tool.rs, plan (line 1045).'
+                },
+                // 3. Publish
+                {
+                    id: 'click',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'Click on Publish',
+                    sub: 'The expected plan, from the lists in memory',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'Starts the activity "publishing". The expected plan comes from the lists and the ticks in memory. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
+                    why: 'PUB-34: the plan is made again from the vault; when it differs from the label, nothing is published. Rule 23 (issue 219).',
+                    code: [
+                        'apps/plugin/src/app/view.ts, line 1394',
+                        'apps/plugin/src/app/center.ts, publish (lines 2017-2042), #publishOnce (lines 2045-2120), #waitForIndex (lines 1746-1769)'
+                    ],
+                    reads: 'The state in memory.',
+                    writes: 'Nothing yet.'
+                },
+                {
+                    id: 'plan',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'Make the plan again from the vault',
+                    sub: '1 to 3 full scans, planned notes read and cleaned',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust'],
+                    what: 'A full scan with a fetch ("try"), with the stored state. If the named or planned notes differ from their records, a second full scan with no stored state (every file read). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, a third full scan. Then the plan: every planned note and its attachments are read and hashed in full, cleaned, and get their fingerprint. If the plan is not the plan of the label, the run stops and shows the new plan.',
+                    why: 'PUB-34 and issue 111: never publish a text that the author did not see. Rule 17: the plan is a parity output.',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, plan (lines 1366-1451), recordFor (lines 1117-1143), recordsDiffer (lines 1150-1184), serializer refresh (lines 1394-1418), recordOf (lines 1187-1347), readNotes (lines 989-1031)',
+                        'apps/plugin/src/publishing/plan.ts, computePlan (lines 191, 495)',
+                        'apps/plugin/src/publishing/clean.ts, cleanNote'
+                    ],
+                    reads: 'The whole vault tree, GitHub (fetch), the planned notes and their attachments in full.',
+                    writes: 'The stored plan (a sha256 of the record) in the copy.',
+                    scratch:
+                        'One to three full scans of the vault and a fetch, a few seconds after the check that made the lists.',
+                    rust: 'cli/src/tool.rs, plan (line 1045), record_for (line 544); cli/src/plan.rs, compute_plan (line 230); cli/src/clean.rs, clean_note (line 54), fingerprint_of (line 46).'
+                },
+                {
+                    id: 'guards',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'The guards',
+                    sub: 'Deny list, publish_ignore, ignored paths, forced removals',
+                    t: { kind: 'unknown' },
+                    flags: ['rust'],
+                    what: 'A note in a deny-list folder is never scanned as a candidate. A note with publish_ignore, or a file on the list of ignored vault paths (for example a canvas), is excluded. Published files that came under a guard are forced removals, written first; if that removal fails, nothing is published. noindex is not a guard of the plugin: the configuration carries the noindex folders, and the site reads publish_noindex and those folders at build time (apps/site/src/noindex.ts).',
+                    why: 'Rules 2, 3 and 4 (the guards win, forced removal, R64, R129). ADR 0011: guards only, no content checks.',
+                    code: [
+                        'apps/plugin/src/publishing/guards.ts, guardOfPath (lines 13-17), publish_ignore (line 31)',
+                        'apps/plugin/src/publishing/queue.ts, deny list in scanVault (line 386), ignore property (line 556), ignoredPathsAfterMoves (lines 620-629)',
+                        'apps/plugin/src/publishing/plan.ts, forced removals (lines 556-568)',
+                        'apps/plugin/src/publishing/tool.ts, written first in writeAll (lines 2512-2530)'
+                    ],
+                    reads: 'configuration.json, the properties of the notes (from the scan).',
+                    writes: 'Nothing by itself.',
+                    rust: 'cli/src/guards.rs, cli/src/plan.rs.'
+                },
+                {
+                    id: 'apply-scan',
+                    phase: 'publish',
+                    lane: 'store',
+                    title: 'Lock, recover, scan again',
+                    sub: 'A fetch that must succeed, and one more full scan',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat', 'rust'],
+                    what: 'Takes the lock of the copy, recovers a run that stopped halfway, then one more full scan with a fetch that must succeed. If the record differs from the stored plan, the run stops as stale.',
+                    why: 'Rule 21 and the run journal: never write on a state that moved.',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, publish (line 2733), withLock (line 518), apply (line 3221), recordFor "must" (line 3235)'
+                    ],
+                    reads: 'GitHub, the whole vault tree.',
+                    writes: 'The lock.',
+                    scratch:
+                        'The third (or fourth, or fifth) full scan of the vault and the second fetch since the click.',
+                    rust: 'cli/src/tool.rs, publish (line 2835), apply (line 2971).'
+                },
+                {
+                    id: 'originals',
+                    phase: 'publish',
+                    lane: 'search',
+                    title: 'Check the posts of the main site',
+                    sub: 'Rule 20: one HTTPS request per note with a post',
+                    t: { kind: 'unknown' },
+                    flags: ['rust'],
+                    what: 'For each published or updated note that names a post of the main site, an HTTPS GET checks that the post answers 200 and names itself. Four at a time, 10 s limit each, 5 redirects, 1 MB. A failure never stops the publication: the note becomes noindex and the report lists it.',
+                    why: 'Rule 20 (ADR 0010, R90): the main site is the original.',
+                    code: [
+                        'apps/plugin/src/publishing/originals.ts, checkOriginals (lines 509-563), called in applyCurrent (tool.ts line 3306)',
+                        'apps/plugin/src/publishing/node/main-site.ts (lines 47-159)'
+                    ],
+                    reads: 'The main site, over HTTPS.',
+                    writes: 'The verified state in the manifest entries.',
+                    rust: 'cli/src/originals.rs (curl), cli/src/tool.rs, check_originals (line 2791).'
+                },
+                {
+                    id: 'write',
+                    phase: 'publish',
+                    lane: 'store',
+                    title: 'Write into the copy',
+                    sub: 'Cleaned notes, canvases, attachments, manifest, fingerprints',
+                    t: {
+                        kind: 'unknown',
+                        note: 'The write ended at 15:33:54 (the time of the content store commit); its start is not known.'
+                    },
+                    flags: ['rust'],
+                    what: 'Writes the run journal, then the moves, the forced removals, the cleaned canvases, and for each note: its new attachments (read and hashed again, then copied by their sha256 key into the attachment folder, not into git), its cleaned note and its manifest entry with the fingerprints of its last 10 texts. Then renames.json, configuration.json, edits.json and withdrawn.json. A file whose bytes did not change is not written.',
+                    why: 'Rule 17 (parity of cleaned notes, canvases and manifest), rule 18 (the raw Markdown is the cleaned note), rule 22 (fingerprints, R108).',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, applyCurrent (lines 3267-3420), writeAll (lines 2378-2719), uploads.upload (lines 1907-1932), entryOf (lines 1658-1718), Backup.apply (lines 1559-1588)'
+                    ],
+                    reads: 'The planned notes and attachments.',
+                    writes: 'notes/, canvases/, manifest/ and the JSON files of the copy; the attachment folder.',
+                    rust: 'cli/src/tool.rs, apply_current (line 3002), write_all (line 2651).'
+                },
+                {
+                    id: 'seal-commit',
+                    phase: 'publish',
+                    lane: 'store',
+                    title: 'The seal commit',
+                    sub: 'Rule 21: HMAC over the whole tree listing',
+                    t: { kind: 'unknown' },
+                    flags: ['rust'],
+                    what: 'git add and git commit of the changed paths only, then a check that the commit holds exactly those paths. The seal: git ls-tree -r of the whole tree, a sha256 of that listing, an HMAC with the seal key over the parents and that digest, then commit-tree and update-ref. It uses git object ids, so file contents are not hashed again.',
+                    why: 'Business rule 21 (R104).',
+                    code: [
+                        'apps/plugin/src/publishing/node/device.ts, commitAndPush (lines 1263-1454)',
+                        'apps/plugin/src/publishing/seal.ts, the seal (lines 151-176)'
+                    ],
+                    reads: 'The git index and tree.',
+                    writes: 'One sealed commit on main of the copy.',
+                    rust: 'cli/src/tool.rs, commit_sealed (line 2638); cli/src/device.rs, commit_and_push (line 1407); cli/src/seal.rs, seal_of (line 272).'
+                },
+                {
+                    id: 'push',
+                    phase: 'publish',
+                    lane: 'store',
+                    title: 'Push to GitHub',
+                    sub: 'Never forced, 10-minute limit',
+                    t: {
+                        kind: 'group',
+                        note: 'Inside the 466 s between the end of the write and the start of the deploy; its own share is not measured.'
+                    },
+                    flags: ['rust'],
+                    what: 'git push origin <commit>:refs/heads/main. If GitHub refuses or the time runs out, the commit is undone, the attachments are taken back, and nothing is published. No retry.',
+                    why: 'The content store is the input of every build (ADR 0002, ADR 0006).',
+                    code: [
+                        'apps/plugin/src/publishing/node/device.ts, push (lines 585-599), PUSH_LIMIT (line 375)',
+                        'apps/plugin/src/publishing/tool.ts, failure path (lines 3348-3366)'
+                    ],
+                    reads: 'The new commit.',
+                    writes: 'main of the content store on GitHub.',
+                    rust: 'cli/src/device.rs, commit_and_push (line 1407).'
+                },
+                {
+                    id: 'props',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'Write the state back into the vault',
+                    sub: 'public_note on new and removed notes',
+                    t: { kind: 'group', note: 'Inside the 466 s; its own share is not measured.' },
+                    flags: ['rust'],
+                    what: 'Goes over every scanned note and corrects public_note where it is wrong (new notes, removed notes, any other mismatch): each is read and hashed again, then edited as text through Obsidian (open editors are saved first, 60 s limit; then app.vault.process).',
+                    why: 'ADR 0008 and rule 2: public_note records the result; the tool never reads it as an input.',
+                    code: [
+                        'apps/plugin/src/publishing/tool.ts, correctState (lines 1761-1795), writeState (lines 1801-1832)',
+                        'apps/plugin/src/app/editor-writes.ts (lines 45-84)'
+                    ],
+                    reads: 'The notes whose state is wrong.',
+                    writes: 'Their properties in the vault.',
+                    rust: 'cli/src/tool.rs, correct_state (line 2304).'
+                },
+                {
+                    id: 'storage-clean',
+                    phase: 'publish',
+                    lane: 'store',
+                    title: 'Clean the attachment folder',
+                    sub: 'Lists the whole folder',
+                    t: { kind: 'group', note: 'Inside the 466 s; its own share is not measured.' },
+                    flags: ['repeat', 'rust'],
+                    what: 'Lists the whole attachment folder and removes the keys that no published note uses; uploads again a file that is missing.',
+                    why: 'Rule 19 (R88, issue 132): an attachment that no published note uses leaves by itself.',
+                    code: ['apps/plugin/src/publishing/tool.ts, cleanStorage (lines 2016-2036)'],
+                    reads: 'The whole attachment folder, the manifest.',
+                    writes: 'Removals in the attachment folder.',
+                    scratch: 'The whole folder is listed at every publication.',
+                    rust: 'cli/src/tool.rs, clean_storage (line 1992).'
+                },
+                {
+                    id: 'check-after',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'The check after the run',
+                    sub: 'The same full check as at the open; the deploy waits for it',
+                    t: {
+                        kind: 'measured',
+                        s: 466,
+                        text: '466 s with the 3 steps before',
+                        src: 'plugin',
+                        note: '7.8 minutes passed between the end of the write (15:33:54) and the start of the deploy (15:41:40). They hold the push, the writes into the vault, the cleanup of the attachment folder and this check. The split is not measured.'
+                    },
+                    flags: ['repeat', 'wait'],
+                    what: 'publish() runs #run(..., "author"): at the end of the work, #run awaits a full check (lock, fetch, seal walk, scan of the vault, note types, comparison, save) in the same activity. The notes whose public_note was just written have a new modification time, so they are read again. Only when #run returns does publish() call #deploy. The issue calls this wait "the refresh of the lists"; in the code it is this check. The Dataview list refresh (next box) is a separate activity and is not awaited.',
+                    why: 'center.ts: "a run that changed the copy makes the queue old, and no other activity may start between the run and its check." The deploy does not need this check: it reads the pushed commit.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, publish (lines 2017-2042): await this.#run(..., "author") then void this.#deploy(...)',
+                        'apps/plugin/src/app/center.ts, #run (lines 1441-1575), the check at lines 1531-1534'
+                    ],
+                    reads: 'As the check at the open.',
+                    writes: 'As the check at the open.',
+                    scratch:
+                        'The fourth to sixth full scan of the vault and the third fetch of the publication. The deploy waits for all of it.'
+                },
+                {
+                    id: 'refresh-after',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'Refresh the lists of Dataview',
+                    sub: 'Not awaited: runs beside the deploy',
+                    t: { kind: 'unknown' },
+                    flags: ['wait'],
+                    what: 'Starts after the check, as its own activity. Waits up to 30 s for the index of Obsidian, then asks the Dataview Serializer to refresh the notes whose list reads the publication (10-minute limit).',
+                    why: 'R84, R131: the lists in notes that read public_note must show the new state.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, #refreshAfter (line 1103), started at lines 1565-1569, INDEX_LIMIT (line 1148)',
+                        'apps/plugin/src/publishing/after.ts, refreshAfterRun (line 276)',
+                        'apps/plugin/src/publishing/changed-lists.ts'
+                    ],
+                    reads: 'The notes with a list that reads the publication.',
+                    writes: 'Those notes (through the serializer).',
+                    rust: 'None (the CLI has no serializer refresh).'
+                },
+                {
+                    id: 'deploy-start',
+                    phase: 'publish',
+                    lane: 'plugin',
+                    title: 'Start the deploy',
+                    sub: 'A child process; one deploy at a time',
+                    t: { kind: 'unknown' },
+                    flags: ['rust', 'wait'],
+                    what: 'Runs bun [--env-file=...] run deploy --from-main --target <file> --content-store <copy> --attachments <folder> in the clone of the deploys (a setting), with no shell. The seal key is added and GIT_ variables are removed. Default limit 30 minutes; on time-out or a stop, the whole process tree is killed. A second request while one runs is merged into one pending deploy. The plugin does not wait: it reads the last line DEPLOY-RESULT {json} when the process ends.',
+                    why: 'Issue 32, decision R76: the content build runs on the machine that publishes, never in the public CI. BUILD-02, PUB-42.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, #deploy (lines 1374-1400), #startDeploy (lines 1402-1428)',
+                        'apps/plugin/src/app/plugin.ts (lines 205-218)',
+                        'apps/plugin/src/publishing/deploy.ts, deployCommandOf (lines 287-338), reportOfRun (lines 510-556)',
+                        'apps/plugin/src/app/deploy.ts, spawn (lines 112-189)'
+                    ],
+                    reads: 'The settings of this machine.',
+                    writes: '.git/vault-publish/deploy-running/<pid>, deploy-report.json.',
+                    rust: 'cli/src/deploy.rs, deploy_command (lines 357-438), run_deploy (line 678); cli/src/deploying.rs (MCP, in the background). The CLI publish runs the deploy and waits for it.'
+                },
+                // 4. Deploy
+                {
+                    id: 'deploy-lock',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'The lock of the deploys',
+                    sub: 'One deploy per target on this machine',
+                    t: {
+                        kind: 'group',
+                        note: 'Inside the 29 s from the deploy start (15:41:40) to the build start (15:42:09) of the real deploy.'
+                    },
+                    flags: [],
+                    what: 'An atomic lock file (a temporary file linked to the lock name) with the pid and the start time. A lock whose process is dead, or older than 25 hours, is taken over. The restart of --from-main runs under the lock of its parent.',
+                    why: 'Two deploys must never race on one Worker.',
+                    code: [
+                        'scripts/deploy.ts, lockFileOf (lines 156-158), underLock (lines 165-184)',
+                        'apps/site/worker/deploy-lock.ts, takeDeployLock (lines 202-241)'
+                    ],
+                    reads: '.cache/deploy/<worker>/lock',
+                    writes: 'The lock.'
+                },
+                {
+                    id: 'from-main',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: '--from-main',
+                    sub: 'git fetch, pull, bun install, restart',
+                    t: {
+                        kind: 'group',
+                        note: 'Inside the 29 s before the build of the real deploy.'
+                    },
+                    flags: ['repeat'],
+                    what: 'Checks that the clone of the deploys is clean and on main, git fetch, git pull --ff-only, checks that HEAD is origin/main, bun install --frozen-lockfile, then runs the deploy script again without the flag, so the new code runs.',
+                    why: 'The deploy always runs the last code of main (issue 32).',
+                    code: ['scripts/deploy.ts, fromMain (lines 197-255)'],
+                    reads: 'GitHub (the site repository), the lock file of bun.',
+                    writes: 'The clone of the deploys, node_modules.',
+                    scratch: 'A fetch and an install at every deploy, also when main did not move.'
+                },
+                {
+                    id: 'inspect',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Inspect the copy and check the seal',
+                    sub: 'Rule 21; the takedown path; the withdrawn files',
+                    t: {
+                        kind: 'measured',
+                        s: 14,
+                        text: '14 s (dry run)',
+                        src: 'dry',
+                        note: 'Step 1 of the inventory: the fetch, the seal check and the list of the withdrawn files (corrected in the comment "Corrections"). In the real deploy it is inside the 29 s before the build.'
+                    },
+                    flags: [],
+                    what: 'git fetch of the content store into refs/deploy/origin-main; the copy must be clean and at that ref. The seal of the copy is checked; the live record of the host gives the lower bound. A takedown on a state with no seal builds a separate folder: the last trusted sealed state without the files that the last commit removed. Otherwise every deploy builds a sealed state only. Reads withdrawn.json.',
+                    why: 'Business rule 21 (R104), rule 16 (a takedown removes everything and never waits).',
+                    code: [
+                        'apps/site/worker/content-copy.ts, inspectContentCopy (lines 119-138), checkContentCopy (lines 83-110), sealOfCopy (lines 164-189), takedownStore (lines 199-271), withdrawnAttachmentKeys (lines 910-917)',
+                        'scripts/deploy.ts, liveSourceOf (lines 146-153), takedown (lines 342-385)'
+                    ],
+                    reads: 'GitHub, the git history of the copy, the live deployment record.',
+                    writes: 'refs/deploy/origin-main; on a takedown, .cache/deploy/<worker>/takedown-store.'
+                },
+                {
+                    id: 'r2-list',
+                    phase: 'deploy',
+                    lane: 'cloud',
+                    title: 'List R2 and remove what must go',
+                    sub: 'The whole bucket, the whole git history',
+                    t: {
+                        kind: 'group',
+                        note: 'Inside the 29 s before the build of the real deploy.'
+                    },
+                    flags: ['repeat'],
+                    what: 'Lists the whole R2 bucket, 1,000 objects per page. Removes at once the withdrawn files and the files of a forced removal, with their variants. The removed attachment keys come from a walk of the whole git history of the copy. The used keys come from the manifest, which the deploy reads four times (no memo).',
+                    why: 'Rule 16 and R78: the images of a takedown or a forced removal leave the object storage at once, also when the deployment fails.',
+                    code: [
+                        'apps/site/worker/r2.ts, r2Storage (lines 121-244), list',
+                        'apps/site/worker/release.ts, removeWithdrawn (lines 870-880), removeForced (lines 811-863)',
+                        'apps/site/worker/content-copy.ts, removedAttachmentKeys (lines 837-871)',
+                        'apps/site/worker/deployment.ts, usedAttachmentKeys (lines 577-589), releaseImages (lines 617-646)'
+                    ],
+                    reads: 'The R2 bucket listing, the git history, manifest/ (four times).',
+                    writes: 'Removals in R2.',
+                    scratch:
+                        'The full bucket listing, the walk of the whole git history and four reads of the manifest, at every deploy.'
+                },
+                {
+                    id: 'upload',
+                    phase: 'deploy',
+                    lane: 'cloud',
+                    title: 'Upload the attachments to R2',
+                    sub: 'Only the keys that R2 lacks',
+                    t: {
+                        kind: 'group',
+                        note: 'Inside the 29 s before the build of the real deploy. Not in a dry run.'
+                    },
+                    flags: [],
+                    what: 'For each used key that the listing lacks: a check that the file exists and its size, a read, a sha256 check against its key, then a PUT through the Cloudflare REST API, 8 at a time, with up to 10 retries on 429.',
+                    why: 'Attachments live in R2, not in the static assets (the 25 MiB file limit, the file count).',
+                    code: [
+                        'apps/site/worker/release.ts, upload (lines 1246-1287), PARALLEL (line 367)',
+                        'apps/site/worker/r2.ts (lines 121-244)'
+                    ],
+                    reads: 'The attachment folder.',
+                    writes: 'New objects in R2.'
+                },
+                {
+                    id: 'variants',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Image variants',
+                    sub: 'Only the variants that R2 lacks; R2 is the cache',
+                    t: {
+                        kind: 'group',
+                        note: 'Inside the 29 s before the build of the real deploy. The 68 s "tail" of the dry run is an artifact: with no access to the host, the dry run sees no stored variant (issue 232, "Corrections").'
+                    },
+                    flags: [],
+                    what: 'From the manifest, the WebP variants of each image (sharp, quality 75, effort 4). An image is encoded only when one of its variant keys is missing from the R2 listing of this run. Its source is checked by sha256. Four at a time; images over 16 MP one at a time; 10-minute limit. No local cache.',
+                    why: 'Issue 87, R92: an image offers its variants with srcset.',
+                    code: [
+                        'apps/site/worker/release.ts, makeVariants (lines 1337-1455), VARIANT_TIME_LIMIT (line 1299)',
+                        'apps/site/worker/image-variants.ts, encodeVariants (lines 93-162)'
+                    ],
+                    reads: 'The images of the attachment folder, the R2 listing.',
+                    writes: 'New variants in R2.'
+                },
+                {
+                    id: 'build-start',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Start the Astro build',
+                    sub: 'The output folder is emptied first',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat'],
+                    what: 'bun run build:site, that is astro build in apps/site, with CONTENT_STORE (the copy, or the takedown folder), LINK_PREVIEWS=fetch, the analytics settings and an 8 GB heap. Astro empties apps/site/dist before it writes: the 1.6 GB output of the last deploy is deleted.',
+                    why: 'R76: the build runs on the machine that publishes.',
+                    code: [
+                        'scripts/deploy.ts, the build port (lines 448-481)',
+                        'apps/site/worker/deployment.ts, buildHeapVariable (lines 545-554)',
+                        'apps/site/node_modules/astro/dist/core/build/static-build.js, emptyDir (line 67)'
+                    ],
+                    reads: 'The code of the site.',
+                    writes: 'An empty apps/site/dist.',
+                    scratch:
+                        '74,045 files are deleted, to be written again a few minutes later, almost all with the same bytes.'
+                },
+                {
+                    id: 'sync',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Content sync',
+                    sub: 'About 20,800 notes into the Astro data store',
+                    t: {
+                        kind: 'measured',
+                        s: 80,
+                        text: '80 s (cold)',
+                        src: 'dry',
+                        note: 'Cold cache. The warm time is not measured: the data store lives in apps/site/node_modules/.astro/ of the clone of the deploys and the deploy does not clear it.'
+                    },
+                    flags: ['repeat'],
+                    what: 'The content collection (a glob loader of **/*.md under notes/ of the copy) loads every cleaned note. Astro keeps the markup of a note between two builds as long as its text is the same (the data store), and MARKUP_VERSION clears it.',
+                    why: 'One page per published note (ADR 0005: the vault path is the URL).',
+                    code: [
+                        'apps/site/src/content.config.ts',
+                        'apps/site/src/content-store.ts, notesFolder (lines 38-44)',
+                        'apps/site/src/rendering/markup.ts (MARKUP_VERSION)'
+                    ],
+                    reads: 'Every cleaned note of the copy.',
+                    writes: 'apps/site/node_modules/.astro/data-store.json',
+                    scratch:
+                        'Every note is read and checked against the data store at every build. How much the warm store saves is not measured.'
+                },
+                {
+                    id: 'bundles',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Bundles (Vite)',
+                    sub: 'Scripts and styles',
+                    t: { kind: 'measured', s: 9, text: '9 s', src: 'dry' },
+                    flags: ['repeat'],
+                    what: 'Vite bundles the scripts and the styles (Tailwind) of the site. A script module is always a file, never inline.',
+                    why: 'astro.config.ts, vite.build.assetsInlineLimit (NEWS-04).',
+                    code: ['apps/site/astro.config.ts'],
+                    reads: 'The code of the site.',
+                    writes: 'The bundles in dist.',
+                    scratch: 'Built again at every deploy, also when the code did not change.'
+                },
+                {
+                    id: 'render',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Render all pages',
+                    sub: '27,391 pages, one at a time',
+                    t: {
+                        kind: 'measured',
+                        s: 318,
+                        text: '318 s',
+                        src: 'dry',
+                        note: 'About 1.5 cores of 16, about 11.6 ms per page. In the real deploy: one Node process at about one core and 4.7 GB of memory (issue 232, "First measure").'
+                    },
+                    flags: ['repeat'],
+                    what: 'Renders every page: the note pages (each with its backlinks, related notes, outline and inline scripts), the canvas pages, the Markdown forms (-/md/), the type hubs, the tag pages, the recent lists, the folder pages, the sitemaps, llms.txt and the resolver map. astro.config.ts sets no build.concurrency, so Astro renders one page at a time (its default is 1). Astro 7.4 has an experimental incremental build; it is off. About 23 KB of each note page is inline script: about 460 MB of each build is the same script, written about 20,800 times (a decision to move it to a shared file is on a branch, not on main).',
+                    why: 'A static site; one page per note (ADR 0005); the page step of each build (MOD-06, issue 48) is also the link index.',
+                    code: [
+                        'apps/site/astro.config.ts (build: { format: "file" }, no concurrency)',
+                        'apps/site/src/rendering/page.ts (SitePages)',
+                        'apps/site/src/published-site.ts (a memo for one build only, lines 777-797)',
+                        'apps/site/src/pages/'
+                    ],
+                    reads: 'The data store, the manifest, the resolver.',
+                    writes: '27,391 HTML pages (1,434 MB) and 20,802 Markdown files (68 MB).',
+                    scratch:
+                        'Every page of the site, for any change. One note changes; 27,391 pages are rendered and written.'
+                },
+                {
+                    id: 'previews',
+                    phase: 'deploy',
+                    lane: 'search',
+                    title: 'Link previews',
+                    sub: 'Fetch what the cache lacks; copy images',
+                    t: { kind: 'unknown', note: 'Not listed apart in the inventory.' },
+                    flags: ['repeat'],
+                    what: 'With LINK_PREVIEWS=fetch, the build reads the cache of the previews of link cards and fetches what it lacks from the linked sites. After the build, it reads every HTML file of the output (64 at a time) and copies the images that the pages name from the cache into the output.',
+                    why: 'CARD-06, CARD-07, CARD-09, issue 86.',
+                    code: [
+                        'apps/site/src/link-previews/build-previews.ts, linkPreviewFiles (lines 100-111), copyPreviewImages (lines 70-97)'
+                    ],
+                    reads: 'Every HTML file of the output, the cache apps/site/.cache/link-previews, other sites.',
+                    writes: 'Preview images in dist.',
+                    scratch:
+                        'Every HTML file of the output is read again. The preview cache itself is kept.'
+                },
+                {
+                    id: 'site-checks',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Site checks',
+                    sub: 'Titles, descriptions, reach, links',
+                    t: { kind: 'measured', s: 20, text: '20 s', src: 'dry' },
+                    flags: ['repeat'],
+                    what: 'Reads the resolver map, every page of the map, the sitemaps, the llms files and the 404 page. A missing title or description, or a shared title, stops the build; a shared description, a note more than four links from the home page and a link to no page are warnings.',
+                    why: 'IDX-04, IDX-05, NAV-07, R61, R65, R102; rule 16 (a removal never blocks a build).',
+                    code: ['apps/site/src/site-checks.ts, siteChecks (lines 267-347)'],
+                    reads: 'Every page of the output.',
+                    writes: 'Warnings, or a stop.',
+                    scratch:
+                        'Every page is read and checked again, also the ones whose inputs did not change.'
+                },
+                {
+                    id: 'search-index',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Search index (Pagefind)',
+                    sub: 'The full text of 20,802 pages, from nothing',
+                    t: {
+                        kind: 'measured',
+                        s: 116,
+                        text: '116 s',
+                        src: 'dry',
+                        note: 'One core. The build peaked at 9.2 GB of memory in this run. Pagefind has no incremental mode (issue 232, "Corrections").'
+                    },
+                    flags: ['repeat'],
+                    what: 'Removes the index folder, creates a Pagefind index, adds every note and canvas page (read from disk), and writes the index: 23,075 files (fragments and index, 61 MB).',
+                    why: 'SRCH-01, R63: full-text search with no server.',
+                    code: [
+                        'apps/site/src/search/search-index.ts, searchIndex (lines 71-81), writeFullTextIndex (lines 36-68)'
+                    ],
+                    reads: 'Every note and canvas page of the output.',
+                    writes: '23,075 search files.',
+                    scratch:
+                        'The whole index from nothing at every build; most of its 23,075 files come out the same.'
+                },
+                {
+                    id: 'self-contained',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Self-contained error page',
+                    sub: 'Styles inline in 500.html',
+                    t: {
+                        kind: 'group',
+                        s: 22,
+                        text: 'part of 22 s',
+                        src: 'dry',
+                        note: 'The inventory gives 22 s for the page policy, the resolver map and the other end hooks together.'
+                    },
+                    flags: [],
+                    what: 'Puts the style sheets into 500.html and stops the build if the page still names another file of the release.',
+                    why: 'URL-33, NAV-20, R64.',
+                    code: ['apps/site/src/self-contained.ts, selfContainedPages (lines 164-185)'],
+                    reads: '500.html and its styles.',
+                    writes: '500.html.'
+                },
+                {
+                    id: 'page-policy',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Page policy (CSP)',
+                    sub: 'Hashes of the inline scripts of every page',
+                    t: { kind: 'group', s: 22, text: 'part of 22 s', src: 'dry' },
+                    flags: ['repeat'],
+                    what: 'Reads every HTML file but 500.html (64 at a time), parses the ones with a style attribute, collects the hashes of the inline scripts and styles, and writes the page policy file that the Worker gives to every page.',
+                    why: 'SEC-01, issue 79: a Content Security Policy as strict as the features allow.',
+                    code: [
+                        'apps/site/src/page-policy.ts, pagePolicyFile (lines 161-170), writePagePolicy (lines 135-158)'
+                    ],
+                    reads: 'Every HTML file of the output.',
+                    writes: 'The page policy file.',
+                    scratch:
+                        'The third full read of the HTML output in this build (after the link previews and the site checks).'
+                },
+                {
+                    id: 'sw',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Service worker',
+                    sub: 'A version from the offline page and all paths',
+                    t: { kind: 'group', s: 22, text: 'part of 22 s', src: 'dry' },
+                    flags: [],
+                    what: 'Writes -/sw.js with a version: a hash of the offline page, of the code of the worker and of the paths of all published pages. A release that adds or removes a page is a new version.',
+                    why: 'Issue 109, R118; rules 4 and 16 (a removed page leaves the reader caches).',
+                    code: ['apps/site/src/pwa/worker-file.ts, serviceWorkerFile (lines 58-75)'],
+                    reads: 'The offline page, the resolver map.',
+                    writes: '-/sw.js'
+                },
+                {
+                    id: 'map-parts',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Resolver map parts',
+                    sub: 'The whole map cut into a head and parts',
+                    t: { kind: 'group', s: 22, text: 'part of 22 s', src: 'dry' },
+                    flags: ['repeat'],
+                    what: 'Reads the whole resolver map, removes the parts folder, and writes the head and the parts that the Worker reads.',
+                    why: 'Issue 121, R94: the Worker loads only the part of a path.',
+                    code: [
+                        'apps/site/src/map-parts.ts, resolverMapParts (lines 34-43), writeMapParts (lines 20-31)'
+                    ],
+                    reads: '-/resolver-map.json',
+                    writes: '-/resolver-map/ (head and parts).',
+                    scratch: 'All parts are written again.'
+                },
+                {
+                    id: 'sounds',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Sounds of the music blocks',
+                    sub: 'Copy of the instrument files',
+                    t: { kind: 'group', s: 22, text: 'part of 22 s', src: 'dry' },
+                    flags: ['repeat'],
+                    what: 'Copies the folder of instrument sounds from the installed package into the output.',
+                    why: 'REN-07, PERF-21.',
+                    code: ['apps/site/src/music/sounds-integration.ts, soundsFolder (lines 21-31)'],
+                    reads: 'The installed sound package.',
+                    writes: 'The sounds in dist.',
+                    scratch: 'The same files are copied at every build.'
+                },
+                {
+                    id: 'output-checks',
+                    phase: 'deploy',
+                    lane: 'build',
+                    title: 'Check the output, write the record',
+                    sub: 'A stat of every file; the 100,000-file limit',
+                    t: { kind: 'unknown' },
+                    flags: ['repeat'],
+                    what: 'Reads the map head and every map part, writes _headers, .assetsignore (the whole map is not uploaded) and the deployment record (builtAt). Then a recursive listing and a stat of every file of the output, against the limits of the host: 100,000 files and 25 MiB per file. The output had 74,045 files (74 % of the limit). The warning from 90,000 files is decided (issue 232) but not in the code at this commit.',
+                    why: 'Cloudflare refuses a deploy with more than 100,000 files; nothing goes live then.',
+                    code: [
+                        'apps/site/worker/release.ts (lines 1085-1115)',
+                        'apps/site/worker/deployment.ts, checkOutput (lines 217-254), checkOutputLimits (lines 364-399), HOST_LIMITS (line 346)'
+                    ],
+                    reads: 'Every file of the output (stat).',
+                    writes: '_headers, .assetsignore, -/deployment.json',
+                    scratch: 'A stat of all 74,045 files.'
+                },
+                {
+                    id: 'recheck',
+                    phase: 'deploy',
+                    lane: 'cloud',
+                    title: 'Check the copy and the live release again',
+                    sub: 'Read the live record and sitemaps',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'Checks the copy again, reads the live deployment record again (no other release went live meanwhile), and reads the live sitemaps for IndexNow.',
+                    why: 'R104; IndexNow sends only what changed.',
+                    code: ['apps/site/worker/release.ts (lines 1128-1156)'],
+                    reads: 'The copy, the live site.',
+                    writes: 'Nothing.'
+                },
+                {
+                    id: 'wrangler',
+                    phase: 'deploy',
+                    lane: 'cloud',
+                    title: 'Wrangler deploy: assets and Worker',
+                    sub: 'Reads and hashes 74,070 files, uploads the changed ones',
+                    t: {
+                        kind: 'measured',
+                        s: 22,
+                        text: '22 s (dry run, no upload)',
+                        src: 'dry',
+                        note: 'Wrangler reads 74,070 files and bundles the Worker in 22 s in the dry run. The upload of a real deploy is not measured.'
+                    },
+                    flags: ['repeat'],
+                    what: 'Writes wrangler.json (assets = dist with the binding ASSETS, run_worker_first, the R2 binding ATTACHMENTS, the variables NOINDEX and MAP_PARTS) and runs wrangler deploy. Wrangler hashes every file of the output and uploads the files that the host lacks; that is the behaviour of Wrangler, not code of this repository. One new Worker version per release.',
+                    why: 'HOST-01, BUILD-07, issues 30 and 32.',
+                    code: [
+                        'scripts/deploy.ts, the deploy port (lines 486-512)',
+                        'apps/site/worker/deployment.ts, workerConfiguration (lines 153-187)'
+                    ],
+                    reads: 'Every file of the output (1.6 GB).',
+                    writes: 'A new Worker version and its assets on Cloudflare.',
+                    scratch:
+                        'All 74,070 files are read and hashed again. With the real-time scan of Defender, a plain read and hash of this output took about 35 minutes in a separate measure.'
+                },
+                {
+                    id: 'wait-record',
+                    phase: 'deploy',
+                    lane: 'cloud',
+                    title: 'Wait for the deployment record',
+                    sub: 'The new release seen live 3 times in a row',
+                    t: {
+                        kind: 'unknown',
+                        note: 'At most 30 reads, 1 s apart, plus the time of each request (no limit per request).'
+                    },
+                    flags: ['wait'],
+                    what: 'Reads https://<host>/-/deployment.json with no cache until it names the new release on 3 reads in a row, at most 30 reads 1 s apart.',
+                    why: 'The cleanup and IndexNow must run only once the release is live.',
+                    code: [
+                        'apps/site/worker/release.ts, waitForRecord (lines 1462-1480), LIVE_CHECKS (line 99), readHostRecord (lines 1566-1581)'
+                    ],
+                    reads: 'The live site.',
+                    writes: 'Nothing.'
+                },
+                {
+                    id: 'cleanup',
+                    phase: 'deploy',
+                    lane: 'cloud',
+                    title: 'Clean R2',
+                    sub: 'Only when the release is live',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'Removes the R2 names that neither the new release nor the one before uses; keeps the variants of the current and the previous generation. Removes the takedown folder, then releases the lock.',
+                    why: 'R92; rule 19 (an unused attachment leaves by itself).',
+                    code: [
+                        'apps/site/worker/release.ts, cleanUp (lines 951-987)',
+                        'scripts/deploy.ts (lines 530-532, 182)'
+                    ],
+                    reads: 'The R2 listing of this run.',
+                    writes: 'Removals in R2.'
+                },
+                {
+                    id: 'indexnow',
+                    phase: 'deploy',
+                    lane: 'search',
+                    title: 'IndexNow',
+                    sub: 'The URLs whose sitemap entry changed',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'Compares the live robots.txt with the new one, then sends the changed URLs (new or changed lastmod first, then removed URLs), after the URLs that waited from an earlier deploy, in batches of 10,000 to api.indexnow.org with a 10 s limit. URLs that did not go wait in .cache/deploy/<worker>/indexnow-pending.json. Only for the canonical host when it is not noindex.',
+                    why: 'Search engines learn about changes at once. Rule 20: notes whose original is the main site leave the sitemaps and IndexNow.',
+                    code: [
+                        'apps/site/worker/release.ts, tellSearchEngines (lines 564-616), searchHostOf (lines 1622-1663)',
+                        'apps/site/src/indexnow.ts, changedUrls (lines 53-65)'
+                    ],
+                    reads: 'The live sitemaps (read before the deploy), the new sitemaps.',
+                    writes: 'A POST to IndexNow; the pending file.'
+                },
+                {
+                    id: 'result',
+                    phase: 'deploy',
+                    lane: 'plugin',
+                    title: 'The result in the center',
+                    sub: 'DEPLOY-RESULT, then the takedowns are refreshed',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'The plugin reads the last line of the output, shows the deploy report (apart from the publication report) and refreshes the state of the takedowns. A failed deploy never undoes the publication.',
+                    why: 'PUB-42: the publication is done at the push.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, #startDeploy (lines 1402-1428)',
+                        'apps/plugin/src/publishing/deploy.ts, reportOfRun (lines 510-556)'
+                    ],
+                    reads: 'The output of the child process.',
+                    writes: 'The state of the view, deploy-report.json.'
+                },
+                // 5. Serve
+                {
+                    id: 'isolate',
+                    phase: 'serve',
+                    lane: 'cloud',
+                    title: 'First request of an isolate',
+                    sub: 'Load the map head, the error page, the policy',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'The Worker fetches through ASSETS the head of the resolver map, 500.html and the page policy, with the part of the first path at the same time. Other parts load when a path needs them. One retry after 50 ms, a 5 s limit, and no new try for 10 s after a failure.',
+                    why: 'Issue 121, R94: the Worker never loads the whole map.',
+                    code: [
+                        'apps/site/worker/worker.ts, createWorker (lines 524-665), openRelease (lines 322-397)'
+                    ],
+                    reads: 'The assets of the release.',
+                    writes: 'Memory of the isolate.'
+                },
+                {
+                    id: 'serve-page',
+                    phase: 'serve',
+                    lane: 'cloud',
+                    title: 'Serve a page',
+                    sub: 'Resolver, assets, CSP, redirects',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'The resolver turns the path into a file of the release, a redirect or a gone page; the file comes from ASSETS with the CSP of the page policy and the security headers. Asset folders skip the Worker. NOINDEX=true adds x-robots-tag. A request that prefers Markdown gets the Markdown form (rule 18).',
+                    why: 'Rule 1 (URLs keep working), ADR 0005, SEC-01, rule 18.',
+                    code: [
+                        'apps/site/worker/worker.ts, siteHandler (lines 633-651)',
+                        'apps/site/worker/deployment.ts, headersFile (lines 200-210)',
+                        'packages/resolver'
+                    ],
+                    reads: 'The resolver map parts, the assets.',
+                    writes: 'The response.'
+                },
+                {
+                    id: 'serve-r2',
+                    phase: 'serve',
+                    lane: 'cloud',
+                    title: 'Serve an attachment',
+                    sub: 'From R2, with ranges',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'An attachment or an image variant comes from the R2 binding ATTACHMENTS; a range or HEAD request asks head, then get.',
+                    why: 'Attachments stay out of the static assets.',
+                    code: ['apps/site/worker/worker.ts, storedObject (lines 139-178)'],
+                    reads: 'R2.',
+                    writes: 'The response.'
+                },
+                {
+                    id: 'sw-reader',
+                    phase: 'serve',
+                    lane: 'cloud',
+                    title: 'The service worker of the reader',
+                    sub: 'A new version replaces the old one',
+                    t: { kind: 'unknown' },
+                    flags: [],
+                    what: 'In the browser, the new -/sw.js has a new version, replaces the old worker at once, asks the network for each kept page, and drops the pages that left.',
+                    why: 'Issue 109, BUILD-07; rules 4 and 16.',
+                    code: ['apps/site/src/pwa/worker-file.ts'],
+                    reads: 'The network.',
+                    writes: 'The cache of the browser.'
+                }
+            ]
+
+            // The clock strip of the real publication (seconds; null = unknown).
+            const REAL = [
+                {
+                    label: 'Click to end of write',
+                    s: null,
+                    show: 100,
+                    step: 'plan',
+                    color: 'var(--lane-plugin)'
+                },
+                {
+                    label: 'Push, writes, check after the run: 466 s',
+                    s: 466,
+                    step: 'check-after',
+                    color: 'var(--wait)'
+                },
+                {
+                    label: 'Deploy before the build: 29 s',
+                    s: 29,
+                    step: 'inspect',
+                    color: 'var(--lane-store)'
+                },
+                { label: 'Astro build: 503 s', s: 503, step: 'render', color: 'var(--lane-build)' },
+                {
+                    label: 'Upload, deploy, wait, IndexNow',
+                    s: null,
+                    show: 100,
+                    step: 'wrangler',
+                    color: 'var(--lane-cloud)'
+                }
+            ]
+
+            // The dry run of the deploy (seconds), issue 232.
+            const DRY = [
+                { label: 'Preparation 14 s', s: 14, step: 'inspect', color: 'var(--lane-store)' },
+                { label: 'Content sync 80 s', s: 80, step: 'sync', color: '#8d6e3f' },
+                { label: 'Bundles 9 s', s: 9, step: 'bundles', color: '#6b7a8f' },
+                { label: 'Render 318 s', s: 318, step: 'render', color: 'var(--lane-build)' },
+                { label: 'Site checks 20 s', s: 20, step: 'site-checks', color: '#7a5bd6' },
+                {
+                    label: 'Search index 116 s',
+                    s: 116,
+                    step: 'search-index',
+                    color: 'var(--lane-search)'
+                },
+                { label: 'End hooks 22 s', s: 22, step: 'page-policy', color: '#4a8f8a' },
+                {
+                    label: 'Wrangler read 22 s',
+                    s: 22,
+                    step: 'wrangler',
+                    color: 'var(--lane-cloud)'
+                },
+                {
+                    label: 'Tail 68 s (dry-run artifact)',
+                    s: 68,
+                    step: 'variants',
+                    color: 'var(--unknown)'
+                }
+            ]
+
+            const SINKS = [
+                {
+                    label: 'The deploy waits for the push, the writes and the full check after the run',
+                    s: 466,
+                    step: 'check-after',
+                    src: 'real publication'
+                },
+                {
+                    label: 'Render all 27,391 pages, one at a time (about 1.5 of 16 cores)',
+                    s: 318,
+                    step: 'render',
+                    src: 'dry run'
+                },
+                {
+                    label: 'Pagefind search index from nothing (one core)',
+                    s: 116,
+                    step: 'search-index',
+                    src: 'dry run'
+                },
+                {
+                    label: 'Content sync of about 20,800 notes (cold cache)',
+                    s: 80,
+                    step: 'sync',
+                    src: 'dry run'
+                },
+                {
+                    label: 'Deploy before the build: lock, --from-main, seal, R2, uploads, variants',
+                    s: 29,
+                    step: 'from-main',
+                    src: 'real deploy'
+                },
+                {
+                    label: 'End hooks: page policy, resolver map, service worker, sounds',
+                    s: 22,
+                    step: 'page-policy',
+                    src: 'dry run'
+                },
+                {
+                    label: 'Wrangler reads 74,070 files and bundles the Worker',
+                    s: 22,
+                    step: 'wrangler',
+                    src: 'dry run'
+                },
+                { label: 'Site checks of every page', s: 20, step: 'site-checks', src: 'dry run' }
+            ]
+
+            const SCRATCH = [
+                [
+                    '3 to 5 full scans of the vault tree, and 3 fetches of the content store, between the click and the start of the deploy (plan: 1 to 3, the apply: 1, the check after the run: 1).',
+                    'plan'
+                ],
+                [
+                    'A hash of every manifest file (git hash-object) and a walk of the sealed history, at each of those checks.',
+                    'fetch'
+                ],
+                ['The note types of all published notes, asked again at each check.', 'note-types'],
+                ['Every canvas, read and hashed in full at each scan.', 'scan'],
+                [
+                    'A settings change of the content store, which changes no note: 2 or more full scans, a commit, a push, then a full check (issue 220).',
+                    'store-settings'
+                ],
+                [
+                    'git fetch, git pull and bun install in the clone of the deploys, at every deploy.',
+                    'from-main'
+                ],
+                [
+                    'A listing of the whole R2 bucket, a walk of the whole git history of the copy, and four reads of the manifest.',
+                    'r2-list'
+                ],
+                [
+                    'The output folder deleted (74,045 files, 1.6 GB), then written again.',
+                    'build-start'
+                ],
+                ['All 27,391 pages rendered, about 460 MB of it the same inline script.', 'render'],
+                [
+                    'The HTML output read three times in full (link previews, site checks, page policy).',
+                    'page-policy'
+                ],
+                ['The search index made from nothing: 23,075 files.', 'search-index'],
+                [
+                    'A stat of every output file, then Wrangler reads and hashes all 74,070 files, under the real-time scan of Defender.',
+                    'wrangler'
+                ]
+            ]
+
+            const SHAPE = [
+                'The cost of a publication follows the size of the site, not the size of the change. One changed note costs about as much as a thousand: every step of the deploy works on all 27,391 pages and 74,045 files.',
+                'The state of "what is published" is computed again and again instead of kept. The plugin scans the vault 4 to 6 times per publication (the check at the open, the plan, the apply, the check after), and the deploy reads the manifest 4 more times and walks the whole git history.',
+                'The chain is serial where it need not be. The deploy waits about 7.8 minutes for a check whose result it does not use; inside the build, the rendering runs on one core of 16, and the search index on one.',
+                'The site ships as files. 74,045 files and 1.6 GB on a Windows disk with real-time scanning, read and hashed by four tools in a row, at 74 % of the 100,000-file limit of the host. The file count grows with every note.',
+                'Every rule is written twice (TypeScript and Rust, rule 17), and the Rust CLI keeps no stored state: each fix for speed in the plugin is either done twice or widens the gap between the two.',
+                'Measures are thin: the plugin keeps its timings in memory only, and the deploy prints no time per phase. Almost every box of the plugin and of the end of the deploy is "unknown".'
+            ]
+
+            const SOURCE_LIST = [
+                SOURCES.dry,
+                SOURCES.real,
+                SOURCES.plugin,
+                SOURCES.more,
+                SOURCES.fix,
+                SOURCES.total,
+                SOURCES.i207,
+                SOURCES.i220,
+                SOURCES.astro,
+                'The code of dsebastien-website at 627e1598: apps/plugin, apps/site, scripts/deploy.ts, cli/src. Line numbers are of that commit.',
+                'documentation/Business Rules.md (rules 2, 3, 4, 16, 17, 18, 19, 20, 21, 22, 23), documentation/adr/ (0002, 0005, 0006, 0008, 0009, 0010, 0011).'
+            ]
+
+            const byId = new Map(STEPS.map((step) => [step.id, step]))
+            const laneOf = new Map(LANES.map((lane) => [lane.id, lane]))
+
+            function el(tag, props = {}, ...children) {
+                const node = document.createElement(tag)
+                for (const [key, value] of Object.entries(props)) {
+                    if (key === 'class') {
+                        node.className = value
+                    } else if (key === 'style') {
+                        node.setAttribute('style', value)
+                    } else if (key.startsWith('on')) {
+                        node.addEventListener(key.slice(2), value)
+                    } else {
+                        node.setAttribute(key, value)
+                    }
+                }
+                for (const child of children) {
+                    if (child !== null && child !== undefined) {
+                        node.append(child)
+                    }
+                }
+                return node
+            }
+
+            function isUnknown(step) {
+                return step.t.kind === 'unknown'
+            }
+
+            function matches(step, filter) {
+                if (filter === 'all') {
+                    return true
+                }
+                if (filter === 'unknown') {
+                    return isUnknown(step)
+                }
+                return step.flags.includes(filter)
+            }
+
+            function timeLabel(step) {
+                const t = step.t
+                if (t.kind === 'unknown') {
+                    return 'time unknown'
+                }
+                if (t.kind === 'group' && t.text === undefined) {
+                    return 'inside a measured block'
+                }
+                return t.text
+            }
+
+            function timeBar(step) {
+                const t = step.t
+                const track = el('span', { class: 'track' })
+                if (t.kind === 'unknown' || t.s === undefined) {
+                    track.append(el('span', { class: 'fill unknown' }))
+                } else {
+                    const width = Math.max(2, Math.min(100, (t.s / FULL_BAR) * 100))
+                    track.append(
+                        el('span', {
+                            class: t.kind === 'group' ? 'fill group' : 'fill',
+                            style: `display:block;width:${width.toFixed(1)}%`
+                        })
+                    )
+                }
+                return el('span', { class: 'time' }, track, el('span', {}, timeLabel(step)))
+            }
+
+            function badges(step) {
+                const box = el('span', { class: 'badges' })
+                if (step.flags.includes('repeat')) {
+                    box.append(
+                        el(
+                            'span',
+                            { class: 'badge b-repeat', title: 'Repeated from scratch' },
+                            '↻ from scratch'
+                        )
+                    )
+                }
+                if (step.flags.includes('wait')) {
+                    box.append(el('span', { class: 'badge b-wait', title: 'Waiting' }, '⏳ waits'))
+                }
+                if (step.flags.includes('rust')) {
+                    box.append(
+                        el(
+                            'span',
+                            { class: 'badge b-rust', title: 'Has a twin in the Rust CLI' },
+                            'Rust twin'
+                        )
+                    )
+                }
+                if (isUnknown(step)) {
+                    box.append(
+                        el('span', { class: 'badge b-unknown', title: 'Time unknown' }, '? time')
+                    )
+                }
+                return box.childElementCount === 0 ? null : box
+            }
+
+            function drawLanes() {
+                const head = document.getElementById('lanes-head')
+                for (const lane of LANES) {
+                    head.append(el('div', { style: `border-color:${lane.color}` }, lane.name))
+                }
+                const root = document.getElementById('lanes')
+                let number = 0
+                for (const phase of PHASES) {
+                    root.append(
+                        el(
+                            'div',
+                            { class: 'phase' },
+                            el('h2', {}, phase.name),
+                            el('p', {}, phase.note)
+                        )
+                    )
+                    for (const step of STEPS.filter((one) => one.phase === phase.id)) {
+                        number += 1
+                        step.number = number
+                        const lane = laneOf.get(step.lane)
+                        const column = LANES.indexOf(lane) + 1
+                        const row = el('div', { class: 'row' })
+                        const box = el(
+                            'button',
+                            {
+                                'type': 'button',
+                                'class': 'step',
+                                'data-id': step.id,
+                                'style': `--lane:${lane.color};grid-column:${column}`,
+                                'aria-haspopup': 'dialog'
+                            },
+                            el('span', { class: 'lane-tag' }, lane.name),
+                            el('span', { class: 't' }, `${number}. ${step.title}`),
+                            el('span', { class: 's' }, step.sub),
+                            badges(step),
+                            timeBar(step)
+                        )
+                        box.addEventListener('click', () => open(step.id))
+                        row.append(box)
+                        root.append(row)
+                    }
+                }
+            }
+
+            function drawStrip(id, keysId, segments) {
+                const strip = document.getElementById(id)
+                const keys = document.getElementById(keysId)
+                const total = segments.reduce((sum, seg) => sum + (seg.s ?? seg.show), 0)
+                for (const seg of segments) {
+                    const share = ((seg.s ?? seg.show) / total) * 100
+                    const unknown = seg.s === null
+                    const node = el(
+                        'div',
+                        {
+                            class: unknown ? 'seg unknown' : 'seg',
+                            role: 'listitem',
+                            title: unknown ? `${seg.label}: not measured` : seg.label,
+                            style: `width:${share.toFixed(2)}%;${unknown ? '' : `background:${seg.color}`}`,
+                            tabindex: '-1'
+                        },
+                        el('span', {}, unknown ? '?' : String(seg.s) + ' s')
+                    )
+                    node.addEventListener('click', () => open(seg.step))
+                    strip.append(node)
+                    keys.append(
+                        el(
+                            'button',
+                            { type: 'button', onclick: () => open(seg.step) },
+                            el('span', {
+                                class: 'dot',
+                                style: unknown
+                                    ? 'border:1px dashed var(--unknown)'
+                                    : `background:${seg.color}`
+                            }),
+                            unknown ? `${seg.label}: not measured` : seg.label
+                        )
+                    )
+                }
+            }
+
+            function drawSummary() {
+                const list = document.getElementById('sinks')
+                const most = Math.max(...SINKS.map((sink) => sink.s))
+                for (const sink of SINKS) {
+                    const lane = laneOf.get(byId.get(sink.step).lane)
+                    list.append(
+                        el(
+                            'li',
+                            {},
+                            el(
+                                'button',
+                                { type: 'button', onclick: () => open(sink.step) },
+                                el('span', {}, sink.label),
+                                el('span', { class: 'muted' }, ` (${sink.src})`),
+                                el('div', {
+                                    class: 'sinkbar',
+                                    style: `width:${((sink.s / most) * 100).toFixed(1)}%;background:${lane.color}`
+                                })
+                            ),
+                            el('span', { class: 'num' }, `${sink.s} s`)
+                        )
+                    )
+                }
+                const scratch = document.getElementById('scratch-list')
+                for (const [text, step] of SCRATCH) {
+                    scratch.append(
+                        el(
+                            'li',
+                            {},
+                            text + ' ',
+                            el(
+                                'a',
+                                {
+                                    href: '#',
+                                    onclick: (event) => {
+                                        event.preventDefault()
+                                        open(step)
+                                    }
+                                },
+                                'Step'
+                            )
+                        )
+                    )
+                }
+                const shape = document.getElementById('shape-list')
+                for (const text of SHAPE) {
+                    shape.append(el('li', {}, text))
+                }
+                const sources = document.getElementById('sources')
+                for (const text of SOURCE_LIST) {
+                    sources.append(el('li', {}, text))
+                }
+            }
+
+            function drawLegend() {
+                const legend = document.getElementById('legend')
+                for (const lane of LANES) {
+                    legend.append(
+                        el(
+                            'div',
+                            {},
+                            el('span', { class: 'dot', style: `background:${lane.color}` }),
+                            lane.name
+                        )
+                    )
+                }
+                const items = [
+                    [
+                        el('span', { class: 'badge b-repeat' }, '↻ from scratch'),
+                        'Done again in full at every publication, also when little changed'
+                    ],
+                    [
+                        el('span', { class: 'badge b-wait' }, '⏳ waits'),
+                        'The pipeline waits here: for a check, the index of Obsidian, a lock or the host'
+                    ],
+                    [
+                        el('span', { class: 'badge b-rust' }, 'Rust twin'),
+                        'The Rust CLI (cli/src) mirrors this step (business rule 17)'
+                    ],
+                    [
+                        el('span', { class: 'badge b-unknown' }, '? time'),
+                        'No measured time exists for this step'
+                    ],
+                    [
+                        el(
+                            'span',
+                            { class: 'track', style: 'width:60px;flex:none' },
+                            el('span', { class: 'fill', style: 'display:block;width:60%' })
+                        ),
+                        `A measured time; a full bar is ${FULL_BAR} s`
+                    ],
+                    [
+                        el(
+                            'span',
+                            { class: 'track', style: 'width:60px;flex:none' },
+                            el('span', { class: 'fill group', style: 'display:block;width:60%' })
+                        ),
+                        'Part of a time measured for several steps together'
+                    ],
+                    [
+                        el(
+                            'span',
+                            { class: 'track', style: 'width:60px;flex:none' },
+                            el('span', { class: 'fill unknown' })
+                        ),
+                        'Time unknown'
+                    ]
+                ]
+                for (const [mark, text] of items) {
+                    legend.append(el('div', {}, mark, text))
+                }
+            }
+
+            const dialog = document.getElementById('details')
+
+            function field(name, value, className) {
+                if (value === undefined || value === null || value === '') {
+                    return []
+                }
+                const dd = el('dd', className === undefined ? {} : { class: className })
+                if (Array.isArray(value)) {
+                    const list = el('ul')
+                    for (const item of value) {
+                        list.append(el('li', {}, el('code', {}, item)))
+                    }
+                    dd.append(list)
+                } else {
+                    dd.append(value)
+                }
+                return [el('dt', {}, name), dd]
+            }
+
+            function timeText(step) {
+                const t = step.t
+                const parts = []
+                if (t.kind === 'measured') {
+                    parts.push(`Measured: ${t.text}.`)
+                } else if (t.kind === 'group') {
+                    parts.push(
+                        t.text === undefined
+                            ? 'Part of a block that was measured as a whole.'
+                            : `Measured as a group: ${t.text}.`
+                    )
+                } else {
+                    parts.push('Unknown: no measure exists.')
+                }
+                if (t.note !== undefined) {
+                    parts.push(t.note)
+                }
+                if (t.src !== undefined) {
+                    parts.push(`Source: ${SOURCES[t.src]}`)
+                }
+                return parts.join(' ')
+            }
+
+            function open(id) {
+                const step = byId.get(id)
+                if (step === undefined) {
+                    return
+                }
+                const lane = laneOf.get(step.lane)
+                dialog.style.setProperty('--lane', lane.color)
+                document.getElementById('d-title').textContent = `${step.number}. ${step.title}`
+                const body = document.getElementById('d-body')
+                body.replaceChildren(
+                    el('p', { class: 'muted small' }, `${lane.name}. ${step.sub}.`),
+                    el(
+                        'dl',
+                        {},
+                        ...field('What it does', step.what),
+                        ...field('Why it exists', step.why),
+                        ...field('Time', timeText(step)),
+                        ...field('Done again from scratch', step.scratch, 'scratch'),
+                        ...field('Code', step.code),
+                        ...field('Reads', step.reads),
+                        ...field('Writes', step.writes),
+                        ...field('Rust twin (business rule 17)', step.rust)
+                    )
+                )
+                if (typeof dialog.showModal === 'function') {
+                    if (!dialog.open) {
+                        dialog.showModal()
+                    }
+                } else {
+                    dialog.setAttribute('open', '')
+                }
+                document.getElementById('d-close').focus()
+            }
+
+            function closeDialog() {
+                if (typeof dialog.close === 'function') {
+                    dialog.close()
+                } else {
+                    dialog.removeAttribute('open')
+                }
+            }
+
+            document.getElementById('d-close').addEventListener('click', closeDialog)
+            dialog.addEventListener('click', (event) => {
+                if (event.target === dialog) {
+                    closeDialog()
+                }
+            })
+
+            function applyFilter(filter) {
+                for (const chip of document.querySelectorAll('.chip')) {
+                    chip.setAttribute('aria-pressed', String(chip.dataset.filter === filter))
+                }
+                for (const box of document.querySelectorAll('.step')) {
+                    const step = byId.get(box.dataset.id)
+                    const hit = matches(step, filter)
+                    box.classList.toggle('dim', !hit)
+                    box.classList.toggle('hit', hit && filter !== 'all')
+                }
+            }
+
+            for (const chip of document.querySelectorAll('.chip')) {
+                chip.addEventListener('click', () => applyFilter(chip.dataset.filter))
+            }
+
+            drawLanes()
+            drawStrip('strip-real', 'keys-real', REAL)
+            drawStrip('strip-dry', 'keys-dry', DRY)
+            drawSummary()
+            drawLegend()
+        </script>
+    </body>
+</html>
