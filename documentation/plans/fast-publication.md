@@ -1,6 +1,6 @@
 # Fast publication: design note (issue 232, points 10 to 13, and issue 224)
 
-A note for a decision of the author. It compares four ways to make a publication fast, and two ways to keep the search. Nothing here is built.
+A note for a decision of the author. It compares four ways to make a publication fast, two ways to keep the search, and one way to remove the content store (option E). Nothing here is built. Section 14 records the decisions of the author.
 
 How to read the numbers: a number with a source is a fact (the issue, the code or a cited page). A number marked "(estimate)" is an estimate, and the text says what it comes from. The issues 224 and 232 hold the measures; this note does not repeat the whole inventory.
 
@@ -16,7 +16,7 @@ Today every deploy builds and deploys the whole site, whatever the publication c
 | Full-text index (Pagefind)                        | 23,075 files, 61 MB, made from scratch in 116 s          | issue 232                                                                 |
 | Rendering of the pages                            | 318 s, about 11.6 ms per page, about 1.5 cores           | issue 232                                                                 |
 | Dry run of a deploy, start to end                 | 681 s                                                    | issue 232                                                                 |
-| Wait between the push and the start of the deploy | 7.8 min (the refresh of the lists)                       | issue 232                                                                 |
+| Wait between the push and the start of the deploy | 7.8 min (the full check of the vault after the run)      | issue 232                                                                 |
 | From the click to the site online                 | about 20 min                                             | issue 232                                                                 |
 | Limit of the host                                 | 100,000 static files per Worker version, 25 MiB per file | Cloudflare limits page, `HOST_LIMITS` of `apps/site/worker/deployment.ts` |
 
@@ -100,6 +100,43 @@ The note pages and the Markdown forms are made as in C. The generated pages (abo
 - Every publication of a new note still touches list pages, so D still runs Astro at each publication, with its fixed cost.
 - D is a good step on the way to C, not a good end state.
 
+### E. No content store: R2 is the store of record
+
+A question of the author (issue 232, 2026-12-08): can the content store go away? Today it is a private git repository on GitHub (ADR 0006) with about 41,600 files: the cleaned notes, the manifest entries, the configuration, the log of the edits of the guards, the redirect list. Each check fetches it, and each publication commits and pushes to it. In E, a private R2 bucket holds the same data and is the store of record. E is not a fourth way to build pages: it changes where the published content lives, and it goes with A, C or D.
+
+How E works:
+
+- Every object is stored under the hash of its content: a cleaned note, a manifest entry, a cleaned canvas. A write of an object that exists already changes nothing, so a retry is always safe.
+- One small root object names the state: the hash of the manifest, the hash of the configuration, the hash of the root before it, and the id of the publication. The seal of rule 21 (an HMAC with the seal key of the vault) covers the root and the root before it, as it covers the parents of a commit today.
+- A publication writes its new objects first, then switches the root with a conditional write (the `If-Match` of the current root; R2 accepts conditions on the ETag of an object, and the prototype confirms the form of the S3 API). When another device switched the root first, the write is refused, as a push that is not a fast-forward is refused today. One switch at the end makes the publication live; a publication that stops before it leaves only unused objects.
+- The id of a publication is made from its inputs (the root before it and the plan), as the `Plan:` line of a commit today. A retry with the same inputs finds its root and confirms it (issue 224).
+- Each root stays, and names the root before it. The history of the publications stays in R2: going back, the diff of two publications (issue 213), the audit of each publication, and the last trusted state for a takedown.
+- A takedown deletes the objects of its note for real. Today the git history of the content store keeps every text that was taken down (ADR 0006).
+
+The compensations that the author asked for (issue 232, 2026-12-08):
+
+1. Automated backups. After each publication, the new objects and the new root are copied to a second place that the author owns. Because objects never change, a backup copies only what is new. The backups hold the history even when the bucket or the Cloudflare account is lost.
+2. The list of published content in the vault. A copy of the manifest entries (the entry of each published note) is stored in the vault and syncs with it. A check reads this list in place of a fetch of the content store, because one device publishes at a time. When the list and the store disagree, the store wins and the list is written again from it.
+3. An easy rebuild. One command makes the store of record again from the vault and that list, with the same ids, so every URL stays. It is also the recovery when R2 is lost and no backup is at hand.
+
+What E gains:
+
+- No git fetch, commit and push of a repository of about 41,600 files. The question "did the store move?" of a check becomes one read of the root object.
+- No GitHub in the path of a publication: an outage of GitHub no longer stops a publication.
+- A simpler second device: a key of the bucket in place of a clone of the repository.
+- With C, one place for everything: the Worker and the build read the same bucket.
+- A takedown that removes the text for real.
+
+What E costs:
+
+- The device layer of the tool changes in both implementations (rule 17 and ADR 0009): the store, the seal, the run journal and its recovery, the marker of the takedowns, all of which use git commits today. The bytes of the canonical form do not change.
+- The tools of git are gone: no `git log`, `git diff` or GitHub view of a publication. The diff of issue 213 and the audit need their own small commands.
+- GitHub is a free off-site copy today. In E the backups of compensation 1 replace it, and they need a second place and a check that they run.
+- The site and its store of record are in one Cloudflare account: one lost account loses both. Compensation 1 is what makes this safe.
+- ADR 0006 and ADR 0013 (the redirect list in the content store) change, and the data of the live content store must move once, with a test that the moved store gives the same release.
+
+The gain in time is not measured yet: the fetch, the commit and the push of a publication have no timing of their own (issue 231 asks for that table). Without that number, the gain of E is mostly the simpler path and the second device, not the speed.
+
 ## 5. Time of a publication
 
 Estimates for an end state of each option, from the start of the deploy to the switch. They come from the measured steps of issue 232 (11.6 ms per page, 9 s of bundles, 80 s of content sync with a cold cache, 116 s of Pagefind, 22 s of wrangler), from the checks of the live record (at least 3 reads 1 s apart, `LIVE_CHECKS`), and from the fan-out of section 3. "Settings change" is a change of the configuration of the content store or of the code that touches every page.
@@ -135,7 +172,7 @@ Facts: the Worker already runs first for every path but the folders of the bundl
 
 Prices (Workers Paid, current pricing pages): $5 a month; 10 million requests included, then $0.30 per million; 30 million CPU ms included, then $0.02 per million CPU ms. R2 Standard: $0.0185 per GB-month, Class A (writes) $4.50 per million, Class B (reads) $0.36 per million, 10 GB-month, 1 million Class A and 10 million Class B free each month, no egress fee. KV: reads $0.50 per million after 10 million, writes $5.00 per million after 1 million. D1: 25 billion rows read and 50 million rows written included, then $0.001 per million rows read and $1.00 per million rows written; 5 GB included, then $0.75 per GB-month.
 
-The traffic of the site is not in the repository. The table uses an assumed 10 million page requests a month, with every request a cache miss (the worst case).
+The table uses an assumed 10 million page requests a month, with every request a cache miss (the worst case). The real traffic is far lower: Plausible counted 11,200 page views in the 30 days to 2026-12-08 (3,900 visits). Plausible counts only readers that run JavaScript, so crawlers and agents are not in that number; the request count of the Worker `notes` in Cloudflare gives the full number. Even at 100 times the human traffic, the cost of C stays inside the included amounts of Workers Paid.
 
 |              | Extra cost per month (estimate)                                                                                                                                                                                                                                                                                                                                                                                                                                                    | From                                               |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
@@ -237,31 +274,44 @@ Each step ships alone and leaves a working site. Phase A of issue 232 comes befo
 
 The status per note of issue 224 does not wait for these steps: with step 1 the deploy knows which pages each note touched, and the switch says when they are all online.
 
+Before step 1, a small prototype proves that the Astro components render on request inside the Worker and that Pele runs there (decision of the author). Step 4 uses Pagefind with kept records: the search on D1 is explored in issue 234 first.
+
+Option E is not a step of this path. When the author chooses it, it fits best after step 5, when R2 already holds the page data and the Markdown forms. Steps 1 and 5 store their objects under the hash of their content, so E needs no new layout of the bucket.
+
 ## 13. Recommendation
 
 1. The end state is C: pages made on request at the edge with the same Astro components, from page data in R2, with one Worker version per release. It is the only option that reaches one note in less than a minute with room to spare, and it makes a settings change cheap.
 2. Reach it through the steps of section 12: the site model and the input hashes first, then A with the Astro flag, the search in D1, then D, then C. Each step ships alone and gains time.
 3. Reject B.
+4. Option E: decide it after the timing table of a publication (issue 231) shows what the fetch, the commit and the push cost, and after step 5. Until then, keep the content store, and store the new objects of steps 1 and 5 under the hash of their content so that E stays open.
 
-## 14. Decisions for the author
+## 14. Decisions of the author
 
-1. The end state: C (pages on request in the Worker), A only, or D. Recommended: C, reached through A and D.
-2. Exact releases: an incremental release must equal a full build, checked by a comparison test, or a small difference is accepted until the next full build. Recommended: exact, with the comparison test on the fixture vault in CI and on demand on the real content store.
-3. The degree of each neighbor leaves the HTML of the note page and loads with the local graph after the page shows. Recommended: yes (the list of neighbors stays as links in the page).
-4. Option B. Recommended: rejected (parity rule, the plugin cannot see the site).
-5. The full-text search: D1 with FTS5 (no full-text search offline; titles stay offline), or Pagefind with kept records (stays offline, about 30 to 70 s per deploy). Recommended: D1, after a short prototype that measures the rows read per query and the time of an answer far from its region.
-6. The log of the queries of a search in D1: no query kept in the logs of the Worker. Recommended: yes.
-7. The store of the page data: R2 (strongly consistent) or KV (60 s or more to show a change). Recommended: R2.
-8. The switch of a release in C: one Worker version per release that names its manifest, or a pointer object read by the requests. Recommended: one Worker version (BUILD-07 and the revert stay as they are).
-9. The cache of a page: the Cache API with the input hash in its key, no purge. Recommended: yes.
-10. Quick win 2 (pages in parallel) and the Astro flag exclude each other. Recommended: parallel pages for a full build, the flag (one process) for an incremental build.
-11. The Markdown forms move to R2 at step 3, to keep room under the limit of 100,000 files. Recommended: yes.
-12. The site model of each release is kept as a private object, so that any device publishes without a full build first. Recommended: yes.
-13. The writes to R2 from the machine: the S3 API (one more secret on the device) or a write route of the Worker (one key, checked by the Worker), against the rate limit of the REST API. Recommended: the S3 API at first; the write route with step 7.
+Taken on 2026-12-08 (issue 232):
+
+1. The end state is C (pages on request in the Worker), reached through A and D: yes.
+2. An incremental release equals a full build, checked by a comparison test: yes.
+3. The degree of each neighbor leaves the HTML of the note page and loads with the local graph: yes. The reader loses nothing; the sizes of the dots come a moment after the graph.
+4. Option B: no decision recorded. It is not on the path.
+5. The full-text search on D1: not now. Issue 234 explores it, with the search events to Plausible. Step 4 uses Pagefind with kept records.
+6. No search query in the logs of the Worker: yes.
+7. Page data in R2, not KV: yes.
+8. One Worker version per release: yes.
+9. The cache keyed by the input hash, no purge: yes.
+10. Parallel pages for a full build, the incremental flag for an incremental build: yes.
+11. The Markdown forms in R2 early: yes. Also: the deploy counts the files before the upload and warns in plain words from 90,000 files, because Cloudflare refuses a deploy above 100,000 and nothing goes live then.
+12. The private site model of each release: yes, with three protections. The model is sealed and stored in the same step as the release (a release goes live only after its model is stored). Before an incremental release, the tool makes sure that the model is the one of the live release, and runs a full build by itself when it is not. The comparison test of decision 2. A full build runs only on demand, never on a schedule.
+13. The writes to R2 through the S3 API first, with a key limited to the bucket: yes.
+
+Also decided: before any build work, a small prototype proves that Astro renders on request and Pele runs inside the Worker.
+
+Open:
+
+14. Option E (no content store, R2 as the store of record, with the three compensations of the author). Recommended: not now. Decide it after the timing table of issue 231 and after step 5, and keep it open by storing new objects under the hash of their content.
 
 ## The One Thing
 
-Build step 1: the site model with an input hash for every page and the test that an incremental result equals a full build, because every fast option depends on it and it already shows the real fan-out of a publication.
+Build the prototype that renders one note page on request in the Worker with Pele, because decision 1 and every step after step 3 depend on it.
 
 ## Sources
 
@@ -270,6 +320,7 @@ Build step 1: the site model with an input hash for every page and the test that
 - Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits/
 - Cloudflare R2 pricing: https://developers.cloudflare.com/r2/pricing/
 - Cloudflare R2 consistency: https://developers.cloudflare.com/r2/reference/consistency/
+- Cloudflare R2, conditional operations: https://developers.cloudflare.com/r2/api/workers/workers-api-reference/
 - Cloudflare KV, how it works: https://developers.cloudflare.com/kv/concepts/how-kv-works/
 - Cloudflare D1, SQL statements (FTS5): https://developers.cloudflare.com/d1/sql-api/sql-statements/
 - Cloudflare Workers Cache API: https://developers.cloudflare.com/workers/runtime-apis/cache/
