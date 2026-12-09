@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { StepId } from '@dsebastien-website/deploy-progress'
 import { MAX_ATTACHMENT_SIZE } from '../../plugin/src/publishing/attachments.ts'
 import {
     DEPLOYMENT_RECORD_FILE,
@@ -116,7 +117,25 @@ export interface RemovedKeys {
 }
 
 /** What a run of a deployment takes. */
+/**
+ * What a deployment tells of its steps and asks about a stop (issue 231).
+ * `scripts/deploy.ts` gives a `DeployProgress`; a run with none tells nothing.
+ */
+export interface RunProgress {
+    start(step: StepId, total?: number): void
+    end(step: StepId): void
+    /** Runs the work as a step inside the open one, which ends and starts again around it. */
+    within<T>(step: StepId, work: () => Promise<T>, total?: number): Promise<T>
+    count(step: StepId, done: number, total?: number): void
+    /** A point where the deployment can stop safely: it throws when the author asked. */
+    checkpoint(): Promise<void>
+    /** The deployment holds a takedown that its arguments did not say: it never stops. */
+    markTakedown(): void
+}
+
 export interface DeployRun {
+    /** The steps, the counts and the stop request (issue 231). */
+    readonly progress?: RunProgress
     /** The address of the site on the host, with its slash at the end. */
     readonly url: string
     /** The commit of the copy of the content store that the build reads. `null` for `--dist`. */
@@ -617,6 +636,7 @@ async function tellSearchEngines(
 
 /** Runs a deployment. It never throws: a failure is in the result. */
 export async function deployRelease(run: DeployRun): Promise<DeployResult> {
+    const progress = run.progress
     const withdrawn = new Set(run.withdrawnKeys ?? [])
     // The keys of the copy, once read (`readKeys()`).
     let used = new Set<string>()
@@ -641,17 +661,32 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     let stored: string[] | undefined
 
     /** Deletes these keys. It gives the failures, one text per key. */
-    async function remove(storage: AttachmentStorage, keys: readonly string[]): Promise<string[]> {
+    async function remove(
+        storage: AttachmentStorage,
+        keys: readonly string[],
+        apart = true
+    ): Promise<string[]> {
         const failed: string[] = []
-        await eachItem(keys, async (key) => {
-            try {
-                if (await storage.remove(key)) {
-                    deleted += 1
+        let done = 0
+        const work = async (): Promise<void> => {
+            await eachItem(keys, async (key) => {
+                try {
+                    if (await storage.remove(key)) {
+                        deleted += 1
+                    }
+                } catch (error) {
+                    failed.push(`${key}: ${messageOf(error)}`)
                 }
-            } catch (error) {
-                failed.push(`${key}: ${messageOf(error)}`)
-            }
-        })
+                done += 1
+                progress?.count(apart ? 'removal' : 'cleanup', done, keys.length)
+            })
+        }
+        // A removal never stops (rule 16): it is a step of its own, inside the open one.
+        if (apart && progress !== undefined && keys.length > 0) {
+            await progress.within('removal', work, keys.length)
+        } else {
+            await work()
+        }
         return failed.sort()
     }
 
@@ -977,7 +1012,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             )
         }
         const unused = names.filter((name) => imageKeyOf(name) !== undefined && !keep(name)).sort()
-        const failed = await remove(storage, unused)
+        const failed = await remove(storage, unused, false)
         if (failed.length > 0) {
             throw new Error(
                 `the attachment storage kept files that no release uses: ${failed.join('; ')}`
@@ -991,6 +1026,7 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
     // before it was read.
     let replaced: DeploymentRecord | null | undefined
     try {
+        progress?.start('check')
         // The live release first: the withdrawn files leave before its
         // check (a refused run still deletes them), unless the copy does
         // not know the live revision (review round 2).
@@ -1044,6 +1080,9 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         if (!takedown && (await removalsSinceLive(replaced))) {
             takedown = true
         }
+        if (takedown) {
+            progress?.markTakedown()
+        }
         if (run.storage !== undefined) {
             let names: string[]
             try {
@@ -1053,6 +1092,10 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                 throw failure
             }
             stored = await removeForced(run.storage, names)
+        }
+        progress?.end('check')
+        await progress?.checkpoint()
+        if (run.storage !== undefined) {
             await upload(run, [...used], run.storage, new Set(stored), () => {
                 uploaded += 1
             })
@@ -1072,7 +1115,8 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                     run,
                     images.filter((image) => used.has(image.key)),
                     run.storage,
-                    new Set(stored)
+                    new Set(stored),
+                    progress
                 )
                 uploaded += made.uploaded
                 warnings.push(...made.warnings)
@@ -1081,9 +1125,12 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
 
         let dist: string
         let record: DeploymentRecord
+        await progress?.checkpoint()
         try {
+            progress?.start('build')
             dist = await run.build()
             warnings.push(...((await run.buildWarnings?.()) ?? []))
+            progress?.end('build')
             // A wrong folder gets no file: the check comes before the writes.
             const output = await checkOutput(dist)
             if (output !== undefined) {
@@ -1154,8 +1201,12 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
                 )
             }
         }
+        // The last point where the deployment can stop: the switch cannot.
+        await progress?.checkpoint()
         try {
+            progress?.start('switch')
             await run.deploy(dist)
+            progress?.end('switch')
             deploy = run.dryRun === true ? 'skipped' : 'ok'
         } catch (failure) {
             deploy = 'failed'
@@ -1163,8 +1214,10 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         }
 
         if (run.live !== undefined) {
+            progress?.start('live')
             live = (await waitForRecord(run.live, run.wait, (seen) => sameRecord(record, seen)))
                 .accepted
+            progress?.end('live')
             if (live) {
                 run.log(`live: ${run.url}`)
             } else {
@@ -1182,7 +1235,9 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
             )
         } else if (run.storage !== undefined && stored !== undefined) {
             try {
+                progress?.start('cleanup')
                 await cleanUp(run.storage, stored)
+                progress?.end('cleanup')
             } catch (failure) {
                 // A file that stays costs nothing, but the files of a takedown must go.
                 if (takedown) {
@@ -1203,7 +1258,9 @@ export async function deployRelease(run: DeployRun): Promise<DeployResult> {
         // The search engines come last: a slow one never holds back the
         // cleanup of a takedown (review of issue 54).
         if (live && run.search !== undefined) {
+            progress?.start('search')
             await tellSearchEngines(run, run.search, dist, before, warnings)
+            progress?.end('search')
         }
     } catch (failure) {
         error = messageOf(failure)
@@ -1250,6 +1307,7 @@ async function upload(
     stored: ReadonlySet<string>,
     uploaded: () => void
 ): Promise<void> {
+    const progress = run.progress
     const wanted = [...new Set(usedKeys)].filter((key) => !stored.has(key)).sort()
     const missing: string[] = []
     for (const key of wanted) {
@@ -1275,14 +1333,20 @@ async function upload(
             `the attachments of these keys are above the size limit of ${String(MAX_ATTACHMENT_SIZE)} bytes, and none is uploaded: ${tooLarge.join(', ')}`
         )
     }
+    progress?.start('upload', wanted.length)
+    let sent = 0
     await eachItem(wanted, async (key) => {
+        await progress?.checkpoint()
         const bytes = await run.attachments.read(key)
         if (createHash('sha256').update(bytes).digest('hex') !== key) {
             throw new Error(`the file ${key} of the attachment folder is not the file of its key`)
         }
         await storage.put(key, bytes)
         uploaded()
+        sent += 1
+        progress?.count('upload', sent, wanted.length)
     })
+    progress?.end('upload')
     run.log(`uploaded ${String(wanted.length)} attachments to the attachment storage`)
 }
 
@@ -1338,7 +1402,8 @@ export async function makeVariants(
     run: VariantRun,
     images: readonly ReleaseImage[],
     storage: AttachmentStorage,
-    stored: ReadonlySet<string>
+    stored: ReadonlySet<string>,
+    progress?: RunProgress
 ): Promise<VariantResult> {
     const warnings: string[] = []
     let uploaded = 0
@@ -1385,7 +1450,17 @@ export async function makeVariants(
     let waiting = 0
     /** The failure of the encoder, after which no image is encoded, and the images it left. */
     let unavailable: { why: string; images: number } | undefined
+    let made = 0
     const make = async (image: ReleaseImage): Promise<void> => {
+        await progress?.checkpoint()
+        try {
+            await makeOne(image)
+        } finally {
+            made += 1
+            progress?.count('images', made, ready.length)
+        }
+    }
+    const makeOne = async (image: ReleaseImage): Promise<void> => {
         if (encode === undefined) {
             return
         }
@@ -1434,12 +1509,14 @@ export async function makeVariants(
         }
     }
     const large = (image: ReleaseImage): boolean => image.width * image.height > LARGE_IMAGE_PIXELS
+    progress?.start('images', ready.length)
     await eachItem(ready.filter(large), make, 1)
     await eachItem(
         ready.filter((image) => !large(image)),
         make,
         PARALLEL_ENCODES
     )
+    progress?.end('images')
     if (unavailable !== undefined) {
         warnings.push(
             `the variants of ${String(unavailable.images)} images were not made, so their pages give their files: sharp cannot load on this machine (${unavailable.why})`

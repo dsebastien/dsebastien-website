@@ -38,6 +38,7 @@ import {
     takeDeployLock
 } from '../apps/site/worker/deploy-lock.ts'
 import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-variants.ts'
+import { DeployProgress, pagesIn, progressOptionsOf } from '../apps/site/worker/deploy-progress.ts'
 import { r2Storage } from '../apps/site/worker/r2.ts'
 import { STORE_CATALOG_URL } from '../apps/site/src/site.ts'
 import {
@@ -85,6 +86,24 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SITE = join(ROOT, 'apps', 'site')
 const WRANGLER = join(SITE, 'node_modules', '.bin', 'wrangler')
 
+/**
+ * The progress of this deploy (issue 231): its events go to the output and
+ * into the progress file of the device that `DEPLOY_PROGRESS_FILE` names. A
+ * closed output (a reload of Obsidian) never stops the deploy.
+ */
+function safeWrite(text: string): void {
+    try {
+        process.stdout.write(text)
+    } catch {
+        // A closed pipe: the progress file goes on.
+    }
+}
+process.stdout.on('error', () => undefined)
+process.stderr.on('error', () => undefined)
+const progress = new DeployProgress(
+    progressOptionsOf(process.env, (line) => safeWrite(`${line}\n`))
+)
+
 const OPTIONS = {
     'target': { type: 'string' },
     'content-store': { type: 'string' },
@@ -103,17 +122,74 @@ async function isFolder(path: string): Promise<boolean> {
 
 async function run(
     command: string[],
-    options: { cwd?: string; environment?: Record<string, string> } = {}
+    options: {
+        cwd?: string
+        environment?: Record<string, string>
+        /** Sees each piece of the output of the command (the pages of a build). */
+        onOutput?: (text: string) => void
+        /** True when the author's stop request ends the command at once. */
+        stoppable?: boolean
+    } = {}
 ): Promise<void> {
     const child = Bun.spawn(command, {
         cwd: options.cwd ?? ROOT,
         // A step gets the token only when it names it: never the install or the build.
         env: { ...withoutTokens(process.env), ...options.environment },
-        stdio: ['inherit', 'inherit', 'inherit']
+        // The output goes through this process, so that a closed pipe never reaches the command.
+        stdio: ['ignore', 'pipe', 'pipe']
     })
-    const code = await child.exited
+    const forward = async (stream: ReadableStream<Uint8Array>, error: boolean): Promise<void> => {
+        const decoder = new TextDecoder()
+        const reader = stream.getReader()
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+            const text = decoder.decode(chunk.value, { stream: true })
+            try {
+                ;(error ? process.stderr : process.stdout).write(text)
+            } catch {
+                // A closed pipe.
+            }
+            options.onOutput?.(text)
+        }
+    }
+    const stop = { asked: false }
+    const watch =
+        options.stoppable === true
+            ? setInterval(() => {
+                  void progress.stopRequested().then(async (asked) => {
+                      if (asked && !stop.asked) {
+                          stop.asked = true
+                          await stopTree(child.pid)
+                      }
+                  })
+              }, 1000)
+            : undefined
+    const code = await Promise.all([
+        forward(child.stdout, false),
+        forward(child.stderr, true),
+        child.exited
+    ]).then((done) => done[2])
+    clearInterval(watch)
+    if (stop.asked) {
+        await progress.checkpoint()
+    }
     if (code !== 0) {
         throw new Error(`${command.join(' ')} ended with the code ${String(code)}`)
+    }
+}
+
+/** Stops a command with the programs that it started. */
+async function stopTree(pid: number): Promise<void> {
+    const killer =
+        process.platform === 'win32'
+            ? Bun.spawn(['taskkill', '/pid', String(pid), '/T', '/F'], {
+                  stdio: ['ignore', 'ignore', 'ignore']
+              })
+            : Bun.spawn(['pkill', '-TERM', '-P', String(pid)], {
+                  stdio: ['ignore', 'ignore', 'ignore']
+              })
+    await killer.exited
+    if (process.platform !== 'win32') {
+        process.kill(pid, 'SIGTERM')
     }
 }
 
@@ -185,7 +261,7 @@ async function underLock<T>(
 
 /** Prints the result as the last line, and gives the exit code. */
 function finish(result: DeployResult): number {
-    process.stdout.write(`${resultLine(result)}\n`)
+    safeWrite(`${resultLine(result)}\n`)
     return result.error === null ? 0 : 1
 }
 
@@ -238,7 +314,11 @@ async function fromMain(
     }
     const reader = child.stdout.getReader()
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-        process.stdout.write(chunk.value)
+        try {
+            process.stdout.write(chunk.value)
+        } catch {
+            // A closed pipe: the inner deploy writes its progress file itself.
+        }
         take(decoder.decode(chunk.value, { stream: true }))
     }
     take(`${decoder.decode()}\n`)
@@ -268,6 +348,7 @@ async function deploy(
     }
 ): Promise<DeployResult> {
     try {
+        await progress.begin(values.takedown)
         const dryRun = values['dry-run']
         const move = values['new-content-store']
         if (move !== undefined) {
@@ -384,6 +465,7 @@ async function deploy(
                     ? []
                     : await withdrawnAttachmentKeys(store, seal.trusted)
         const result = await deployRelease({
+            progress,
             url,
             contentRevision,
             siteRevision: await git(ROOT, 'rev-parse', 'HEAD'),
@@ -462,7 +544,22 @@ async function deploy(
                 const catalog = process.env['STORE_CATALOG']
                 await mkdir(folder, { recursive: true })
                 await writeFile(catalogReport, '')
+                const pagesFile = join(folder, 'build-pages.txt')
+                const before = Number(await readFile(pagesFile, 'utf8').catch(() => '0'))
+                let pages = 0
                 await run(['bun', 'run', 'build:site'], {
+                    stoppable: true,
+                    onOutput: (text) => {
+                        pages += pagesIn(text)
+                        // The total is the count of the last build, until this one passes it.
+                        progress.count(
+                            'build',
+                            pages,
+                            Number.isSafeInteger(before) && before > 0
+                                ? Math.max(before, pages)
+                                : undefined
+                        )
+                    },
                     environment: {
                         CONTENT_STORE: buildStore ?? store,
                         STORE_CATALOG:
@@ -477,6 +574,9 @@ async function deploy(
                         ...buildHeapVariable(process.env)
                     }
                 })
+                if (pages > 0) {
+                    await writeFile(pagesFile, `${String(pages)}\n`)
+                }
                 return join(SITE, 'dist')
             },
             buildWarnings: async () =>
@@ -578,11 +678,12 @@ async function main(): Promise<number> {
                 }
             }
             const result = await deploy(target, { ...values, target: values.target ?? '' })
-            return finish(
+            const shown =
                 warning === undefined
                     ? result
                     : { ...result, warnings: [warning, ...result.warnings] }
-            )
+            await progress.finish(shown.error === null)
+            return finish(shown)
         })
     } catch (error) {
         // The lock is held by another run.

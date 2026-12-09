@@ -232,6 +232,94 @@ describe('a deployment that stops before its first step', () => {
     })
 })
 
+/** A progress that records the steps of the run, and stops it at the checkpoint of a chosen step (issue 231). */
+function recordedProgress(stopAfter?: string): {
+    progress: NonNullable<DeployRun['progress']>
+    steps: string[]
+    counts: string[]
+} {
+    const steps: string[] = []
+    const counts: string[] = []
+    const progress: NonNullable<DeployRun['progress']> = {
+        start: (step) => {
+            steps.push(`start ${step}`)
+        },
+        end: (step) => {
+            steps.push(`end ${step}`)
+        },
+        within: async (step, work) => {
+            steps.push(`within ${step}`)
+            return await work()
+        },
+        count: (step, done, total) => {
+            counts.push(`${step} ${String(done)}/${String(total)}`)
+        },
+        checkpoint: () => {
+            steps.push('checkpoint')
+            return steps.includes(`end ${stopAfter ?? ''}`)
+                ? Promise.reject(new Error('the deploy was stopped by the author'))
+                : Promise.resolve()
+        },
+        markTakedown: () => {
+            steps.push('takedown')
+        }
+    }
+    return { progress, steps, counts }
+}
+
+describe('the steps of a deployment (issue 231)', () => {
+    test('tells each step with its count, in order, and stops nowhere after the switch', async () => {
+        const site = fixture({ stored: [PHOTO.key, OLD.key], folder: [PHOTO, PLAN] })
+        const seen = recordedProgress()
+        const result = await deployRelease({ ...site.run, progress: seen.progress })
+        expect(result.deploy).toBe('ok')
+        expect(
+            seen.steps.filter((one) => one !== 'checkpoint' && !one.startsWith('within'))
+        ).toEqual([
+            'start check',
+            'end check',
+            'start upload',
+            'end upload',
+            'start images',
+            'end images',
+            'start build',
+            'end build',
+            'start switch',
+            'end switch',
+            'start live',
+            'end live',
+            'start cleanup',
+            'end cleanup'
+        ])
+        expect(seen.counts).toEqual(['upload 1/1', 'cleanup 1/1'])
+        expect(seen.steps.indexOf('start switch')).toBeLessThan(
+            seen.steps.lastIndexOf('end cleanup')
+        )
+        expect(seen.steps.slice(seen.steps.indexOf('start switch')).includes('checkpoint')).toBe(
+            false
+        )
+    })
+
+    test('a stop at the checkpoint after the build ends the run before the switch, with its reason', async () => {
+        const site = fixture({ stored: [PHOTO.key, OLD.key], folder: [PHOTO, PLAN] })
+        const seen = recordedProgress('build')
+        const result = await deployRelease({ ...site.run, progress: seen.progress })
+        expect(result.deploy).toBe('skipped')
+        expect(result.live).toBe(false)
+        expect(result.error).toBe('the deploy was stopped by the author')
+        expect(site.events).not.toContain('deploy')
+    })
+
+    test('a stop at the checkpoint after the check uploads nothing', async () => {
+        const site = fixture({ stored: [PHOTO.key, OLD.key], folder: [PHOTO, PLAN] })
+        const seen = recordedProgress('check')
+        const result = await deployRelease({ ...site.run, progress: seen.progress })
+        expect(result.uploaded).toBe(0)
+        expect(site.events).not.toContain(`put ${PLAN.key}`)
+        expect(result.error).toBe('the deploy was stopped by the author')
+    })
+})
+
 describe('a deployment', () => {
     // Issue 56: the build reports a catalog that it could not use in the result line.
     test('gives the warnings of the build in its result', async () => {

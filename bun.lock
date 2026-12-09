@@ -33,8 +33,9 @@
     },
     "apps/plugin": {
       "name": "@dsebastien-website/plugin",
-      "version": "0.0.0",
+      "version": "1.0.0",
       "dependencies": {
+        "@dsebastien-website/deploy-progress": "workspace:*",
         "@dsebastien-website/resolver": "workspace:*",
       },
       "devDependencies": {
@@ -43,10 +44,11 @@
     },
     "apps/site": {
       "name": "@dsebastien-website/site",
-      "version": "0.0.0",
+      "version": "1.0.0",
       "dependencies": {
         "@astrojs/markdown-remark": "7.3.9",
         "@coderline/alphatab": "1.9.0",
+        "@dsebastien-website/deploy-progress": "workspace:*",
         "@dsebastien-website/resolver": "workspace:*",
         "@dsebastien/music-notation": "0.26.0",
         "@dsebastien/music-notation-sounds": "0.1.1",
@@ -82,13 +84,17 @@
         "wrangler": "4.166.0",
       },
     },
+    "packages/deploy-progress": {
+      "name": "@dsebastien-website/deploy-progress",
+      "version": "1.0.0",
+    },
     "packages/resolver": {
       "name": "@dsebastien-website/resolver",
-      "version": "0.0.0",
+      "version": "1.0.0",
     },
     "packages/testing": {
       "name": "@dsebastien-website/testing",
-      "version": "0.0.0",
+      "version": "1.0.0",
       "dependencies": {
         "hast-util-from-parse5": "8.0.4",
         "hast-util-select": "6.0.4",
@@ -256,6 +262,8 @@
     "@conventional-changelog/template": ["@conventional-changelog/template@1.4.1", "", {}, "sha512-mHyyEL0eIEqJ6+aF24+AdZRo4bu4W5GdUiCiCx5X7kfDY51ye8GQJ264uOINObrRSKxtSRCOWPpl9hbOy4UzxQ=="],
 
     "@cspotcode/source-map-support": ["@cspotcode/source-map-support@0.8.1", "", { "dependencies": { "@jridgewell/trace-mapping": "0.3.9" } }, "sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw=="],
+
+    "@dsebastien-website/deploy-progress": ["@dsebastien-website/deploy-progress@workspace:packages/deploy-progress"],
 
     "@dsebastien-website/plugin": ["@dsebastien-website/plugin@workspace:apps/plugin"],
 
