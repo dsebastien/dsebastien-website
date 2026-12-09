@@ -543,9 +543,9 @@
                     does again from scratch.
                 </p>
                 <p class="muted small">
-                    Traced from the code of <code>main</code> at <code>627e1598</code> (2026-12-08).
-                    Times come from the comments of issue 232 and from issue 207. A time with no
-                    source is marked "unknown": no number here is a guess. "Rule N" is a business
+                    Code of <code>main</code> at <code>590a20a1</code> (2026-12-08), after issue
+                    223. Times come from the comments of issue 232 and from issue 207. A time with
+                    no source is marked "unknown": no number here is a guess. "Rule N" is a business
                     rule of <code>documentation/Business Rules.md</code>; "R" numbers are decisions
                     of the author.
                 </p>
@@ -661,7 +661,7 @@
                 total: 'Issue 232, baseline inventory: "From the click to the site online: about 20 minutes."',
                 i207: 'Issue 207, comments of the author and of the merge (2026-12-07).',
                 i220: 'Issue 220 (open): a change of the settings of the content store takes far too long.',
-                astro: 'Astro 7.4.12 in apps/site/node_modules: defaults.js (build.concurrency 1, experimental.incrementalBuild false), static-build.js line 67 (emptyDir of the output).'
+                astro: 'Astro 7.4.12 in apps/site/node_modules: core/config/schemas/defaults.js (build.concurrency 1, experimental.incrementalBuild false), core/build/static-build.js line 67 (emptyDir of the output).'
             }
 
             const LANES = [
@@ -737,7 +737,7 @@
                     what: 'The command, the ribbon icon or the status bar opens or reveals the tab of the publication center. The view subscribes to the center (one render per frame) and starts a 1 s timer that redraws its header. Then the plugin starts a check.',
                     why: 'PUB-30: the lists must show the state of now. Issue 39 made the publication center.',
                     code: [
-                        'apps/plugin/src/app/plugin.ts, #openView (lines 418-437), check at line 436',
+                        'apps/plugin/src/app/plugin.ts, #openView (lines 422-441), check at line 440',
                         'apps/plugin/src/app/view.ts, onOpen (lines 278-337)',
                         'apps/plugin/src/app/measures.ts, the measure "open" (PERF-01)'
                     ],
@@ -757,8 +757,8 @@
                     what: 'While the first check of this load runs, the view shows the lists that the last check stored, marked as old. A publication from these lists is refused.',
                     why: 'R121 and PERF-01: the author sees something at once.',
                     code: [
-                        'apps/plugin/src/app/center.ts, #showLastKnown (lines 1905-1927)',
-                        'apps/plugin/src/publishing/tool.ts, lastKnownStatus (lines 803-812)',
+                        'apps/plugin/src/app/center.ts, #showLastKnown (lines 2156-2178)',
+                        'apps/plugin/src/publishing/tool.ts, lastKnownStatus (lines 797-806)',
                         'apps/plugin/src/publishing/stored-state.ts, lastLists (lines 710-726)'
                     ],
                     reads: 'check-lists.json in .git/vault-publish/ of the content store copy.',
@@ -775,7 +775,7 @@
                     what: 'Builds the "device" (the folders and the ports of this machine) again from the local settings of Obsidian. Waits until the Starter Kit can answer, and checks that the attachment folder exists.',
                     why: 'Issue 149: test what a check needs before the fetch and the read of the vault.',
                     code: [
-                        'apps/plugin/src/app/center.ts, #checkWith (lines 1811-1898)',
+                        'apps/plugin/src/app/center.ts, #checkWith (lines 2054-2149)',
                         'apps/plugin/src/app/settings.ts, deviceOf (lines 95-116)',
                         'apps/plugin/src/publishing/queue.ts, noteTypesReady (lines 333-339)',
                         'apps/plugin/src/publishing/node/device.ts, attachments.ready (lines 1481-1488)'
@@ -795,7 +795,7 @@
                     what: 'Takes the lock of the copy, checks the run journal (a run that stopped halfway), and opens the stored state of the last check. A "full check" removes the stored state first.',
                     why: 'R121: a check reuses the facts of the files that did not change.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, statusWithEdits (lines 675-732)',
+                        'apps/plugin/src/publishing/tool.ts, statusWithEdits (lines 669-726)',
                         'apps/plugin/src/publishing/node/device.ts, folderLocalStore.lock (lines 1722-1769)',
                         'apps/plugin/src/publishing/stored-state.ts, StoredState.open (lines 522-562)'
                     ],
@@ -834,7 +834,7 @@
                     what: 'Walks the first-parent history of the copy (git log, then an ls-tree per commit walked, up to 100 commits) and checks the HMAC seal of the state against the seal key. A state that the tool did not seal is listed against the last sealed state and waits for a confirmation of the author.',
                     why: 'Business rule 21 (decision R104): every commit of the tool carries a seal; another pusher cannot put content live.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, refuseUnsealed (lines 461-466)',
+                        'apps/plugin/src/publishing/tool.ts, refuseUnsealed (lines 455-460)',
                         'apps/plugin/src/publishing/seal.ts, checkSeal (lines 294-355)',
                         'apps/plugin/src/publishing/node/sealed-history.ts, gitSealedHistory'
                     ],
@@ -854,13 +854,13 @@
                     what: 'Reads renames.json and the journals, configuration.json (the deny list, the noindex folders, the ignored vault paths, the list of fingerprint-ignored properties; it also checks that each deny-list folder exists), edits.json and withdrawn.json. The manifest comes from the stored state when the commit and the git blob id of each line match; else every manifest file is read again.',
                     why: 'The manifest records what is live (ADR 0002, ADR 0008). R114: the settings of the view come from the configuration that the check reads.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, readState (lines 387-445), readConfiguration (lines 268-298), manifestOf (lines 359-377)',
+                        'apps/plugin/src/publishing/tool.ts, readState (lines 381-439), readConfiguration (lines 262-292), manifestOf (lines 353-371)',
                         'apps/plugin/src/publishing/stored-state.ts, StoredState.manifestOf (lines 598-640)',
                         'apps/plugin/src/publishing/manifest.ts, readManifestWithHash (lines 385-406)'
                     ],
                     reads: 'The files of the content store copy.',
                     writes: 'Nothing.',
-                    rust: 'cli/src/tool.rs, read_state (lines 187-228); cli/src/manifest.rs, read_manifest (line 450). The CLI has no stored state: it always reads every manifest file (R97).'
+                    rust: 'cli/src/tool.rs, read_state (lines 187-227); cli/src/manifest.rs, read_manifest (line 450). The CLI has no stored state: it always reads every manifest file (R97).'
                 },
                 {
                     id: 'scan',
@@ -905,7 +905,7 @@
                     writes: 'Nothing.',
                     scratch:
                         'The types of all published notes are asked again at every check, with no cache.',
-                    rust: 'cli/src/note_types.rs: runs osk-cli recognize as a child process (lines 332-339).'
+                    rust: 'cli/src/note_types.rs, recognize (line 332): runs osk-cli recognize as a child process (spawn at line 345).'
                 },
                 {
                     id: 'compare',
@@ -919,7 +919,7 @@
                     why: 'Rule 19 (a removal is a choice), rule 22 (an older text is listed apart), rule 4 (guards), ADR 0007 (renames outside the notes).',
                     code: [
                         'apps/plugin/src/publishing/queue.ts, lists (lines 782-853), new notes and pairings (lines 964-998), LinkIndex.inParts (line 644), applyMoves (line 633)',
-                        'apps/plugin/src/publishing/tool.ts, statusOf (lines 851-876), openHashesOf (lines 910-927)'
+                        'apps/plugin/src/publishing/tool.ts, statusOf (lines 845-870), openHashesOf (lines 904-921)'
                     ],
                     reads: 'The facts of the scan, the manifest.',
                     writes: 'Nothing.',
@@ -939,7 +939,7 @@
                     why: 'R121: the next check reads only what changed.',
                     code: [
                         'apps/plugin/src/publishing/stored-state.ts, save (lines 657-698)',
-                        'apps/plugin/src/publishing/tool.ts, saveStored (lines 740-754)'
+                        'apps/plugin/src/publishing/tool.ts, saveStored (lines 734-748)'
                     ],
                     reads: 'The results of the check.',
                     writes: '.git/vault-publish/check-*.json in the content store copy.',
@@ -956,9 +956,11 @@
                         note: 'PERF-01 is recorded in memory only (command "Show the measures").'
                     },
                     flags: [],
-                    what: 'Sets the queue and the time of the check, reconciles the ticks that the author made on the last known lists, and logs "Check done: n new, n changed, n to remove, n unchanged".',
-                    why: 'PUB-30, PUB-31.',
-                    code: ['apps/plugin/src/app/center.ts, #checkWith (lines 1877-1897)'],
+                    what: 'Sets the queue and the time of the check, reconciles the ticks that the author made on the last known lists, and logs "Check done: n new, n changed, n to remove, n unchanged". A tick that a rename moved goes to the new path when this check read the note there; else it waits for the click or the next check.',
+                    why: 'PUB-30, PUB-31. R140 (issue 223): a tick follows its note on a rename.',
+                    code: [
+                        'apps/plugin/src/app/center.ts, #checkWith (lines 2116-2148), withMovedChoices (lines 935-961)'
+                    ],
                     reads: 'The status of the check.',
                     writes: 'The state of the view.'
                 },
@@ -977,9 +979,9 @@
                     what: 'A tick, a pairing or an unpublish mark makes the plan of the choices again, in memory, with no file read. A switch of list only draws. A filter waits 120 ms after the last key, then draws.',
                     why: 'Rule 7: the author chooses per note (publish, skip, unpublish).',
                     code: [
-                        'apps/plugin/src/app/center.ts, choose (lines 827-835), plan (lines 838-857)',
+                        'apps/plugin/src/app/center.ts, choose (lines 1064-1072), plan (lines 1075-1094)',
                         'apps/plugin/src/publishing/center.ts, planOfChoices (lines 139-155)',
-                        'apps/plugin/src/app/view.ts, filter (lines 446-452), list switch (lines 614-623)'
+                        'apps/plugin/src/app/view.ts, filter (lines 446-453), list switch (lines 614-623)'
                     ],
                     reads: 'The queue in memory.',
                     writes: 'The choices in memory.'
@@ -989,17 +991,17 @@
                     phase: 'center',
                     lane: 'plugin',
                     title: 'The author edits notes meanwhile',
-                    sub: 'Only marks the path, no new check',
+                    sub: 'Marks the path; a rename moves the ticks; no new check',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'A rename, a change or a new file in the vault only marks its path as changed. No check runs by itself: the next check, or the check after a run, sees the change.',
-                    why: 'Rule 6: nothing goes live by itself.',
+                    what: 'A change or a new file in the vault only marks its path as changed. A rename marks the new path and moves the ticks of the note (publish, hold, unpublish, a confirmed pairing) to it at once; the old path loses them, so a note made there later, or a tick given there later, stays apart. No check runs by itself: the next check, or the check after a run, sees the change.',
+                    why: 'Rule 6: nothing goes live by itself. R140 (issue 223): a tick follows its note on a rename or a move.',
                     code: [
-                        'apps/plugin/src/app/plugin.ts, vault events (lines 237-252, 262-286)',
-                        'apps/plugin/src/app/center.ts, noteChanged (lines 873-889)'
+                        'apps/plugin/src/app/plugin.ts, vault events (lines 237-256, 266-290)',
+                        'apps/plugin/src/app/center.ts, noteChanged (lines 1110-1126), noteRenamed (lines 1151-1184)'
                     ],
                     reads: 'The events of Obsidian.',
-                    writes: 'A set of changed paths in memory.'
+                    writes: 'A set of changed paths and the moved ticks, in memory.'
                 },
                 {
                     id: 'refresh-btn',
@@ -1013,7 +1015,7 @@
                     why: 'R121 (a full check on demand); the copy can lag behind another device.',
                     code: [
                         'apps/plugin/src/app/view.ts, buttons (lines 701-713)',
-                        'apps/plugin/src/app/center.ts, check (lines 1951-1957), fullCheck (lines 1963-1970), pull (lines 2762-2774)',
+                        'apps/plugin/src/app/center.ts, check (lines 2202-2208), fullCheck (lines 2214-2221), pull (lines 3048-3060)',
                         'apps/plugin/src/publishing/node/device.ts, pullContentStore (lines 2060-2118)'
                     ],
                     reads: 'As the check.',
@@ -1031,8 +1033,8 @@
                     what: 'The folders of the copy, of the attachments and of the clone of the deploys, the target file, the env file and the time limit of a deploy. A save runs no check; the Check button of the tab asks for a fresh one.',
                     why: 'Issue 32 (the deploy after a push), issue 154 (where a publication goes).',
                     code: [
-                        'apps/plugin/src/app/settings.ts (lines 9-72)',
-                        'apps/plugin/src/app/plugin.ts, saveSettings (lines 819-821), Check button (lines 863-876)'
+                        'apps/plugin/src/app/settings.ts, DeviceSettings, loadSettings and saveSettings (lines 8-74)',
+                        'apps/plugin/src/app/plugin.ts, saveSettings (lines 823-825), Check button (lines 867-880)'
                     ],
                     reads: 'The settings tab.',
                     writes: 'The local storage of Obsidian (never the vault).'
@@ -1051,8 +1053,8 @@
                     what: 'The review: a check of the copy with no fetch, the seal check, and two or more full scans of the vault (with the stored records, no note types) to show what the change would do. On confirm: the lock, a fetch that must succeed, the scans again, a write of configuration.json, a sealed commit and a push. Then a new check of the whole vault.',
                     why: 'Rule 4: the guards win, and a note that comes under a guard leaves at the next publication. Rule 21: the commit is sealed. Issue 220: this takes far too long.',
                     code: [
-                        'apps/plugin/src/app/center.ts, reviewSetting (lines 2536-2544), changeSetting (lines 2649-2672)',
-                        'apps/plugin/src/publishing/tool.ts, reviewStoreSetting (lines 4641-4665), changeStoreSetting (line 4680 on), scansOfOneRead (lines 3642-3718), checkEdit (line 3902 on), commitEvent (about lines 4130-4200)'
+                        'apps/plugin/src/app/center.ts, reviewSetting (lines 2822-2830), changeSetting (lines 2935-2958)',
+                        'apps/plugin/src/publishing/tool.ts, reviewStoreSetting (lines 4629-4653), changeStoreSetting (lines 4668-4725), scansOfOneRead (lines 3630-3706), checkEdit (lines 3890-3971), commitEvent (lines 4118-4204)'
                     ],
                     reads: 'The vault (full listing), the copy, GitHub.',
                     writes: 'configuration.json, a sealed commit, a push to GitHub.',
@@ -1068,9 +1070,9 @@
                     sub: 'The plan of the ticks, written nowhere',
                     t: { kind: 'unknown' },
                     flags: ['repeat', 'rust'],
-                    what: 'Makes the plan from the vault, as the Publish click does, and shows it. It writes only the frozen lists that its refresh updates.',
+                    what: 'Makes one plan of the ticks of the lists from the vault and shows it. Unlike the click, it leaves no refused note out and holds no note: a refused tick fails the dry run. It writes only the frozen lists that its refresh updates.',
                     why: 'PUB-33, R71.',
-                    code: ['apps/plugin/src/app/center.ts, dryRun (lines 1991-2012)'],
+                    code: ['apps/plugin/src/app/center.ts, dryRun (lines 2242-2261)'],
                     reads: 'As the plan of a publication.',
                     writes: 'The frozen lists.',
                     scratch: 'One to three full scans, as the plan of a publication.',
@@ -1082,14 +1084,14 @@
                     phase: 'publish',
                     lane: 'plugin',
                     title: 'Click on Publish',
-                    sub: 'The expected plan, from the lists in memory',
+                    sub: 'What the author ticked, at the paths of the notes now',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'Starts the activity "publishing". The expected plan comes from the lists and the ticks in memory. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
-                    why: 'PUB-34: the plan is made again from the vault; when it differs from the label, nothing is published. Rule 23 (issue 219).',
+                    what: 'Starts the activity "publishing". What the author ticked comes from the lists and the ticks in memory, with the ticks that renames moved to the new paths. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
+                    why: 'R140 (issue 223): what the author ticks is published, as it is at the click. Rule 23 (issue 219).',
                     code: [
                         'apps/plugin/src/app/view.ts, line 1394',
-                        'apps/plugin/src/app/center.ts, publish (lines 2017-2042), #publishOnce (lines 2045-2120), #waitForIndex (lines 1746-1769)'
+                        'apps/plugin/src/app/center.ts, publish (lines 2268-2293), #publishOnce (lines 2302-2391), tickedOf (lines 894-908), withMovedTicks (lines 859-891), #waitForIndex (lines 1989-2012)'
                     ],
                     reads: 'The state in memory.',
                     writes: 'Nothing yet.'
@@ -1098,22 +1100,24 @@
                     id: 'plan',
                     phase: 'publish',
                     lane: 'plugin',
-                    title: 'Make the plan again from the vault',
-                    sub: '1 to 3 full scans, planned notes read and cleaned',
+                    title: 'Make the plan of the ticks at the click',
+                    sub: '1 to 3 full scans per plan; a refused tick is left out',
                     t: { kind: 'unknown' },
                     flags: ['repeat', 'rust'],
-                    what: 'A full scan with a fetch ("try"), with the stored state. If the named or planned notes differ from their records, a second full scan with no stored state (every file read). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, a third full scan. Then the plan: every planned note and its attachments are read and hashed in full, cleaned, and get their fingerprint. If the plan is not the plan of the label, the run stops and shows the new plan.',
-                    why: 'PUB-34 and issue 111: never publish a text that the author did not see. Rule 17: the plan is a parity output.',
+                    what: 'Each plan: a full scan with a fetch ("try"), with the stored state. If the named or planned notes differ from their records, a second full scan with no stored state (every file read). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, a third full scan. Then every planned note and its attachments are read and hashed in full, cleaned, and get their fingerprint. A ticked path that the vault no longer allows (a guard now, no note of the vault any more, a name that the site or Obsidian cannot take) is left out with one plain line, and the plan is made again. A changed note that the plan adds and that the author did not tick is held for the next publication, and the plan is made again (at most 8 such preparations per click, CLICK_PLANS). A ticked note deleted before the click is left out with one plain line; a ticked published note that a guard now takes away gets a line too, and leaves the site as a forced removal. A plan that still names a note that the author did not tick stops the publication; when no ticked note can go, nothing is published. The report lists the left-out notes under "Not published".',
+                    why: 'R140 (issue 223): the ticks decide, with the text of the click; this replaced the stop on a plan that is not the plan of the label. Rule 19: nothing leaves the site for a deleted ticked note. Rule 4: the forced removals. Rule 23: plain words. Rule 17: the plan is a parity output.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, plan (lines 1366-1451), recordFor (lines 1117-1143), recordsDiffer (lines 1150-1184), serializer refresh (lines 1394-1418), recordOf (lines 1187-1347), readNotes (lines 989-1031)',
-                        'apps/plugin/src/publishing/plan.ts, computePlan (lines 191, 495)',
-                        'apps/plugin/src/publishing/clean.ts, cleanNote'
+                        'apps/plugin/src/app/center.ts, #planAtClick (lines 3071-3158), leaveOut (lines 790-830), #gone (lines 3168-3194), CLICK_PLANS (line 703)',
+                        'apps/plugin/src/publishing/tool.ts, plan (lines 1360-1439), recordFor (lines 1111-1137), recordsDiffer (lines 1144-1178), serializer refresh (lines 1388-1412), recordOf (lines 1181-1341), readNotes (lines 983-1025)',
+                        'apps/plugin/src/publishing/plan.ts, SelectionRefusal and SelectionError (lines 90-105), computePlan (line 214), planWithSizes (line 549)',
+                        'apps/plugin/src/publishing/clean.ts, cleanNote (lines 62-64)',
+                        'apps/plugin/src/app/view.ts, "Not published" in the report (line 1576)'
                     ],
                     reads: 'The whole vault tree, GitHub (fetch), the planned notes and their attachments in full.',
                     writes: 'The stored plan (a sha256 of the record) in the copy.',
                     scratch:
-                        'One to three full scans of the vault and a fetch, a few seconds after the check that made the lists.',
-                    rust: 'cli/src/tool.rs, plan (line 1045), record_for (line 544); cli/src/plan.rs, compute_plan (line 230); cli/src/clean.rs, clean_note (line 54), fingerprint_of (line 46).'
+                        'One to three full scans of the vault and a fetch per plan, a few seconds after the check that made the lists. Each tick left out and each note held makes one more plan.',
+                    rust: 'cli/src/tool.rs, plan (line 1045), record_for (line 544); cli/src/plan.rs, compute_plan (line 230); cli/src/clean.rs, clean_note (line 54), fingerprint_of (line 46). The CLI leaves nothing out by itself: a refused path stops its plan.'
                 },
                 {
                     id: 'guards',
@@ -1123,13 +1127,13 @@
                     sub: 'Deny list, publish_ignore, ignored paths, forced removals',
                     t: { kind: 'unknown' },
                     flags: ['rust'],
-                    what: 'A note in a deny-list folder is never scanned as a candidate. A note with publish_ignore, or a file on the list of ignored vault paths (for example a canvas), is excluded. Published files that came under a guard are forced removals, written first; if that removal fails, nothing is published. noindex is not a guard of the plugin: the configuration carries the noindex folders, and the site reads publish_noindex and those folders at build time (apps/site/src/noindex.ts).',
+                    what: 'A note in a deny-list folder is never scanned as a candidate. A note with publish_ignore, or a file on the list of ignored vault paths (for example a canvas), is excluded. Published files that came under a guard are forced removals, written first; if that removal fails, nothing is published. The guards apply at the click: a ticked note that a guard now excludes is left out with one plain line (R140). noindex is not a guard of the plugin: the configuration carries the noindex folders, and the site reads publish_noindex and those folders at build time (apps/site/src/noindex.ts).',
                     why: 'Rules 2, 3 and 4 (the guards win, forced removal, R64, R129). ADR 0011: guards only, no content checks.',
                     code: [
                         'apps/plugin/src/publishing/guards.ts, guardOfPath (lines 13-17), publish_ignore (line 31)',
                         'apps/plugin/src/publishing/queue.ts, deny list in scanVault (line 386), ignore property (line 556), ignoredPathsAfterMoves (lines 620-629)',
-                        'apps/plugin/src/publishing/plan.ts, forced removals (lines 556-568)',
-                        'apps/plugin/src/publishing/tool.ts, written first in writeAll (lines 2512-2530)'
+                        'apps/plugin/src/publishing/plan.ts, forced removals in listsOf (lines 609-622)',
+                        'apps/plugin/src/publishing/tool.ts, written first in writeAll (lines 2500-2518)'
                     ],
                     reads: 'configuration.json, the properties of the notes (from the scan).',
                     writes: 'Nothing by itself.',
@@ -1140,18 +1144,19 @@
                     phase: 'publish',
                     lane: 'store',
                     title: 'Lock, recover, scan again',
-                    sub: 'A fetch that must succeed, and one more full scan',
+                    sub: 'A fetch that must succeed, one more full scan; a quiet retry',
                     t: { kind: 'unknown' },
                     flags: ['repeat', 'rust'],
-                    what: 'Takes the lock of the copy, recovers a run that stopped halfway, then one more full scan with a fetch that must succeed. If the record differs from the stored plan, the run stops as stale.',
-                    why: 'Rule 21 and the run journal: never write on a state that moved.',
+                    what: 'Takes the lock of the copy, recovers a run that stopped halfway, then one more full scan with a fetch that must succeed. If the record differs from the stored plan (the vault changed since the preparation), publish stops as stale and writes nothing. The center then prepares the publication again and writes it, with no message: one log line, the technical text in the console. These preparations share the budget of 8 of the click; after that, nothing is published and one plain message says that the notes kept changing.',
+                    why: 'Rule 21 and the run journal: never write on a state that moved. R140 (issue 223): the text that goes online is the text of the last preparation, a few seconds after the click at most.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, publish (line 2733), withLock (line 518), apply (line 3221), recordFor "must" (line 3235)'
+                        'apps/plugin/src/publishing/tool.ts, publish (line 2721), withLock (line 512), apply (line 3209), recordFor "must" (line 3223)',
+                        'apps/plugin/src/app/center.ts, the retry in #publishOnce (lines 2371-2386), isStale (lines 728-730), KEPT_CHANGING (line 712)'
                     ],
                     reads: 'GitHub, the whole vault tree.',
                     writes: 'The lock.',
                     scratch:
-                        'The third (or fourth, or fifth) full scan of the vault and the second fetch since the click.',
+                        'The third (or a later) full scan of the vault and the second fetch since the click. A retry runs the plan and this step again.',
                     rust: 'cli/src/tool.rs, publish (line 2835), apply (line 2971).'
                 },
                 {
@@ -1165,7 +1170,7 @@
                     what: 'For each published or updated note that names a post of the main site, an HTTPS GET checks that the post answers 200 and names itself. Four at a time, 10 s limit each, 5 redirects, 1 MB. A failure never stops the publication: the note becomes noindex and the report lists it.',
                     why: 'Rule 20 (ADR 0010, R90): the main site is the original.',
                     code: [
-                        'apps/plugin/src/publishing/originals.ts, checkOriginals (lines 509-563), called in applyCurrent (tool.ts line 3306)',
+                        'apps/plugin/src/publishing/originals.ts, checkOriginals (lines 509-563), called in applyCurrent (tool.ts line 3294)',
                         'apps/plugin/src/publishing/node/main-site.ts (lines 47-159)'
                     ],
                     reads: 'The main site, over HTTPS.',
@@ -1186,7 +1191,7 @@
                     what: 'Writes the run journal, then the moves, the forced removals, the cleaned canvases, and for each note: its new attachments (read and hashed again, then copied by their sha256 key into the attachment folder, not into git), its cleaned note and its manifest entry with the fingerprints of its last 10 texts. Then renames.json, configuration.json, edits.json and withdrawn.json. A file whose bytes did not change is not written.',
                     why: 'Rule 17 (parity of cleaned notes, canvases and manifest), rule 18 (the raw Markdown is the cleaned note), rule 22 (fingerprints, R108).',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, applyCurrent (lines 3267-3420), writeAll (lines 2378-2719), uploads.upload (lines 1907-1932), entryOf (lines 1658-1718), Backup.apply (lines 1559-1588)'
+                        'apps/plugin/src/publishing/tool.ts, applyCurrent (lines 3255-3408), writeAll (lines 2366-2707), uploads.upload (lines 1895-1920), entryOf (lines 1646-1706), Backup.apply (lines 1547-1576)'
                     ],
                     reads: 'The planned notes and attachments.',
                     writes: 'notes/, canvases/, manifest/ and the JSON files of the copy; the attachment folder.',
@@ -1204,7 +1209,7 @@
                     why: 'Business rule 21 (R104).',
                     code: [
                         'apps/plugin/src/publishing/node/device.ts, commitAndPush (lines 1263-1454)',
-                        'apps/plugin/src/publishing/seal.ts, the seal (lines 151-176)'
+                        'apps/plugin/src/publishing/seal.ts, the seal: hmacSha256 to sealOf (lines 151-176)'
                     ],
                     reads: 'The git index and tree.',
                     writes: 'One sealed commit on main of the copy.',
@@ -1225,7 +1230,7 @@
                     why: 'The content store is the input of every build (ADR 0002, ADR 0006).',
                     code: [
                         'apps/plugin/src/publishing/node/device.ts, push (lines 585-599), PUSH_LIMIT (line 375)',
-                        'apps/plugin/src/publishing/tool.ts, failure path (lines 3348-3366)'
+                        'apps/plugin/src/publishing/tool.ts, failure path (lines 3336-3355)'
                     ],
                     reads: 'The new commit.',
                     writes: 'main of the content store on GitHub.',
@@ -1242,7 +1247,7 @@
                     what: 'Goes over every scanned note and corrects public_note where it is wrong (new notes, removed notes, any other mismatch): each is read and hashed again, then edited as text through Obsidian (open editors are saved first, 60 s limit; then app.vault.process).',
                     why: 'ADR 0008 and rule 2: public_note records the result; the tool never reads it as an input.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, correctState (lines 1761-1795), writeState (lines 1801-1832)',
+                        'apps/plugin/src/publishing/tool.ts, correctState (lines 1749-1783), writeState (lines 1789-1820)',
                         'apps/plugin/src/app/editor-writes.ts (lines 45-84)'
                     ],
                     reads: 'The notes whose state is wrong.',
@@ -1259,7 +1264,7 @@
                     flags: ['repeat', 'rust'],
                     what: 'Lists the whole attachment folder and removes the keys that no published note uses; uploads again a file that is missing.',
                     why: 'Rule 19 (R88, issue 132): an attachment that no published note uses leaves by itself.',
-                    code: ['apps/plugin/src/publishing/tool.ts, cleanStorage (lines 2016-2036)'],
+                    code: ['apps/plugin/src/publishing/tool.ts, cleanStorage (lines 2004-2024)'],
                     reads: 'The whole attachment folder, the manifest.',
                     writes: 'Removals in the attachment folder.',
                     scratch: 'The whole folder is listed at every publication.',
@@ -1282,13 +1287,13 @@
                     what: 'publish() runs #run(..., "author"): at the end of the work, #run awaits a full check (lock, fetch, seal walk, scan of the vault, note types, comparison, save) in the same activity. The notes whose public_note was just written have a new modification time, so they are read again. Only when #run returns does publish() call #deploy. The issue calls this wait "the refresh of the lists"; in the code it is this check. The Dataview list refresh (next box) is a separate activity and is not awaited.',
                     why: 'center.ts: "a run that changed the copy makes the queue old, and no other activity may start between the run and its check." The deploy does not need this check: it reads the pushed commit.',
                     code: [
-                        'apps/plugin/src/app/center.ts, publish (lines 2017-2042): await this.#run(..., "author") then void this.#deploy(...)',
-                        'apps/plugin/src/app/center.ts, #run (lines 1441-1575), the check at lines 1531-1534'
+                        'apps/plugin/src/app/center.ts, publish (lines 2268-2293): await this.#run(..., "author") then void this.#deploy(...)',
+                        'apps/plugin/src/app/center.ts, #run (lines 1706-1840), the check at lines 1796-1820'
                     ],
                     reads: 'As the check at the open.',
                     writes: 'As the check at the open.',
                     scratch:
-                        'The fourth to sixth full scan of the vault and the third fetch of the publication. The deploy waits for all of it.'
+                        'The fourth to sixth (or a later) full scan of the vault and the third (or a later) fetch of the publication. The deploy waits for all of it.'
                 },
                 {
                     id: 'refresh-after',
@@ -1301,7 +1306,7 @@
                     what: 'Starts after the check, as its own activity. Waits up to 30 s for the index of Obsidian, then asks the Dataview Serializer to refresh the notes whose list reads the publication (10-minute limit).',
                     why: 'R84, R131: the lists in notes that read public_note must show the new state.',
                     code: [
-                        'apps/plugin/src/app/center.ts, #refreshAfter (line 1103), started at lines 1565-1569, INDEX_LIMIT (line 1148)',
+                        'apps/plugin/src/app/center.ts, #refreshAfter (line 1368), started at lines 1830-1835, INDEX_LIMIT (line 205), its wait at line 1413',
                         'apps/plugin/src/publishing/after.ts, refreshAfterRun (line 276)',
                         'apps/plugin/src/publishing/changed-lists.ts'
                     ],
@@ -1320,7 +1325,7 @@
                     what: 'Runs bun [--env-file=...] run deploy --from-main --target <file> --content-store <copy> --attachments <folder> in the clone of the deploys (a setting), with no shell. The seal key is added and GIT_ variables are removed. Default limit 30 minutes; on time-out or a stop, the whole process tree is killed. A second request while one runs is merged into one pending deploy. The plugin does not wait: it reads the last line DEPLOY-RESULT {json} when the process ends.',
                     why: 'Issue 32, decision R76: the content build runs on the machine that publishes, never in the public CI. BUILD-02, PUB-42.',
                     code: [
-                        'apps/plugin/src/app/center.ts, #deploy (lines 1374-1400), #startDeploy (lines 1402-1428)',
+                        'apps/plugin/src/app/center.ts, #deploy (lines 1639-1665), #startDeploy (lines 1667-1693)',
                         'apps/plugin/src/app/plugin.ts (lines 205-218)',
                         'apps/plugin/src/publishing/deploy.ts, deployCommandOf (lines 287-338), reportOfRun (lines 510-556)',
                         'apps/plugin/src/app/deploy.ts, spawn (lines 112-189)'
@@ -1664,7 +1669,7 @@
                     what: 'Reads the whole resolver map, removes the parts folder, and writes the head and the parts that the Worker reads.',
                     why: 'Issue 121, R94: the Worker loads only the part of a path.',
                     code: [
-                        'apps/site/src/map-parts.ts, resolverMapParts (lines 34-43), writeMapParts (lines 20-31)'
+                        'apps/site/src/map-parts.ts, resolverMapParts (lines 34-43), writeMapParts (lines 21-31)'
                     ],
                     reads: '-/resolver-map.json',
                     writes: '-/resolver-map/ (head and parts).',
@@ -1680,7 +1685,7 @@
                     flags: ['repeat'],
                     what: 'Copies the folder of instrument sounds from the installed package into the output.',
                     why: 'REN-07, PERF-21.',
-                    code: ['apps/site/src/music/sounds-integration.ts, soundsFolder (lines 21-31)'],
+                    code: ['apps/site/src/music/sounds-integration.ts, soundsFolder (lines 21-32)'],
                     reads: 'The installed sound package.',
                     writes: 'The sounds in dist.',
                     scratch: 'The same files are copied at every build.'
@@ -1713,7 +1718,7 @@
                     flags: [],
                     what: 'Checks the copy again, reads the live deployment record again (no other release went live meanwhile), and reads the live sitemaps for IndexNow.',
                     why: 'R104; IndexNow sends only what changed.',
-                    code: ['apps/site/worker/release.ts (lines 1128-1156)'],
+                    code: ['apps/site/worker/release.ts (lines 1122-1156)'],
                     reads: 'The copy, the live site.',
                     writes: 'Nothing.'
                 },
@@ -1790,7 +1795,7 @@
                     why: 'Search engines learn about changes at once. Rule 20: notes whose original is the main site leave the sitemaps and IndexNow.',
                     code: [
                         'apps/site/worker/release.ts, tellSearchEngines (lines 564-616), searchHostOf (lines 1622-1663)',
-                        'apps/site/src/indexnow.ts, changedUrls (lines 53-65)'
+                        'apps/site/src/indexnow.ts, changedUrls (lines 53-64)'
                     ],
                     reads: 'The live sitemaps (read before the deploy), the new sitemaps.',
                     writes: 'A POST to IndexNow; the pending file.'
@@ -1806,7 +1811,7 @@
                     what: 'The plugin reads the last line of the output, shows the deploy report (apart from the publication report) and refreshes the state of the takedowns. A failed deploy never undoes the publication.',
                     why: 'PUB-42: the publication is done at the push.',
                     code: [
-                        'apps/plugin/src/app/center.ts, #startDeploy (lines 1402-1428)',
+                        'apps/plugin/src/app/center.ts, #startDeploy (lines 1667-1693)',
                         'apps/plugin/src/publishing/deploy.ts, reportOfRun (lines 510-556)'
                     ],
                     reads: 'The output of the child process.',
@@ -1984,7 +1989,7 @@
 
             const SCRATCH = [
                 [
-                    '3 to 5 full scans of the vault tree, and 3 fetches of the content store, between the click and the start of the deploy (plan: 1 to 3, the apply: 1, the check after the run: 1).',
+                    'At least 3 to 5 full scans of the vault tree, and 3 fetches of the content store, between the click and the start of the deploy (plan: 1 to 3, the apply: 1, the check after the run: 1). Each tick left out and each note held adds a plan; each quiet retry adds a plan and an apply.',
                     'plan'
                 ],
                 [
@@ -2023,7 +2028,7 @@
 
             const SHAPE = [
                 'The cost of a publication follows the size of the site, not the size of the change. One changed note costs about as much as a thousand: every step of the deploy works on all 27,391 pages and 74,045 files.',
-                'The state of "what is published" is computed again and again instead of kept. The plugin scans the vault 4 to 6 times per publication (the check at the open, the plan, the apply, the check after), and the deploy reads the manifest 4 more times and walks the whole git history.',
+                'The state of "what is published" is computed again and again instead of kept. The plugin scans the vault 4 to 6 times or more per publication (the check at the open, the plan, the apply, the check after), and the deploy reads the manifest 4 more times and walks the whole git history.',
                 'The chain is serial where it need not be. The deploy waits about 7.8 minutes for a check whose result it does not use; inside the build, the rendering runs on one core of 16, and the search index on one.',
                 'The site ships as files. 74,045 files and 1.6 GB on a Windows disk with real-time scanning, read and hashed by four tools in a row, at 74 % of the 100,000-file limit of the host. The file count grows with every note.',
                 'Every rule is written twice (TypeScript and Rust, rule 17), and the Rust CLI keeps no stored state: each fix for speed in the plugin is either done twice or widens the gap between the two.',
