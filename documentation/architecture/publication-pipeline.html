@@ -1087,7 +1087,7 @@
                     sub: 'What the author ticked, at the paths of the notes now',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'Starts the activity "publishing". The notes ticked for a removal leave first, as a takedown, in the same run; the deploy of their push waits for the push of the publication, so one deploy carries both. What the author ticked comes from the lists and the ticks in memory, with the ticks that renames moved to the new paths. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
+                    what: 'Starts the activity "publishing". The notes ticked for a removal leave first, as a takedown, in the same run; the deploy of their push waits for the push of the publication, so one deploy carries both. Until the push, Cancel stops the run before its commit and puts the copy back; after it, Cancel is the Stop of the deploy. A tick made during the run goes out in a publication that starts by itself at its end. What the author ticked comes from the lists and the ticks in memory, with the ticks that renames moved to the new paths. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
                     why: 'R140 (issue 223): what the author ticks is published, as it is at the click. Rule 23 (issue 219).',
                     code: [
                         'apps/plugin/src/app/view.ts, line 1394',

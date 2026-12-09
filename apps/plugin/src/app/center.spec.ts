@@ -1464,9 +1464,9 @@ describe('the publication center', () => {
         )
     }, 60_000)
 
-    test('keeps the choices that the author made while a publication ran', async () => {
+    test('keeps the choices that the author made while a publication ran, and publishes them next by itself (issue 224)', async () => {
         await using stores = await makeTestStores()
-        const { center } = await setUp(stores)
+        const { copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
         await center.publish()
@@ -1476,8 +1476,12 @@ describe('the publication center', () => {
         center.choose((queue, choices) => markUnpublish(queue, choices, SECOND))
         await publishing
 
-        expect(center.state.choices.unpublish).toEqual([SECOND])
-        expect(center.label()).toBe('Publish: 1 removal')
+        // The click published what it held; the mark of the run went out next.
+        expect(started).toEqual(['Publish: 1 new', 'Publish: 1 new', 'Publish: 1 removal'])
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
+        expect(center.label()).toBe('Nothing to publish')
     }, 60_000)
 
     test('a ticked new note that another note replaced is published as it is at the click (decision of the author, issue 223)', async () => {
@@ -6868,5 +6872,104 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
         expect(report?.report.published).toEqual([SECOND])
         expect(report?.leftOut).toEqual([`"${NOTE}" was not published. ${LINE}`])
         expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+})
+
+describe('Cancel until the push (issue 224)', () => {
+    test('a Cancel before the push leaves the copy and the site as they were, with no message, and the ticks stay', async () => {
+        await using stores = await makeTestStores()
+        const holder: { center?: PublicationCenter; cancels: number } = { cancels: 1 }
+        const { copy, center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            local: {
+                ...device.local,
+                // The author clicks Cancel while the publication is prepared.
+                save: async (id: string, record: string) => {
+                    await device.local.save(id, record)
+                    if (holder.cancels > 0) {
+                        holder.cancels -= 1
+                        holder.center?.cancel()
+                    }
+                }
+            }
+        }))
+        holder.center = center
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.failure).toBeUndefined()
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(center.label()).toBe('Publish: 1 new')
+        expect(state.log.map((line) => line.text)).toContain(
+            'Publication cancelled: nothing left the vault'
+        )
+
+        // The next click publishes the ticks.
+        await center.publish()
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+    }, 60_000)
+
+    test('a Cancel after the push stops the deploy', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const record = memoryRecord()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, undefined, {
+            record: () => record
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployAsked(fake)
+
+        expect(center.cancel()).toBe(true)
+
+        expect(center.state.stopNote).toBe(STOP_ASKED)
+        fake.release()
+        await deployEnd(center)
+    }, 60_000)
+})
+
+describe('the lists never lock (issue 224)', () => {
+    test('a tick made while a publication runs goes out in a publication that follows by itself', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const publishing = center.publish()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await publishing
+        for (let wait = 0; wait < 400 && started.length < 2; wait += 1) {
+            await Bun.sleep(10)
+        }
+        while (center.state.activity !== 'idle') {
+            await Bun.sleep(10)
+        }
+
+        expect(started).toEqual(['Publish: 1 new', 'Publish: 1 new'])
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
+        expect(center.label()).toBe('Nothing to publish')
+    }, 60_000)
+
+    test('a publication with no tick made during it is followed by nothing', async () => {
+        await using stores = await makeTestStores()
+        const { center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await Bun.sleep(50)
+
+        expect(started).toEqual(['Publish: 1 new'])
     }, 60_000)
 })

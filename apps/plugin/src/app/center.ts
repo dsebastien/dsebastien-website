@@ -1284,6 +1284,12 @@ export class PublicationCenter {
     readonly #served = { pushed: false }
     /** The deploy that waits for the end of the current one: one for every push that came meanwhile. */
     #pendingDeploy: PendingDeploy | undefined
+    /** True when the author cancelled the publication that runs, before its push (issue 224). */
+    #cancelAsked = false
+    /** True once a push of the publication that runs happened: Cancel then stops its deploy. */
+    #clickPushed = false
+    /** True when the author changed a tick while a publication ran: a publication follows it (issue 224). */
+    #ticksDuringRun = false
     /** True while the removals of a click run: the deploy of their push waits (issue 224). */
     #holdingDeploys = false
     /** The deploy that the removals of a click held, for the push of its publication. */
@@ -1325,6 +1331,11 @@ export class PublicationCenter {
     /** Changes the choices of the author. Before the first check, nothing can be chosen. */
     choose(change: (queue: PublicationQueue, choices: Choices) => Choices): void {
         const { queue } = this.#state
+        // The lists never lock (issue 224): a tick during a publication goes
+        // out in the publication that follows it by itself.
+        if (this.#state.activity === 'publishing') {
+            this.#ticksDuringRun = true
+        }
         if (queue !== undefined) {
             // A new choice makes the plan of the last dry run old.
             const { dryRun: _old, ...rest } = this.#state
@@ -1499,7 +1510,13 @@ export class PublicationCenter {
             store: {
                 ...store,
                 commitAndPush: async (...args) => {
+                    // A Cancel before the push (issue 224): nothing leaves the
+                    // vault, and the run puts the copy back.
+                    if (this.#cancelAsked) {
+                        throw new Error('the author cancelled the publication before its push')
+                    }
                     await store.commitAndPush(...args)
+                    this.#clickPushed = true
                     this.#pushes += 1
                     if (this.#onPush === undefined) {
                         this.#pushedOutsideRun()
@@ -2605,27 +2622,35 @@ export class PublicationCenter {
                         this.#keepOwed(owedBefore)
                     }
                 } catch (error) {
-                    // A check only reads; every other step could publish or change something.
-                    const reads = activity === 'checking' || activity === 'answering'
-                    const plain = this.#plain(error, { kind: reads ? 'check' : 'change' })
-                    failure = plain.text
-                    if (plain.busy && reads) {
-                        // A busy answer is no failure: the check is postponed (issue 219).
-                        this.#notReady(`${name} postponed: ${failure}`, plain)
-                    } else {
-                        // Another error of a check replaces the line of the note types (issue 219).
-                        if (activity === 'checking') {
-                            this.#ready()
-                        }
-                        this.#log(`${name} failed: ${failure}`)
-                        this.#set(
-                            pushes
-                                ? { error: failure, failure, attention: true }
-                                : { error: failure }
+                    // A Cancel of the author before the push is no failure (issue 224).
+                    if (activity === 'publishing' && this.#cancelAsked && !this.#clickPushed) {
+                        console.warn(
+                            `Vault Publish: the publication was cancelled: ${messageOf(error)}`
                         )
-                        // The lists refresh by themselves meanwhile.
-                        if (plain.busy) {
-                            this.#notReady(undefined, this.#plain(error, { kind: 'check' }))
+                        this.#log('Publication cancelled: nothing left the vault')
+                    } else {
+                        // A check only reads; every other step could publish or change something.
+                        const reads = activity === 'checking' || activity === 'answering'
+                        const plain = this.#plain(error, { kind: reads ? 'check' : 'change' })
+                        failure = plain.text
+                        if (plain.busy && reads) {
+                            // A busy answer is no failure: the check is postponed (issue 219).
+                            this.#notReady(`${name} postponed: ${failure}`, plain)
+                        } else {
+                            // Another error of a check replaces the line of the note types (issue 219).
+                            if (activity === 'checking') {
+                                this.#ready()
+                            }
+                            this.#log(`${name} failed: ${failure}`)
+                            this.#set(
+                                pushes
+                                    ? { error: failure, failure, attention: true }
+                                    : { error: failure }
+                            )
+                            // The lists refresh by themselves meanwhile.
+                            if (plain.busy) {
+                                this.#notReady(undefined, this.#plain(error, { kind: 'check' }))
+                            }
                         }
                     }
                 } finally {
@@ -3268,7 +3293,10 @@ export class PublicationCenter {
         // Set by the work of the run: the push succeeded.
         const done = { pushed: false }
         const removed = { pushed: false }
-        await this.#run(
+        this.#cancelAsked = false
+        this.#clickPushed = false
+        this.#ticksDuringRun = false
+        const result = await this.#run(
             'publishing',
             'Publication',
             async () => {
@@ -3321,6 +3349,46 @@ export class PublicationCenter {
         if (done.pushed || removed.pushed) {
             this.#deployAfterRun({ push: 'ok', takedown: removed.pushed })
         }
+        const { cancelled, follow } = this.#endOfClick()
+        // The ticks made during the run go out by themselves, with no second
+        // click (issue 224), when the run ended well and they change something.
+        if (
+            follow &&
+            !cancelled &&
+            result.refused === undefined &&
+            result.failure === undefined &&
+            this.#state.activity === 'idle' &&
+            this.label() !== 'Nothing to publish'
+        ) {
+            this.#log('The ticks made during the publication go out now')
+            await this.publish()
+        }
+    }
+
+    /** What the end of a click owes (issue 224): whether it was cancelled, and whether ticks came during it. */
+    #endOfClick(): { cancelled: boolean; follow: boolean } {
+        const ended = { cancelled: this.#cancelAsked, follow: this.#ticksDuringRun }
+        this.#cancelAsked = false
+        this.#clickPushed = false
+        this.#ticksDuringRun = false
+        return ended
+    }
+
+    /**
+     * Cancel during a publication (issue 224). Until the push, nothing has
+     * left the vault: the run puts the copy back, and the lists come back
+     * with the ticks intact. After the push, it is the Stop of the deploy.
+     * False when nothing could be cancelled or stopped.
+     */
+    cancel(): boolean {
+        if (this.#state.activity === 'publishing' && !this.#clickPushed) {
+            if (!this.#cancelAsked) {
+                this.#cancelAsked = true
+                this.#log('Cancel asked: nothing leaves the vault')
+            }
+            return true
+        }
+        return this.stopDeploy()
     }
 
     /** True when the ticks of the author publish, update, unpublish or move a note: the plan of the label is not empty. */

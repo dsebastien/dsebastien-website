@@ -1428,6 +1428,17 @@ export class PublicationCenterView extends ItemView {
                 text: isolateNames(destinationText(destination))
             })
         }
+        // Until the push nothing has left the vault; after it, Cancel stops
+        // the deploy (issue 224).
+        if (state.activity === 'publishing') {
+            const cancel = this.#footer.createEl('button', {
+                text: 'Cancel',
+                attr: { 'data-focus': 'cancel' }
+            })
+            cancel.addEventListener('click', () => {
+                center.cancel()
+            })
+        }
         if (busy) {
             this.#footer.createSpan({
                 cls: 'vault-publish-busy',
