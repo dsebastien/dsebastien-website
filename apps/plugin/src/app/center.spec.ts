@@ -87,6 +87,7 @@ import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
 import {
+    CONFIRMATION_NOT_KNOWN,
     LONG_WAIT_MINUTES,
     PUBLICATION_WAITS,
     PUSH_NOT_KNOWN,
@@ -3373,6 +3374,22 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
         expect([...marker.held.values()]).toEqual([{ commit: await mainOf(stores) }])
         expect(await Bun.file(join(vault, NOTE)).text()).not.toContain('public_note')
         expect(center.state.queue?.unchanged ?? []).not.toContain(NOTE)
+    }, 60_000)
+
+    test('a confirmation of the state whose result is not known shows one plain line', async () => {
+        await using stores = await makeTestStores()
+        // Under another key, no commit of the store has a valid seal: the
+        // author must confirm the state (R104).
+        const { center, copy } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            seal: { environment: () => '6f'.repeat(32), envFile: () => Promise.resolve(undefined) }
+        }))
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        await quietly(() => center.confirmState(head))
+
+        expect(center.state.error).toBe(CONFIRMATION_NOT_KNOWN)
     }, 60_000)
 
     test('an agent unpublish whose result is not known gets the plain line of an unpublish', async () => {

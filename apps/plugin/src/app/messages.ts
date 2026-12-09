@@ -3,7 +3,7 @@
 // them, and the buttons that lead out of an error. It imports no Obsidian.
 
 import { REFUSED } from '../publishing/note-types.ts'
-import { PushNotKnown } from '../publishing/ports.ts'
+import { ConfirmationNotKnown, PushNotKnown } from '../publishing/ports.ts'
 import { NO_NOTE_TYPES } from '../publishing/queue.ts'
 import { StarterKitProblem, starterKitProblemOf } from './starter-kit.ts'
 
@@ -201,6 +201,13 @@ export const TAKEDOWN_NOT_KNOWN =
 export const CHANGE_NOT_KNOWN =
     'The change was sent, but the content store did not answer, so it is not known yet whether it arrived. The next check asks it again and finishes the work.'
 
+/**
+ * The message of a confirmation of the state whose push has no known result
+ * (issue 224): the copy is as before, so the author confirms again.
+ */
+export const CONFIRMATION_NOT_KNOWN =
+    'The confirmation was sent, but the content store did not answer, so it is not known yet whether it arrived. Nothing changed on this device: confirm the state again. If it arrived, Vault Publish asks you to pull first.'
+
 /** The runs whose push can have no known result, as the messages name them. */
 export type PushedRun = 'publication' | 'unpublish' | 'takedown' | 'change'
 
@@ -222,8 +229,8 @@ export class FailedRun extends Error {
 }
 
 /**
- * The plain message of a push whose result is not known (issue 224), by the
- * kind of its run (`change` when no `FailedRun` names it), and its
+ * The plain message of a push whose result is not known (issue 224), also of
+ * a confirmation of the state, by the kind of its run (`change` when no `FailedRun` names it), and its
  * technical text for the console. `undefined` for every other error.
  */
 export function pushNotKnownText(
@@ -234,6 +241,9 @@ export function pushNotKnownText(
     for (let current = error; current instanceof Error && !seen.has(current);) {
         if (current instanceof FailedRun) {
             run ??= current.run
+        }
+        if (current instanceof ConfirmationNotKnown) {
+            return { text: CONFIRMATION_NOT_KNOWN, technical: current.message, busy: false }
         }
         if (current instanceof PushNotKnown) {
             return {

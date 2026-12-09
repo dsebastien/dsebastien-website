@@ -135,6 +135,13 @@ export type Recovery = 'pushed' | 'undone'
  */
 export class PushNotKnown extends Error {}
 
+/**
+ * A confirmation of the state whose push has no known result (issue 224). It
+ * has no run journal, so its commit was taken back: the author confirms
+ * again, and when it arrived, the next run asks for a pull first.
+ */
+export class ConfirmationNotKnown extends Error {}
+
 /** The copy of the content store on this device. */
 export interface ContentStore {
     /**

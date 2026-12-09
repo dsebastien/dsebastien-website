@@ -35,7 +35,7 @@ import type {
     Vault,
     VaultEntry
 } from '../ports.ts'
-import { PushNotKnown } from '../ports.ts'
+import { ConfirmationNotKnown, PushNotKnown } from '../ports.ts'
 import { JOURNAL_FOLDER } from '../renames.ts'
 import { parseTreeListing, SEAL_KEY_VARIABLE, sealedFiles, withSeal } from '../seal.ts'
 import { gitSealedHistory } from './sealed-history.ts'
@@ -1398,12 +1398,15 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                         ]
                     )
                     // Never "refused" when it is not known (issue 224).
-                    throw failed(
-                        'unknown' in known
-                            ? `the content store did not answer after the confirmation was sent, so it is not known whether the confirmation arrived (${known.unknown}). The copy is as before: confirm the state again. When it arrived, the next run asks for a pull first, and the state is then sealed`
-                            : refused,
-                        failures
-                    )
+                    if ('unknown' in known) {
+                        throw new ConfirmationNotKnown(
+                            failed(
+                                `the content store did not answer after the confirmation was sent, so it is not known whether the confirmation arrived (${known.unknown}). The copy is as before: confirm the state again. When it arrived, the next run asks for a pull first, and the state is then sealed`,
+                                failures
+                            ).message
+                        )
+                    }
+                    throw failed(refused, failures)
                 }
                 await markSealed(made)
                 return
