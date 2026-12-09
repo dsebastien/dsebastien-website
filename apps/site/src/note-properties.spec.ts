@@ -224,16 +224,25 @@ describe('properties of the notes of a site, kept between two reads', () => {
         expect(third.reads).toEqual(['B.md'])
     })
 
-    test('names the note whose properties cannot be read', async () => {
+    test('leaves out a note whose properties cannot be read, and names it with one plain line (issue 224)', async () => {
         const notes = new NoteProperties()
-        const failure: unknown = await notes
-            .read(
-                [{ vaultPath: 'Broken.md', digest: 'x' }],
-                source({ 'Broken.md': note('a: [one') }).read
-            )
-            .catch((error: unknown) => error)
+        const read = await notes.read(
+            [
+                { vaultPath: 'Broken.md', digest: 'x' },
+                { vaultPath: 'Twice.md', digest: 'y' },
+                { vaultPath: 'Fine.md', digest: 'z' }
+            ],
+            source({
+                'Broken.md': note('a: [one'),
+                'Twice.md': note('tags: one\ntitle: Two\ntags: three'),
+                'Fine.md': note('status: one')
+            }).read
+        )
 
-        expect(failure).toBeInstanceOf(Error)
-        expect(String(failure)).toContain('the properties of "Broken.md" cannot be read')
+        expect([...read.keys()]).toEqual(['Fine.md'])
+        expect(notes.broken.map((one) => one.vaultPath)).toEqual(['Broken.md', 'Twice.md'])
+        expect(notes.broken[1]?.warning).toBe(
+            'The page of "Twice.md" is offline: its properties cannot be read. Fix the note, then publish it again.'
+        )
     })
 })

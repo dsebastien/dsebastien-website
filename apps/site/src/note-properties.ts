@@ -78,16 +78,38 @@ interface Kept {
  * change keeps its properties, so a request reads only the notes that
  * changed. A note with no digest is read each time. A build reads one time.
  */
+/** A published note whose properties the build cannot read (issue 224): its page is left out. */
+export interface BrokenNote {
+    readonly vaultPath: string
+    /** The reason, for the output of the build. */
+    readonly reason: string
+    /** The plain line of the deploy report, which the publication center shows. */
+    readonly warning: string
+}
+
+/** The plain line of a note whose page the build left out (rule 23, issue 224). */
+export function brokenNoteWarning(vaultPath: string): string {
+    return `The page of "${vaultPath}" is offline: its properties cannot be read. Fix the note, then publish it again.`
+}
+
 export class NoteProperties {
     #kept = new Map<string, Kept>()
+    #broken: BrokenNote[] = []
+
+    /** The notes of the last read whose properties cannot be read, in the order of the notes. */
+    get broken(): readonly BrokenNote[] {
+        return this.#broken
+    }
 
     /**
      * The properties of these notes, by vault path. A note that is not in the
      * list is forgotten.
      *
+     * A note whose properties cannot be read is left out, and `broken`
+     * names it: one note never stops the whole build (issue 224).
+     *
      * @param notes the published notes of the site
      * @param source the text of the cleaned note of a vault path
-     * @throws when the properties of a note cannot be read, with its vault path
      */
     async read(
         notes: readonly NoteOfSite[],
@@ -95,6 +117,7 @@ export class NoteProperties {
     ): Promise<Map<string, Readonly<Record<string, unknown>>>> {
         const read = new Map<string, Readonly<Record<string, unknown>>>()
         const kept = new Map<string, Kept>()
+        const broken: BrokenNote[] = []
         for (const { vaultPath, digest } of notes) {
             const known = this.#kept.get(vaultPath)
             let properties: Readonly<Record<string, unknown>>
@@ -105,11 +128,13 @@ export class NoteProperties {
                 try {
                     properties = readProperties(text)
                 } catch (error) {
-                    // The build stops, and says which note the author must correct.
-                    throw new Error(
-                        `the properties of "${vaultPath}" cannot be read: ${error instanceof Error ? error.message : String(error)}`,
-                        { cause: error }
-                    )
+                    // The page of the note is left out, the rest of the site is built.
+                    broken.push({
+                        vaultPath,
+                        reason: error instanceof Error ? error.message : String(error),
+                        warning: brokenNoteWarning(vaultPath)
+                    })
+                    continue
                 }
             }
             read.set(vaultPath, properties)
@@ -118,6 +143,7 @@ export class NoteProperties {
             }
         }
         this.#kept = kept
+        this.#broken = broken
         return read
     }
 }

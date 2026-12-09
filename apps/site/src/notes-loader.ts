@@ -1,0 +1,49 @@
+// The content collection of the notes (issue 224): the glob loader of Astro
+// reads the properties of each cleaned note, and one note whose properties
+// cannot be read (a key written two times) would stop the whole build. The
+// entry types of the collection give such a note no data instead: the build
+// leaves its page out, and the deploy report names it (`note-properties.ts`).
+
+/** What the loader gives an entry type to read one file. */
+interface EntryInput {
+    readonly contents: string
+    readonly fileUrl: URL
+}
+
+/** An entry type of Astro: the reader of the data and of the body of one file. */
+interface EntryType {
+    readonly getEntryInfo: (input: EntryInput) => Promise<unknown>
+}
+
+function isEntryType(value: unknown): value is EntryType {
+    return (
+        typeof value === 'object' &&
+        value !== null &&
+        typeof (value as { getEntryInfo?: unknown }).getEntryInfo === 'function'
+    )
+}
+
+/** The entry types of a collection, whose reader of a note never throws. */
+export function tolerantEntryTypes<Type>(types: ReadonlyMap<string, Type>): Map<string, Type> {
+    const tolerant = new Map<string, Type>()
+    for (const [extension, type] of types) {
+        if (!isEntryType(type)) {
+            tolerant.set(extension, type)
+            continue
+        }
+        tolerant.set(extension, {
+            ...type,
+            getEntryInfo: async (input: EntryInput): Promise<unknown> => {
+                try {
+                    return await type.getEntryInfo(input)
+                } catch (error) {
+                    console.warn(
+                        `[broken-notes] the properties of ${input.fileUrl.pathname} cannot be read, so its page is left out: ${error instanceof Error ? error.message : String(error)}`
+                    )
+                    return { data: {}, body: '', slug: '', rawData: '' }
+                }
+            }
+        })
+    }
+    return tolerant
+}

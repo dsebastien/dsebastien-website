@@ -412,6 +412,8 @@ async function deploy(
         const folder = join(ROOT, '.cache', 'deploy', target.worker)
         // The warnings of the store catalog of the build (issue 56).
         const catalogReport = join(folder, 'store-catalog-warnings.txt')
+        // The notes whose page the build left out: their properties cannot be read (issue 224).
+        const brokenReport = join(folder, 'broken-notes.txt')
         // The record names this commit, so the keys and the build come from it.
         // The fetch comes first (a fetch that fails refuses with no deletion);
         // a copy that cannot be built is refused inside the run, after the
@@ -553,6 +555,7 @@ async function deploy(
                 const catalog = process.env['STORE_CATALOG']
                 await mkdir(folder, { recursive: true })
                 await writeFile(catalogReport, '')
+                await writeFile(brokenReport, '')
                 const pagesFile = join(folder, 'build-pages.txt')
                 const before = Number(await readFile(pagesFile, 'utf8').catch(() => '0'))
                 const counter = new PageCounter()
@@ -574,6 +577,7 @@ async function deploy(
                         STORE_CATALOG:
                             catalog === undefined || catalog === '' ? STORE_CATALOG_URL : catalog,
                         STORE_CATALOG_REPORT: catalogReport,
+                        BROKEN_NOTES_REPORT: brokenReport,
                         // The previews of the link cards: the cache, and a fetch of
                         // what it lacks (CARD-06, issue 86).
                         LINK_PREVIEWS: 'fetch',
@@ -590,9 +594,10 @@ async function deploy(
                 return join(SITE, 'dist')
             },
             buildWarnings: async () =>
-                (await readFile(catalogReport, 'utf8').catch(() => ''))
-                    .split('\n')
-                    .filter((line) => line !== ''),
+                [
+                    ...(await readFile(catalogReport, 'utf8').catch(() => '')).split('\n'),
+                    ...(await readFile(brokenReport, 'utf8').catch(() => '')).split('\n')
+                ].filter((line) => line !== ''),
             deploy: async (dist) => {
                 // A new output has the policy of its pages (SEC-01, issue 79):
                 // the fallback of the Worker is for a rollback only.

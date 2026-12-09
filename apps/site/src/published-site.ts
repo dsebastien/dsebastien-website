@@ -1,4 +1,5 @@
 import { SEARCH_PATH, type ResolverMap } from '@dsebastien-website/resolver'
+import { appendFile } from 'node:fs/promises'
 import { getCollection } from 'astro:content'
 import { storeCatalog } from './ads/build-catalog.ts'
 import type { Product } from './ads/catalog.ts'
@@ -36,6 +37,7 @@ import {
 import { llmsIndexesOf, type LlmsLink, type LlmsNote, type LlmsSite } from './llms.ts'
 import { noteHeader, type NoteHeader, type NoteTypeBadge } from './note-header.ts'
 import { NoteProperties } from './note-properties.ts'
+import type { BrokenNote } from './note-properties.ts'
 import { uniqueTitles } from './page-titles.ts'
 import { propertyLinksOf } from './properties.ts'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
@@ -195,15 +197,16 @@ export interface GraphNeighbor {
 
 async function read(): Promise<PublishedSite> {
     const entries = new Map((await getCollection('notes')).map((entry) => [entry.id, entry]))
-    const { notes, removed, canvases, removedCanvases, importRun } = await readPublication()
+    const publication = await readPublication()
+    const { removed, canvases, removedCanvases, importRun } = publication
     // The store catalog, read one time per build (BUILD-06, CAT-01).
     const catalog = await storeCatalog()
-    const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
+    const published = publication.notes
     // The noindex folders of the configuration (R103). A folder that covers no
     // published note does nothing: a typo would else go unseen.
     const noindexFolders = await readNoindexFolders()
     for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
-        ...notes.map((note) => note.vaultPath),
+        ...published.map((note) => note.vaultPath),
         ...canvases.map((canvas) => canvas.vaultPath)
     ])) {
         if (!warnedFolders.has(folder)) {
@@ -220,7 +223,7 @@ async function read(): Promise<PublishedSite> {
     // Each read of a cleaned note also keeps what its post on the main site
     // reads of its properties (issue 55).
     const properties = await keptProperties.read(
-        notes.map((note) => {
+        published.map((note) => {
             const digest = entries.get(note.vaultPath)?.digest
             return { vaultPath: note.vaultPath, ...(digest === undefined ? {} : { digest }) }
         }),
@@ -230,6 +233,12 @@ async function read(): Promise<PublishedSite> {
             return source
         }
     )
+    // A note whose properties cannot be read is left out: its page goes
+    // offline until it is fixed, and the rest of the site is built (issue 224).
+    const broken = new Set(keptProperties.broken.map((one) => one.vaultPath))
+    await reportBrokenNotes(keptProperties.broken)
+    const notes = published.filter((note) => !broken.has(note.vaultPath))
+    const byPath = new Map(notes.map((note) => [note.vaultPath, note]))
     // The notes that also exist on the main site, by the rule of the tool (issue 55).
     const onMainSite = new Set(
         notes
@@ -782,6 +791,28 @@ const keptProperties = new NoteProperties()
 const keptPosts = new Map<string, PostProperties>()
 /** The noindex folders that the build already warned about: the dev server reads the site at each question. */
 const warnedFolders = new Set<string>()
+/** The notes whose properties cannot be read that the build already named: the dev server reads the site at each question. */
+const warnedBroken = new Set<string>()
+
+/**
+ * Names each note whose page the build left out (issue 224): one line in the
+ * output of the build, and one plain line in the file that
+ * `BROKEN_NOTES_REPORT` names, which a deployment puts in its report.
+ */
+async function reportBrokenNotes(broken: readonly BrokenNote[]): Promise<void> {
+    const report = process.env['BROKEN_NOTES_REPORT']
+    for (const { vaultPath, reason, warning } of broken) {
+        if (warnedBroken.has(`${vaultPath}\n${reason}`)) {
+            continue
+        }
+        warnedBroken.add(`${vaultPath}\n${reason}`)
+        console.warn(`[broken-notes] "${vaultPath}": ${reason}`)
+        if (report !== undefined && report !== '') {
+            await appendFile(report, `${warning}\n`)
+        }
+    }
+}
+
 /** A note with no property of a post. */
 const NO_POST: PostProperties = { ghostNamed: false }
 
