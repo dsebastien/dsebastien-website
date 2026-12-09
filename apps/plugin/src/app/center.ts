@@ -2235,7 +2235,7 @@ export class PublicationCenter {
             // A push came during this deploy, so a newer one follows it: a
             // failure of this one (the copy moved under it) is no news for
             // the author, and the deploy after it says the result.
-            if (this.#pendingDeploy !== undefined && !succeeded(report)) {
+            if (this.#pendingDeploy !== undefined && !asked && !succeeded(report)) {
                 this.#log('A newer version was pushed during this deploy, so a new deploy follows')
                 await this.refreshTakedowns()
                 return deployment
