@@ -302,11 +302,14 @@ export class VaultPublishPlugin extends Plugin {
             this.registerEvent(this.app.vault.on('create', changed))
             // A deploy that an earlier load started still runs: follow it (issue 231).
             void this.center.resume()
-            // A takedown whose deploy did not succeed is tried again (issue 32).
+            // A takedown whose deploy did not succeed is tried again (issue
+            // 32). The protection says nothing to the author (rule 23): the
+            // detail goes to the console only. The deploy waits for the one
+            // that the center follows, if one runs.
             void this.center.refreshTakedowns().then((waits) => {
                 if (waits) {
-                    new Notice(
-                        'Vault Publish: a takedown waits for its deploy, so the deploy runs again with --takedown'
+                    console.warn(
+                        'Vault Publish: a takedown waits for a deploy that succeeds, so the deploy runs again with --takedown'
                     )
                     void this.center.deploy()
                 }

@@ -49,7 +49,9 @@ import type { Device, RefreshProgress, RefreshResult } from '../publishing/ports
 import {
     DEFAULT_TIMEOUT_MINUTES,
     lastText,
+    reportOfRun,
     reportOfStartError,
+    RESULT_PREFIX,
     startedText,
     succeeded,
     takedownWaits,
@@ -672,6 +674,43 @@ export function onlyDeployProgressChanged(
 interface PendingDeploy {
     kind: DeployKind
     done: Promise<Deployment>
+    /** True when the author stopped the deploys before this one started: it starts none. */
+    dropped: boolean
+}
+
+/** The deploy that waited and that a Stop dropped (issue 231): nothing was deployed. */
+function droppedDeployment(kind: DeployKind): Deployment {
+    return {
+        report: {
+            push: kind.push,
+            takedown: kind.takedown,
+            build: 'skipped',
+            deploy: 'skipped',
+            live: false,
+            uploaded: 0,
+            deleted: 0,
+            warnings: [],
+            error: 'the author stopped the deploys: the next publication deploys'
+        },
+        output: ''
+    }
+}
+
+/**
+ * The deploy report of a deploy that an earlier load started and that the
+ * center followed (issue 231): from the result line that the deploy wrote
+ * into the progress file at its end, as for a deploy of this load. With no
+ * end in the file, the deploy was stopped by force or killed.
+ */
+function followedReport(state: ReturnType<typeof foldProgress> | undefined): DeployReport {
+    const kind: DeployKind = { push: 'skipped', takedown: state?.takedown ?? false }
+    const finished = state?.finished
+    if (finished === undefined) {
+        return reportOfRun(null, '', kind)
+    }
+    const line =
+        finished.result === undefined ? '' : `${RESULT_PREFIX}${JSON.stringify(finished.result)}\n`
+    return reportOfRun(finished.ok ? 0 : 1, line, kind)
 }
 
 /**
@@ -1190,6 +1229,15 @@ export class PublicationCenter {
     #stopRequested = false
     /** True when a deploy that an earlier load started runs and the center follows its progress file (issue 231). */
     #following = false
+    /** Ends when the center stops following the deploy of an earlier load: the deploys of this load wait for it. */
+    #followed: Promise<void> | undefined
+    #endFollowed: (() => void) | undefined
+    /** The check of a deploy of an earlier load after a reload, while it runs: a deploy asked meanwhile waits for it. */
+    #resuming: Promise<void> | undefined
+    /** The pushes of this load, counted (issue 231): a deploy holds the pushes before its start. */
+    #pushes = 0
+    /** The push of the rows of "This publication": they turn online with a deploy that holds it. */
+    #rowsPush: number | undefined
     /** The cancel of the next read of the progress file. */
     #pollCancel: (() => void) | undefined
     /** The deploy that runs now. */
@@ -1417,6 +1465,7 @@ export class PublicationCenter {
                 ...store,
                 commitAndPush: async (...args) => {
                     await store.commitAndPush(...args)
+                    this.#pushes += 1
                     if (this.#onPush === undefined) {
                         this.#pushedOutsideRun()
                     } else {
@@ -1433,7 +1482,7 @@ export class PublicationCenter {
      * more deploy follows, with the kind of a takedown that waits.
      */
     #pushedOutsideRun(): void {
-        if (this.#deploying === undefined) {
+        if (this.#busy() === undefined) {
             return
         }
         void this.#deploy({ push: 'ok', takedown: this.#state.takedownWaits === true })
@@ -1848,6 +1897,13 @@ export class PublicationCenter {
         }
         this.#stopRequested = true
         this.#log('Deploy stopped by the author')
+        // The deploy that waits goes too, unless it holds a takedown (rule
+        // 16): the next publication deploys the notes.
+        const pending = this.#pendingDeploy
+        if (pending !== undefined && !pending.kind.takedown) {
+            pending.dropped = true
+            this.#pendingDeploy = undefined
+        }
         const record = this.host.record?.()
         void record?.requestStop?.().catch(() => undefined)
         const current = progress?.state.current
@@ -1864,12 +1920,19 @@ export class PublicationCenter {
             return true
         }
         this.#set({ stopNote: STOP_ASKED, deployProgress: { ...progress, stopRequested: true } })
+        // The force after the grace reaches only the deploy that was stopped:
+        // never the one that follows it, and never a takedown (rule 16).
+        const stopped = this.#deploying ?? this.#followed
         this.host.later?.(STOP_GRACE, () => {
-            const now = this.#state.deployProgress?.state.current
-            if (
-                (this.#deploying !== undefined || this.#following) &&
-                (now === undefined || stopPolicy(now.step) === 'now')
-            ) {
+            if (stopped === undefined || (this.#deploying ?? this.#followed) !== stopped) {
+                return
+            }
+            const view = this.#state.deployProgress
+            if (view?.state.takedown === true || this.#deployKind?.takedown === true) {
+                return
+            }
+            const now = view?.state.current
+            if (now === undefined || stopPolicy(now.step) === 'now') {
                 this.#hardStop()
             }
         })
@@ -1892,9 +1955,26 @@ export class PublicationCenter {
     /**
      * After a reload of the plugin or of Obsidian (issue 231): when a deploy
      * of the earlier load still runs, the center follows it from the progress
-     * file of the device (step, counts, time left), and Stop works.
+     * file of the device (step, counts, time left), and Stop works. A deploy
+     * asked meanwhile waits for its end: one deploy at a time.
      */
     async resume(): Promise<void> {
+        if (this.#resuming !== undefined) {
+            await this.#resuming
+            return
+        }
+        const resuming = this.#follow()
+        this.#resuming = resuming
+        try {
+            await resuming
+        } finally {
+            if (this.#resuming === resuming) {
+                this.#resuming = undefined
+            }
+        }
+    }
+
+    async #follow(): Promise<void> {
         const record = this.host.record?.()
         if (record === undefined || this.#deploying !== undefined || this.#following) {
             return
@@ -1903,6 +1983,9 @@ export class PublicationCenter {
             return
         }
         this.#following = true
+        this.#followed = new Promise((resolve) => {
+            this.#endFollowed = resolve
+        })
         this.#set({ deployment: { running: true } })
         this.#log('A deploy of an earlier load of the plugin still runs')
         await this.#poll()
@@ -1917,7 +2000,7 @@ export class PublicationCenter {
         }
         const text = await record.progressText().catch(() => undefined)
         if (this.#following && !(await record.running().catch(() => true))) {
-            this.#endFollowing(text === undefined ? undefined : foldProgress(eventsOf(text)))
+            await this.#endFollowing(text === undefined ? undefined : foldProgress(eventsOf(text)))
             return
         }
         if (text === undefined) {
@@ -1943,25 +2026,28 @@ export class PublicationCenter {
         })
     }
 
-    /** The deploy of an earlier load ended: the center stops following it. */
-    #endFollowing(state: ReturnType<typeof foldProgress> | undefined): void {
-        this.#following = false
-        this.#stopRequested = false
-        this.#pollCancel?.()
-        this.#pollCancel = undefined
-        this.#drop('deployment', 'deployProgress')
-        this.#log(
-            state?.finished?.ok === true
-                ? 'The deploy of an earlier load of the plugin ended'
-                : 'The deploy of an earlier load of the plugin ended without the new version'
-        )
-        const rows = this.#state.publication?.rows
-        if (state?.finished?.ok === true && rows !== undefined) {
-            this.#set({ publication: { rows: rowsDone(rows) } })
+    /**
+     * The deploy of an earlier load ended: the center stops following it,
+     * and ends it as a deploy of this load (its result, the notice, the line
+     * of a Stop or of a failure). Then the deploy that waits starts.
+     */
+    async #endFollowing(state: ReturnType<typeof foldProgress> | undefined): Promise<void> {
+        if (!this.#following) {
+            return
         }
-        void this.refreshTakedowns()
+        // A Stop of the earlier load counts too: the deploy saw its request.
+        const asked = this.#stopRequested || state?.stopping === true
+        this.#following = false
+        this.#log('The deploy of an earlier load of the plugin ended')
+        try {
+            await this.#deployEnded({ report: followedReport(state), output: '' }, asked, 0)
+        } finally {
+            const end = this.#endFollowed
+            this.#followed = undefined
+            this.#endFollowed = undefined
+            end?.()
+        }
     }
-
     /** Reads the progress file again in a second, while a deploy runs. */
     #schedule(): void {
         if (this.host.later === undefined || this.#pollCancel !== undefined || this.#stopped) {
@@ -2066,6 +2152,7 @@ export class PublicationCenter {
             // of the push runs with --takedown.
             this.#pushDeployed = true
             const rows = this.#state.publication?.rows
+            this.#rowsPush = this.#pushes
             if (rows !== undefined) {
                 this.#set({ publication: { rows: rowsSaved(rows) } })
             }
@@ -2094,6 +2181,8 @@ export class PublicationCenter {
                 throw error
             }
             await settle(true)
+            this.#pushes += 1
+            this.#rowsPush = this.#pushes
             pushed()
             throw new Error(
                 `The push happened, so the deploy starts, but a later step of the run failed: ${messageOf(error)}`,
@@ -2194,19 +2283,42 @@ export class PublicationCenter {
             }
             return pending.done
         }
-        const current = this.#deploying
-        if (current === undefined) {
+        if (this.#busy() === undefined) {
             return this.#startDeploy(run, asked)
         }
-        const next: PendingDeploy = {
-            kind: asked,
-            done: current.then(() => {
+        const waiting = { kind: asked, dropped: false }
+        const next: PendingDeploy = Object.assign(waiting, {
+            done: (async (): Promise<Deployment> => {
+                await this.#idle()
+                if (waiting.dropped) {
+                    return droppedDeployment(waiting.kind)
+                }
                 this.#pendingDeploy = undefined
-                return this.#startDeploy(run, next.kind)
-            })
-        }
+                return await this.#startDeploy(run, waiting.kind)
+            })()
+        })
         this.#pendingDeploy = next
         return next.done
+    }
+
+    /**
+     * What a new deploy waits for (issue 231): the deploy of this load that
+     * runs, the deploy of an earlier load that the center follows, or the
+     * check after a reload of whether one runs. Never two deploys at once:
+     * the deploy script refuses a second one on its lock.
+     */
+    #busy(): Promise<unknown> | undefined {
+        return this.#deploying ?? this.#followed ?? this.#resuming
+    }
+
+    /** Waits until no deploy runs, is followed or is looked for. */
+    async #idle(): Promise<void> {
+        let busy = this.#busy()
+        while (busy !== undefined) {
+            await busy.catch(() => undefined)
+            const again = this.#busy()
+            busy = again === busy ? undefined : again
+        }
     }
 
     #startDeploy(run: NonNullable<CenterHost['deploy']>, kind: DeployKind): Promise<Deployment> {
@@ -2215,6 +2327,8 @@ export class PublicationCenter {
         this.#set({ deployment: { running: true } })
         this.#stopRequested = false
         this.#deployKind = kind
+        // The deploy builds the copy as it is at its start: every push of this load so far.
+        const holds = this.#pushes
         const stop = new AbortController()
         this.#stopDeploy = stop
         // The progress file of the deploy, read each second while it runs.
@@ -2226,33 +2340,8 @@ export class PublicationCenter {
             } catch (error) {
                 deployment = { report: reportOfStartError(messageOf(error), kind), output: '' }
             }
-            const { report, output } = deployment
             const asked = this.#stopRequested
-            this.#stopRequested = false
-            this.#pollCancel?.()
-            this.#pollCancel = undefined
-            this.#drop('deployProgress')
-            // A push came during this deploy, so a newer one follows it: a
-            // failure of this one (the copy moved under it) is no news for
-            // the author, and the deploy after it says the result.
-            if (this.#pendingDeploy !== undefined && !asked && !succeeded(report)) {
-                this.#log('A newer version was pushed during this deploy, so a new deploy follows')
-                await this.refreshTakedowns()
-                return deployment
-            }
-            this.#set({ deployment: { running: false, report, output } })
-            const rows = this.#state.publication?.rows
-            if (succeeded(report) && rows !== undefined) {
-                // Until the build is incremental, every note turns online together.
-                this.#set({ publication: { rows: rowsDone(rows) } })
-            }
-            if (asked && !succeeded(report)) {
-                this.#set({ stopNote: STOPPED })
-            } else if (!succeeded(report) && report.deploy !== 'skipped') {
-                this.#set({ attention: true })
-            }
-            this.#log(deployLine(report))
-            await this.refreshTakedowns()
+            await this.#deployEnded(deployment, asked, holds)
             return deployment
         })()
         this.#deploying = running
@@ -2260,9 +2349,46 @@ export class PublicationCenter {
             if (this.#deploying === running) {
                 this.#deploying = undefined
                 this.#stopDeploy = undefined
+                this.#deployKind = undefined
             }
         })
         return running
+    }
+
+    /**
+     * The end of a deploy, of this load or of an earlier one that the center
+     * followed (issue 231): the result, the rows, the line of a Stop or the
+     * attention of a failure, and the log. `holds` counts the pushes of this
+     * load that the deploy built: the rows of a later push stay saved.
+     */
+    async #deployEnded(deployment: Deployment, asked: boolean, holds: number): Promise<void> {
+        const { report, output } = deployment
+        this.#stopRequested = false
+        this.#pollCancel?.()
+        this.#pollCancel = undefined
+        this.#drop('deployProgress')
+        // A push came during this deploy, so a newer one follows it: a
+        // failure of this one (the copy moved under it) is no news for
+        // the author, and the deploy after it says the result.
+        if (this.#pendingDeploy !== undefined && !asked && !succeeded(report)) {
+            this.#log('A newer version was pushed during this deploy, so a new deploy follows')
+            await this.refreshTakedowns()
+            return
+        }
+        this.#set({ deployment: { running: false, report, output } })
+        const rows = this.#state.publication?.rows
+        const pushed = this.#rowsPush
+        if (succeeded(report) && rows !== undefined && pushed !== undefined && holds >= pushed) {
+            // Until the build is incremental, every note turns online together.
+            this.#set({ publication: { rows: rowsDone(rows) } })
+        }
+        if (asked && !succeeded(report)) {
+            this.#set({ stopNote: STOPPED })
+        } else if (!succeeded(report) && report.deploy !== 'skipped') {
+            this.#set({ attention: true })
+        }
+        this.#log(deployLine(report))
+        await this.refreshTakedowns()
     }
 
     /**
@@ -3078,6 +3204,7 @@ export class PublicationCenter {
             }
             this.#logLists(stored)
             this.#log(`Publication started: ${describePlan(stored.plan)}`)
+            this.#rowsPush = undefined
             this.#set({ publication: { rows: rowsOfPlan(stored.plan) } })
             if (!started) {
                 started = true

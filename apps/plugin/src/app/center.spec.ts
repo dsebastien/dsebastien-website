@@ -103,6 +103,7 @@ import {
     UNPUBLISH_NOT_KNOWN
 } from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
+import { STOPPED } from '../publishing/progress-view.ts'
 import type { RetryClock } from './starter-kit.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
@@ -2845,6 +2846,9 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
 const LIVE_LINE =
     'DEPLOY-RESULT {"build":"ok","deploy":"ok","live":true,"url":"https://preview.example.org/","contentRevision":"0123456789abcdef0123456789abcdef01234567","uploaded":1,"deleted":0,"warnings":[],"error":null}'
 
+/** The result line of a deploy that went live, as the progress file holds it (issue 231). */
+const RESULT = JSON.parse(LIVE_LINE.slice('DEPLOY-RESULT '.length)) as Record<string, unknown>
+
 /**
  * A deploy of the host that the test drives: it records each run, and holds
  * it until the test lets it go when `held` is true. It starts no process.
@@ -3251,12 +3255,18 @@ describe('the progress of a deploy in the center (issue 231)', () => {
         await Bun.sleep(10)
         expect(record.stops).toBe(1)
 
-        // The deploy ends: the center stops following it.
+        // The deploy ends: the center stops following it, and says its end as for its own deploy.
         record.alive = false
-        record.text += jsonl({ kind: 'finish', at: eventAt(130), ok: true })
+        record.text += jsonl({ kind: 'finish', at: eventAt(130), ok: true, result: RESULT })
         await timer.fire()
-        expect(center.state.deployment).toBeUndefined()
+        expect(center.state.deployment).toMatchObject({
+            running: false,
+            report: { live: true, url: 'https://preview.example.org/' }
+        })
         expect(center.state.deployProgress).toBeUndefined()
+        expect(center.state.log.at(-1)?.text).toBe(
+            'Deploy done: live at https://preview.example.org/'
+        )
     }, 60_000)
 
     test('a deploy that is not asked again after a reload leaves the center as it was when none runs', async () => {
@@ -3404,6 +3414,207 @@ describe('a push during a deploy (issue 231)', () => {
         expect(center.state.deployment).toMatchObject({ running: false })
         expect(JSON.stringify(center.state.log)).not.toContain('--takedown')
     }, 90_000)
+})
+
+describe('the queue of the deploys, the Stop and the rows (review of issue 231)', () => {
+    const building = jsonl(
+        { kind: 'begin', at: eventAt(0), takedown: false },
+        { kind: 'start', step: 'build', at: eventAt(10) },
+        { kind: 'count', step: 'build', at: eventAt(20), done: 10, total: 400 }
+    )
+
+    /** A center after a reload, while the deploy of the earlier load runs. */
+    async function following(stores: TestStores): Promise<{
+        center: PublicationCenter
+        fake: ReturnType<typeof fakeDeploy>
+        record: ReturnType<typeof memoryRecord>
+        timer: ReturnType<typeof timers>
+    }> {
+        const fake = fakeDeploy(live)
+        const record = memoryRecord()
+        record.alive = true
+        record.text = building
+        const timer = timers()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, undefined, {
+            record: () => record,
+            later: timer.later,
+            now: () => new Date(Date.UTC(2031, 3, 1, 8, 0, 30))
+        })
+        await center.resume()
+        return { center, fake, record, timer }
+    }
+
+    /** The followed deploy ends, with the result line when `result` is given. */
+    async function followedEnds(
+        record: ReturnType<typeof memoryRecord>,
+        timer: ReturnType<typeof timers>,
+        ok: boolean,
+        result?: Record<string, unknown>
+    ): Promise<void> {
+        record.alive = false
+        record.text += jsonl({
+            kind: 'finish',
+            at: eventAt(60),
+            ok,
+            ...(result === undefined ? {} : { result })
+        })
+        await timer.fire()
+    }
+
+    test('a publication while a deploy of an earlier load runs waits for its end, then one deploy follows', async () => {
+        await using stores = await makeTestStores()
+        const { center, fake, record, timer } = await following(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        // The protection of a takedown at load asks for a deploy too.
+        void center.deploy()
+        await Bun.sleep(20)
+
+        expect(fake.runs).toEqual([])
+        await followedEnds(record, timer, true, RESULT)
+        await deployAsked(fake)
+        await deployEnd(center)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        const lines = center.state.log.map((line) => line.text)
+        expect(lines.filter((line) => line.startsWith('Deploy failed'))).toEqual([])
+    }, 60_000)
+
+    test('an edit of the guards while a deploy of an earlier load runs gets one deploy after it', async () => {
+        await using stores = await makeTestStores()
+        const { center, fake, record, timer } = await following(stores)
+        await center.check()
+
+        const outcome = await center.serve({ tool: 'deny', path: '10 Garden' })
+        await Bun.sleep(20)
+
+        expect(outcome.failure).toBeUndefined()
+        expect(fake.runs).toEqual([])
+        await followedEnds(record, timer, true, RESULT)
+        await deployAsked(fake)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+    }, 60_000)
+
+    test('a deploy of an earlier load that fails asks for attention, with its line', async () => {
+        await using stores = await makeTestStores()
+        const { center, record, timer } = await following(stores)
+
+        await followedEnds(record, timer, false, {
+            ...RESULT,
+            deploy: 'failed',
+            live: false,
+            error: 'the upload failed'
+        })
+
+        expect(center.state.deployment).toMatchObject({ running: false })
+        expect(center.state.attention).toBe(true)
+        expect(center.state.log.at(-1)?.text).toContain('the upload failed')
+    }, 60_000)
+
+    test('a deploy of an earlier load that the author stopped keeps the Stop line', async () => {
+        await using stores = await makeTestStores()
+        const { center, record, timer } = await following(stores)
+
+        expect(center.stopDeploy()).toBe(true)
+        // Stopped by force: no end in the file.
+        record.alive = false
+        await timer.fire()
+
+        expect(center.state.stopNote).toBe(STOPPED)
+        expect(center.state.attention).toBeUndefined()
+    }, 60_000)
+
+    test('the late force of a Stop never reaches the deploy that follows the stopped one', async () => {
+        await using stores = await makeTestStores()
+        const signals: AbortSignal[] = []
+        const ends: ((deployment: Deployment) => void)[] = []
+        const deploy = (_kind: DeployKind, signal: AbortSignal): Promise<Deployment> => {
+            signals.push(signal)
+            return new Promise((resolve) => ends.push(resolve))
+        }
+        const record = memoryRecord()
+        const timer = timers()
+        const { center } = await setUp(stores, true, deploy, undefined, undefined, {
+            record: () => record,
+            later: timer.later,
+            now: () => new Date(Date.UTC(2031, 3, 1, 8, 0, 30))
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        record.text = building
+        await timer.fire()
+        // A takedown waits behind the deploy, and is never dropped by a Stop.
+        await center.takedown([NOTE])
+
+        expect(center.stopDeploy()).toBe(true)
+        ends[0]?.({
+            report: reportOfStop('author', 30, { push: 'ok', takedown: false }),
+            output: ''
+        })
+        while (signals.length < 2) {
+            await Bun.sleep(5)
+        }
+        // The grace of the Stop ends while the deploy of the takedown runs.
+        await timer.fire()
+
+        expect(signals[1]?.aborted).toBe(false)
+        ends[1]?.({ report: live({ push: 'ok', takedown: true }), output: '' })
+        await deployEnd(center)
+    }, 60_000)
+
+    test('Stop also drops the deploy that waits, when it holds no takedown, and its line stays', async () => {
+        await using stores = await makeTestStores()
+        const runs: DeployKind[] = []
+        const deploy = (kind: DeployKind, signal: AbortSignal): Promise<Deployment> => {
+            runs.push(kind)
+            return new Promise((resolve) => {
+                signal.addEventListener('abort', () => {
+                    resolve({ report: reportOfStop('author', 30, kind), output: '' })
+                })
+            })
+        }
+        const { center } = await setUp(stores, true, deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const waiting = center.deploy()
+
+        expect(center.stopDeploy()).toBe(true)
+        await waiting
+        await deployEnd(center)
+        await Bun.sleep(20)
+
+        expect(runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(center.state.stopNote).toBe(STOPPED)
+    }, 60_000)
+
+    test('the rows of a publication turn online only with the deploy that holds their push', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployAsked(fake)
+        // A second publication pushes while the deploy of the first one runs.
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+
+        fake.release()
+        while (fake.runs.length < 2) {
+            await Bun.sleep(5)
+        }
+        expect(center.state.publication?.rows.map((row) => row.state)).toEqual(['saved'])
+        fake.release()
+        await deployEnd(center)
+
+        expect(center.state.publication?.rows).toEqual([
+            { path: SECOND, kind: 'new', state: 'online' }
+        ])
+    }, 60_000)
 })
 
 describe('the deploy after a push (issue 32, PUB-42)', () => {
