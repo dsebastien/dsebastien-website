@@ -188,6 +188,8 @@ export interface DeployRecord {
     requestStop?(): Promise<void>
     /** Stops the deploys that run by their numbers, with the programs that they started (after a reload, when no handle is left). */
     killRunning?(): Promise<void>
+    /** Empties the progress file and removes a stop request, before a new deploy starts (issue 231). */
+    clearProgress?(): Promise<void>
 }
 
 /** What a deploy follows: a push, or nothing (a deploy again), and whether it runs with `--takedown`. */
@@ -584,6 +586,8 @@ export async function runDeploy(
     const pids: number[] = []
     const recorded: Promise<void>[] = []
     let deployment: Deployment
+    // The progress and a stop request of an earlier deploy never count for this one (issue 231).
+    await files.clearProgress?.().catch(() => undefined)
     try {
         deployment = await deployWith(child, files, settings, asked, windows, signal, (pid) => {
             pids.push(pid)

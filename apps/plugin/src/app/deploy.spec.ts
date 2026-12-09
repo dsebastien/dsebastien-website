@@ -466,4 +466,85 @@ describe('the files of the progress of a deploy (issue 231)', () => {
         expect(await readFile(join(folder, 'deploy-stop'), 'utf8')).not.toBe('')
         expect(files.progressFile).toBe(join(folder, 'deploy-progress.jsonl'))
     })
+
+    test('a new deploy starts with no progress and no stop request of an earlier one', async () => {
+        await using stores = await makeTestStores()
+        const files = deployFiles(stores.root)
+        const folder = join(stores.root, '.git', 'vault-publish')
+        await mkdir(folder, { recursive: true })
+        // A deploy that was killed: its progress has no end, and its stop stays.
+        await writeFile(join(folder, 'deploy-progress.jsonl'), '{"kind":"begin"}\n')
+        await files.requestStop?.()
+
+        await files.clearProgress?.()
+
+        expect(await files.progressText?.()).toBe('')
+        expect(await Bun.file(join(folder, 'deploy-stop')).exists()).toBe(false)
+    })
+})
+
+describe('the record of a deploy that runs, against a number used again (issue 231)', () => {
+    /** The processes of the machine that the test drives: their numbers, their starts and the stops. */
+    function machine(starts: Map<number, string>, bootMs = 0) {
+        const stopped: number[] = []
+        return {
+            stopped,
+            processes: {
+                isAlive: (pid: number) => starts.has(pid),
+                startOf: (pid: number) => Promise.resolve(starts.get(pid)),
+                bootMs: () => bootMs,
+                stop: (pid: number) => {
+                    stopped.push(pid)
+                }
+            }
+        }
+    }
+
+    test('a deploy that runs is followed and stopped by its number', async () => {
+        await using stores = await makeTestStores()
+        const starts = new Map([[4242, 'start of the deploy']])
+        const { stopped, processes } = machine(starts)
+        const files = deployFiles(stores.root, 'git', processes)
+
+        await files.started(4242)
+
+        expect(await files.running()).toBe(true)
+        await files.killRunning?.()
+        expect(stopped).toEqual([4242])
+    })
+
+    test('a record whose number now names another program is stale: removed, never followed, never stopped', async () => {
+        await using stores = await makeTestStores()
+        const starts = new Map([[4242, 'start of the deploy']])
+        const { stopped, processes } = machine(starts)
+        const files = deployFiles(stores.root, 'git', processes)
+        await files.started(4242)
+        // The deploy ended with Obsidian; another program got its number.
+        starts.set(4242, 'start of another program')
+
+        await files.killRunning?.()
+        const running = await files.running()
+
+        expect(running).toBe(false)
+        expect(stopped).toEqual([])
+        const runs = join(stores.root, '.git', 'vault-publish', 'deploy-running')
+        expect(await Bun.file(join(runs, '4242')).exists()).toBe(false)
+    })
+
+    test('a record with no start, written before the machine started, is stale', async () => {
+        await using stores = await makeTestStores()
+        const runs = join(stores.root, '.git', 'vault-publish', 'deploy-running')
+        await mkdir(runs, { recursive: true })
+        // A record of an earlier version of the plugin, before a restart of the machine.
+        await writeFile(join(runs, '4242'), 'A deploy of the plugin runs since 2020-01-01.\n')
+        const { stopped, processes } = machine(
+            new Map([[4242, 'another program']]),
+            Date.now() + 60_000
+        )
+        const files = deployFiles(stores.root, 'git', processes)
+
+        expect(await files.running()).toBe(false)
+        await files.killRunning?.()
+        expect(stopped).toEqual([])
+    })
 })

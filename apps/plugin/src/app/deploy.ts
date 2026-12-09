@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { constants, setPriority } from 'node:os'
+import { constants, setPriority, uptime } from 'node:os'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import type {
@@ -244,6 +244,83 @@ function isAlive(pid: number): boolean {
     }
 }
 
+/**
+ * The processes of this machine, as the record of the deploys sees them
+ * (issue 231). A test gives its own.
+ */
+export interface MachineProcesses {
+    /** True when a process runs with this number. */
+    isAlive(pid: number): boolean
+    /**
+     * A text that names the start of the process with this number: the same
+     * at each read while it runs, another one for a later process that gets
+     * its number. `undefined` when it cannot be read.
+     */
+    startOf(pid: number): Promise<string | undefined>
+    /** When this machine started, in milliseconds. */
+    bootMs(): number
+    /** Stops the process with the programs that it started. */
+    stop(pid: number): void
+}
+
+/** The start of a process by its number: from PowerShell on Windows, from `ps` elsewhere. */
+function startOfProcess(pid: number): Promise<string | undefined> {
+    const [program, args] =
+        process.platform === 'win32'
+            ? [
+                  'powershell.exe',
+                  [
+                      '-NoProfile',
+                      '-NonInteractive',
+                      '-Command',
+                      `(Get-Process -Id ${String(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`
+                  ]
+              ]
+            : ['ps', ['-o', 'lstart=', '-p', String(pid)]]
+    return new Promise((resolve) => {
+        execFile(
+            program,
+            args,
+            { windowsHide: true, timeout: 15_000, env: childEnvironment(process.env, []) },
+            (error, stdout) => {
+                const text = stdout.trim()
+                resolve(error === null && text !== '' ? text : undefined)
+            }
+        )
+    })
+}
+
+/** The processes of this machine. */
+export const systemProcesses: MachineProcesses = {
+    isAlive,
+    startOf: startOfProcess,
+    bootMs: () => Date.now() - uptime() * 1000,
+    stop: (pid) => {
+        stopTree(pid, 5_000)
+    }
+}
+
+/** The text of the record of a deploy that runs: its number, and the start of its process when it is known. */
+interface RunRecord {
+    readonly start?: string
+}
+
+function runRecordOf(text: string): RunRecord {
+    try {
+        const value: unknown = JSON.parse(text)
+        if (typeof value === 'object' && value !== null && 'start' in value) {
+            const { start } = value
+            return typeof start === 'string' ? { start } : {}
+        }
+    } catch {
+        // A record of an earlier version: a line of text.
+    }
+    return {}
+}
+
+/** The records of this load whose process was found to be the deploy: its number, with its start. */
+const confirmed = new Map<number, string>()
+
 function isMissing(error: unknown): boolean {
     return error instanceof Error && 'code' in error && error.code === 'ENOENT'
 }
@@ -262,7 +339,11 @@ let entries = 0
  *
  * @param git the git program of the settings, or `git` of the path
  */
-export function deployFiles(contentStore: string, git = 'git'): TakedownMarker & DeployRecord {
+export function deployFiles(
+    contentStore: string,
+    git = 'git',
+    processes: MachineProcesses = systemProcesses
+): TakedownMarker & DeployRecord {
     const folder = contentStore.trim()
     if (!isAbsolute(folder)) {
         return {
@@ -279,7 +360,8 @@ export function deployFiles(contentStore: string, git = 'git'): TakedownMarker &
             progressText: () => Promise.resolve(undefined),
             historyText: () => Promise.resolve(undefined),
             requestStop: () => Promise.resolve(),
-            killRunning: () => Promise.resolve()
+            killRunning: () => Promise.resolve(),
+            clearProgress: () => Promise.resolve()
         }
     }
     const local = join(folder, '.git', 'vault-publish')
@@ -288,6 +370,54 @@ export function deployFiles(contentStore: string, git = 'git'): TakedownMarker &
     const write = async (file: string, text: string): Promise<void> => {
         await mkdir(dirname(file), { recursive: true })
         await writeFile(file, text)
+    }
+    /**
+     * The numbers of the deploys that run (issue 231). A record names a
+     * deploy only while its number names the same process: the start that
+     * the record holds must be the start of the process now. Else, after a
+     * crash or a restart of the machine, the number can name another
+     * program: the record is stale and goes, so that the center never
+     * follows that program and Stop never stops it. A record with no start
+     * (an earlier version, or a start that could not be read) holds only
+     * when it was written after the machine started. A process found to be
+     * the deploy is not asked again at each read of the progress, only
+     * before a stop (`fresh`).
+     */
+    const live = async (fresh = false): Promise<number[]> => {
+        const names = await readdir(runs).catch(() => [])
+        const found: number[] = []
+        for (const name of names.filter((one) => /^[0-9]+$/u.test(one))) {
+            const pid = Number(name)
+            const file = join(runs, name)
+            if (!processes.isAlive(pid)) {
+                confirmed.delete(pid)
+                continue
+            }
+            const text = await readFile(file, 'utf8').catch(() => undefined)
+            if (text === undefined) {
+                continue
+            }
+            const { start } = runRecordOf(text)
+            let same: boolean
+            if (start === undefined) {
+                const written = await stat(file).catch(() => undefined)
+                same = written !== undefined && written.mtimeMs >= processes.bootMs()
+            } else {
+                same =
+                    (!fresh && confirmed.get(pid) === start) ||
+                    (await processes.startOf(pid)) === start
+            }
+            if (same) {
+                if (start !== undefined) {
+                    confirmed.set(pid, start)
+                }
+                found.push(pid)
+            } else {
+                confirmed.delete(pid)
+                await rm(file, { force: true }).catch(() => undefined)
+            }
+        }
+        return found
     }
     return {
         entries: async () => {
@@ -340,16 +470,22 @@ export function deployFiles(contentStore: string, git = 'git'): TakedownMarker &
                     }
                 )
             }),
-        started: (pid) =>
-            write(
-                join(runs, String(pid)),
-                `A deploy of the plugin runs since ${new Date().toISOString()}.\n`
-            ),
-        ended: (pid) => rm(join(runs, String(pid)), { force: true }),
-        running: async () => {
-            const names = await readdir(runs).catch(() => [])
-            return names.some((name) => /^[0-9]+$/u.test(name) && isAlive(Number(name)))
+        started: async (pid) => {
+            // At once, then with the start of the process, which takes a moment to read.
+            const file = join(runs, String(pid))
+            const since = new Date().toISOString()
+            confirmed.delete(pid)
+            await write(file, `${JSON.stringify({ since })}\n`)
+            const start = await processes.startOf(pid)
+            if (start !== undefined && processes.isAlive(pid)) {
+                await write(file, `${JSON.stringify({ since, start })}\n`)
+            }
         },
+        ended: async (pid) => {
+            confirmed.delete(pid)
+            await rm(join(runs, String(pid)), { force: true })
+        },
+        running: async () => (await live()).length > 0,
         saveLast: (text) => write(join(local, 'deploy-report.json'), text),
         last: async () =>
             await readFile(join(local, 'deploy-report.json'), 'utf8').catch(() => undefined),
@@ -360,12 +496,15 @@ export function deployFiles(contentStore: string, git = 'git'): TakedownMarker &
             await readFile(join(local, HISTORY_FILE), 'utf8').catch(() => undefined),
         requestStop: () => write(join(local, STOP_FILE), 'The author asked the deploy to stop.'),
         killRunning: async () => {
-            const names = await readdir(runs).catch(() => [])
-            for (const name of names) {
-                if (/^[0-9]+$/u.test(name) && isAlive(Number(name))) {
-                    stopTree(Number(name), 5_000)
-                }
+            for (const pid of await live(true)) {
+                processes.stop(pid)
             }
+        },
+        // A new deploy starts with no events and no stop request of an
+        // earlier one (a deploy that was killed leaves both).
+        clearProgress: async () => {
+            await rm(join(local, STOP_FILE), { force: true })
+            await write(join(local, PROGRESS_FILE), '')
         }
     }
 }

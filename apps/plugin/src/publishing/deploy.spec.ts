@@ -307,6 +307,27 @@ describe('a deploy', () => {
         expect(pending.is()).toBe(true)
     })
 
+    test('clears the progress and the stop request of an earlier deploy before the child starts (issue 231)', async () => {
+        const order: string[] = []
+        const files = {
+            ...marker(),
+            clearProgress: () => {
+                order.push('clear')
+                return Promise.resolve()
+            }
+        }
+        const child: DeployProcess = {
+            run: () => {
+                order.push('run')
+                return Promise.resolve({ code: 0, stdout: `${LINE}\n`, output: `${LINE}\n` })
+            }
+        }
+
+        await runDeploy(child, files, SETTINGS, { push: 'ok', takedown: false }, false)
+
+        expect(order).toEqual(['clear', 'run'])
+    })
+
     test('reports a program that cannot start as a failed deploy', async () => {
         const child: DeployProcess = {
             run: () => Promise.reject(new Error('spawn bun ENOENT'))
