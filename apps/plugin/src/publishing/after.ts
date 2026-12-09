@@ -9,7 +9,7 @@ import { contentHash } from './hash.ts'
 import { keepsOlderFingerprint, readManifest } from './manifest.ts'
 import { obsidianTwins } from './names.ts'
 import { sortByCodePoint } from './order.ts'
-import type { Device, Vault } from './ports.ts'
+import type { Device, RefreshOptions, Vault } from './ports.ts'
 import { scanDenied, scanVault } from './queue.ts'
 
 // The refresh of the frozen lists after a publication, an unpublish and a
@@ -33,6 +33,14 @@ export interface ListsAfterRun {
     readonly linksUnknown?: string
     /** True when an earlier refresh after a run did not run to its end: every note was asked (R131). */
     readonly owed?: true
+    /** The count of the notes asked only because an earlier refresh left them to do (issue 231). */
+    readonly continued?: number
+    /**
+     * The notes that the refresh asked and did not refresh to their end:
+     * stopped, not settled, timed out or never reached. The mark of an owed
+     * refresh keeps them (issue 231). Absent when there are none.
+     */
+    readonly remaining?: readonly string[]
     /**
      * True when the refresh ran to its end: the serializer answered for every
      * asked note, whatever its answer (R131). Absent when it did not.
@@ -52,10 +60,20 @@ export interface RunChanges {
      * earlier refresh did not run to its end, so every note is asked (R131).
      */
     readonly owed: boolean
+    /**
+     * The notes that an earlier refresh left to do (issue 231): asked with the
+     * notes of the rule. Not read when `owed` is true: every note is asked.
+     */
+    readonly owedPaths?: readonly string[]
 }
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
+}
+
+/** The technical detail goes to the console only (rule 23). */
+function detail(what: string, error: unknown): void {
+    console.warn(`Vault Publish: ${what}: ${messageOf(error)}`)
 }
 
 /**
@@ -80,6 +98,12 @@ export class SeenNotes {
         this.candidates.add(path)
     }
 }
+
+/** The reason of every note when the serializer fails with an error (the detail is in the console). */
+const FAILED = 'the update of the lists stopped on an error: they stay as they are'
+
+/** The reason of a note whose text cannot be read, for the author (the detail is in the console). */
+const NOT_READ = 'the note cannot be read, so its lists are not updated'
 
 /** The reason of a note that the refresh leaves out because it is older than the published version (R108). */
 export const OLDER_NOT_REFRESHED = 'older than the published version, not refreshed'
@@ -181,6 +205,8 @@ export async function notesToRefreshAfter(
     readonly linksUnknown?: string
     /** True when every note is asked because a refresh is owed (R131). */
     readonly owed?: true
+    /** The count of the notes asked only because an earlier refresh left them to do (issue 231). */
+    readonly continued?: number
 }> {
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
@@ -200,10 +226,8 @@ export async function notesToRefreshAfter(
                     found.push(path)
                 }
             } catch (error) {
-                problems.push({
-                    path,
-                    message: `the note cannot be read, so its lists are not refreshed: ${messageOf(error)}`
-                })
+                detail(`the note "${path}" cannot be read`, error)
+                problems.push({ path, message: NOT_READ })
             }
         }
         candidates = found
@@ -222,10 +246,8 @@ export async function notesToRefreshAfter(
         try {
             text = await vault.read(path)
         } catch (error) {
-            problems.push({
-                path,
-                message: `the note cannot be read, so its lists are not refreshed: ${messageOf(error)}`
-            })
+            detail(`the note "${path}" cannot be read`, error)
+            problems.push({ path, message: NOT_READ })
             continue
         }
         if (
@@ -242,7 +264,13 @@ export async function notesToRefreshAfter(
         changes === undefined || changes.owed
             ? { asked: kept.map((one) => one.path), leftOut: [] }
             : changedLists(kept, changes.written, changes.links)
-    const { asked, leftOut, linksUnknown } = selected
+    const { linksUnknown } = selected
+    // The notes that an earlier refresh left to do are asked too (issue 231). A
+    // path that is no note with a list to refresh any more leaves the mark.
+    const leftToDo = new Set(changes?.owed === true ? [] : (changes?.owedPaths ?? []))
+    const resumed = selected.leftOut.filter((path) => leftToDo.has(path))
+    const asked = [...selected.asked, ...resumed]
+    const leftOut = selected.leftOut.filter((path) => !leftToDo.has(path))
     const texts = new Map(kept.map((one) => [one.path, one.text]))
     const paths: string[] = []
     for (const path of asked) {
@@ -258,7 +286,8 @@ export async function notesToRefreshAfter(
         problems,
         leftOut: sortByCodePoint(leftOut),
         ...(linksUnknown === undefined ? {} : { linksUnknown }),
-        ...(changes?.owed === true ? { owed: true as const } : {})
+        ...(changes?.owed === true ? { owed: true as const } : {}),
+        ...(resumed.length > 0 ? { continued: resumed.length } : {})
     }
 }
 
@@ -276,8 +305,9 @@ export async function notesToRefreshAfter(
 export async function refreshAfterRun(
     device: Device,
     check?: CheckAfterRun,
-    asking: (notes: number) => void = () => {},
-    changes?: RunChanges
+    asking: (notes: number, paths: readonly string[]) => void = () => {},
+    changes?: RunChanges,
+    options?: RefreshOptions
 ): Promise<ListsAfterRun> {
     const { lists } = device
     if (lists === undefined) {
@@ -287,12 +317,14 @@ export async function refreshAfterRun(
     try {
         found = await notesToRefreshAfter(device, check, changes)
     } catch (error) {
+        detail('the notes with a list to refresh could not be found', error)
         return {
             listsRefreshed: [],
             refreshProblems: [
                 {
                     path: '',
-                    message: `the notes with a list to refresh could not be found: ${messageOf(error)}`
+                    message:
+                        'the notes with a list to update could not be found: the lists stay as they are'
                 }
             ]
         }
@@ -302,33 +334,34 @@ export async function refreshAfterRun(
         asked: paths.length,
         leftOut: found.leftOut.length,
         ...(found.linksUnknown === undefined ? {} : { linksUnknown: found.linksUnknown }),
-        ...(found.owed === true ? { owed: true as const } : {})
+        ...(found.owed === true ? { owed: true as const } : {}),
+        ...(found.continued === undefined ? {} : { continued: found.continued })
     }
     if (paths.length === 0) {
         return { listsRefreshed: [], refreshProblems: problems, ...counts, ranToEnd: true }
     }
-    asking(paths.length)
+    asking(paths.length, paths)
     try {
-        const result = await lists.refresh(paths, 'after-run')
-        // Every asked note answered, whatever the answer (R131).
+        const result = await lists.refresh(paths, 'after-run', options)
+        // Every asked note answered, whatever the answer (R131). The notes that
+        // it did not reach stay owed (issue 231).
         const answered = result.answered ?? result.refreshed
+        const remaining = paths.filter((path) => !answered.has(path))
         return {
             listsRefreshed: sortByCodePoint([...result.written.keys()]),
             refreshProblems: [...problems, ...result.problems],
             ...counts,
-            ...(paths.every((path) => answered.has(path)) ? { ranToEnd: true as const } : {})
+            ...(remaining.length === 0
+                ? { ranToEnd: true as const }
+                : { remaining: sortByCodePoint(remaining) })
         }
     } catch (error) {
+        detail('the refresh of the Dataview Serializer failed', error)
         return {
             listsRefreshed: [],
-            refreshProblems: [
-                ...problems,
-                ...paths.map((path) => ({
-                    path,
-                    message: `the refresh of the Dataview Serializer failed: ${messageOf(error)}`
-                }))
-            ],
-            ...counts
+            refreshProblems: [...problems, ...paths.map((path) => ({ path, message: FAILED }))],
+            ...counts,
+            remaining: sortByCodePoint(paths)
         }
     }
 }

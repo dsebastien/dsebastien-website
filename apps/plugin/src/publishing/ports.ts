@@ -370,7 +370,30 @@ export interface ListRefresh {
      * plan (the default), or after a run (R84), for the wording of the
      * problems.
      */
-    refresh(paths: readonly string[], moment?: RefreshMoment): Promise<RefreshResult>
+    refresh(
+        paths: readonly string[],
+        moment?: RefreshMoment,
+        options?: RefreshOptions
+    ): Promise<RefreshResult>
+}
+
+/** What the serializer tells after each note of a refresh (issue 231). */
+export interface RefreshProgress {
+    /** The notes done in this pass. */
+    readonly done: number
+    /** The notes of this pass: it drops in a later pass. */
+    readonly total: number
+    /** The pass, from 1: a later pass checks the notes again. */
+    readonly pass: number
+    /** The notes found for the call: it never changes, so `done` of pass 1 against it only goes up. */
+    readonly notes: number
+}
+
+/** The options of a refresh: its progress, and the signal that stops it (issue 231). */
+export interface RefreshOptions {
+    readonly onProgress?: (progress: RefreshProgress) => void
+    /** Aborted: no new note starts. The notes not refreshed are not in `answered`. */
+    readonly signal?: AbortSignal
 }
 
 /** When the frozen lists are refreshed: before a plan (R71), or after a publication, an unpublish or a takedown (R84). */

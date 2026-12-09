@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { SERIALIZER_ID, serializerLists } from './serializer.ts'
 import type { PluginHost } from './starter-kit.ts'
 
@@ -34,6 +34,7 @@ function note(
 
 function serializer(answer: (paths: string[]) => unknown, asked: unknown[] = []): unknown {
     return {
+        manifest: { version: '3.10.0' },
         api: {
             name: 'kept',
             refreshNotes(this: { name: string }, paths: string[]) {
@@ -72,7 +73,10 @@ describe('the Dataview Serializer in Obsidian', () => {
         expect([...result.written]).toEqual([['A.md', 1]])
         expect(result.wrote).toBe(true)
         expect(result.problems).toEqual([
-            { path: 'C.md', message: 'the Dataview Serializer found no query to run in this note' }
+            {
+                path: 'C.md',
+                message: 'the Dataview Serializer found no list to update in this note'
+            }
         ])
     })
 
@@ -315,9 +319,11 @@ describe('the Dataview Serializer in Obsidian', () => {
         const result = await second
 
         expect(calls).toBe(2)
-        expect(performance.now() - started).toBeLessThan(330)
+        // The earlier call (150 ms) and the new call share one limit of 200 ms
+        // without progress, then the stop waits at most 200 ms for an answer.
+        expect(performance.now() - started).toBeLessThan(480)
         expect(result.refreshed.size).toBe(0)
-        expect(result.problems[0]?.message).toContain('did not answer within')
+        expect(result.problems[0]?.message).toContain('made no progress')
     })
 
     test('a serializer that does not answer in time refreshes no note', async () => {
@@ -327,7 +333,7 @@ describe('the Dataview Serializer in Obsidian', () => {
 
         expect(result.refreshed.size).toBe(0)
         expect(result.wrote).toBe(true)
-        expect(result.problems[0]?.message).toContain('did not answer within')
+        expect(result.problems[0]?.message).toContain('made no progress')
     })
 
     test.each([['toString'], ['constructor'], ['__proto__']])(
@@ -370,7 +376,7 @@ describe('the Dataview Serializer in Obsidian', () => {
     })
 
     test.each([
-        ['ignored', 'dataview_serializer_ignore'],
+        ['ignored', 'ignore property of the Dataview Serializer'],
         ['not-found', 'no note at this path'],
         ['conflict', 'changed during the refresh'],
         ['not-run', 'did not run']
@@ -387,7 +393,8 @@ describe('the Dataview Serializer in Obsidian', () => {
         expect(result.problems[0]?.message).toContain(says)
     })
 
-    test('a failed note names its errors', async () => {
+    test('a failed note says it in plain words, and the errors go to the console', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         const lists = listsOf(
             host(
                 serializer(() => ({
@@ -404,9 +411,16 @@ describe('the Dataview Serializer in Obsidian', () => {
         const result = await lists.refresh(['A.md'])
 
         expect(result.refreshed.size).toBe(0)
+        // The author reads one plain line; the detail goes to the console (rule 23).
         expect(result.problems).toEqual([
-            { path: 'A.md', message: 'a query failed: LIST FROM #a: Parsing failed' }
+            {
+                path: 'A.md',
+                message:
+                    'a list of this note could not be updated: its lists are published as saved'
+            }
         ])
+        expect(warn.mock.calls.flat().join(' ')).toContain('LIST FROM #a: Parsing failed')
+        warn.mockRestore()
     })
 
     test('a note with a skipped query is not refreshed, also when it was written', async () => {
@@ -432,7 +446,9 @@ describe('the Dataview Serializer in Obsidian', () => {
 
         expect(result.refreshed.size).toBe(0)
         expect(result.wrote).toBe(true)
-        expect(result.problems[0]?.message).toContain('The previous output was kept.')
+        expect(result.problems[0]?.message).toBe(
+            'a list of this note kept its old content: its lists are published as saved'
+        )
     })
 
     test.each([
@@ -476,13 +492,47 @@ describe('the Dataview Serializer in Obsidian', () => {
         expect(result.problems[0]?.message).toContain('not enabled')
     })
 
-    test('a plugin without refreshNotes needs a newer version', async () => {
-        const result = await listsOf(host({ api: {} })).refresh(['A.md'])
+    // Issue 231: no fallback; one plain line that asks for an update.
+    test.each([
+        ['has no refreshNotes', { manifest: { version: '3.10.0' }, api: {} }],
+        [
+            'is version 3.9.1',
+            { ...(serializer(() => undefined) as object), manifest: { version: '3.9.1' } }
+        ],
+        ['shows no version', { api: { refreshNotes: () => Promise.resolve({}) } }]
+    ])('a plugin that %s needs an update, and nothing is asked', async (_name, plugin) => {
+        const result = await listsOf(host(plugin)).refresh(['A.md', 'B.md'], 'after-run')
 
-        expect(result.problems[0]?.message).toContain('3.9.0')
+        expect(result.refreshed.size).toBe(0)
+        expect(result.wrote).toBe(false)
+        expect(result.problems).toEqual(
+            ['A.md', 'B.md'].map((path) => ({
+                path,
+                message:
+                    'the Dataview Serializer plugin needs an update: update it in the community plugins of Obsidian, then publish again. The lists stay as they are'
+            }))
+        )
     })
 
+    test.each(['3.10.0', '3.10.2', '3.11.0', '4.0.0', '10.0.0'])(
+        'version %s of the plugin is new enough',
+        async (version) => {
+            const lists = listsOf(
+                host({
+                    ...(serializer((paths) => ({
+                        state: 'ready',
+                        notes: paths.map((path) => note(path, 'unchanged'))
+                    })) as object),
+                    manifest: { version }
+                })
+            )
+
+            expect([...(await lists.refresh(['A.md'])).refreshed]).toEqual(['A.md'])
+        }
+    )
+
     test('an API that throws refreshes no note, and the plan is computed again', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         const lists = listsOf(
             host(
                 serializer(() => {
@@ -496,7 +546,11 @@ describe('the Dataview Serializer in Obsidian', () => {
         expect(result.refreshed.size).toBe(0)
         // A note can have been written before the error.
         expect(result.wrote).toBe(true)
-        expect(result.problems[0]?.message).toContain('boom')
+        expect(result.problems[0]?.message).toBe(
+            'the Dataview Serializer failed: the lists are published as saved'
+        )
+        expect(warn.mock.calls.flat().join(' ')).toContain('boom')
+        warn.mockRestore()
     })
 
     test.each([
@@ -610,5 +664,330 @@ describe('the words of the refresh after a run (R84)', () => {
                     'the Dataview Serializer plugin is not enabled in this vault: the lists stay as they are'
             }
         ])
+    })
+})
+
+// Issue 231: progress, a limit of no progress, and stop, with the API of
+// version 3.10.0 (`refreshNotes(paths, { onProgress, signal })`).
+describe('the progress and the stop of a refresh (issue 231)', () => {
+    type Options = {
+        onProgress: (progress: { done: number; total: number; pass: number; notes: number }) => void
+        signal: AbortSignal
+    }
+
+    function plugin(run: (paths: string[], options: Options) => Promise<unknown>): unknown {
+        return {
+            manifest: { version: '3.10.0' },
+            api: { refreshNotes: (paths: string[], options: Options) => run(paths, options) }
+        }
+    }
+
+    /** Resolves when the signal aborts. */
+    function aborted(signal: AbortSignal): Promise<void> {
+        return new Promise((resolve) => {
+            if (signal.aborted) {
+                resolve()
+            }
+            signal.addEventListener(
+                'abort',
+                () => {
+                    resolve()
+                },
+                { once: true }
+            )
+        })
+    }
+
+    function stoppedAnswer(paths: string[], done: number): unknown {
+        return {
+            state: 'ready',
+            notes: paths.map((path, index) => note(path, index < done ? 'unchanged' : 'stopped'))
+        }
+    }
+
+    test('gives the progress of the serializer to the caller', async () => {
+        const seen: unknown[] = []
+        const lists = listsOf(
+            host(
+                plugin((paths, options) => {
+                    options.onProgress({ done: 1, total: 2, pass: 1, notes: 2 })
+                    options.onProgress({ done: 2, total: 2, pass: 1, notes: 2 })
+                    return Promise.resolve({
+                        state: 'ready',
+                        notes: paths.map((path) => note(path, 'unchanged'))
+                    })
+                })
+            )
+        )
+
+        await lists.refresh(['A.md', 'B.md'], 'after-run', {
+            onProgress: (progress) => seen.push(progress)
+        })
+
+        expect(seen).toEqual([
+            { done: 1, total: 2, pass: 1, notes: 2 },
+            { done: 2, total: 2, pass: 1, notes: 2 }
+        ])
+    })
+
+    test('a throw of the progress listener does not stop the refresh', async () => {
+        const lists = listsOf(
+            host(
+                plugin((paths, options) => {
+                    options.onProgress({ done: 1, total: 1, pass: 1, notes: 1 })
+                    return Promise.resolve({
+                        state: 'ready',
+                        notes: paths.map((path) => note(path, 'unchanged'))
+                    })
+                })
+            )
+        )
+
+        const result = await lists.refresh(['A.md'], 'after-run', {
+            onProgress: () => {
+                throw new Error('listener')
+            }
+        })
+
+        expect([...result.refreshed]).toEqual(['A.md'])
+    })
+
+    test('a refresh that moves is never cut, even when it lasts longer than the limit', async () => {
+        const lists = listsOf(
+            host(
+                plugin(async (paths, options) => {
+                    for (let done = 1; done <= 6; done += 1) {
+                        await Bun.sleep(25)
+                        options.onProgress({ done, total: 6, pass: 1, notes: 6 })
+                    }
+                    return { state: 'ready', notes: paths.map((path) => note(path, 'unchanged')) }
+                })
+            ),
+            60
+        )
+
+        const started = performance.now()
+        const result = await lists.refresh(['A.md'], 'after-run')
+
+        expect(performance.now() - started).toBeGreaterThan(120)
+        expect([...result.refreshed]).toEqual(['A.md'])
+    })
+
+    test('a refresh with no progress for the limit is stopped through its signal, and its rest stays owed', async () => {
+        const lists = listsOf(
+            host(
+                plugin(async (paths, options) => {
+                    options.onProgress({ done: 1, total: 3, pass: 1, notes: 3 })
+                    await aborted(options.signal)
+                    return stoppedAnswer(paths, 1)
+                })
+            ),
+            40
+        )
+
+        const result = await lists.refresh(['A.md', 'B.md', 'C.md'], 'after-run')
+
+        expect([...(result.answered ?? [])]).toEqual(['A.md'])
+        expect(result.problems.map((problem) => problem.path)).toEqual(['B.md', 'C.md'])
+        expect(result.problems[0]?.message).toBe(
+            'the Dataview Serializer made no progress for 1 s, so the update was stopped before this note: it goes on at the next publication'
+        )
+    })
+
+    test('the signal of the caller stops the refresh, and the notes not reached are not answered', async () => {
+        const stop = new AbortController()
+        const lists = listsOf(
+            host(
+                plugin(async (paths, options) => {
+                    options.onProgress({ done: 2, total: 4, pass: 1, notes: 4 })
+                    await aborted(options.signal)
+                    return stoppedAnswer(paths, 2)
+                })
+            )
+        )
+
+        const refreshing = lists.refresh(['A.md', 'B.md', 'C.md', 'D.md'], 'after-run', {
+            signal: stop.signal,
+            onProgress: () => {
+                stop.abort()
+            }
+        })
+        const result = await refreshing
+
+        expect([...(result.answered ?? [])]).toEqual(['A.md', 'B.md'])
+        expect(result.problems.map((problem) => problem.message)).toEqual([
+            'the update of the lists was stopped before this note: it goes on at the next publication',
+            'the update of the lists was stopped before this note: it goes on at the next publication'
+        ])
+    })
+
+    test('a signal that is already aborted is given to the serializer, which refreshes nothing', async () => {
+        const stop = new AbortController()
+        stop.abort()
+        const lists = listsOf(
+            host(
+                plugin((paths, options) =>
+                    Promise.resolve(
+                        options.signal.aborted
+                            ? stoppedAnswer(paths, 0)
+                            : stoppedAnswer(paths, paths.length)
+                    )
+                )
+            )
+        )
+
+        const result = await lists.refresh(['A.md'], 'after-run', { signal: stop.signal })
+
+        expect(result.answered?.size).toBe(0)
+        expect(result.refreshed.size).toBe(0)
+    })
+
+    test('a serializer that does not answer after the stop gives no answer: every note stays owed', async () => {
+        const lists = listsOf(host(plugin(() => new Promise(() => undefined))), 30)
+
+        const result = await lists.refresh(['A.md', 'B.md'], 'after-run')
+
+        expect(result.answered?.size).toBe(0)
+        expect(result.wrote).toBe(true)
+        expect(result.problems.map((problem) => problem.path)).toEqual(['A.md', 'B.md'])
+    })
+
+    test('a note that did not settle after a stop is owed too, with a plain line', async () => {
+        const stop = new AbortController()
+        const lists = listsOf(
+            host(
+                plugin((paths) =>
+                    Promise.resolve({
+                        state: 'ready',
+                        unsettledPaths: ['A.md'],
+                        notes: [
+                            note('A.md', 'updated', {
+                                errors: [
+                                    { query: '', message: 'Not settled: it may list an older note' }
+                                ]
+                            }),
+                            note('B.md', 'unchanged')
+                        ].slice(0, paths.length)
+                    })
+                )
+            )
+        )
+
+        const result = await lists.refresh(['A.md', 'B.md'], 'after-run', { signal: stop.signal })
+
+        expect([...(result.answered ?? [])]).toEqual(['B.md'])
+        expect(result.refreshed.has('A.md')).toBe(false)
+        expect(result.problems).toEqual([
+            {
+                path: 'A.md',
+                message:
+                    'the update of the lists was stopped, and the lists of this note may not show the last change of another note yet: it goes on at the next publication'
+            }
+        ])
+    })
+
+    // Rule 23: no internal term in a line that the center can show.
+    test('no line of the refresh has an internal term', async () => {
+        const INTERNAL =
+            /refreshNotes|outcome|unsettled|stalePaths|resolvedPath|not-run|issue \d|\bR\d|quer(y|ies)|\bapi\b|signal|abort|undefined|\bnull\b|dataview-|Error:|\.md/iu
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        const lines: string[] = []
+        const collect = (result: { problems: readonly { message: string }[] }): void => {
+            lines.push(...result.problems.map((problem) => problem.message))
+        }
+        const states = [
+            'disabled-on-device',
+            'dataview-not-loaded',
+            'dataview-index-not-ready',
+            'dataview-index-busy'
+        ]
+        for (const state of states) {
+            collect(
+                await listsOf(
+                    host(
+                        serializer(() => ({
+                            state,
+                            stalePaths: ['X.md'],
+                            notes: [note('A.md', 'not-run')]
+                        }))
+                    )
+                ).refresh(['A.md'], 'after-run')
+            )
+        }
+        for (const outcome of [
+            'no-queries',
+            'ignored',
+            'not-found',
+            'conflict',
+            'failed',
+            'not-run'
+        ]) {
+            collect(
+                await listsOf(
+                    host(serializer(() => ({ state: 'ready', notes: [note('A.md', outcome)] })))
+                ).refresh(['A.md'], 'after-run')
+            )
+        }
+        collect(
+            await listsOf(
+                host(
+                    serializer(() => ({
+                        state: 'ready',
+                        notes: [
+                            note('A.md', 'failed', { errors: [{ query: 'LIST', message: 'bad' }] })
+                        ]
+                    }))
+                )
+            ).refresh(['A.md'], 'after-run')
+        )
+        collect(
+            await listsOf(
+                host(
+                    serializer(() => ({
+                        state: 'ready',
+                        notes: [
+                            note('A.md', 'updated', {
+                                skipped: [{ query: 'LIST', reason: 'kept' }]
+                            })
+                        ]
+                    }))
+                )
+            ).refresh(['A.md'], 'after-run')
+        )
+        collect(await listsOf(host(undefined)).refresh(['A.md'], 'after-run'))
+        collect(await listsOf(host({ api: {} })).refresh(['A.md'], 'after-run'))
+        collect(
+            await listsOf(
+                host(
+                    serializer(() => {
+                        throw new Error('boom')
+                    })
+                )
+            ).refresh(['A.md'], 'after-run')
+        )
+        collect(await listsOf(host(serializer(() => null))).refresh(['A.md'], 'after-run'))
+        collect(
+            await listsOf(host(serializer(() => new Promise(() => undefined))), 20).refresh(
+                ['A.md'],
+                'after-run'
+            )
+        )
+        collect(
+            await serializerLists(host(serializer(() => undefined)), (path) =>
+                path.toUpperCase()
+            ).refresh(['a.md'], 'after-run')
+        )
+        collect(
+            await listsOf(host(serializer(() => stoppedAnswer(['A.md'], 0)))).refresh(
+                ['A.md'],
+                'after-run'
+            )
+        )
+        warn.mockRestore()
+
+        expect(lines.length).toBeGreaterThan(15)
+        for (const line of lines) {
+            expect(line.replaceAll(/"[^"]*"/gu, '')).not.toMatch(INTERNAL)
+        }
     })
 })

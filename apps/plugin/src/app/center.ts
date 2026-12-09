@@ -21,7 +21,7 @@ import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
-import type { Device, RefreshResult } from '../publishing/ports.ts'
+import type { Device, RefreshProgress, RefreshResult } from '../publishing/ports.ts'
 import {
     lastText,
     reportOfStartError,
@@ -100,7 +100,7 @@ import { starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
-import { REFRESH_LIMIT } from './serializer.ts'
+import type { RefreshOwed } from './settings.ts'
 import type { Destination } from './destination.ts'
 
 // The controller of the publication center (issue 39, decision R67): what the
@@ -163,13 +163,15 @@ export interface CenterHost {
     /**
      * The mark of an owed refresh of the lists after a run (R131), kept by
      * the device across a restart: set before a publication or a takedown
-     * writes `public_note`, cleared when a refresh after a run runs to its end.
-     * While it is set, the refresh asks every note whose query names
-     * public_note. Without it, nothing is kept.
+     * writes `public_note`. A refresh after a run keeps in it the notes that it
+     * did not refresh to their end (issue 231), and clears it when none is
+     * left. A mark `true` (the older build, or a run cut before its notes were
+     * known) means every note whose query names public_note; a list means
+     * these notes, asked with the notes of the rule. Without it, nothing is kept.
      */
     readonly owedRefresh?: {
-        load(): boolean
-        save(owed: boolean): void
+        load(): RefreshOwed
+        save(owed: RefreshOwed): void
     }
     /**
      * Where a publication of this device goes (issue 154): the copy of the
@@ -211,6 +213,10 @@ export interface PropertyWrite {
 /** Why a refresh after a run asked every note: an earlier one did not run to its end (R131). */
 export const OWED_REFRESH_TEXT =
     'An earlier refresh after a run did not run to its end, so every note was asked.'
+
+/** Why a refresh after a run asked some notes that its run did not change (issue 231). */
+const CONTINUED_TEXT = (notes: number): string =>
+    `${notes.toLocaleString('en-US')} ${notes === 1 ? 'note was' : 'notes were'} asked again because an earlier refresh stopped before ${notes === 1 ? 'it' : 'them'}.`
 
 /** The longest wait for Obsidian to read the property that a run wrote, before the refresh after the run. */
 export const INDEX_LIMIT = 30 * 1000
@@ -360,23 +366,28 @@ export type Report =
 /** The refresh of the frozen lists after a run, while it runs (R84, issue 154). */
 export interface ListsRefreshing {
     readonly startedAt: Date
-    /** The longest time that it can take, in milliseconds: the wait for Obsidian and for the serializer. */
-    readonly limit: number
     /** The count of the notes that it asked the serializer to refresh, once it asked. */
     readonly notes?: number
+    /** The notes done in the first pass, and the pass that runs (issue 231). */
+    readonly done?: number
+    readonly pass?: number
 }
 
 /**
- * The line of the refresh after a run while it runs (issue 154): what it
- * does, since when, and the time after which it ends at the latest.
+ * The line of the refresh after a run while it runs (issue 154, issue 231):
+ * what it does with its count, and since when. A later pass checks the notes
+ * again: the line never shows a count that goes backwards.
  */
 export function refreshingText(refreshing: ListsRefreshing, now: Date): string {
+    const count = (value: number): string => value.toLocaleString('en-US')
     const what =
         refreshing.notes === undefined
-            ? 'Refreshing the lists that read public_note: finding the notes'
-            : `Refreshing the lists of ${refreshing.notes.toLocaleString('en-US')} ${refreshing.notes === 1 ? 'note' : 'notes'} that read public_note, with the Dataview Serializer`
+            ? 'Updating the lists in your notes: finding the notes'
+            : (refreshing.pass ?? 1) > 1
+              ? 'Updating the lists in your notes: checking them again'
+              : `Updating the lists in your notes: ${count(refreshing.done ?? 0)} of ${count(refreshing.notes)}`
     const elapsed = Math.max(0, now.getTime() - refreshing.startedAt.getTime())
-    return `${what} · ${minutesText(elapsed)} (it waits ${minutesText(refreshing.limit)} at most)…`
+    return `${what} · ${minutesText(elapsed)}…`
 }
 
 function minutesText(milliseconds: number): string {
@@ -395,7 +406,12 @@ export function listsAfterRunText(lists: ListsAfterRun): string {
     const count = (value: number): string =>
         `${value.toLocaleString('en-US')} ${value === 1 ? 'note' : 'notes'}`
     // The counts of the rule of the changed lists, when the refresh found its notes (R131).
-    const owed = lists.owed === true ? `${OWED_REFRESH_TEXT} ` : ''
+    const owed =
+        lists.owed === true
+            ? `${OWED_REFRESH_TEXT} `
+            : lists.continued === undefined
+              ? ''
+              : `${CONTINUED_TEXT(lists.continued)} `
     const asked =
         lists.asked === undefined || lists.leftOut === undefined
             ? ''
@@ -410,7 +426,7 @@ function refreshedText(lists: ListsAfterRun, count: (value: number) => string): 
     }
     if (reasons.size === 0) {
         return lists.listsRefreshed.length === 0
-            ? 'Lists refreshed: no list that reads public_note needed a change.'
+            ? 'Lists refreshed: no list needed a change.'
             : `Lists refreshed: ${count(lists.listsRefreshed.length)} written by the Dataview Serializer.`
     }
     const why = [...reasons]
@@ -1089,6 +1105,10 @@ export class PublicationCenter {
     #deploying: Promise<Deployment> | undefined
     /** The stop of the deploy that runs now. */
     #stopDeploy: AbortController | undefined
+    /** Stops the refresh of the lists after a run, while it runs (issue 231). */
+    #stopRefresh: AbortController | undefined
+    /** When the view last heard of the progress of the refresh: it is told a few times a second. */
+    #refreshTold = Number.NEGATIVE_INFINITY
     /** True when the call of an agent that runs failed after its push. */
     readonly #served = { pushed: false }
     /** The deploy that waits for the end of the current one: one for every push that came meanwhile. */
@@ -1301,7 +1321,7 @@ export class PublicationCenter {
         return {
             ...device,
             lists: {
-                refresh: async (paths, moment) => {
+                refresh: async (paths, moment, options) => {
                     const waiting: NoteEvent[] = []
                     this.#duringRefresh = waiting
                     // A takedown never waits for a refresh (issue 111): it
@@ -1314,7 +1334,7 @@ export class PublicationCenter {
                     }
                     let result: RefreshResult | undefined
                     try {
-                        result = await lists.refresh(paths, moment)
+                        result = await lists.refresh(paths, moment, options)
                         return result
                     } finally {
                         // The refresh returns after the takedowns that started
@@ -1388,12 +1408,12 @@ export class PublicationCenter {
      * a takedown (R131). A mark that cannot be read counts as set: the rule
      * fails to the side of a refresh.
      */
-    #markRefreshOwed(): boolean {
+    #markRefreshOwed(): RefreshOwed {
         const mark = this.host.owedRefresh
         if (mark === undefined) {
             return false
         }
-        let before = true
+        let before: RefreshOwed = true
         try {
             before = mark.load()
             mark.save(true)
@@ -1403,6 +1423,54 @@ export class PublicationCenter {
             )
         }
         return before
+    }
+
+    /** Keeps the mark of an owed refresh as it is now: nothing, every note, or these notes (issue 231). */
+    #keepOwed(owed: RefreshOwed): void {
+        try {
+            this.host.owedRefresh?.save(owed)
+        } catch (error) {
+            this.#log(
+                `The mark of an owed refresh of the lists could not be kept: ${messageOf(error)}`
+            )
+        }
+    }
+
+    /** Shows the progress of the refresh of the lists, at most a few times a second (issue 231). */
+    #refreshProgress(progress: RefreshProgress): void {
+        const { refreshing } = this.#state
+        const now = performance.now()
+        if (
+            refreshing === undefined ||
+            (now - this.#refreshTold < 250 && progress.done < progress.total)
+        ) {
+            return
+        }
+        this.#refreshTold = now
+        this.#set({
+            refreshing: {
+                ...refreshing,
+                notes: progress.notes,
+                pass: progress.pass,
+                // The first pass counts against the notes of the call; a later pass shows no count.
+                ...(progress.pass === 1 ? { done: progress.done } : {})
+            }
+        })
+    }
+
+    /**
+     * Stops the refresh of the lists after a run (issue 231): no new note
+     * starts, and the notes that it did not reach stay in the mark of an owed
+     * refresh, so the next run goes on from there. False when none runs.
+     */
+    stopRefresh(): boolean {
+        const stop = this.#stopRefresh
+        if (stop === undefined || stop.signal.aborted) {
+            return false
+        }
+        this.#log('Update of the lists stopped by the author')
+        stop.abort()
+        return true
     }
 
     /** Records that the run wrote the state property of these notes: the refresh after the run is owed (R84). */
@@ -1435,20 +1503,23 @@ export class PublicationCenter {
     async #refreshAfter(
         written: readonly PropertyWrite[],
         seen: SeenNotes | undefined,
-        owed: boolean
+        owed: RefreshOwed
     ): Promise<void> {
-        // The view shows the refresh while it runs, with its time limit (issue 154).
-        this.#set({
-            refreshing: { startedAt: this.host.now(), limit: INDEX_LIMIT + REFRESH_LIMIT }
-        })
+        // The view shows the refresh while it runs, with its progress (issue 154, issue 231).
+        this.#set({ refreshing: { startedAt: this.host.now() } })
+        const stop = new AbortController()
+        this.#stopRefresh = stop
         let lists: ListsAfterRun
         try {
-            lists = await this.#refreshOnce(written, seen, owed)
+            lists = await this.#refreshOnce(written, seen, owed, stop.signal)
         } catch (error) {
             // Nothing of the refresh fails the run, which is done.
-            const message = `the refresh after the run failed: ${messageOf(error)}`
+            console.warn(`Vault Publish: the refresh after the run failed: ${messageOf(error)}`)
+            const message = 'the update of the lists stopped on an error: they stay as they are'
             this.#log(`Lists not refreshed after the run: ${message}`)
             lists = { listsRefreshed: [], refreshProblems: [{ path: '', message }] }
+        } finally {
+            this.#stopRefresh = undefined
         }
         // The refresh always ends with its result in the report (issue 154).
         const { refreshing: _ended, ...rest } = this.#state
@@ -1460,7 +1531,8 @@ export class PublicationCenter {
     async #refreshOnce(
         written: readonly PropertyWrite[],
         seen: SeenNotes | undefined,
-        owed: boolean
+        owed: RefreshOwed,
+        signal: AbortSignal
     ): Promise<ListsAfterRun> {
         let device: Device
         try {
@@ -1486,15 +1558,31 @@ export class PublicationCenter {
         const found = await refreshAfterRun(
             device,
             seen === undefined || older === undefined ? undefined : { seen, older },
-            (notes) => {
+            (notes, paths) => {
                 const { refreshing } = this.#state
                 if (refreshing !== undefined) {
                     this.#set({ refreshing: { ...refreshing, notes } })
                 }
+                // From here, a refresh that is cut (a crash, a restart) leaves
+                // the notes that it asks, not every note (issue 231).
+                if (late.length === 0) {
+                    this.#keepOwed(paths)
+                }
             },
             links === undefined
                 ? undefined
-                : { written: written.map((one) => one.path), links, owed }
+                : {
+                      written: written.map((one) => one.path),
+                      links,
+                      owed: owed === true,
+                      ...(Array.isArray(owed) ? { owedPaths: owed as readonly string[] } : {})
+                  },
+            {
+                onProgress: (progress) => {
+                    this.#refreshProgress(progress)
+                },
+                signal
+            }
         )
         if (found.asked !== undefined && found.leftOut !== undefined) {
             const count = (value: number): string =>
@@ -1503,11 +1591,13 @@ export class PublicationCenter {
             const why =
                 found.owed === true
                     ? `: ${OWED_REFRESH_TEXT}`
-                    : links === undefined
-                      ? ': the links of Obsidian are not given, so every note was asked'
-                      : found.linksUnknown === undefined
-                        ? ' (no note whose public_note the run wrote links to the note that their query names)'
-                        : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose public_note the run wrote, so every note was asked`
+                    : found.continued !== undefined
+                      ? `: ${CONTINUED_TEXT(found.continued)}`
+                      : links === undefined
+                        ? ': the links of Obsidian are not given, so every note was asked'
+                        : found.linksUnknown === undefined
+                          ? ' (no note whose public_note the run wrote links to the note that their query names)'
+                          : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose public_note the run wrote, so every note was asked`
             this.#log(
                 `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out${why}`
             )
@@ -1518,7 +1608,7 @@ export class PublicationCenter {
             refreshProblems: [
                 ...late.map((path) => ({
                     path,
-                    message: `Obsidian had not read the new public_note property of this note after ${String(INDEX_LIMIT / 1000)} s, so a list that reads it can still show the old state: run the Dataview Serializer on that list later`
+                    message: `Obsidian had not yet seen the new publication state of this note after ${String(INDEX_LIMIT / 1000)} s, so a list that depends on it can still show the old state: update that list later`
                 })),
                 ...found.refreshProblems
             ]
@@ -1527,9 +1617,16 @@ export class PublicationCenter {
         // (R131): the serializer is there (above), Obsidian read every written
         // note in time, and the serializer answered for every asked note,
         // whatever its answer. A query that always fails does not keep the
-        // mark: asking it again would not repair it.
+        // mark: asking it again would not repair it. A refresh that did not
+        // reach some notes (stopped, not settled, timed out) keeps these notes
+        // in the mark, and only them (issue 231).
         if (late.length === 0 && found.ranToEnd === true) {
-            this.host.owedRefresh?.save(false)
+            this.#keepOwed(false)
+        } else if (late.length === 0 && found.remaining !== undefined) {
+            this.#keepOwed(found.remaining)
+        } else if (late.length > 0) {
+            // A written note that Obsidian had not read: a list can still show the old state.
+            this.#keepOwed(true)
         }
         if (lists.refreshProblems.length > 0) {
             this.#log(
@@ -1579,6 +1676,8 @@ export class PublicationCenter {
      * marker of a takedown stays. False when no deploy runs.
      */
     stopDeploy(): boolean {
+        // One Stop stops the deploy and the refresh of the lists (issue 231).
+        this.stopRefresh()
         const stop = this.#stopDeploy
         if (stop === undefined || stop.signal.aborted) {
             return false
@@ -1827,7 +1926,7 @@ export class PublicationCenter {
         // The mark of an owed refresh (R131), as it was before this run: it is
         // set before the run can write public_note, so a crash or a restart
         // between the write and the end of the refresh leaves it set.
-        const owedBefore = pushes ? this.#markRefreshOwed() : false
+        const owedBefore: RefreshOwed = pushes ? this.#markRefreshOwed() : false
         this.#propertyWritten = false
         this.#duringRun = waiting
         const running = (async () => {
@@ -1835,8 +1934,9 @@ export class PublicationCenter {
                 try {
                     await work()
                     // A run that wrote no public_note owes nothing more than before.
-                    if (pushes && !owedBefore && !this.#propertyWritten) {
-                        this.host.owedRefresh?.save(false)
+                    if (pushes && !this.#propertyWritten) {
+                        // The mark as it was: the set before the run was only for a cut run.
+                        this.#keepOwed(owedBefore)
                     }
                 } catch (error) {
                     // A check only reads; every other step could publish or change something.

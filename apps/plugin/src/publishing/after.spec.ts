@@ -247,9 +247,14 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
 
         expect(calls).toEqual([])
         expect(after.listsRefreshed).toEqual([])
-        expect(after.refreshProblems.map((problem) => problem.message).join(' | ')).toContain(
-            'has no configuration.json'
-        )
+        // One plain line for the author; the detail is in the console.
+        expect(after.refreshProblems).toEqual([
+            {
+                path: '',
+                message:
+                    'the notes with a list to update could not be found: the lists stay as they are'
+            }
+        ])
     })
 
     test('after an unpublish, the same notes are asked', async () => {
@@ -339,8 +344,13 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
         const after = await refreshAfterRun(broken)
 
         expect(after.refreshProblems).toEqual([
-            { path: PUBLIC_LIST, message: 'the refresh of the Dataview Serializer failed: stopped' }
+            {
+                path: PUBLIC_LIST,
+                message: 'the update of the lists stopped on an error: they stay as they are'
+            }
         ])
+        // The asked note is still owed (issue 231).
+        expect(after.remaining).toEqual([PUBLIC_LIST])
     }, 60_000)
 
     test('without a serializer, nothing is asked and nothing is reported', async () => {
@@ -412,6 +422,66 @@ describe('the refresh after a run asks only the notes whose list can change (R13
         expect(after.asked).toBe(2)
         expect(after.leftOut).toBe(0)
         expect(after.owed).toBe(true)
+    }, 60_000)
+
+    // Issue 231: the notes not refreshed to their end stay owed, only them.
+    test('the notes that the refresh did not reach are given back, and the others are not', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const options = { signal: new AbortController().signal, onProgress: () => {} }
+        const given: unknown[] = []
+        const stopsBefore: Device = {
+            ...device,
+            lists: {
+                refresh: (_paths, _moment, asked) => {
+                    given.push(asked)
+                    return Promise.resolve({
+                        refreshed: new Set([PUBLIC_LIST]),
+                        written: new Map(),
+                        wrote: false,
+                        problems: [{ path: SEED_LIST, message: 'stopped' }],
+                        answered: new Set([PUBLIC_LIST])
+                    })
+                }
+            }
+        }
+
+        const after = await refreshAfterRun(
+            stopsBefore,
+            undefined,
+            () => {},
+            { written: [PLAIN], links: linksTo(), owed: true },
+            options
+        )
+
+        expect(after.remaining).toEqual([SEED_LIST])
+        expect(after.ranToEnd).toBeUndefined()
+        // The signal and the progress listener reach the serializer.
+        expect(given).toEqual([options])
+    }, 60_000)
+
+    test('the notes that an earlier refresh left are asked with the notes of the rule, once', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const told: (readonly string[])[] = []
+
+        const after = await refreshAfterRun(
+            device,
+            undefined,
+            (_notes, paths) => told.push(paths),
+            // Gone is no note any more: it leaves the mark.
+            { written: [PLAIN], links: linksTo(), owed: false, owedPaths: [SEED_LIST, 'Gone.md'] }
+        )
+
+        expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        expect(told).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        expect(after.asked).toBe(2)
+        expect(after.leftOut).toBe(0)
+        expect(after.continued).toBe(1)
+        expect(after.owed).toBeUndefined()
+        expect(after.ranToEnd).toBe(true)
     }, 60_000)
 
     test('a note whose named note a written note links to is asked', async () => {
@@ -542,7 +612,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         expect(after.refreshProblems).toEqual([
             {
                 path: PUBLIC_LIST,
-                message: 'the note cannot be read, so its lists are not refreshed: not valid UTF-8'
+                message: 'the note cannot be read, so its lists are not updated'
             }
         ])
     }, 60_000)
@@ -557,7 +627,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         expect(after.refreshProblems).toEqual([
             {
                 path: PLAIN,
-                message: 'the note cannot be read, so its lists are not refreshed: not valid UTF-8'
+                message: 'the note cannot be read, so its lists are not updated'
             }
         ])
     }, 60_000)

@@ -74,8 +74,8 @@ import {
     rowFolderTitle,
     settingsButtonText,
     sortedForView,
-    INDEX_LIMIT,
     listsAfterRunText,
+    OWED_REFRESH_TEXT,
     onlyProgressChanged,
     refreshingText,
     NOT_READY_RETRY,
@@ -84,7 +84,12 @@ import {
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
-import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
+import type {
+    ListRefresh,
+    RefreshMoment,
+    RefreshOptions,
+    RefreshProgress
+} from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
 import {
     CONFIRMATION_NOT_KNOWN,
@@ -97,7 +102,6 @@ import {
 } from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { RetryClock } from './starter-kit.ts'
-import { REFRESH_LIMIT } from './serializer.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
 // The controller of the publication center (issue 39, R67): what the view
@@ -3484,7 +3488,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     const PUBLIC_LIST = '50 Field guide/Queries/Public notes.md'
     const QUERY = '<!-- QueryToSerialize: LIST FROM "10 Garden" WHERE public_note -->'
     const TIME_LIMIT =
-        'the Dataview Serializer did not answer within 600 s: the lists stay as they are'
+        'the Dataview Serializer made no progress for 2 min, so the update was stopped before this note: it goes on at the next publication'
 
     interface AfterSetup {
         center: PublicationCenter
@@ -3509,8 +3513,14 @@ describe('the refresh of the frozen lists after a run in the publication center 
             indexThrows?: boolean
             /** The links of Obsidian, for the rule of the changed lists (R131). */
             links?: NoteLinks
-            /** The mark of an owed refresh in the local storage (R131). */
-            owed?: { value: boolean }
+            /** The mark of an owed refresh in the local storage (R131): nothing, every note, or these paths. */
+            owed?: { value: boolean | readonly string[] }
+            /** The progress that the serializer reports when it starts (issue 231). */
+            steps?: readonly RefreshProgress[]
+            /** The serializer runs until its signal aborts, then stops before every note (issue 231). */
+            untilStopped?: boolean
+            /** While set, the serializer stops before these paths: it leaves them unanswered (issue 231). */
+            stops?: { value: readonly string[] | undefined }
             /** While true, the serializer reaches its time limit after a run. */
             timesOut?: { value: boolean }
             /** The device has no serializer. */
@@ -3530,7 +3540,11 @@ describe('the refresh of the frozen lists after a run in the publication center 
         const events: string[] = []
         let minute = 0
         const serializer: ListRefresh = {
-            async refresh(paths: readonly string[], moment: RefreshMoment) {
+            async refresh(
+                paths: readonly string[],
+                moment: RefreshMoment,
+                refreshOptions?: RefreshOptions
+            ) {
                 if (moment !== 'after-run') {
                     return {
                         refreshed: new Set(paths),
@@ -3540,6 +3554,27 @@ describe('the refresh of the frozen lists after a run in the publication center 
                     }
                 }
                 asked.push([...paths])
+                for (const step of options.steps ?? []) {
+                    refreshOptions?.onProgress?.(step)
+                }
+                if (options.untilStopped === true) {
+                    await new Promise<void>((resolve) => {
+                        refreshOptions?.signal?.addEventListener(
+                            'abort',
+                            () => {
+                                resolve()
+                            },
+                            { once: true }
+                        )
+                    })
+                    return {
+                        refreshed: new Set<string>(),
+                        written: new Map<string, number>(),
+                        wrote: false,
+                        problems: paths.map((path) => ({ path, message: 'stopped' })),
+                        answered: new Set<string>()
+                    }
+                }
                 await options.hold
                 const { broken } = options
                 if (broken !== undefined && paths.includes(broken)) {
@@ -3552,6 +3587,18 @@ describe('the refresh of the frozen lists after a run in the publication center 
                             { path: broken, message: 'a query failed: LIST FROM: syntax error' }
                         ],
                         answered: new Set(paths)
+                    }
+                }
+                const stopped = options.stops?.value
+                if (stopped !== undefined) {
+                    return {
+                        refreshed: new Set(paths.filter((one) => !stopped.includes(one))),
+                        written: new Map(),
+                        wrote: false,
+                        problems: paths
+                            .filter((one) => stopped.includes(one))
+                            .map((path) => ({ path, message: 'stopped' })),
+                        answered: new Set(paths.filter((one) => !stopped.includes(one)))
                     }
                 }
                 if (options.timesOut?.value === true) {
@@ -3594,8 +3641,8 @@ describe('the refresh of the frozen lists after a run in the publication center 
                 ? {}
                 : {
                       owedRefresh: {
-                          load: () => options.owed?.value === true,
-                          save: (owed: boolean) => {
+                          load: () => options.owed?.value ?? false,
+                          save: (owed: boolean | readonly string[]) => {
                               if (options.owed !== undefined) {
                                   options.owed.value = owed
                               }
@@ -3727,14 +3774,11 @@ describe('the refresh of the frozen lists after a run in the publication center 
         const { refreshing } = center.state
         expect(center.state.activity).toBe('refreshing the lists')
         expect(refreshing?.notes).toBe(1)
-        expect(refreshing?.limit).toBe(INDEX_LIMIT + REFRESH_LIMIT)
         expect(center.state.report?.lists).toBeUndefined()
         if (refreshing !== undefined) {
             expect(
                 refreshingText(refreshing, new Date(refreshing.startedAt.getTime() + 65_000))
-            ).toBe(
-                'Refreshing the lists of 1 note that read public_note, with the Dataview Serializer · 1 min 5 s (it waits 10 min 30 s at most)…'
-            )
+            ).toBe('Updating the lists in your notes: 0 of 1 · 1 min 5 s…')
         }
         release()
         await idle(center)
@@ -3745,36 +3789,167 @@ describe('the refresh of the frozen lists after a run in the publication center 
         )
     }, 60_000)
 
+    // Issue 231: the center shows the count of the serializer in plain words.
+    test('the refresh shows the notes done against the notes found, and never a count that goes backwards', async () => {
+        await using stores = await makeTestStores()
+        let release = (): void => {}
+        const hold = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const { center, asked } = await setUpAfter(stores, [], {
+            hold,
+            steps: [{ done: 2300, total: 7364, pass: 1, notes: 7364 }]
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        while (asked.length === 0) {
+            await Bun.sleep(10)
+        }
+
+        const { refreshing } = center.state
+        expect(refreshing).toBeDefined()
+        if (refreshing !== undefined) {
+            const at = (extra: object): string =>
+                refreshingText(
+                    { ...refreshing, ...extra },
+                    new Date(refreshing.startedAt.getTime() + 5_000)
+                )
+            expect(at({})).toBe('Updating the lists in your notes: 2,300 of 7,364 · 5 s…')
+            // A later pass checks again: a plain line, no count.
+            expect(at({ pass: 2, done: 12 })).toBe(
+                'Updating the lists in your notes: checking them again · 5 s…'
+            )
+        }
+        release()
+        await idle(center)
+    }, 60_000)
+
+    test('Stop stops the refresh: the notes not reached stay in the mark, and the log says it', async () => {
+        await using stores = await makeTestStores()
+        const owed: { value: boolean | readonly string[] } = { value: false }
+        const { center, asked } = await setUpAfter(stores, [], { untilStopped: true, owed })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        while (asked.length === 0) {
+            await Bun.sleep(10)
+        }
+        expect(center.stopRefresh()).toBe(true)
+        expect(center.stopRefresh()).toBe(false)
+        await idle(center)
+
+        expect(owed.value).toEqual([PUBLIC_LIST])
+        expect(center.state.refreshing).toBeUndefined()
+        expect(center.state.log.map((line) => line.text)).toContain(
+            'Update of the lists stopped by the author'
+        )
+        expect(center.stopRefresh()).toBe(false)
+    }, 60_000)
+
+    test('the Stop of the deploy stops the refresh of the lists too', async () => {
+        await using stores = await makeTestStores()
+        const owed: { value: boolean | readonly string[] } = { value: false }
+        const { center, asked } = await setUpAfter(stores, [], { untilStopped: true, owed })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        while (asked.length === 0) {
+            await Bun.sleep(10)
+        }
+
+        center.stopDeploy()
+        await idle(center)
+
+        expect(owed.value).toEqual([PUBLIC_LIST])
+    }, 60_000)
+
+    // Rule 23: the center shows no internal term about the refresh.
+    test('no message about the refresh that the center can show has an internal term', async () => {
+        const START = new Date(Date.UTC(2031, 3, 1, 8, 0, 0))
+        const INTERNAL =
+            /refreshNotes|outcome|unsettled|stalePaths|resolvedPath|not-run|issue \d|\bR\d|quer(y|ies)|\bapi\b|signal|abort|undefined|\bnull\b|public_note|dataview-|Error:|\bpass\b/iu
+        const texts: string[] = [
+            OWED_REFRESH_TEXT,
+            refreshingText({ startedAt: START }, START),
+            refreshingText({ startedAt: START, notes: 7364, done: 2300, pass: 1 }, START),
+            refreshingText({ startedAt: START, notes: 7364, done: 20, pass: 2 }, START),
+            listsAfterRunText({ listsRefreshed: [], refreshProblems: [] }),
+            listsAfterRunText({
+                listsRefreshed: [NOTE],
+                refreshProblems: [{ path: '', message: TIME_LIMIT }],
+                asked: 3,
+                leftOut: 1,
+                continued: 2
+            }),
+            TIME_LIMIT
+        ]
+        const plain = (text: string): string => text.replaceAll(/"[^"]*"/gu, '')
+        // The messages of a refresh that runs through the center.
+        await using stores = await makeTestStores()
+        const { center } = await setUpAfter(stores, [NOTE], { untilStopped: true })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await Bun.sleep(300)
+        center.stopRefresh()
+        await idle(center)
+        texts.push(
+            ...center.state.log
+                .map((line) => line.text)
+                .filter((text) => /^(Lists|Update|Asked)/u.test(text))
+        )
+        for (const problem of center.state.report?.lists?.refreshProblems ?? []) {
+            texts.push(problem.message)
+        }
+        const lists = center.state.report?.lists
+        if (lists !== undefined) {
+            texts.push(listsAfterRunText(lists))
+        }
+
+        for (const text of texts) {
+            expect(plain(text)).not.toMatch(INTERNAL)
+        }
+    }, 60_000)
+
     test('the result of the refresh after a run is one line: the notes written, the others by reason', () => {
         const START = new Date(Date.UTC(2031, 3, 1, 8, 0, 0))
-        expect(refreshingText({ startedAt: START, limit: 630_000 }, START)).toBe(
-            'Refreshing the lists that read public_note: finding the notes · 0 s (it waits 10 min 30 s at most)…'
+        expect(refreshingText({ startedAt: START }, START)).toBe(
+            'Updating the lists in your notes: finding the notes · 0 s…'
         )
         expect(listsAfterRunText({ listsRefreshed: [], refreshProblems: [] })).toBe(
-            'Lists refreshed: no list that reads public_note needed a change.'
+            'Lists refreshed: no list needed a change.'
         )
         const late =
-            'the Dataview Serializer did not answer within 600 s: the lists stay as they are'
+            'the Dataview Serializer made no progress for 2 min, so the update was stopped before this note: it goes on at the next publication'
         expect(
             listsAfterRunText({
                 listsRefreshed: [NOTE],
                 refreshProblems: [
                     { path: SECOND, message: late },
                     { path: PLAN, message: late },
-                    { path: NEW_BED, message: 'a query failed' }
+                    { path: NEW_BED, message: 'a list of this note could not be updated' }
                 ]
             })
         ).toBe(
-            `Lists refreshed: 1 note written by the Dataview Serializer. Lists not refreshed: ${late} (2 notes); a query failed (1 note).`
+            `Lists refreshed: 1 note written by the Dataview Serializer. Lists not refreshed: ${late} (2 notes); a list of this note could not be updated (1 note).`
         )
         expect(
             listsAfterRunText({
                 listsRefreshed: [],
                 refreshProblems: [
-                    { path: '', message: 'the refresh after the run failed: it broke' }
+                    {
+                        path: '',
+                        message:
+                            'the update of the lists stopped on an error: they stay as they are'
+                    }
                 ]
             })
-        ).toBe('Lists not refreshed: the refresh after the run failed: it broke.')
+        ).toBe(
+            'Lists not refreshed: the update of the lists stopped on an error: they stay as they are.'
+        )
     })
 
     test('a note that Obsidian has not read in time is reported, and the refresh still runs', async () => {
@@ -3791,7 +3966,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
             {
                 path: NOTE,
                 message: expect.stringContaining(
-                    'Obsidian had not read the new public_note property of this note'
+                    'Obsidian had not yet seen the new publication state of this note'
                 ) as string
             }
         ])
@@ -3892,13 +4067,21 @@ describe('the refresh of the frozen lists after a run in the publication center 
             linksOf: () => new Set(),
             tagsOf: () => new Set(['#garden'])
         }
+        const OTHER_LIST = '50 Field guide/Queries/Other notes.md'
+        const SAFE_LINE =
+            '<!-- QueryToSerialize: LIST FROM #garden AND [[Other]] WHERE public_note -->\n'
         const OWED_TEXT =
             'An earlier refresh after a run did not run to its end, so every note was asked.'
 
         async function setUpOwed(
             stores: TestStores,
-            owed: { value: boolean },
-            extra: { timesOut?: { value: boolean }; noSerializer?: boolean; broken?: string } = {}
+            owed: { value: boolean | readonly string[] },
+            extra: {
+                timesOut?: { value: boolean }
+                stops?: { value: readonly string[] | undefined }
+                noSerializer?: boolean
+                broken?: string
+            } = {}
         ): Promise<Awaited<ReturnType<typeof setUpAfter>>> {
             const setup = await setUpAfter(stores, [], { links, owed, ...extra })
             await writeFile(
@@ -3912,7 +4095,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
         test('a whole refresh clears the mark and asks only the notes whose list can change', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: false }
+            const owed: { value: boolean | readonly string[] } = { value: false }
             const { center, asked } = await setUpOwed(stores, owed)
 
             await center.publish()
@@ -3923,49 +4106,86 @@ describe('the refresh of the frozen lists after a run in the publication center 
             expect(center.state.report?.lists?.owed).toBeUndefined()
         }, 60_000)
 
-        test('a refresh that the time limit ended leaves the mark, and the next one asks every note', async () => {
+        test('a refresh that the time limit ended leaves the notes that it asked in the mark, not every note', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: false }
+            const owed: { value: boolean | readonly string[] } = { value: false }
             const timesOut = { value: true }
             const { center, asked } = await setUpOwed(stores, owed, { timesOut })
 
             await center.publish()
             await idle(center)
-            expect(owed.value).toBe(true)
+            expect(owed.value).toEqual([PUBLIC_LIST])
             asked.length = 0
             timesOut.value = false
 
             await center.serve({ tool: 'unpublish', paths: [NOTE] })
             await idle(center)
 
-            expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+            expect(asked).toEqual([[PUBLIC_LIST]])
             expect(owed.value).toBe(false)
-            const lists = center.state.report?.lists
-            expect(lists?.owed).toBe(true)
-            expect(lists === undefined ? '' : listsAfterRunText(lists)).toStartWith(OWED_TEXT)
-            expect(center.state.log.map((line) => line.text)).toContain(
-                `Lists after the run: 2 notes asked, 0 notes left out: ${OWED_TEXT}`
-            )
+            expect(center.state.report?.lists?.owed).toBeUndefined()
         }, 60_000)
 
         test('a mark set at the start (a restart in between) makes the refresh ask every note', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: true }
+            const owed: { value: boolean | readonly string[] } = { value: true }
             const { center, asked } = await setUpOwed(stores, owed)
 
             await center.publish()
             await idle(center)
 
             expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
-            expect(center.state.report?.lists?.owed).toBe(true)
+            const lists = center.state.report?.lists
+            expect(lists?.owed).toBe(true)
+            expect(lists === undefined ? '' : listsAfterRunText(lists)).toStartWith(OWED_TEXT)
             expect(owed.value).toBe(false)
+        }, 60_000)
+
+        // Issue 231: a refresh that stopped at its limit left the mark, and the mark made
+        // every note asked again, so the next run ran 11 minutes again.
+        test('a refresh that stops at its limit keeps the notes still to do, and the next run asks only those', async () => {
+            await using stores = await makeTestStores()
+            const owed: { value: boolean | readonly string[] } = { value: true }
+            const stops = { value: [SEED_LIST] as readonly string[] | undefined }
+            const { center, asked, vault } = await setUpOwed(stores, owed, { stops })
+            await writeFile(join(vault, OTHER_LIST), SAFE_LINE)
+            await center.check()
+
+            await center.publish()
+            await idle(center)
+            expect(asked).toEqual([[OTHER_LIST, PUBLIC_LIST, SEED_LIST]])
+            expect(owed.value).toEqual([SEED_LIST])
+            asked.length = 0
+            stops.value = undefined
+
+            await center.serve({ tool: 'unpublish', paths: [NOTE] })
+            await idle(center)
+
+            // The note of the rule, plus the rest of the earlier refresh: not the other note.
+            expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+            expect(center.state.report?.lists?.owed).toBeUndefined()
+            expect(owed.value).toBe(false)
+        }, 60_000)
+
+        test('the rest of an earlier refresh is asked with the notes of the rule, and the mark is cleared only when all are refreshed', async () => {
+            await using stores = await makeTestStores()
+            const owed = { value: [SEED_LIST] as boolean | readonly string[] }
+            const stops = { value: [SEED_LIST] as readonly string[] | undefined }
+            const { center, asked } = await setUpOwed(stores, owed, { stops })
+
+            await center.publish()
+            await idle(center)
+
+            // The mark is a list: the notes of the rule are asked, and the rest with them.
+            expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+            expect(owed.value).toEqual([SEED_LIST])
         }, 60_000)
 
         // Review of issue 186: the mark says that a refresh did not run to its
         // end, not that a note had a problem.
         test('a note whose query always fails clears the mark, and the next refresh asks only the notes of the rule', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: true }
+            const owed: { value: boolean | readonly string[] } = { value: true }
             const { center, asked } = await setUpOwed(stores, owed, { broken: SEED_LIST })
 
             await center.publish()
@@ -3988,7 +4208,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
         test('a refresh that throws leaves the mark', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: false }
+            const owed: { value: boolean | readonly string[] } = { value: false }
             const setup = await setUpAfter(stores, [], { links, owed, indexThrows: true })
             await setup.center.check()
             setup.center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -4001,7 +4221,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
         test('a written note that Obsidian has not read in time leaves the mark', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: false }
+            const owed: { value: boolean | readonly string[] } = { value: false }
             const setup = await setUpAfter(stores, [NOTE], { links, owed })
             await setup.center.check()
             setup.center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -4014,7 +4234,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
         test('a run with no serializer leaves the mark', async () => {
             await using stores = await makeTestStores()
-            const owed = { value: false }
+            const owed: { value: boolean | readonly string[] } = { value: false }
             const { center } = await setUpOwed(stores, owed, { noSerializer: true })
 
             await center.publish()
@@ -4065,7 +4285,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         expect(center.state.error).toBeUndefined()
         expect(center.state.report?.lists?.refreshProblems).toContainEqual({
             path: '',
-            message: 'the refresh after the run failed: the metadata cache stopped'
+            message: 'the update of the lists stopped on an error: they stay as they are'
         })
     }, 60_000)
 })

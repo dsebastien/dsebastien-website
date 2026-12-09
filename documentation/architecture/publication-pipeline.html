@@ -1303,7 +1303,7 @@
                     sub: 'Not awaited: runs beside the deploy',
                     t: { kind: 'unknown' },
                     flags: ['wait'],
-                    what: 'Starts after the check, as its own activity. Waits up to 30 s for the index of Obsidian, then asks the Dataview Serializer to refresh the notes whose list reads the publication (10-minute limit).',
+                    what: 'Starts after the check, as its own activity. Waits up to 30 s for the index of Obsidian, then asks the Dataview Serializer to refresh the notes whose list reads the publication, with its progress shown and a limit of 2 minutes with no progress. The notes not refreshed stay in the mark of an owed refresh (a list of paths), so the next run goes on from there; Stop stops it with the deploy.',
                     why: 'R84, R131: the lists in notes that read public_note must show the new state.',
                     code: [
                         'apps/plugin/src/app/center.ts, #refreshAfter (line 1368), started at lines 1830-1835, INDEX_LIMIT (line 205), its wait at line 1413',

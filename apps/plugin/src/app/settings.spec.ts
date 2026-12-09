@@ -345,4 +345,14 @@ describe('the mark of an owed refresh of the lists (R131)', () => {
         expect(loadRefreshOwed(kept)).toBe(false)
         expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: 'yes' }))).toBe(false)
     })
+
+    // Issue 231: the mark keeps the notes still to refresh; the older build wrote `true`.
+    test('keeps the paths of the notes still to refresh, and reads the older true as every note', () => {
+        const kept = storage()
+        saveRefreshOwed(kept, ['A.md', 'B.md'])
+        expect(loadRefreshOwed(kept)).toEqual(['A.md', 'B.md'])
+        expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: true }))).toBe(true)
+        expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: [1] }))).toBe(false)
+        expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: [] }))).toBe(false)
+    })
 })

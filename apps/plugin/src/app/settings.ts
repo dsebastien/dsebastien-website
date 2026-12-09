@@ -240,12 +240,26 @@ export function claudeCommandOf(port: number, key: string): string {
  */
 export const REFRESH_OWED_KEY = 'dsebastien-vault-publish-refresh-owed'
 
-/** The mark of an owed refresh (R131): true when the device keeps it set. */
-export function loadRefreshOwed(storage: DeviceStorage): boolean {
-    return storage.loadLocalStorage(REFRESH_OWED_KEY) === true
+/**
+ * The mark of an owed refresh (R131, issue 231): `false` when nothing is
+ * owed, `true` when every note is (a mark of the older build, or a run that
+ * can have written before its notes are known), or the paths of the notes
+ * that are still to refresh.
+ */
+export type RefreshOwed = boolean | readonly string[]
+
+/** The mark of an owed refresh (R131): a value that is no `true` and no list of paths is no mark. */
+export function loadRefreshOwed(storage: DeviceStorage): RefreshOwed {
+    const value: unknown = storage.loadLocalStorage(REFRESH_OWED_KEY)
+    if (value === true) {
+        return true
+    }
+    return Array.isArray(value) && value.length > 0 && value.every((one) => typeof one === 'string')
+        ? value
+        : false
 }
 
-/** Sets or clears the mark of an owed refresh (R131). */
-export function saveRefreshOwed(storage: DeviceStorage, owed: boolean): void {
+/** Sets or clears the mark of an owed refresh (R131), or keeps the notes still to refresh. */
+export function saveRefreshOwed(storage: DeviceStorage, owed: RefreshOwed): void {
     storage.saveLocalStorage(REFRESH_OWED_KEY, owed)
 }
