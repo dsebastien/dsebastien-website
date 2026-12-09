@@ -59,6 +59,7 @@ import {
 import type {
     DeployKind,
     Deployment,
+    DeployRecord,
     DeployReport,
     TakedownEntry,
     TakedownMarker
@@ -76,6 +77,7 @@ import {
     sortedForView,
     listsAfterRunText,
     OWED_REFRESH_TEXT,
+    onlyDeployProgressChanged,
     onlyProgressChanged,
     refreshingText,
     NOT_READY_RETRY,
@@ -3033,6 +3035,331 @@ describe('the deploy starts at the push (issue 231)', () => {
         fake.release()
         await deployEnd(center)
         expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+    }, 60_000)
+})
+
+/** A record of the deploys of a device in memory, with the files of the progress (issue 231). */
+function memoryRecord(): DeployRecord & {
+    text: string
+    history: string | undefined
+    stops: number
+    kills: number
+    alive: boolean
+} {
+    const record = {
+        text: '',
+        history: undefined as string | undefined,
+        stops: 0,
+        kills: 0,
+        alive: false,
+        started: () => Promise.resolve(),
+        ended: () => Promise.resolve(),
+        running: () => Promise.resolve(record.alive),
+        saveLast: () => Promise.resolve(),
+        last: () => Promise.resolve(undefined),
+        progressText: () => Promise.resolve(record.text === '' ? undefined : record.text),
+        historyText: () => Promise.resolve(record.history),
+        requestStop: () => {
+            record.stops += 1
+            return Promise.resolve()
+        },
+        killRunning: () => {
+            record.kills += 1
+            return Promise.resolve()
+        }
+    }
+    return record
+}
+
+const eventAt = (seconds: number): string =>
+    new Date(Date.UTC(2031, 3, 1, 8, 0, seconds)).toISOString()
+const jsonl = (...events: object[]): string =>
+    events.map((event) => JSON.stringify(event)).join('\n') + '\n'
+
+/** The timers of the host that the test fires by hand. */
+function timers(): {
+    later: NonNullable<CenterHost['later']>
+    fire: () => Promise<void>
+} {
+    const waiting: (() => void)[] = []
+    return {
+        later: (_ms, run) => {
+            waiting.push(run)
+            return () => {
+                const index = waiting.indexOf(run)
+                if (index >= 0) {
+                    waiting.splice(index, 1)
+                }
+            }
+        },
+        fire: async () => {
+            for (const run of waiting.splice(0)) {
+                run()
+            }
+            await Bun.sleep(20)
+        }
+    }
+}
+
+describe('the progress of a deploy in the center (issue 231)', () => {
+    const building = (done: number): string =>
+        jsonl(
+            { kind: 'begin', at: eventAt(0), takedown: false },
+            { kind: 'start', step: 'check', at: eventAt(0) },
+            { kind: 'end', step: 'check', at: eventAt(10) },
+            { kind: 'start', step: 'build', at: eventAt(10) },
+            { kind: 'count', step: 'build', at: eventAt(110), done, total: 400 }
+        )
+
+    async function running(options: { history?: string; minutes?: number } = {}): Promise<{
+        center: PublicationCenter
+        fake: ReturnType<typeof fakeDeploy>
+        record: ReturnType<typeof memoryRecord>
+        timer: ReturnType<typeof timers>
+    }> {
+        const stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const record = memoryRecord()
+        record.history = options.history
+        const timer = timers()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, undefined, {
+            record: () => record,
+            later: timer.later,
+            // By default, 100 seconds after the start of the build of the file above.
+            now: () => new Date(Date.UTC(2031, 3, 1, 8, options.minutes ?? 1, 50))
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        return { center, fake, record, timer }
+    }
+
+    test('the step, its count and the time left come from the progress file, with the medians of the history', async () => {
+        const history = JSON.stringify({
+            deploys: [{ check: 10_000, build: 400_000, switch: 60_000, live: 20_000 }]
+        })
+        const { center, record, timer } = await running({ history })
+        record.text = building(100)
+
+        await timer.fire()
+
+        const view = center.state.deployProgress
+        expect(view?.state.current).toMatchObject({ step: 'build', done: 100, total: 400 })
+        // 300 pages left at one page a second, then 60 s and 20 s.
+        expect(view?.leftMs).toBe(300_000 + 60_000 + 20_000)
+        expect(view?.slow).toBeUndefined()
+    }, 60_000)
+
+    test('a step that runs much longer than its median is marked slow', async () => {
+        const history = JSON.stringify({ deploys: [{ build: 30_000 }] })
+        // More than twice the median, and more than 2 minutes more.
+        const { center, record, timer } = await running({ history, minutes: 5 })
+        record.text = building(100)
+
+        await timer.fire()
+
+        expect(center.state.deployProgress?.slow).toBe('build')
+    }, 60_000)
+
+    test('Stop asks the deploy with a file, and a step that stops at once is stopped by the deploy', async () => {
+        const { center, record, timer } = await running()
+        record.text = building(100)
+        await timer.fire()
+
+        expect(center.stopDeploy()).toBe(true)
+        await Bun.sleep(10)
+
+        expect(record.stops).toBe(1)
+        expect(record.kills).toBe(0)
+        expect(center.state.stopNote).toBe(
+            'Stopping. Your notes stay saved, and the site stays as it was.'
+        )
+    }, 60_000)
+
+    test('Stop during the switch to the new version waits for its end, and never kills it', async () => {
+        const { center, record, timer } = await running()
+        record.text = jsonl(
+            { kind: 'begin', at: eventAt(0), takedown: false },
+            { kind: 'start', step: 'switch', at: eventAt(10) }
+        )
+        await timer.fire()
+
+        center.stopDeploy()
+        await timer.fire()
+        await timer.fire()
+
+        expect(record.stops).toBe(1)
+        expect(record.kills).toBe(0)
+        expect(center.state.stopNote).toContain('as soon as this step can end safely')
+    }, 60_000)
+
+    test('there is no Stop while the deploy of a takedown runs: the center says that it must finish', async () => {
+        const stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const record = memoryRecord()
+        const timer = timers()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, undefined, {
+            record: () => record,
+            later: timer.later
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        fake.release()
+        await deployEnd(center)
+        fake.held = true
+        await center.takedown([NOTE])
+        record.text = building(100)
+        await timer.fire()
+
+        expect(center.stopDeploy()).toBe(false)
+
+        expect(record.stops).toBe(0)
+        expect(center.state.stopNote).toBe('A takedown must finish: it cannot be stopped.')
+        fake.release()
+    }, 60_000)
+
+    test('a deploy without progress is stopped at once, as before', async () => {
+        const { center, record } = await running()
+
+        expect(center.stopDeploy()).toBe(true)
+        await Bun.sleep(10)
+
+        expect(record.stops).toBe(1)
+        expect(center.state.deployment?.running).toBe(true)
+    }, 60_000)
+
+    test('after a reload the center follows the deploy that still runs from the progress file, and Stop works', async () => {
+        await using stores = await makeTestStores()
+        const record = memoryRecord()
+        record.alive = true
+        record.text = building(100)
+        const timer = timers()
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            record: () => record,
+            later: timer.later,
+            now: () => new Date(Date.UTC(2031, 3, 1, 8, 1, 50))
+        })
+
+        await center.resume()
+
+        expect(center.state.deployment).toEqual({ running: true })
+        expect(center.state.deployProgress?.state.current?.step).toBe('build')
+        expect(center.stopDeploy()).toBe(true)
+        await Bun.sleep(10)
+        expect(record.stops).toBe(1)
+
+        // The deploy ends: the center stops following it.
+        record.alive = false
+        record.text += jsonl({ kind: 'finish', at: eventAt(130), ok: true })
+        await timer.fire()
+        expect(center.state.deployment).toBeUndefined()
+        expect(center.state.deployProgress).toBeUndefined()
+    }, 60_000)
+
+    test('a deploy that is not asked again after a reload leaves the center as it was when none runs', async () => {
+        await using stores = await makeTestStores()
+        const record = memoryRecord()
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            record: () => record,
+            later: timers().later
+        })
+        await center.resume()
+        expect(center.state.deployment).toBeUndefined()
+    }, 60_000)
+})
+
+describe('the render of the progress of a deploy (issue 231)', () => {
+    test('a change of the progress alone asks for the panel only, never for the lists', () => {
+        const before = { activity: 'idle', log: [], choices: NO_CHOICES } as const
+        const view = {
+            state: { takedown: false, steps: [], stopping: false },
+            stopRequested: false
+        }
+        expect(onlyDeployProgressChanged(before, { ...before, deployProgress: view })).toBe(true)
+        expect(onlyDeployProgressChanged(before, { ...before, activity: 'publishing' })).toBe(false)
+        expect(
+            onlyDeployProgressChanged(
+                { ...before, deployProgress: view },
+                { ...before, deployProgress: view }
+            )
+        ).toBe(false)
+    })
+})
+
+describe('"This publication" and the write timings (issue 231)', () => {
+    test('one row per ticked note: waiting, then saved at the push, then online together at the end of the deploy', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const hold = holdingAfterPush()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, hold.wrap)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        hold.arm()
+
+        const publishing = center.publish()
+        await deployAsked(fake)
+        expect(center.state.publication?.rows).toEqual([
+            { path: NOTE, kind: 'new', state: 'saved' }
+        ])
+        hold.letGo()
+        await publishing
+        fake.release()
+        await deployEnd(center)
+
+        expect(center.state.publication?.rows).toEqual([
+            { path: NOTE, kind: 'new', state: 'online' }
+        ])
+        center.closePublication()
+        expect(center.state.publication).toBeUndefined()
+    }, 60_000)
+
+    test('a failed deploy leaves the rows saved, and the status asks for attention until the center is opened', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy((kind) => reportOfRun(1, 'broken\n', kind))
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+
+        expect(center.state.publication?.rows.map((row) => row.state)).toEqual(['saved'])
+        expect(center.state.attention).toBe(true)
+        center.acknowledge()
+        expect(center.state.attention).toBeUndefined()
+    }, 60_000)
+
+    test('the timing table of a write goes to the console with the git steps and the steps of the center', async () => {
+        await using stores = await makeTestStores()
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+                timings: {
+                    take: () => [
+                        { step: 'fetch', ms: 8400 },
+                        { step: 'commit', ms: 1200 },
+                        { step: 'push', ms: 61_000 }
+                    ]
+                }
+            })
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            await center.publish()
+
+            const table = warn.mock.calls
+                .map((call) => String(call[0]))
+                .find((text) => text.includes('write timings'))
+            expect(table).toContain('fetch: 8.4 s')
+            expect(table).toContain('commit: 1.2 s')
+            expect(table).toContain('push: 1 min 1 s')
+            expect(table).toContain('before the push')
+            expect(table).toContain('after the push')
+        } finally {
+            warn.mockRestore()
+        }
     }, 60_000)
 })
 

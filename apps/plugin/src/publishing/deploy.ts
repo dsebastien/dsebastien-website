@@ -178,6 +178,16 @@ export interface DeployRecord {
     saveLast(text: string): Promise<void>
     /** The text of the last deploy report, or `undefined` when there is none. */
     last(): Promise<string | undefined>
+    /** The progress file of the device (issue 231), which the deploy writes itself. Absent for a copy that is not set. */
+    readonly progressFile?: string
+    /** The text of the progress file, or `undefined` when there is none. */
+    progressText?(): Promise<string | undefined>
+    /** The text of the file of the lengths of the steps of the last deploys. */
+    historyText?(): Promise<string | undefined>
+    /** Asks the deploy to stop, with a file that it reads between its steps. */
+    requestStop?(): Promise<void>
+    /** Stops the deploys that run by their numbers, with the programs that they started (after a reload, when no handle is left). */
+    killRunning?(): Promise<void>
 }
 
 /** What a deploy follows: a push, or nothing (a deploy again), and whether it runs with `--takedown`. */

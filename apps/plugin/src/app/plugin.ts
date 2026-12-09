@@ -34,6 +34,7 @@ import { isolateNames, lockState } from './messages.ts'
 import { obsidianLinks } from './note-links.ts'
 import { noteTarget, vaultPathOf, writePathOf } from './note-paths.ts'
 import { childProcess, deploySettingsOf, deployFiles } from './deploy.ts'
+import { BLOCKED, onlineNotice, SAVING, statusText } from '../publishing/progress-view.ts'
 import { destinationOf } from './destination.ts'
 import { Measures } from './measures.ts'
 import { LocalMcpServer, MCP_HOST } from './mcp-server.ts'
@@ -150,6 +151,8 @@ export class VaultPublishPlugin extends Plugin {
         // (review of issue 231): a face made at each device would forget an
         // earlier call that still runs (issue 151).
         const lists = serializerLists(this.app as unknown as PluginHost, normalizePath)
+        // The length of each git command of the content store, for the timing table of a write (issue 231).
+        const gitSteps: { step: string; ms: number }[] = []
         this.center = new PublicationCenter({
             device: () =>
                 deviceOf(
@@ -168,8 +171,16 @@ export class VaultPublishPlugin extends Plugin {
                             getFileByPath: (path) => this.#fileOf(path),
                             saveOpenEditors: (file) => this.#saveOpenEditors(file),
                             process: (file, change) => this.app.vault.process(file, change)
-                        })
+                        }),
+                    (step, ms) => {
+                        gitSteps.push({ step, ms })
+                    }
                 ),
+            timings: { take: () => gitSteps.splice(0) },
+            deployLimitMinutes: () => {
+                const minutes = Number(loadSettings(this.app).deployTimeout.trim())
+                return Number.isSafeInteger(minutes) && minutes > 0 ? minutes : 30
+            },
             // The size and the time of a note, read the same way for an
             // event and for a write of a run (issue 106).
             stat: (path) => this.#statOf(path),
@@ -210,12 +221,17 @@ export class VaultPublishPlugin extends Plugin {
             // process in the clean clone of the site code of this device.
             deploy: (kind, signal) => {
                 const settings = loadSettings(this.app)
+                const files = deployFiles(settings.contentStore, gitOf(settings))
                 return runDeploy(
                     childProcess({
                         programs: [settings.git.trim(), settings.bun.trim()],
-                        seal: vaultSealSource(vaultFolder(this.app))
+                        seal: vaultSealSource(vaultFolder(this.app)),
+                        // The deploy writes its progress there, so that a reload of Obsidian keeps it (issue 231).
+                        ...(files.progressFile === undefined
+                            ? {}
+                            : { progressFile: files.progressFile })
                     }),
-                    deployFiles(settings.contentStore, gitOf(settings)),
+                    files,
                     deploySettingsOf(settings),
                     kind,
                     process.platform === 'win32',
@@ -284,6 +300,8 @@ export class VaultPublishPlugin extends Plugin {
             void this.center.knowSettings()
             this.registerEvent(this.app.vault.on('modify', changed))
             this.registerEvent(this.app.vault.on('create', changed))
+            // A deploy that an earlier load started still runs: follow it (issue 231).
+            void this.center.resume()
             // A takedown whose deploy did not succeed is tried again (issue 32).
             void this.center.refreshTakedowns().then((waits) => {
                 if (waits) {
@@ -348,6 +366,7 @@ export class VaultPublishPlugin extends Plugin {
         this.#addCommands()
         this.addSettingTab(new DeviceSettingTab(this.app, this))
         this.#addStatusBar()
+        this.#addProgressStatus()
         this.#watchRuns()
         this.#watchPauses()
         void this.restartMcp()
@@ -743,6 +762,57 @@ export class VaultPublishPlugin extends Plugin {
         update()
     }
 
+    /**
+     * The status bar item of a publication that runs (issue 231): the step,
+     * its count and the time left; a click opens the center. When the site
+     * is online it goes (with one notice, see `#watchRuns`); when something
+     * blocks it stays with one plain line until the author opens the center.
+     */
+    #addProgressStatus(): void {
+        const item = this.addStatusBarItem()
+        item.addClass('mod-clickable', 'vault-publish-progress-status')
+        let shown = false
+        const update = (): void => {
+            const { activity, deployment, deployProgress, attention } = this.center.state
+            // Read only when something blocked: nothing else needs the leaves.
+            const open =
+                attention !== undefined && this.app.workspace.getLeavesOfType(VIEW_TYPE).length > 0
+            if (open) {
+                this.center.acknowledge()
+                return
+            }
+            let text: string | undefined
+            if (deployment?.running === true) {
+                text = statusText(deployProgress)
+            } else if (activity === 'publishing' || activity === 'taking down') {
+                text = SAVING
+            } else if (attention !== undefined) {
+                text = BLOCKED
+            }
+            if (text === undefined) {
+                if (shown) {
+                    item.empty()
+                    item.hide()
+                    shown = false
+                }
+                return
+            }
+            item.empty()
+            shown = true
+            item.show()
+            item.createSpan({ text })
+            item.setAttribute(
+                'aria-label',
+                `Vault Publish: ${text}. Click to open the publication center.`
+            )
+        }
+        this.registerDomEvent(item, 'click', () => {
+            void this.#openView()
+        })
+        this.register(this.center.subscribe(update))
+        update()
+    }
+
     /** A notice at the end of a run and of a deploy, also when the view is closed (PERF-11). */
     #watchRuns(): void {
         let before = this.center.state.activity
@@ -750,8 +820,17 @@ export class VaultPublishPlugin extends Plugin {
         this.register(
             this.center.subscribe(() => {
                 const { deployment } = this.center.state
-                if (deploying && deployment?.running === false) {
-                    notify(`Vault Publish: ${deployNotice(deployment.report)}`)
+                // One notice at the end, only when the center is closed: open, it shows the end itself (issue 231).
+                if (
+                    deploying &&
+                    deployment?.running === false &&
+                    this.app.workspace.getLeavesOfType(VIEW_TYPE).length === 0
+                ) {
+                    notify(
+                        succeeded(deployment.report) && deployment.report.live
+                            ? `Vault Publish: ${onlineNotice(deployment.report.url)}`
+                            : `Vault Publish: ${deployNotice(deployment.report)}`
+                    )
                 }
                 deploying = deployment?.running === true
             })

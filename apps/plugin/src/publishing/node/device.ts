@@ -548,7 +548,12 @@ class Unreachable extends Error {}
  */
 export const FETCH_LIMIT = 5 * 60 * 1000
 
-function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIMIT): ContentStore {
+function gitContentStore(
+    folder: string,
+    program = 'git',
+    fetchLimit = FETCH_LIMIT,
+    timing?: (step: string, ms: number) => void
+): ContentStore {
     /**
      * Runs git in the copy. The input goes to its standard input. With a
      * `limit`, git is stopped after that many milliseconds, and the command
@@ -564,6 +569,7 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
         // as a pattern that names other files too. No conversion of line
         // ends: a setting of the machine must never change the bytes of a
         // file of the store.
+        const started = performance.now()
         const running = run(program, [...options, ...args], {
             cwd: folder,
             env: gitEnvironment(),
@@ -574,10 +580,15 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
         // not the error of the command.
         stdin?.on('error', () => undefined)
         stdin?.end(input)
-        if (limit === undefined) {
-            return (await running).stdout
+        try {
+            if (limit === undefined) {
+                return (await running).stdout
+            }
+            return (await endsWithin(running, limit, args[0] ?? '')).stdout
+        } finally {
+            // The length of each git command, by its name, for the timing table of a write (issue 231).
+            timing?.(args[0] ?? 'git', performance.now() - started)
         }
-        return (await endsWithin(running, limit, args[0] ?? '')).stdout
     }
     /**
      * The push of a commit of a run, at most `PUSH_LIMIT`. The message says
@@ -2080,6 +2091,8 @@ export function nodeDevice(options: {
     mainSite?: MainSite
     /** The longest wait for the fetch, in milliseconds (`FETCH_LIMIT`). */
     fetchLimit?: number
+    /** Hears the length of each git command of the content store, by its name (issue 231). */
+    timing?: (step: string, ms: number) => void
 }): Device {
     return {
         vault: folderVault(options.vault),
@@ -2087,7 +2100,12 @@ export function nodeDevice(options: {
             options.renames === undefined
                 ? vaultRenameJournals(options.vault)
                 : folderRenameJournals(options.renames),
-        store: gitContentStore(options.contentStore, options.git, options.fetchLimit),
+        store: gitContentStore(
+            options.contentStore,
+            options.git,
+            options.fetchLimit,
+            options.timing
+        ),
         attachments: folderAttachmentStorage(options.attachmentStorage),
         local: folderLocalStore(options.contentStore),
         noteTypes: options.noteTypes ?? NO_NOTE_TYPES,

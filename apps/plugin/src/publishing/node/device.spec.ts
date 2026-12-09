@@ -575,3 +575,27 @@ async function gitIn(folder: string, args: string[], input: string): Promise<str
     }
     return out.trim()
 }
+
+describe('the timing of the git steps of a write (issue 231)', () => {
+    test('the device tells the length of each git command that it runs, by its name', async () => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        const steps: string[] = []
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            timing: (step, ms) => {
+                expect(ms).toBeGreaterThanOrEqual(0)
+                steps.push(step)
+            }
+        })
+
+        await device.store.verify('must')
+        await device.store.head()
+
+        expect(steps).toContain('fetch')
+        expect(steps).toContain('rev-parse')
+    }, 60_000)
+})

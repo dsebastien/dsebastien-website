@@ -405,3 +405,65 @@ describe('the files of the deploy (issue 32)', () => {
         expect(await marker.entries()).toEqual([])
     })
 })
+
+describe('the deploy below normal priority (issue 231)', () => {
+    test('the child runs below normal priority, and a program that it starts too', async () => {
+        await using stores = await makeTestStores()
+        const file = join(stores.root, 'child.ts')
+        // The priority of the child itself, after a moment, and of a program that it starts.
+        await writeFile(
+            file,
+            [
+                "import { getPriority } from 'node:os'",
+                'await Bun.sleep(300)',
+                "const grand = Bun.spawn([process.execPath, '-e', \"console.log(require('node:os').getPriority())\"], { stdout: 'pipe' })",
+                'const inner = await new Response(grand.stdout).text()',
+                "console.log('own ' + String(getPriority()) + ' inner ' + inner.trim())"
+            ].join('\n')
+        )
+        const run = await childProcess().run({
+            program: process.execPath,
+            args: [file],
+            folder: stores.root,
+            timeoutMinutes: 1
+        })
+        const { priority } = (await import('node:os')).constants
+        const [own, inner] =
+            [...run.stdout.matchAll(/own (-?\d+) inner (-?\d+)/gu)][0]?.slice(1) ?? []
+        expect(Number(own)).toBeGreaterThan(priority.PRIORITY_NORMAL)
+        expect(Number(inner)).toBeGreaterThan(priority.PRIORITY_NORMAL)
+    })
+
+    test('the progress file of the device goes to the deploy by its environment', async () => {
+        await using stores = await makeTestStores()
+        const file = join(stores.root, 'child.ts')
+        await writeFile(file, "console.log(process.env['DEPLOY_PROGRESS_FILE'] ?? 'none')")
+        const run = await childProcess({
+            progressFile: join(stores.root, 'p', 'deploy-progress.jsonl')
+        }).run({
+            program: process.execPath,
+            args: [file],
+            folder: stores.root,
+            timeoutMinutes: 1
+        })
+        expect(run.stdout.trim()).toBe(join(stores.root, 'p', 'deploy-progress.jsonl'))
+    })
+})
+
+describe('the files of the progress of a deploy (issue 231)', () => {
+    test('the progress file, the history and the stop request are in the folder of the deploy record', async () => {
+        await using stores = await makeTestStores()
+        const files = deployFiles(stores.root)
+        expect(await files.progressText?.()).toBeUndefined()
+        const folder = join(stores.root, '.git', 'vault-publish')
+        await mkdir(folder, { recursive: true })
+        await writeFile(join(folder, 'deploy-progress.jsonl'), 'line\n')
+        await writeFile(join(folder, 'deploy-history.json'), '{"deploys":[]}')
+
+        expect(await files.progressText?.()).toBe('line\n')
+        expect(await files.historyText?.()).toBe('{"deploys":[]}')
+        await files.requestStop?.()
+        expect(await readFile(join(folder, 'deploy-stop'), 'utf8')).not.toBe('')
+        expect(files.progressFile).toBe(join(folder, 'deploy-progress.jsonl'))
+    })
+})

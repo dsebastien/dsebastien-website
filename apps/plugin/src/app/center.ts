@@ -1,4 +1,22 @@
+import {
+    eventsOf,
+    foldProgress,
+    historyOf,
+    slowStep,
+    stopPolicy,
+    timeLeftMs
+} from '@dsebastien-website/deploy-progress'
 import { canonicalPath, SITE_ORIGIN } from '@dsebastien-website/resolver'
+import {
+    rowsDone,
+    rowsOfPlan,
+    rowsSaved,
+    STOP_ASKED,
+    STOP_TAKEDOWN,
+    STOP_WAITS,
+    STOPPED
+} from '../publishing/progress-view.ts'
+import type { ProgressView, PublicationRow } from '../publishing/progress-view.ts'
 import { toCanonicalJson } from '../publishing/canonical.ts'
 import {
     describePlan,
@@ -29,6 +47,7 @@ import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { Device, RefreshProgress, RefreshResult } from '../publishing/ports.ts'
 import {
+    DEFAULT_TIMEOUT_MINUTES,
     lastText,
     reportOfStartError,
     startedText,
@@ -193,6 +212,27 @@ export interface CenterHost {
     later?(ms: number, run: () => void): () => void
     /** True while the publication center is open. Without it, it counts as open. */
     viewOpen?(): boolean
+    /** The time limit of the deploy in the settings, in minutes: the slow warning of a step with no history waits for it. */
+    deployLimitMinutes?(): number
+    /**
+     * The length of each git command of the content store since the last call
+     * (issue 231), for the timing table of a write in the console.
+     */
+    readonly timings?: {
+        take(): readonly { readonly step: string; readonly ms: number }[]
+    }
+}
+
+/** The wait after a Stop of a step that ends at once, before the programs of the deploy are stopped by force. */
+export const STOP_GRACE = 30 * 1000
+
+/** The time of a step in a sentence of the timing table: "8.4 s", "1 min 1 s". */
+function durationText(ms: number): string {
+    if (ms < 60_000) {
+        return `${(ms / 1000).toFixed(1)} s`
+    }
+    const seconds = Math.round(ms / 1000)
+    return `${String(Math.floor(seconds / 60))} min ${String(seconds % 60)} s`
 }
 
 /** The wait before the background retry of a check that found the note types not ready (issue 219). */
@@ -571,6 +611,14 @@ export interface CenterState {
     readonly report?: Report
     /** The deploy after the last push, apart from the report of the publication. */
     readonly deployment?: DeploymentState
+    /** The step of the deploy that runs, with its count, the time left and the slow step (issue 231). */
+    readonly deployProgress?: ProgressView
+    /** The plain line after a Stop, or the line that says that a takedown cannot be stopped (issue 231). */
+    readonly stopNote?: string
+    /** "This publication": one row per ticked note, until the author closes it (issue 231). */
+    readonly publication?: { readonly rows: readonly PublicationRow[] }
+    /** True when something blocked and the author did not open the center since (issue 231): the status bar keeps its line. */
+    readonly attention?: true
     /** True when a takedown of this device waits for a deploy that succeeds. */
     readonly takedownWaits?: boolean
     readonly log: readonly LogLine[]
@@ -592,6 +640,27 @@ export function onlyProgressChanged(before: CenterState | undefined, after: Cent
     }
     const keys = new Set([...Object.keys(before), ...Object.keys(after)])
     keys.delete('progress')
+    return [...keys].every(
+        (key) =>
+            (before as unknown as Record<string, unknown>)[key] ===
+            (after as unknown as Record<string, unknown>)[key]
+    )
+}
+
+/**
+ * True when `after` differs from `before` only by the progress of the deploy
+ * (issue 231): the view then renders "This publication" alone, so that a count
+ * each second never renders the lists.
+ */
+export function onlyDeployProgressChanged(
+    before: CenterState | undefined,
+    after: CenterState
+): boolean {
+    if (before === undefined || before.deployProgress === after.deployProgress) {
+        return false
+    }
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+    keys.delete('deployProgress')
     return [...keys].every(
         (key) =>
             (before as unknown as Record<string, unknown>)[key] ===
@@ -1115,6 +1184,14 @@ export class PublicationCenter {
     #onPush: (() => void) | undefined
     /** True when the deploy of the run that works now started at its push: its end asks for no other one. */
     #pushDeployed = false
+    /** The kind of the deploy that runs now. */
+    #deployKind: DeployKind | undefined
+    /** True when the author asked to stop the deploy that runs. */
+    #stopRequested = false
+    /** True when a deploy that an earlier load started runs and the center follows its progress file (issue 231). */
+    #following = false
+    /** The cancel of the next read of the progress file. */
+    #pollCancel: (() => void) | undefined
     /** The deploy that runs now. */
     #deploying: Promise<Deployment> | undefined
     /** The stop of the deploy that runs now. */
@@ -1740,20 +1817,186 @@ export class PublicationCenter {
     }
 
     /**
-     * Stops the deploy that runs, with the programs that it started: it
-     * fails with a message, and a deploy that waits runs after it. The
-     * marker of a takedown stays. False when no deploy runs.
+     * Stops the deploy that runs (issue 231). It asks the deploy with a file:
+     * the deploy stops at once during the build and the uploads, and waits
+     * for the end of a step that cannot stop safely (the switch to the new
+     * version, a removal of images). The programs of the deploy are stopped
+     * by force only when the deploy gives no sign (no progress file), or when
+     * a step that stops at once did not, after `STOP_GRACE`. A takedown
+     * cannot be stopped (rule 16): the center says so. After a reload the
+     * request and the force go through the record of the device. False when
+     * no deploy runs or nothing was stopped.
      */
     stopDeploy(): boolean {
         // One Stop stops the deploy and the refresh of the lists (issue 231).
         this.stopRefresh()
         const stop = this.#stopDeploy
-        if (stop === undefined || stop.signal.aborted) {
+        if ((stop === undefined || stop.signal.aborted) && !this.#following) {
             return false
         }
+        if (this.#stopRequested) {
+            return false
+        }
+        const progress = this.#state.deployProgress
+        if (
+            this.#deployKind?.takedown === true ||
+            this.#state.takedownWaits === true ||
+            progress?.state.takedown === true
+        ) {
+            this.#set({ stopNote: STOP_TAKEDOWN })
+            return false
+        }
+        this.#stopRequested = true
         this.#log('Deploy stopped by the author')
-        stop.abort()
+        const record = this.host.record?.()
+        void record?.requestStop?.().catch(() => undefined)
+        const current = progress?.state.current
+        if (progress === undefined) {
+            this.#hardStop()
+            this.#set({ stopNote: STOP_ASKED })
+            return true
+        }
+        if (current !== undefined && stopPolicy(current.step) === 'wait') {
+            this.#set({
+                stopNote: STOP_WAITS,
+                deployProgress: { ...progress, stopRequested: true }
+            })
+            return true
+        }
+        this.#set({ stopNote: STOP_ASKED, deployProgress: { ...progress, stopRequested: true } })
+        this.host.later?.(STOP_GRACE, () => {
+            const now = this.#state.deployProgress?.state.current
+            if (
+                (this.#deploying !== undefined || this.#following) &&
+                (now === undefined || stopPolicy(now.step) === 'now')
+            ) {
+                this.#hardStop()
+            }
+        })
         return true
+    }
+
+    /** Stops the programs of the deploy by force: by the signal of this load, else by the numbers of the record. */
+    #hardStop(): void {
+        const stop = this.#stopDeploy
+        if (stop !== undefined) {
+            stop.abort()
+        } else {
+            void this.host
+                .record?.()
+                .killRunning?.()
+                .catch(() => undefined)
+        }
+    }
+
+    /**
+     * After a reload of the plugin or of Obsidian (issue 231): when a deploy
+     * of the earlier load still runs, the center follows it from the progress
+     * file of the device (step, counts, time left), and Stop works.
+     */
+    async resume(): Promise<void> {
+        const record = this.host.record?.()
+        if (record === undefined || this.#deploying !== undefined || this.#following) {
+            return
+        }
+        if (!(await record.running().catch(() => false))) {
+            return
+        }
+        this.#following = true
+        this.#set({ deployment: { running: true } })
+        this.#log('A deploy of an earlier load of the plugin still runs')
+        await this.#poll()
+        this.#schedule()
+    }
+
+    /** Reads the progress file again, and the history of the last deploys: the step, the count, the time left. */
+    async #poll(): Promise<void> {
+        const record = this.host.record?.()
+        if (record?.progressText === undefined) {
+            return
+        }
+        const text = await record.progressText().catch(() => undefined)
+        if (this.#following && !(await record.running().catch(() => true))) {
+            this.#endFollowing(text === undefined ? undefined : foldProgress(eventsOf(text)))
+            return
+        }
+        if (text === undefined) {
+            return
+        }
+        const state = foldProgress(eventsOf(text))
+        // The file of the deploy before this one, until the new deploy begins.
+        if (state.startedAt === undefined || (state.finished !== undefined && !this.#following)) {
+            return
+        }
+        const history = historyOf(await record.historyText?.().catch(() => undefined))
+        const now = this.host.now().getTime()
+        const left = timeLeftMs(state, history, now)
+        const limit = (this.host.deployLimitMinutes?.() ?? DEFAULT_TIMEOUT_MINUTES) * 60_000
+        const slow = slowStep(state, history, now, limit)
+        this.#set({
+            deployProgress: {
+                state,
+                ...(left === undefined ? {} : { leftMs: left }),
+                ...(slow === undefined ? {} : { slow }),
+                stopRequested: this.#stopRequested
+            }
+        })
+    }
+
+    /** The deploy of an earlier load ended: the center stops following it. */
+    #endFollowing(state: ReturnType<typeof foldProgress> | undefined): void {
+        this.#following = false
+        this.#stopRequested = false
+        this.#pollCancel?.()
+        this.#pollCancel = undefined
+        this.#drop('deployment', 'deployProgress')
+        this.#log(
+            state?.finished?.ok === true
+                ? 'The deploy of an earlier load of the plugin ended'
+                : 'The deploy of an earlier load of the plugin ended without the new version'
+        )
+        const rows = this.#state.publication?.rows
+        if (state?.finished?.ok === true && rows !== undefined) {
+            this.#set({ publication: { rows: rowsDone(rows) } })
+        }
+        void this.refreshTakedowns()
+    }
+
+    /** Reads the progress file again in a second, while a deploy runs. */
+    #schedule(): void {
+        if (this.host.later === undefined || this.#pollCancel !== undefined || this.#stopped) {
+            return
+        }
+        this.#pollCancel = this.host.later(1000, () => {
+            this.#pollCancel = undefined
+            void this.#poll().finally(() => {
+                if (this.#deploying !== undefined || this.#following) {
+                    this.#schedule()
+                }
+            })
+        })
+    }
+
+    /** Removes these keys of the state, with one call of the listeners. */
+    #drop(...keys: (keyof CenterState)[]): void {
+        this.#state = Object.fromEntries(
+            Object.entries(this.#state).filter(([key]) => !(keys as string[]).includes(key))
+        ) as unknown as CenterState
+        this.#set({})
+    }
+
+    /** Closes "This publication". */
+    closePublication(): void {
+        if (this.#state.publication !== undefined) {
+            this.#drop('publication')
+        }
+    }
+
+    /** The author opened the center: the status bar drops its line about what blocked. */
+    acknowledge(): void {
+        if (this.#state.attention !== undefined) {
+            this.#drop('attention')
+        }
     }
 
     /**
@@ -1813,15 +2056,25 @@ export class PublicationCenter {
             }
             await this.refreshTakedowns()
         }
+        // The timing table of the write (issue 231), for the console.
+        this.host.timings?.take()
+        const started = performance.now()
+        let pushedAt: number | undefined
         this.#onPush = () => {
+            pushedAt = performance.now()
             // The marker of a takedown is written before the push: the deploy
             // of the push runs with --takedown.
             this.#pushDeployed = true
+            const rows = this.#state.publication?.rows
+            if (rows !== undefined) {
+                this.#set({ publication: { rows: rowsSaved(rows) } })
+            }
             void this.#deploy({ push: 'ok', takedown: run === 'takedown' })
         }
         try {
             const result = await work().finally(() => {
                 this.#onPush = undefined
+                this.#logTimings(started, pushedAt)
             })
             await settle(true)
             return result
@@ -1847,6 +2100,28 @@ export class PublicationCenter {
                 { cause: error }
             )
         }
+    }
+
+    /**
+     * The timing table of a write, in the console only (issue 231): the
+     * fetch, the commit and the push of git, and the time before and after
+     * the push, so that the next publication gives the split of a slow write.
+     */
+    #logTimings(started: number, pushedAt: number | undefined): void {
+        const ended = performance.now()
+        const steps = new Map<string, number>()
+        for (const { step, ms } of this.host.timings?.take() ?? []) {
+            steps.set(step, (steps.get(step) ?? 0) + ms)
+        }
+        const lines = [
+            `before the push: ${durationText((pushedAt ?? ended) - started)}`,
+            ...(pushedAt === undefined
+                ? []
+                : [`after the push: ${durationText(ended - pushedAt)}`]),
+            ...[...steps].map(([step, ms]) => `${step}: ${durationText(ms)}`),
+            `the whole write: ${durationText(ended - started)}`
+        ]
+        console.warn(['Vault Publish: write timings', ...lines].join('\n'))
     }
 
     /** Writes the entry of a takedown before its push. A marker that cannot be written is logged. */
@@ -1936,9 +2211,14 @@ export class PublicationCenter {
 
     #startDeploy(run: NonNullable<CenterHost['deploy']>, kind: DeployKind): Promise<Deployment> {
         this.#log(kind.takedown ? 'Deploy started, after a takedown' : 'Deploy started')
+        this.#drop('stopNote', 'deployProgress')
         this.#set({ deployment: { running: true } })
+        this.#stopRequested = false
+        this.#deployKind = kind
         const stop = new AbortController()
         this.#stopDeploy = stop
+        // The progress file of the deploy, read each second while it runs.
+        this.#schedule()
         const running = (async (): Promise<Deployment> => {
             let deployment: Deployment
             try {
@@ -1947,6 +2227,11 @@ export class PublicationCenter {
                 deployment = { report: reportOfStartError(messageOf(error), kind), output: '' }
             }
             const { report, output } = deployment
+            const asked = this.#stopRequested
+            this.#stopRequested = false
+            this.#pollCancel?.()
+            this.#pollCancel = undefined
+            this.#drop('deployProgress')
             // A push came during this deploy, so a newer one follows it: a
             // failure of this one (the copy moved under it) is no news for
             // the author, and the deploy after it says the result.
@@ -1956,6 +2241,16 @@ export class PublicationCenter {
                 return deployment
             }
             this.#set({ deployment: { running: false, report, output } })
+            const rows = this.#state.publication?.rows
+            if (succeeded(report) && rows !== undefined) {
+                // Until the build is incremental, every note turns online together.
+                this.#set({ publication: { rows: rowsDone(rows) } })
+            }
+            if (asked && !succeeded(report)) {
+                this.#set({ stopNote: STOPPED })
+            } else if (!succeeded(report) && report.deploy !== 'skipped') {
+                this.#set({ attention: true })
+            }
             this.#log(deployLine(report))
             await this.refreshTakedowns()
             return deployment
@@ -2050,7 +2345,11 @@ export class PublicationCenter {
                             this.#ready()
                         }
                         this.#log(`${name} failed: ${failure}`)
-                        this.#set(pushes ? { error: failure, failure } : { error: failure })
+                        this.#set(
+                            pushes
+                                ? { error: failure, failure, attention: true }
+                                : { error: failure }
+                        )
                         // The lists refresh by themselves meanwhile.
                         if (plain.busy) {
                             this.#notReady(undefined, this.#plain(error, { kind: 'check' }))
@@ -2779,6 +3078,7 @@ export class PublicationCenter {
             }
             this.#logLists(stored)
             this.#log(`Publication started: ${describePlan(stored.plan)}`)
+            this.#set({ publication: { rows: rowsOfPlan(stored.plan) } })
             if (!started) {
                 started = true
                 this.host.started?.(describePlan(stored.plan), clickedAt)

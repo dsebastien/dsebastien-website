@@ -389,7 +389,8 @@ describe('the built plugin', () => {
             'show-never-published-folders'
         ])
         expect(count('addSettingTab')).toBe(1)
-        expect(count('addStatusBarItem')).toBe(1)
+        // The item of the open note, and the item of the publication that runs (issue 231).
+        expect(count('addStatusBarItem')).toBe(2)
         expect(count('addRibbonIcon')).toBe(1)
         expect(count('loadData') + count('saveData')).toBe(0)
         // Obsidian reports every file as made while it loads the vault: the

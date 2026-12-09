@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { constants, setPriority } from 'node:os'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import type {
@@ -12,6 +13,12 @@ import type {
 } from '../publishing/deploy.ts'
 import { takedownEntryOf, takedownEntryText } from '../publishing/deploy.ts'
 import type { SealSource } from '../publishing/ports.ts'
+import {
+    HISTORY_FILE,
+    PROGRESS_FILE,
+    PROGRESS_VARIABLE,
+    STOP_FILE
+} from '@dsebastien-website/deploy-progress'
 import { SEAL_KEY_VARIABLE, sealKeyOf } from '../publishing/seal.ts'
 import type { DeviceSettings } from './settings.ts'
 
@@ -37,6 +44,11 @@ export interface ChildTimes {
      * it builds. Never logged.
      */
     readonly seal?: SealSource
+    /**
+     * The progress file of the device (issue 231): its path goes to the deploy
+     * in its environment, which writes its events there itself.
+     */
+    readonly progressFile?: string
 }
 
 /** The environment of the deploy with the seal key of the vault, when it has a valid one. */
@@ -87,7 +99,7 @@ export function childEnvironment(
  * group (the child leads a group of its own), first with SIGTERM, then with
  * SIGKILL after the grace; on Windows its tree, with `taskkill`.
  */
-function stopTree(pid: number, graceMs: number): void {
+export function stopTree(pid: number, graceMs: number): void {
     if (process.platform === 'win32') {
         spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
             stdio: 'ignore',
@@ -123,7 +135,12 @@ export function childProcess(times: ChildTimes = {}): DeployProcess {
                 throw new Error(`the folder of the site code is not a folder: ${command.folder}`)
             }
             const env = await withSealKey(
-                childEnvironment(process.env, times.programs ?? []),
+                {
+                    ...childEnvironment(process.env, times.programs ?? []),
+                    ...(times.progressFile === undefined
+                        ? {}
+                        : { [PROGRESS_VARIABLE]: times.progressFile })
+                },
                 times.seal
             )
             return await new Promise<ChildRun>((resolve, reject) => {
@@ -137,6 +154,13 @@ export function childProcess(times: ChildTimes = {}): DeployProcess {
                     detached: process.platform !== 'win32'
                 })
                 if (child.pid !== undefined) {
+                    // Below normal priority (issue 231): the programs that the
+                    // deploy starts later inherit it, so Obsidian stays fluid.
+                    try {
+                        setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL)
+                    } catch {
+                        // A deploy at the normal priority is still a deploy.
+                    }
                     onStart?.(child.pid)
                 }
                 const stdout: Buffer[] = []
@@ -251,7 +275,11 @@ export function deployFiles(contentStore: string, git = 'git'): TakedownMarker &
             ended: () => Promise.resolve(),
             running: () => Promise.resolve(false),
             saveLast: () => Promise.resolve(),
-            last: () => Promise.resolve(undefined)
+            last: () => Promise.resolve(undefined),
+            progressText: () => Promise.resolve(undefined),
+            historyText: () => Promise.resolve(undefined),
+            requestStop: () => Promise.resolve(),
+            killRunning: () => Promise.resolve()
         }
     }
     const local = join(folder, '.git', 'vault-publish')
@@ -324,6 +352,20 @@ export function deployFiles(contentStore: string, git = 'git'): TakedownMarker &
         },
         saveLast: (text) => write(join(local, 'deploy-report.json'), text),
         last: async () =>
-            await readFile(join(local, 'deploy-report.json'), 'utf8').catch(() => undefined)
+            await readFile(join(local, 'deploy-report.json'), 'utf8').catch(() => undefined),
+        progressFile: join(local, PROGRESS_FILE),
+        progressText: async () =>
+            await readFile(join(local, PROGRESS_FILE), 'utf8').catch(() => undefined),
+        historyText: async () =>
+            await readFile(join(local, HISTORY_FILE), 'utf8').catch(() => undefined),
+        requestStop: () => write(join(local, STOP_FILE), 'The author asked the deploy to stop.'),
+        killRunning: async () => {
+            const names = await readdir(runs).catch(() => [])
+            for (const name of names) {
+                if (/^[0-9]+$/u.test(name) && isAlive(Number(name))) {
+                    stopTree(Number(name), 5_000)
+                }
+            }
+        }
     }
 }

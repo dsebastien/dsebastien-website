@@ -72,6 +72,12 @@ _Avoid_: deploy, sync, upload. A publication is not a deploy: it is done at its 
 **Deploy**:
 One run of the deploy command of the site: the build of a release from the copy of the content store, then its deployment. The publishing tool starts it on the machine that publishes after each push of a publication, an unpublish or a takedown, and the author can start it again. A failed deploy never undoes a publication.
 
+**Deploy progress**:
+The steps of a deploy as the author sees them: the step that runs, its count (the pages of the build, the files of the upload), the time left and, for a step that takes much longer than usual, one plain line and a Stop. The script writes it as event lines, also into a progress file of the device, so that it survives a reload of Obsidian. The time left comes from the lengths of the steps of the last 5 deploys of the device (the deploy history). A Stop is always safe: the notes are already saved, and the site stays as it was; a step that cannot stop safely (the switch to the new version, a removal) is waited for, and a takedown cannot be stopped.
+
+**This publication**:
+The panel at the top of the publication center: one row per ticked note with its state (waiting, saved, online, updated, removed), and under the rows the step that runs. It stays until the author closes it.
+
 **Deploy report**:
 What the tool says about the deploy of the site that follows the push of a publication, an unpublish or a takedown: the push, the build and the deploy apart, whether the new release is live and its URL, the warnings and the error. It is apart from the publication report: the publication is done at the push, and a failed deploy never undoes it. In the code, in the output of the command line program and in the MCP server, it is the object `deployment`.
 

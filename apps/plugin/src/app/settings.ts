@@ -97,7 +97,9 @@ export function deviceOf(
     vault: string,
     noteTypes: NoteTypes,
     lists?: ListRefresh,
-    writes?: (vault: Vault) => Vault
+    writes?: (vault: Vault) => Vault,
+    /** Hears the length of each git command of the content store (issue 231). */
+    timing?: (step: string, ms: number) => void
 ): Device {
     const { contentStore, git } = pullOptionsOf(settings)
     const attachmentStorage = folderOf(settings.attachmentStorage, 'the attachment storage')
@@ -108,7 +110,8 @@ export function deviceOf(
         noteTypes,
         ...(git === undefined ? {} : { git }),
         // The check of the originals on the main site (PUB-100).
-        mainSite: httpsMainSite()
+        mainSite: httpsMainSite(),
+        ...(timing === undefined ? {} : { timing })
     })
     // The writes into the notes go through the vault of Obsidian (`editorWrites`).
     const device = writes === undefined ? made : { ...made, vault: writes(made.vault) }

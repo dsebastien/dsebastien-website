@@ -698,7 +698,7 @@
                 {
                     id: 'publish',
                     name: '3. Click on Publish',
-                    note: 'The plan, the guards, the write, the seal commit, the push, the writes back into the vault, and the check after the run. The deploy starts only after that check.'
+                    note: 'The plan, the guards, the write, the seal commit and the push. The deploy starts at the push (issue 231); the writes back into the vault and the check after the run go on at the same time.'
                 },
                 {
                     id: 'deploy',
@@ -1275,7 +1275,7 @@
                     phase: 'publish',
                     lane: 'plugin',
                     title: 'The check after the run',
-                    sub: 'The same full check as at the open; the deploy waits for it',
+                    sub: 'The same full check as at the open; the deploy no longer waits for it (issue 231)',
                     t: {
                         kind: 'measured',
                         s: 466,
@@ -1331,7 +1331,7 @@
                         'apps/plugin/src/app/deploy.ts, spawn (lines 112-189)'
                     ],
                     reads: 'The settings of this machine.',
-                    writes: '.git/vault-publish/deploy-running/<pid>, deploy-report.json.',
+                    writes: '.git/vault-publish/deploy-running/<pid>, deploy-report.json; the script writes deploy-progress.jsonl and deploy-history.json, the plugin writes deploy-stop (issue 231).',
                     rust: 'cli/src/deploy.rs, deploy_command (lines 357-438), run_deploy (line 678); cli/src/deploying.rs (MCP, in the background). The CLI publish runs the deploy and waits for it.'
                 },
                 // 4. Deploy
@@ -1943,7 +1943,7 @@
 
             const SINKS = [
                 {
-                    label: 'The deploy waits for the push, the writes and the full check after the run',
+                    label: 'Before issue 231: the deploy waited for the push, the writes and the full check after the run',
                     s: 466,
                     step: 'check-after',
                     src: 'real publication'

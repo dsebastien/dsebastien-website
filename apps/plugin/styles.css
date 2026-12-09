@@ -399,3 +399,34 @@
 .vault-publish-card-remove:focus-visible {
     box-shadow: 0 0 0 2px var(--interactive-accent);
 }
+
+/* "This publication" (issue 231): one row per ticked note, then the step that runs. */
+.vault-publish-publication-rows {
+    max-height: 12em;
+    overflow-y: auto;
+}
+
+.vault-publish-publication-row {
+    overflow-wrap: anywhere;
+}
+
+.vault-publish-publication-state {
+    font-weight: var(--font-semibold);
+}
+
+.vault-publish-publication-row.is-waiting .vault-publish-publication-state,
+.vault-publish-publication-row.is-saved .vault-publish-publication-state {
+    color: var(--text-muted);
+}
+
+.vault-publish-publication-step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+    margin-top: var(--size-4-2);
+}
+
+.vault-publish-progress-status {
+    cursor: pointer;
+}

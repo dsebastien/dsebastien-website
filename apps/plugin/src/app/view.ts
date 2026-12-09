@@ -32,6 +32,7 @@ import {
     configurationChangeText,
     deployNotSetText,
     listsAfterRunText,
+    onlyDeployProgressChanged,
     onlyProgressChanged,
     refreshingText,
     rowFolderTitle,
@@ -45,6 +46,7 @@ import type {
     PublicationCenter,
     Report
 } from './center.ts'
+import { ROW_LABELS, SLOW, stepLine, WORKING } from '../publishing/progress-view.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
@@ -243,6 +245,7 @@ export class PublicationCenterView extends ItemView {
     /** The line of the refresh of the lists after a run, while it runs (issue 154). */
     #refreshLine: HTMLElement | undefined
     #message!: HTMLElement
+    #publication!: HTMLElement
     #tabs!: HTMLElement
     #filters!: HTMLElement
     /** The button of the folder filter that never publishes its folder (issue 207). */
@@ -279,6 +282,8 @@ export class PublicationCenterView extends ItemView {
         const root = this.contentEl
         root.empty()
         root.addClass('vault-publish-center')
+        // The author opened the center: what blocked is in front of him (issue 231).
+        this.host.center.acknowledge()
         this.#header = root.createDiv({ cls: 'vault-publish-header' })
         // The bar of a check (issue 154): one element for the life of the
         // view, so a step with no total keeps its animation, and its place
@@ -288,6 +293,8 @@ export class PublicationCenterView extends ItemView {
             attr: { 'aria-label': 'Progress of the check' }
         })
         this.#message = root.createDiv({ cls: 'vault-publish-message' })
+        // "This publication", above the lists (issue 231).
+        this.#publication = root.createDiv({ cls: 'vault-publish-this-publication' })
         this.#tabs = root.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
         this.#filters = root.createDiv({ cls: 'vault-publish-filters' })
         this.#makeFilters()
@@ -311,6 +318,10 @@ export class PublicationCenterView extends ItemView {
                 // costs one small render at most 4 times per second.
                 if (onlyProgressChanged(this.#rendered, this.host.center.state)) {
                     this.#renderHeader()
+                } else if (onlyDeployProgressChanged(this.#rendered, this.host.center.state)) {
+                    // A count of the deploy each second: its panel only.
+                    this.#rendered = this.host.center.state
+                    this.#renderPublication()
                 } else {
                     this.#render()
                 }
@@ -543,6 +554,7 @@ export class PublicationCenterView extends ItemView {
         this.#rendered = state
         const rows = this.#allRows()
         this.#renderHeader()
+        this.#renderPublication()
         this.#message.empty()
         // The failure of a publication or a takedown stays until the author
         // closes it, also after the check that follows it (issue 106).
@@ -1485,6 +1497,55 @@ export class PublicationCenterView extends ItemView {
             if (lines.length > 500) {
                 part.createDiv({ text: `and ${String(lines.length - 500)} more` })
             }
+        }
+    }
+
+    /**
+     * "This publication" (issue 231): one row per ticked note with its state,
+     * and under the rows the step that runs with its count and the time left,
+     * with Stop. It stays until Close. Plain words only (rule 23).
+     */
+    #renderPublication(): void {
+        this.#publication.empty()
+        const { center } = this.host
+        const { publication, deployment, deployProgress, stopNote } = center.state
+        if (publication === undefined) {
+            return
+        }
+        const panel = this.#publication.createDiv({ cls: 'vault-publish-panel' })
+        const head = panel.createDiv({ cls: 'vault-publish-section-title' })
+        head.createSpan({ text: 'This publication' })
+        const close = head.createEl('button', { text: 'Close' })
+        close.addEventListener('click', () => {
+            center.closePublication()
+        })
+        const list = panel.createDiv({ cls: 'vault-publish-publication-rows' })
+        for (const row of publication.rows.slice(0, 300)) {
+            const line = list.createDiv({
+                cls: `vault-publish-publication-row is-${row.state}`
+            })
+            line.createSpan({ cls: 'vault-publish-publication-state', text: ROW_LABELS[row.state] })
+            line.createSpan({ text: ` ${isolateName(row.path)}` })
+        }
+        if (publication.rows.length > 300) {
+            list.createDiv({ text: `And ${(publication.rows.length - 300).toLocaleString()} more` })
+        }
+        if (deployment?.running === true) {
+            const step = panel.createDiv({ cls: 'vault-publish-publication-step' })
+            step.createSpan({
+                text: deployProgress === undefined ? WORKING : stepLine(deployProgress)
+            })
+            const stop = step.createEl('button', { text: 'Stop' })
+            stop.disabled = deployProgress?.stopRequested === true
+            stop.addEventListener('click', () => {
+                center.stopDeploy()
+            })
+            if (deployProgress?.slow !== undefined) {
+                panel.createDiv({ cls: 'vault-publish-info', text: SLOW })
+            }
+        }
+        if (stopNote !== undefined) {
+            panel.createDiv({ cls: 'vault-publish-info', text: stopNote })
         }
     }
 
