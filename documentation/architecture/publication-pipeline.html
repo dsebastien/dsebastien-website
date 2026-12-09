@@ -1322,7 +1322,7 @@
                     sub: 'A child process; one deploy at a time',
                     t: { kind: 'unknown' },
                     flags: ['rust', 'wait'],
-                    what: 'Runs bun [--env-file=...] run deploy --from-main --target <file> --content-store <copy> --attachments <folder> in the clone of the deploys (a setting), with no shell. The seal key is added and GIT_ variables are removed. Default limit 30 minutes; on time-out or a stop, the whole process tree is killed. A second request while one runs is merged into one pending deploy. The plugin does not wait: it reads the last line DEPLOY-RESULT {json} when the process ends.',
+                    what: 'Runs bun [--env-file=...] run deploy --from-main --target <file> --content-store <copy> --attachments <folder> in the clone of the deploys (a setting), with no shell. The seal key is added and GIT_ variables are removed. Default limit 30 minutes; on time-out or a stop, the whole process tree is killed. A second request while one runs is merged into one pending deploy; after a reload, a deploy that the earlier load started and that the center follows counts as the one that runs, so a push then waits for its end (issue 231). The plugin does not wait: it reads the last line DEPLOY-RESULT {json} when the process ends.',
                     why: 'Issue 32, decision R76: the content build runs on the machine that publishes, never in the public CI. BUILD-02, PUB-42.',
                     code: [
                         'apps/plugin/src/app/center.ts, #deploy (lines 1639-1665), #startDeploy (lines 1667-1693)',
@@ -1331,7 +1331,7 @@
                         'apps/plugin/src/app/deploy.ts, spawn (lines 112-189)'
                     ],
                     reads: 'The settings of this machine.',
-                    writes: '.git/vault-publish/deploy-running/<pid>, deploy-report.json; the script writes deploy-progress.jsonl and deploy-history.json, the plugin writes deploy-stop (issue 231).',
+                    writes: '.git/vault-publish/deploy-running/<pid> (with the start of the process: a stale record of a number used again is removed, never followed and never stopped), deploy-report.json; before each start the plugin empties deploy-progress.jsonl and removes deploy-stop; the script writes deploy-progress.jsonl and deploy-history.json, the plugin writes deploy-stop (issue 231).',
                     rust: 'cli/src/deploy.rs, deploy_command (lines 357-438), run_deploy (line 678); cli/src/deploying.rs (MCP, in the background). The CLI publish runs the deploy and waits for it.'
                 },
                 // 4. Deploy
