@@ -884,7 +884,7 @@ function deployNotice(report: DeployReport): string {
     if (succeeded(report)) {
         return report.live
             ? `the site is live at ${report.url ?? 'its host'}`
-            : 'the site is deployed, but the host does not show the new revision yet'
+            : 'the site is deployed, but it does not show the new version yet'
     }
     if (report.deploy === 'skipped' && report.build === 'skipped') {
         return report.error ?? 'nothing was deployed'

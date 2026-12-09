@@ -80,6 +80,7 @@ import {
     onlyDeployProgressChanged,
     onlyProgressChanged,
     refreshingText,
+    shownWarnings,
     NOT_READY_RETRY,
     PublicationCenter,
     STALE_LISTS
@@ -5196,6 +5197,29 @@ describe('the refresh of the frozen lists after a run in the publication center 
             message: 'the update of the lists stopped on an error: they stay as they are'
         })
     }, 60_000)
+})
+
+describe('rule 23: no internal term in the deploy lines of the center (issue 224)', () => {
+    test('the warnings of a removal that waits for its deploy are not shown, the others are', () => {
+        const report = reportOfStartError('the deploy could not start', {
+            push: 'ok',
+            takedown: true
+        })
+        const other = 'a page of the release is larger than usual'
+        const warnings = shownWarnings([
+            ...report.warnings,
+            '1 takedown(s) came after the content of this release and wait for their deploy: the next deploy runs with --takedown',
+            other
+        ])
+        expect(warnings).toEqual([other])
+    })
+
+    test('the messages of a push with no known result name no internal term', () => {
+        const internal = /takedown|--|marker|commit|manifest|public_note|revision/iu
+        for (const message of [PUSH_NOT_KNOWN, UNPUBLISH_NOT_KNOWN, TAKEDOWN_NOT_KNOWN]) {
+            expect(message).not.toMatch(internal)
+        }
+    })
 })
 
 describe('the line of a change of the configuration (R117)', () => {

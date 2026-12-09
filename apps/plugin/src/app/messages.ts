@@ -195,7 +195,7 @@ export const UNPUBLISH_NOT_KNOWN =
 
 /** The message of a takedown whose push has no known result (issue 224, business rule 16). */
 export const TAKEDOWN_NOT_KNOWN =
-    'The takedown was sent, but the content store did not answer, so it is not known yet whether it arrived. The next check asks it again and finishes the work, and the next deploy takes the notes off the site.'
+    'The removal was sent, but the content store did not answer, so it is not known yet whether it arrived. The next check asks it again and finishes the work, and the next publication takes the notes off the site.'
 
 /** The message of another change whose push has no known result (issue 224). */
 export const CHANGE_NOT_KNOWN =

@@ -54,6 +54,7 @@ import {
     RESULT_PREFIX,
     startedText,
     succeeded,
+    TAKEDOWN_WAITS,
     takedownWaits,
     takedownWaitsText
 } from '../publishing/deploy.ts'
@@ -861,12 +862,26 @@ export function deployNotSetText(report: DeployReport): string | undefined {
     return `No deployment is set on this device, so nothing was deployed: the notes are in the content store, and the site shows them after the next deploy. To deploy after each publication, set ${names} in the settings of Vault Publish, section "Deploy after a push".`
 }
 
+/**
+ * The warnings of a deploy that the center shows (rule 23, issue 224): a
+ * removal that waits for its deploy says nothing, the next deploy removes
+ * its pages again by itself. The report keeps them for an agent and the
+ * console.
+ */
+export function shownWarnings(warnings: readonly string[]): string[] {
+    return warnings.filter(
+        (warning) =>
+            warning !== TAKEDOWN_WAITS &&
+            !/takedown\(s\) came after the content of this release/u.test(warning)
+    )
+}
+
 /** The line of the run log at the end of a deploy. */
 function deployLine(report: DeployReport): string {
     if (succeeded(report)) {
         return report.live
             ? `Deploy done: live at ${report.url ?? 'the host'}`
-            : `Deploy done, not live yet: ${report.warnings.join('; ') || 'the deployment record does not name the new revision'}`
+            : `Deploy done, not live yet: ${shownWarnings(report.warnings).join('; ') || 'the site does not show the new version yet'}`
     }
     if (report.deploy === 'skipped' && report.build === 'skipped') {
         return `Nothing deployed: ${report.error ?? 'no reason'}`
@@ -2150,7 +2165,9 @@ export class PublicationCenter {
                     await entry.marker.replace(entry.id, { commit: after })
                 }
             } catch (error) {
-                this.#log(`The marker of the takedown could not be written: ${messageOf(error)}`)
+                console.warn(
+                    `Vault Publish: the marker of the takedown could not be written: ${messageOf(error)}`
+                )
             }
             await this.refreshTakedowns()
         }
@@ -2236,8 +2253,8 @@ export class PublicationCenter {
         try {
             return { marker, id: await marker.add({ above: before ?? null }) }
         } catch (error) {
-            this.#log(
-                `The marker of the takedown could not be written: ${messageOf(error)}. Deploy with --takedown until a deploy succeeds`
+            console.warn(
+                `Vault Publish: the marker of the takedown could not be written: ${messageOf(error)}. Deploy with --takedown until a deploy succeeds`
             )
             return undefined
         }
@@ -2827,7 +2844,9 @@ export class PublicationCenter {
                     ? marker.replace(id, { commit: head })
                     : marker.remove(id))
             } catch (error) {
-                this.#log(`The marker of the takedown could not be written: ${messageOf(error)}`)
+                console.warn(
+                    `Vault Publish: the marker of the takedown could not be written: ${messageOf(error)}`
+                )
             }
         }
         if (settled.result === 'undone') {
@@ -3540,7 +3559,7 @@ export class PublicationCenter {
             const waits = await this.refreshTakedowns()
             return { output: lastText(stored, running, waits) }
         }
-        this.#log(takedown ? 'Agent deploy, with --takedown' : 'Agent deploy')
+        this.#log('Agent deploy')
         const kind: DeployKind = { push: 'skipped', takedown }
         if (this.#deploy(kind) === undefined) {
             throw new Error('this face deploys nothing')

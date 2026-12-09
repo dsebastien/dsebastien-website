@@ -37,6 +37,7 @@ import {
     refreshingText,
     rowFolderTitle,
     settingsButtonText,
+    shownWarnings,
     sortedForView
 } from './center.ts'
 import type {
@@ -561,7 +562,7 @@ export class PublicationCenterView extends ItemView {
         if (state.failure !== undefined && state.failure !== state.error) {
             this.#message.createDiv({
                 cls: 'vault-publish-error',
-                text: `The last publication or takedown failed: ${isolateNames(state.failure)}`
+                text: `The last publication failed: ${isolateNames(state.failure)}`
             })
             const close = this.#message.createEl('button', { text: 'Close' })
             close.addEventListener('click', () => {
@@ -698,17 +699,8 @@ export class PublicationCenterView extends ItemView {
         if (state.deployment?.running === true) {
             line.createSpan({ cls: 'vault-publish-deploying', text: ' · Deploying the site…' })
         }
-        if (state.takedownWaits === true) {
-            const waits = this.#header.createDiv({ cls: 'vault-publish-behind' })
-            waits.createSpan({
-                text: 'A takedown waits for a deploy that succeeds: its notes can still be live. Every deploy runs with --takedown until then.'
-            })
-            const again = waits.createEl('button', { text: 'Deploy again' })
-            again.disabled = state.deployment?.running === true
-            again.addEventListener('click', () => {
-                void center.deploy()
-            })
-        }
+        // A removal whose deploy did not succeed says nothing (rule 23): the
+        // next deploy removes its pages again by itself.
         // While a check runs, a new request joins it (issue 149): the button says so.
         const refresh = this.#header.createEl('button', {
             text: state.activity === 'checking' ? 'Checking…' : 'Refresh'
@@ -1773,7 +1765,7 @@ export class PublicationCenterView extends ItemView {
             open.addEventListener('click', () => {
                 this.host.openSettings()
             })
-            this.#renderWarnings(panel, report.warnings)
+            this.#renderWarnings(panel, shownWarnings(report.warnings))
             return
         }
         const again = head.createEl('button', { text: 'Deploy again' })
@@ -1790,7 +1782,7 @@ export class PublicationCenterView extends ItemView {
         })
         steps.createDiv({ text: `Build: ${report.build}` })
         steps.createDiv({
-            text: `Deploy: ${report.deploy}${report.takedown ? ', with --takedown' : ''} (${String(report.uploaded)} files uploaded, ${String(report.deleted)} deleted)`
+            text: `Deploy: ${report.deploy} (${String(report.uploaded)} files uploaded, ${String(report.deleted)} deleted)`
         })
         const liveLine = steps.createDiv()
         if (report.live && report.url !== undefined) {
@@ -1799,14 +1791,14 @@ export class PublicationCenterView extends ItemView {
         } else {
             liveLine.setText(
                 report.deploy === 'ok'
-                    ? 'Live: not yet (the host does not show the new revision yet)'
+                    ? 'Live: not yet (the site does not show the new version yet)'
                     : 'Live: no, the release before stays'
             )
         }
         if (report.error !== undefined) {
             panel.createDiv({ cls: 'vault-publish-error', text: isolateNames(report.error) })
         }
-        this.#renderWarnings(panel, report.warnings)
+        this.#renderWarnings(panel, shownWarnings(report.warnings))
         if (output !== '') {
             // On demand only: it can name the address of a removed note.
             const part = panel.createEl('details')
