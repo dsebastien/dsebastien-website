@@ -110,7 +110,7 @@ function isTime(value: unknown): value is string {
  * progress file (without it), or `undefined` for any other line.
  */
 export function eventOf(line: string): ProgressEvent | undefined {
-    const text = line.replace(/\r$/u, '').replace(/^﻿/u, '')
+    const text = line.replace(/\r$/u, '').replace(/^\uFEFF/u, '')
     const json = text.startsWith(PROGRESS_PREFIX) ? text.slice(PROGRESS_PREFIX.length) : text
     if (!json.startsWith('{')) {
         return undefined
