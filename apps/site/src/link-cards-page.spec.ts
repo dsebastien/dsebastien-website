@@ -221,16 +221,17 @@ describe('link cards with their previews (issue 86)', () => {
             )
         ).toBe(true)
         expect(elements.filter((element) => element.tagName === 'iframe')).toEqual([])
-        // The player script is only on a page with a video card.
-        const scripts = (note: string): string =>
+        // The player script is only on a page with a video card: the part
+        // `video-player` of the shared script file (issue 232).
+        const parts = (note: string): string[] =>
             pageOf(note)
                 .filter((element) => element.tagName === 'script')
-                .map((element) =>
-                    element.children[0]?.type === 'text' ? element.children[0].value : ''
-                )
-                .join('\n')
-        expect(scripts(VIDEO)).toContain('data-video-id')
-        expect(scripts(READING)).not.toContain('data-video-id')
+                .flatMap((element) => {
+                    const named = element.properties['dataParts']
+                    return typeof named === 'string' ? named.split(' ') : []
+                })
+        expect(parts(VIDEO)).toContain('video-player')
+        expect(parts(READING)).not.toContain('video-player')
     })
 
     test('in a browser, the page asks no other host; a click loads the player of the host without cookies, which the policy allows', async () => {
