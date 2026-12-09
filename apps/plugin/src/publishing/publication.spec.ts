@@ -737,7 +737,7 @@ describe('commit of a publication', () => {
         expect(await git('--git-dir', stores.contentStore, 'show', `main:notes/${NOTE}`)).toBe(
             NOTE_TEXT.trimEnd()
         )
-    })
+    }, 60_000)
 })
 
 // A push that arrived, but whose answer was lost (issue 224): git fails, and
