@@ -1708,6 +1708,18 @@ export class PublicationCenter {
         this.#state = rest
         const { report } = this.#state
         this.#set(report === undefined ? {} : { report: { ...report, lists } })
+        // The notes that the refresh wrote differ from their published text
+        // now: a check shows them in their list, so the next click publishes
+        // what the author sees (R140, issue 224).
+        if (lists.listsRefreshed.length > 0) {
+            try {
+                await this.#check()
+            } catch (error) {
+                console.warn(
+                    `Vault Publish: the check after the refresh of the lists failed: ${messageOf(error)}`
+                )
+            }
+        }
     }
 
     async #refreshOnce(

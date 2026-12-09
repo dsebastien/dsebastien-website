@@ -1312,6 +1312,31 @@ describe('the publication center', () => {
         expect(await Bun.file(join(copy, 'notes', moved)).text()).toContain('Yet another text')
     }, 60_000)
 
+    test('publishes a ticked changed note edited after the check with its new text, and names no skip (R140, issue 224)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        expect(center.label()).toBe('Publish: 1 update')
+        await appendFile(join(vault, NOTE), 'A paragraph written after the check.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report : undefined
+        expect(report?.report.updated).toEqual([NOTE])
+        expect(report?.skipped).toEqual([])
+        expect(report?.leftOut).toEqual([])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'A paragraph written after the check.'
+        )
+    }, 60_000)
+
     test('lists a note that is older than the published version apart, unticked, and publishes a ticked one edited after the check with its new text (R108, issue 223)', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)
@@ -4420,6 +4445,28 @@ describe('the refresh of the frozen lists after a run in the publication center 
         expect(center.state.log.map((line) => line.text)).toContain(
             `Lists refreshed by the Dataview Serializer: "${PUBLIC_LIST}"`
         )
+    }, 60_000)
+
+    test('a published note that the refresh after a run wrote shows in the changed list, ticked, and the next click publishes it (R140, issue 224)', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault } = await setUpAfter(stores)
+        await center.check()
+        center.choose((queue, choices) =>
+            toggleRow(queue, toggleRow(queue, choices, NOTE), PUBLIC_LIST)
+        )
+        await center.publish()
+        await idle(center)
+        expect(await Bun.file(join(vault, PUBLIC_LIST)).text()).toContain('- refreshed')
+
+        expect(center.state.queue?.changed).toContain(PUBLIC_LIST)
+        expect(center.label()).toBe('Publish: 1 update')
+        await center.publish()
+        await idle(center)
+
+        const report = center.state.report?.kind === 'publication' ? center.state.report : undefined
+        expect(center.state.error).toBeUndefined()
+        expect(report?.report.updated).toEqual([PUBLIC_LIST])
+        expect(report?.skipped).toEqual([])
     }, 60_000)
 
     test('after an unpublish, the notes whose query reads public_note are refreshed', async () => {
