@@ -1107,6 +1107,14 @@ export class PublicationCenter {
     #progressAt = 0
     /** False after a run changed the copy, until the next check: the queue is old then. */
     #fresh = false
+    /**
+     * Called when the push of the run that works now arrived (issue 231): it
+     * starts the deploy at once. Set by `#pushing` only, so no other push
+     * (an edit of the guards) starts a deploy.
+     */
+    #onPush: (() => void) | undefined
+    /** True when the deploy of the run that works now started at its push: its end asks for no other one. */
+    #pushDeployed = false
     /** The deploy that runs now. */
     #deploying: Promise<Deployment> | undefined
     /** The stop of the deploy that runs now. */
@@ -1322,6 +1330,39 @@ export class PublicationCenter {
      * that write too, and every other event is an edit.
      */
     #device(): Device {
+        const device = this.#plainDevice()
+        const { store } = device
+        // The push is the moment of the publication (issue 231): the deploy
+        // starts there, while the rest of the run goes on.
+        return {
+            ...device,
+            store: {
+                ...store,
+                commitAndPush: async (...args) => {
+                    await store.commitAndPush(...args)
+                    if (this.#onPush === undefined) {
+                        this.#pushedOutsideRun()
+                    } else {
+                        this.#onPush()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A push that is no publication (an edit of the guards, a confirmation)
+     * while a deploy runs: the deploy builds the commit before it, so one
+     * more deploy follows, with the kind of a takedown that waits.
+     */
+    #pushedOutsideRun(): void {
+        if (this.#deploying === undefined) {
+            return
+        }
+        void this.#deploy({ push: 'ok', takedown: this.#state.takedownWaits === true })
+    }
+
+    #plainDevice(): Device {
         const given = this.host.device()
         const seen = this.#seen
         const device =
@@ -1715,6 +1756,18 @@ export class PublicationCenter {
         return true
     }
 
+    /**
+     * Starts the deploy of a run at its end, only when the push did not start
+     * it already (a run whose push the journal found, issue 231).
+     */
+    #deployAfterRun(kind: DeployKind): void {
+        const started = this.#pushDeployed
+        this.#pushDeployed = false
+        if (!started) {
+            void this.#deploy(kind)
+        }
+    }
+
     /** True when the call of an agent failed after its push; it clears the mark. */
     #takeServedPush(): boolean {
         const pushed = this.#served.pushed
@@ -1743,6 +1796,7 @@ export class PublicationCenter {
     ): Promise<T> {
         const before = await device.store.head().catch(() => undefined)
         const entry = run === 'takedown' ? await this.#addTakedown(before) : undefined
+        this.#pushDeployed = false
         const settle = async (done: boolean): Promise<void> => {
             if (entry === undefined) {
                 return
@@ -1759,8 +1813,16 @@ export class PublicationCenter {
             }
             await this.refreshTakedowns()
         }
+        this.#onPush = () => {
+            // The marker of a takedown is written before the push: the deploy
+            // of the push runs with --takedown.
+            this.#pushDeployed = true
+            void this.#deploy({ push: 'ok', takedown: run === 'takedown' })
+        }
         try {
-            const result = await work()
+            const result = await work().finally(() => {
+                this.#onPush = undefined
+            })
             await settle(true)
             return result
         } catch (error) {
@@ -1885,6 +1947,14 @@ export class PublicationCenter {
                 deployment = { report: reportOfStartError(messageOf(error), kind), output: '' }
             }
             const { report, output } = deployment
+            // A push came during this deploy, so a newer one follows it: a
+            // failure of this one (the copy moved under it) is no news for
+            // the author, and the deploy after it says the result.
+            if (this.#pendingDeploy !== undefined && !succeeded(report)) {
+                this.#log('A newer version was pushed during this deploy, so a new deploy follows')
+                await this.refreshTakedowns()
+                return deployment
+            }
             this.#set({ deployment: { running: false, report, output } })
             this.#log(deployLine(report))
             await this.refreshTakedowns()
@@ -2640,7 +2710,7 @@ export class PublicationCenter {
             'author'
         )
         if (done.pushed) {
-            void this.#deploy({ push: 'ok', takedown: false })
+            this.#deployAfterRun({ push: 'ok', takedown: false })
         }
     }
 
@@ -2837,7 +2907,7 @@ export class PublicationCenter {
             'author'
         )
         if (done.pushed) {
-            void this.#deploy({ push: 'ok', takedown: true })
+            this.#deployAfterRun({ push: 'ok', takedown: true })
         }
     }
 
@@ -2884,7 +2954,7 @@ export class PublicationCenter {
         runs.push(run)
         await run
         if (done.pushed) {
-            void this.#deploy({ push: 'ok', takedown: true })
+            this.#deployAfterRun({ push: 'ok', takedown: true })
         }
     }
 
@@ -2986,7 +3056,7 @@ export class PublicationCenter {
         )
         const pushedThenFailed = this.#takeServedPush()
         if (outcome === undefined && pushedThenFailed) {
-            void this.#deploy({ push: 'ok', takedown: call.tool === 'takedown' })
+            this.#deployAfterRun({ push: 'ok', takedown: call.tool === 'takedown' })
         }
         if (outcome !== undefined) {
             // A push that succeeded starts the deploy, after the check of the
@@ -2996,8 +3066,12 @@ export class PublicationCenter {
             const pushed =
                 call.tool === 'publish' || call.tool === 'unpublish' || call.tool === 'takedown'
             const kind: DeployKind = { push: 'ok', takedown: call.tool === 'takedown' }
-            const deployment = pushed ? this.#deploy(kind) : undefined
-            return deployment === undefined ? outcome : { ...outcome, deploy: startedText(kind) }
+            if (pushed) {
+                this.#deployAfterRun(kind)
+            }
+            return pushed && this.host.deploy !== undefined
+                ? { ...outcome, deploy: startedText(kind) }
+                : outcome
         }
         if (!(failure instanceof Error)) {
             throw new Error(`a ${ACTIVITY_NAMES[this.#state.activity]} runs already: try again`)

@@ -2907,6 +2907,178 @@ async function deployEnd(center: PublicationCenter): Promise<void> {
 
 const live = (kind: DeployKind): DeployReport => reportOfRun(0, `${LIVE_LINE}\n`, kind)
 
+/**
+ * A device whose check after a push waits (issue 231): once armed, its fetch
+ * of the content store holds after the next push, until the test lets it go.
+ */
+function holdingAfterPush(): {
+    wrap: (device: Device) => Device
+    arm: () => void
+    letGo: () => void
+} {
+    let armed = false
+    let pushed = false
+    let held = Promise.resolve()
+    let letGo = (): void => undefined
+    return {
+        arm: () => {
+            armed = true
+            pushed = false
+            held = new Promise<void>((resolve) => {
+                letGo = resolve
+            })
+        },
+        letGo: () => {
+            armed = false
+            letGo()
+        },
+        wrap: (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                commitAndPush: async (...args) => {
+                    await device.store.commitAndPush(...args)
+                    pushed = true
+                },
+                verify: async (fetch) => {
+                    if (armed && pushed) {
+                        await held
+                    }
+                    return await device.store.verify(fetch)
+                }
+            }
+        })
+    }
+}
+
+/** Waits at most `ms` milliseconds until the deploy of the fake was asked. */
+async function deployAsked(fake: { runs: readonly DeployKind[] }, ms = 15_000): Promise<void> {
+    const end = Date.now() + ms
+    while (fake.runs.length === 0 && Date.now() < end) {
+        await Bun.sleep(5)
+    }
+}
+
+describe('the deploy starts at the push (issue 231)', () => {
+    test('a publication deploys at its push, while the check after the run still runs', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const hold = holdingAfterPush()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, hold.wrap)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        hold.arm()
+
+        const publishing = center.publish()
+        await deployAsked(fake)
+
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(center.state.activity).toBe('publishing')
+        hold.letGo()
+        await publishing
+        fake.release()
+        await deployEnd(center)
+        // One deploy: the end of the run asks for no second one.
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+    }, 60_000)
+
+    test('a takedown deploys at its push, with --takedown', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const hold = holdingAfterPush()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, hold.wrap)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        fake.runs.length = 0
+        fake.held = true
+        hold.arm()
+
+        const taking = center.takedown([NOTE])
+        await deployAsked(fake)
+
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: true }])
+        hold.letGo()
+        await taking
+        fake.release()
+        await deployEnd(center)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: true }])
+    }, 60_000)
+
+    test('an agent publication deploys at its push, and gets the report of a deploy that started', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const hold = holdingAfterPush()
+        const { center } = await setUp(stores, true, fake.deploy, undefined, hold.wrap)
+        const planned = await center.serve({
+            tool: 'plan',
+            include: [NOTE],
+            hold: [],
+            remove: [],
+            pair: []
+        })
+        const { id } = JSON.parse(planned.output) as { id: string }
+        hold.arm()
+
+        const serving = center.serve({ tool: 'publish', plan: id })
+        await deployAsked(fake)
+
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        hold.letGo()
+        const outcome = await serving
+        expect(outcome.deploy).toBe(startedText({ push: 'ok', takedown: false }))
+        fake.release()
+        await deployEnd(center)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+    }, 60_000)
+})
+
+describe('a push during a deploy (issue 231)', () => {
+    test('an edit of the guards that pushes during the deploy of a takedown gets one more deploy, and the first one shows no failure', async () => {
+        await using stores = await makeTestStores()
+        let calls = -1
+        // The first deploy after the publication fails when it ends: the copy moved under it.
+        const fake = fakeDeploy((kind) => {
+            calls += 1
+            return calls === 1
+                ? reportOfRun(1, 'the copy of the content store moved during the build', kind)
+                : live(kind)
+        })
+        const marker = memoryMarker()
+        const { center } = await setUp(stores, true, fake.deploy, () => marker)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        calls = 0
+        fake.runs.length = 0
+        fake.held = true
+        await center.takedown([NOTE])
+        await deployAsked(fake)
+
+        const outcome = await center.serve({ tool: 'deny', path: '10 Garden' })
+        expect(outcome.failure).toBeUndefined()
+        fake.held = false
+        fake.release()
+        while (fake.runs.length < 2 || center.state.deployment?.running !== false) {
+            await Bun.sleep(5)
+        }
+
+        expect(fake.runs).toEqual([
+            { push: 'ok', takedown: true },
+            { push: 'ok', takedown: true }
+        ])
+        const lines = center.state.log.map((line) => line.text)
+        expect(lines.filter((line) => line.startsWith('Deploy failed'))).toEqual([])
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.deployment).toMatchObject({ running: false })
+        expect(JSON.stringify(center.state.log)).not.toContain('--takedown')
+    }, 90_000)
+})
+
 describe('the deploy after a push (issue 32, PUB-42)', () => {
     test('a publication deploys after its push, and the center stays usable while it runs', async () => {
         await using stores = await makeTestStores()
@@ -2955,7 +3127,8 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         expect(state.deployment?.running === false ? state.deployment.report.deploy : '').toBe(
             'failed'
         )
-        expect(state.log.at(-1)?.text).toBe(
+        // The deploy starts at the push, so its line can come before the end of the check.
+        expect(state.log.map((line) => line.text)).toContain(
             'Deploy failed (build failed, deploy failed): the deploy gave no result line (exit code 1): read the output of the deploy'
         )
     }, 60_000)
@@ -2974,7 +3147,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
 
         expect(center.state.error).toBeUndefined()
         expect(center.state.queue?.unchanged).toEqual([NOTE])
-        expect(center.state.log.at(-1)?.text).toBe(
+        expect(center.state.log.map((line) => line.text)).toContain(
             'Nothing deployed: nothing was deployed: the folder of the site code is not set'
         )
     }, 60_000)
