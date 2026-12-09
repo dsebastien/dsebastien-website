@@ -101,7 +101,9 @@ function safeWrite(text: string): void {
 process.stdout.on('error', () => undefined)
 process.stderr.on('error', () => undefined)
 const progress = new DeployProgress(
-    progressOptionsOf(process.env, (line) => safeWrite(`${line}\n`))
+    progressOptionsOf(process.env, (line) => {
+        safeWrite(`${line}\n`)
+    })
 )
 
 const OPTIONS = {
