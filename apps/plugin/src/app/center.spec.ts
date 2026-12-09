@@ -33,6 +33,7 @@ import {
     SKIP_REASONS,
     summaryOf,
     toggleRow,
+    toggleRemoval,
     toggleTechnical,
     markUnpublish,
     withheldCardsText
@@ -6759,3 +6760,118 @@ async function storeText(copy: string): Promise<string> {
     }
     return parts.join('\n')
 }
+
+describe('one Publish for add, update and remove (issue 224)', () => {
+    test('a removal ticked from the row menu goes with the ticked notes at the click, and one deploy with the removal follows', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const { copy, center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        fake.runs.length = 0
+        center.choose((queue, choices) =>
+            toggleRemoval(queue, toggleRow(queue, choices, SECOND), NOTE)
+        )
+        expect(center.label()).toBe('Publish: 1 new · Remove 1')
+
+        await center.publish()
+        await deployEnd(center)
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report : undefined
+        expect(report?.report.published).toEqual([SECOND])
+        expect(report?.removals?.takenDown).toEqual([NOTE])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: true }])
+        expect(state.choices.takeDown ?? []).toEqual([])
+        expect(state.queue?.new).toContain(NOTE)
+        expect(center.label()).toBe('Nothing to publish')
+    }, 60_000)
+
+    test('a click with removals only removes the notes, and deploys once with the removal', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const { copy, center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await center.publish()
+        await deployEnd(center)
+        fake.runs.length = 0
+        center.choose((queue, choices) => toggleRemoval(queue, choices, SECOND))
+        expect(center.label()).toBe('Remove 1')
+
+        await center.publish()
+        await deployEnd(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: true }])
+        expect(center.state.queue?.new).toEqual(expect.arrayContaining([SECOND]) as string[])
+    }, 60_000)
+
+    test('a changed note ticked for a removal is not updated: it leaves the site', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        center.choose((queue, choices) => toggleRemoval(queue, choices, NOTE))
+        expect(center.label()).toBe('Remove 1')
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+})
+
+describe('a note whose properties the site cannot read (issue 224)', () => {
+    const BROKEN = '---\ntags: garden\ntitle: Frost\ntags: soil\n---\nThe text.\n'
+    const LINE = 'The properties cannot be read: line 4 has a second `tags`.'
+
+    test('a check shows the note with its line, its box cannot be ticked, and a fix gives the box back', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await writeFile(join(vault, NOTE), BROKEN)
+        await center.check()
+
+        expect(center.state.choices.blocked?.get(NOTE)).toBe(LINE)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        expect(center.label()).toBe('Nothing to publish')
+
+        await writeFile(join(vault, NOTE), '---\ntags: garden\n---\nThe text.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+        for (let wait = 0; wait < 200 && center.state.choices.blocked !== undefined; wait += 1) {
+            await Bun.sleep(5)
+        }
+
+        expect(center.state.choices.blocked).toBeUndefined()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        expect(center.label()).toBe('Publish: 1 new')
+    }, 60_000)
+
+    test('a ticked note broken after the check is left out at the click with one plain line, and the others go', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        // An edit whose event Obsidian never sent.
+        await writeFile(join(vault, NOTE), BROKEN)
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report : undefined
+        expect(report?.report.published).toEqual([SECOND])
+        expect(report?.leftOut).toEqual([`"${NOTE}" was not published. ${LINE}`])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+})

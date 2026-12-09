@@ -11,6 +11,7 @@ import {
     setTicks,
     summaryOf,
     togglePairing,
+    toggleRemoval,
     toggleRow,
     toggleTechnical,
     progressMeter,
@@ -93,7 +94,7 @@ const GROUP_TEXT: Record<RowGroup, string> = {
     unchanged: ''
 }
 
-/** The rows of a published note: the ones that the author can copy the address of or take down. */
+/** The rows of a published note: the ones that the author can copy the address of or remove from the site. */
 const PUBLISHED_GROUPS = new Set<RowGroup>([
     'changed',
     'technical',
@@ -895,13 +896,34 @@ export class PublicationCenterView extends ItemView {
                 open(event.ctrlKey || event.metaKey)
             }
         })
+        // A removal ticked from the menu (issue 224): its mark, in plain words.
+        if (row.removal === true) {
+            line.addClass('vault-publish-removal')
+            const mark = line.createSpan({
+                cls: 'vault-publish-removal-mark',
+                attr: { 'aria-label': 'Removed from the site at the next Publish' }
+            })
+            setIcon(mark, 'trash-2')
+        }
+        // A note that the build cannot read (issue 224): a warning mark and its line.
+        if (row.problem !== undefined) {
+            const mark = line.createSpan({
+                cls: 'vault-publish-problem-mark',
+                attr: { 'aria-label': row.problem }
+            })
+            setIcon(mark, 'alert-triangle')
+        }
         const note =
-            row.pairedWith !== undefined
-                ? `paired with ${row.pairedWith}`
-                : row.group === 'movedEdited' && isCanvasFile(row.path)
-                  ? // A canvas taken off the ignored paths is held too (issue 164).
-                    'moved or taken off the ignored paths, its new text waits for a tick'
-                  : GROUP_TEXT[row.group]
+            row.problem !== undefined
+                ? row.problem
+                : row.removal === true
+                  ? 'removed from the site at the next Publish'
+                  : row.pairedWith !== undefined
+                    ? `paired with ${row.pairedWith}`
+                    : row.group === 'movedEdited' && isCanvasFile(row.path)
+                      ? // A canvas taken off the ignored paths is held too (issue 164).
+                        'moved or taken off the ignored paths, its new text waits for a tick'
+                      : GROUP_TEXT[row.group]
         if (note !== '') {
             line.createSpan({ cls: 'vault-publish-note', text: note })
         }
@@ -1023,18 +1045,19 @@ export class PublicationCenterView extends ItemView {
                     })
             )
         }
+        // One Publish for add, update and remove (issue 224): the removal is
+        // a tick of the row, and a second click unticks it.
         if (PUBLISHED_GROUPS.has(row.group) || row.group === 'unpublishedUnderGuard') {
             menu.addSeparator()
             menu.addItem((item) =>
                 item
-                    .setTitle('Take down now…')
+                    .setTitle('Remove from the site')
                     .setIcon('trash-2')
-                    .setWarning(true)
+                    .setChecked(row.removal === true)
+                    .setWarning(row.removal !== true)
                     .onClick(() => {
-                        const stored = center.storePathOf(row.path)
-                        new TakedownModal(this.app, row.path, stored, () => {
-                            void center.takedown([row.path], [stored])
-                        }).open()
+                        this.#changed()
+                        center.choose((queue, choices) => toggleRemoval(queue, choices, row.path))
                     })
             )
         }
@@ -1606,7 +1629,7 @@ export class PublicationCenterView extends ItemView {
         const panel = this.#panels.createDiv({ cls: 'vault-publish-panel vault-publish-report' })
         const head = panel.createDiv({ cls: 'vault-publish-section-title' })
         head.createSpan({
-            text: report.kind === 'publication' ? 'Publication report' : 'Takedown report'
+            text: 'Publication report'
         })
         const close = head.createEl('button', { text: 'Close' })
         close.addEventListener('click', () => {
@@ -1628,6 +1651,8 @@ export class PublicationCenterView extends ItemView {
                       // The ticked notes that could not go, in plain words (issue 223).
                       ['Not published', (report.leftOut ?? []).map(isolateNames)],
                       ['Removed', report.report.removed],
+                      // The removals of the same click (issue 224).
+                      ['Removed from the site', report.removals?.takenDown ?? []],
                       ['Forced removals', report.report.forcedRemoved],
                       [
                           'Attachments that left the site',
@@ -1659,11 +1684,7 @@ export class PublicationCenterView extends ItemView {
                       ]
                   ]
                 : [
-                      ['Taken down (404 after the next build)', report.report.takenDown],
-                      [
-                          'Storage warnings (a file can still be public)',
-                          report.report.storageWarnings.map((one) => `${one.path}: ${one.message}`)
-                      ],
+                      ['Removed from the site', report.report.takenDown],
                       [
                           'Warnings',
                           report.report.warnings.map((one) => `${one.path}: ${one.message}`)
@@ -1832,63 +1853,6 @@ export class PublicationCenterView extends ItemView {
         for (const line of [...log].reverse()) {
             this.#log.createDiv({ text: `${line.time} ${isolateNames(line.text)}` })
         }
-    }
-}
-
-/** The dialog of a takedown (decision R67): the note, what goes, what stays, one button. */
-export class TakedownModal extends Modal {
-    /**
-     * @param path the vault path of the note
-     * @param stored the path of the note in the content store: its old path while its move waits for a publication
-     */
-    constructor(
-        app: App,
-        private readonly path: string,
-        private readonly stored: string,
-        private readonly confirm: () => void
-    ) {
-        super(app)
-    }
-
-    override onOpen(): void {
-        this.setTitle('Take down this note now?')
-        const { contentEl } = this
-        contentEl.createEl('p', {
-            cls: 'vault-publish-path',
-            text: this.path,
-            attr: { dir: 'auto' }
-        })
-        if (this.stored !== this.path) {
-            contentEl.createEl('p', {
-                text: `It is published at its old path "${this.stored}": its move waits for the next publication. The takedown removes it there.`
-            })
-        }
-        contentEl.createEl('p', {
-            text: 'If the content store has the note, it leaves it at once, with no plan: its page, its Markdown, its manifest entry with its former paths, and the attachments that no other published note uses. After the next build, every address of the note answers 404, with no redirect. A note that was never published is refused, and nothing changes.'
-        })
-        contentEl.createEl('p', {
-            text: 'Copies in the caches of browsers and at crawlers cannot be recalled, and the text stays in the history of the content store.'
-        })
-        new Setting(contentEl)
-            .addButton((button) =>
-                button.setButtonText('Cancel').onClick(() => {
-                    this.close()
-                })
-            )
-            .addButton((button) =>
-                button
-                    .setButtonText('Take down')
-                    .setDestructive()
-                    .setCta()
-                    .onClick(() => {
-                        this.close()
-                        this.confirm()
-                    })
-            )
-    }
-
-    override onClose(): void {
-        this.contentEl.empty()
     }
 }
 

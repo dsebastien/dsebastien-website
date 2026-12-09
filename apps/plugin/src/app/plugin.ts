@@ -61,7 +61,7 @@ import type { DeviceSettings } from './settings.ts'
 import { serializerLists } from './serializer.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
-import { confirmSetting, PublicationCenterView, TakedownModal, VIEW_TYPE } from './view.ts'
+import { confirmSetting, PublicationCenterView, VIEW_TYPE } from './view.ts'
 
 /**
  * The Obsidian plugin of the publishing tool.
@@ -561,24 +561,6 @@ export class VaultPublishPlugin extends Plugin {
                             ? `"${path}" was already marked for its unpublish`
                             : `"${path}" is marked: the next publication of the publication center unpublishes it. Obsidian does not keep the mark when it closes.`
                     )
-                }
-                return true
-            }
-        })
-        this.addCommand({
-            id: 'take-down-open-note',
-            name: 'Take down the open note now',
-            checkCallback: (checking) => {
-                // On for the Obsidian path of twins too, as before issue 114.
-                const path = this.#openNote() ?? this.#activePath()
-                if (path === undefined) {
-                    return false
-                }
-                if (!checking) {
-                    const stored = this.center.storePathOf(path)
-                    new TakedownModal(this.app, path, stored, () => {
-                        void this.center.takedown([path], [stored])
-                    }).open()
                 }
                 return true
             }

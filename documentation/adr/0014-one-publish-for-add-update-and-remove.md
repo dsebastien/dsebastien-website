@@ -1,0 +1,9 @@
+# One Publish for add, update and remove
+
+The publication center had two actions: Publish for the ticked additions and updates, and "Take down now…" for an urgent and complete removal, with a dialog, its own run and its own deploy. A takedown from the list "Unchanged" ran at once, held the center until it ended, and left a technical line in the center after a restart. The author compared it with Obsidian Publish, where he picks what to add, update and remove, and clicks one button.
+
+Considered: keep the takedown as an urgent action beside Publish. Rejected by the author (issue 224, 2026-12-09): two ways to change the site, and a removal that locks the lists. Considered: a removal as a new kind of the plan, in both implementations of the logic. Rejected for this step: the takedown of the logic already removes everything, and the order of two runs inside one click gives the same result with no change of the parity rule.
+
+Chosen (decisions of the author of 2026-12-09, issue 224): "Take down now…" leaves every menu and the command of the open note. The menu of a published row ticks its removal ("Remove from the site", a toggle); the row gets a mark and the publish button counts it ("Publish: 3 new · Remove 1"). The click on Publish runs the takedown of the ticked removals first, then the publication of the ticks, in one activity; the deploy of the takedown waits for the push of the publication, so one deploy with the removal carries both. A removal happens only when the author ticks it (rule 19). The `takedown` tool of the command line program and of an agent stays.
+
+Consequence: business rule 16 says that a removal is part of a publication in the center. The report of the click names the removed notes under the publication. A failure of the removals stops the click before the publication, with the ticks intact.

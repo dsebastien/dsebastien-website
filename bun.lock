@@ -37,6 +37,7 @@
       "dependencies": {
         "@dsebastien-website/deploy-progress": "workspace:*",
         "@dsebastien-website/resolver": "workspace:*",
+        "yaml": "2.9.1",
       },
       "devDependencies": {
         "obsidian": "1.14.4",

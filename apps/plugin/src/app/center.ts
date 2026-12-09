@@ -23,7 +23,9 @@ import {
     isEmptyPlan,
     NO_CHOICES,
     planOfChoices,
+    labelOf,
     reconcile,
+    removalsOf,
     selectionOf,
     skippedReasons,
     stateOfNote
@@ -33,6 +35,7 @@ import { SelectionError } from '../publishing/plan.ts'
 import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
 import { IGNORE_PROPERTY } from '../publishing/guards.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
+import { propertiesProblem } from './properties.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
 import { compareCodePoints, sortByCodePoint } from '../publishing/order.ts'
 import type { EditEvent } from '../publishing/edits.ts'
@@ -401,6 +404,8 @@ export type Report =
           readonly heldCanvases?: readonly { readonly path: string; readonly reason: string }[]
           /** Where this publication went, as read at its click (issue 154). */
           readonly destination?: Destination
+          /** The notes ticked for a removal that the same click removed (issue 224). */
+          readonly removals?: TakedownReport
           /** The refresh of the frozen lists after the run (R84), when it ended. */
           readonly lists?: ListsAfterRun
       }
@@ -902,6 +907,15 @@ function countsOf(report: PublicationReport): string {
  */
 const CLICK_PLANS = 8
 
+/** The notes whose properties a check reads at once (issue 224). */
+const PROPERTY_READS = 32
+
+/** The choices with these notes that the build cannot read, and no key when there is none (issue 224). */
+function withBlocked(choices: Choices, blocked: ReadonlyMap<string, string>): Choices {
+    const { blocked: _old, ...rest } = choices
+    return blocked.size === 0 ? rest : { ...rest, blocked }
+}
+
 /** The message of a publication whose ticked notes have nothing left to publish (issue 223). */
 const NOTHING_LEFT = 'Nothing was published: the ticked notes have no change to publish any more.'
 
@@ -1273,6 +1287,10 @@ export class PublicationCenter {
     readonly #served = { pushed: false }
     /** The deploy that waits for the end of the current one: one for every push that came meanwhile. */
     #pendingDeploy: PendingDeploy | undefined
+    /** True while the removals of a click run: the deploy of their push waits (issue 224). */
+    #holdingDeploys = false
+    /** The deploy that the removals of a click held, for the push of its publication. */
+    #heldDeploy: DeployKind | undefined
     /** The plan of the last queue and choices: a render asks for it more than one time. */
     #counted:
         | {
@@ -1343,7 +1361,10 @@ export class PublicationCenter {
     /** The label of the publish button. */
     label(): string {
         const counted = this.plan()
-        return counted === undefined ? 'Check first' : describePlan(counted)
+        const { queue, choices } = this.#state
+        return counted === undefined || queue === undefined
+            ? 'Check first'
+            : labelOf(counted, removalsOf(queue, choices))
     }
 
     /**
@@ -1355,6 +1376,8 @@ export class PublicationCenter {
      * that write, no edit.
      */
     noteChanged(path: string, stat?: FileStat): void {
+        // The box of a note whose properties were fixed comes back at once (issue 224).
+        void this.#recheckProperties(path)
         // While the lists are refreshed, the events wait: after the refresh,
         // one event of each write that it reports is that write.
         if (this.#duringRefresh !== undefined) {
@@ -2185,7 +2208,7 @@ export class PublicationCenter {
             if (rows !== undefined) {
                 this.#set({ publication: { rows: rowsSaved(rows) } })
             }
-            void this.#deploy({ push: 'ok', takedown: run === 'takedown' })
+            this.#deployAtPush({ push: 'ok', takedown: run === 'takedown' })
         }
         try {
             const result = await work().finally(() => {
@@ -2240,6 +2263,117 @@ export class PublicationCenter {
             `the whole write: ${durationText(ended - started)}`
         ]
         console.warn(['Vault Publish: write timings', ...lines].join('\n'))
+    }
+
+    /**
+     * Starts the deploy of a push (issue 231). While the removals of a click
+     * run, their deploy waits for the push of the publication of the same
+     * click: one deploy carries both (issue 224).
+     */
+    #deployAtPush(kind: DeployKind): void {
+        const held = this.#heldDeploy
+        const merged: DeployKind =
+            held === undefined ? kind : { push: 'ok', takedown: held.takedown || kind.takedown }
+        if (this.#holdingDeploys) {
+            this.#heldDeploy = merged
+            return
+        }
+        this.#heldDeploy = undefined
+        void this.#deploy(merged)
+    }
+
+    /** Starts the deploy that the removals of a click held, when no push of the click started it. */
+    #flushHeldDeploy(): void {
+        const held = this.#heldDeploy
+        this.#heldDeploy = undefined
+        this.#holdingDeploys = false
+        if (held !== undefined) {
+            void this.#deploy(held)
+        }
+    }
+
+    /**
+     * The notes of these paths whose properties the build of the site cannot
+     * read, with one plain line each (issue 224). A note that cannot be read
+     * now is left to the publication, which says why. The technical text goes
+     * to the console (rule 23).
+     */
+    async #blockedOf(
+        vault: Device['vault'],
+        paths: readonly string[]
+    ): Promise<Map<string, string>> {
+        const blocked = new Map<string, string>()
+        const notes = paths.filter((path) => !isCanvasFile(path))
+        for (let at = 0; at < notes.length; at += PROPERTY_READS) {
+            await Promise.all(
+                notes.slice(at, at + PROPERTY_READS).map(async (path) => {
+                    const text = await vault.read(path).catch(() => undefined)
+                    const problem = text === undefined ? undefined : propertiesProblem(text)
+                    if (problem !== undefined) {
+                        console.warn(`Vault Publish: "${path}": ${problem}`)
+                        blocked.set(path, problem)
+                    }
+                })
+            )
+        }
+        return blocked
+    }
+
+    /**
+     * The ticked notes whose properties the build cannot read at the click
+     * (issue 224), with one plain line each: an edit after the check, whose
+     * event can come late or never.
+     */
+    async #brokenTicks(queue: PublicationQueue, choices: Choices): Promise<Map<string, string>> {
+        const { edits, guardedEntries, openHashes } = this.#state
+        const plan = planOfChoices(queue, choices, edits ?? [], guardedEntries ?? [], openHashes)
+        const known = choices.blocked ?? new Map<string, string>()
+        const paths = [
+            ...plan.publish,
+            ...plan.update,
+            ...[...this.#moved].filter(([, ticks]) => ticks.publish).map(([path]) => path)
+        ].filter((path) => !known.has(path))
+        if (paths.length === 0) {
+            return new Map()
+        }
+        let vault: Device['vault']
+        try {
+            vault = this.host.device().vault
+        } catch {
+            return new Map()
+        }
+        return await this.#blockedOf(vault, sortByCodePoint([...new Set(paths)]))
+    }
+
+    /** Reads the properties of a new or changed note again after an edit (issue 224). */
+    async #recheckProperties(path: string): Promise<void> {
+        const { queue } = this.#state
+        if (
+            queue === undefined ||
+            isCanvasFile(path) ||
+            (!queue.new.includes(path) && !queue.changed.includes(path))
+        ) {
+            return
+        }
+        let vault: Device['vault']
+        try {
+            vault = this.host.device().vault
+        } catch {
+            return
+        }
+        const found = await this.#blockedOf(vault, [path])
+        const { choices } = this.#state
+        const problem = found.get(path)
+        if (choices.blocked?.get(path) === problem) {
+            return
+        }
+        const next = new Map(choices.blocked ?? [])
+        if (problem === undefined) {
+            next.delete(path)
+        } else {
+            next.set(path, problem)
+        }
+        this.#set({ choices: withBlocked(choices, next) })
     }
 
     /** Writes the entry of a takedown before its push. A marker that cannot be written is logged. */
@@ -2988,6 +3122,9 @@ export class PublicationCenter {
         for (const path of publicationReaders) {
             this.#seen?.reader(path)
         }
+        // The new and changed notes whose properties the build of the site
+        // cannot read: they cannot be ticked (issue 224).
+        const blocked = await this.#blockedOf(device.vault, [...queue.new, ...queue.changed])
         this.#fresh = true
         // The note types are ready again: the line goes, and so does the retry (issue 219).
         this.#ready()
@@ -3013,7 +3150,7 @@ export class PublicationCenter {
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
             // The choices that the author made on the last known lists too.
-            choices: reconcile(queue, ticks)
+            choices: withBlocked(reconcile(queue, ticks), blocked)
         })
         if (this.#state.listsAsOf !== undefined) {
             const { listsAsOf: _known, ...rest } = this.#state
@@ -3146,28 +3283,98 @@ export class PublicationCenter {
     async publish(clickedAt?: number): Promise<void> {
         // Set by the work of the run: the push succeeded.
         const done = { pushed: false }
+        const removed = { pushed: false }
         await this.#run(
             'publishing',
             'Publication',
             async () => {
+                // The notes ticked for a removal leave first, in the same run
+                // (issue 224): the publication then sees them as never
+                // published, and one deploy carries both.
+                // The ticks of the click: a tick given while the removals run
+                // waits for the next publication.
+                const clicked = this.#state.choices
+                const publishes = this.#publicationTicked()
+                const ticked =
+                    this.#state.queue === undefined ? [] : removalsOf(this.#state.queue, clicked)
+                const removals =
+                    ticked.length === 0 ? undefined : await this.#removeTicked(ticked, removed)
+                if (removals !== undefined && !publishes) {
+                    this.#dropRemovals(removals.paths)
+                    return
+                }
                 // A publication waits by itself while Obsidian indexes the
                 // notes (issue 219): nothing was written before the question.
-                for (;;) {
-                    try {
-                        await this.#publishOnce(done, clickedAt)
-                        return
-                    } catch (error) {
-                        if (!(await this.#waitForIndex(error))) {
-                            throw error
+                // The ticks of the removals stay during it: they keep the
+                // removed notes out of its plan.
+                try {
+                    for (;;) {
+                        try {
+                            await this.#publishOnce(
+                                done,
+                                clickedAt,
+                                removals === undefined ? undefined : clicked
+                            )
+                            break
+                        } catch (error) {
+                            if (!(await this.#waitForIndex(error))) {
+                                throw error
+                            }
                         }
                     }
+                } finally {
+                    this.#dropRemovals(removals?.paths ?? [])
+                }
+                const { report } = this.#state
+                if (removals !== undefined && report?.kind === 'publication') {
+                    this.#set({ report: { ...report, removals: removals.report } })
                 }
             },
             'author'
-        )
-        if (done.pushed) {
-            this.#deployAfterRun({ push: 'ok', takedown: false })
+        ).finally(() => {
+            this.#flushHeldDeploy()
+        })
+        if (done.pushed || removed.pushed) {
+            this.#deployAfterRun({ push: 'ok', takedown: removed.pushed })
         }
+    }
+
+    /** True when the ticks of the author publish, update, unpublish or move a note: the plan of the label is not empty. */
+    #publicationTicked(): boolean {
+        const counted = this.plan()
+        return counted !== undefined && !isEmptyPlan(counted)
+    }
+
+    /**
+     * The removals that the author ticked from the row menu (issue 224):
+     * each note leaves the content store with everything derived from it,
+     * as a takedown. Their deploy waits for the push of the publication of
+     * the same click. The ticks go once the removal is done. `undefined`
+     * when no removal is ticked.
+     */
+    async #removeTicked(
+        removals: readonly string[],
+        removed: { pushed: boolean }
+    ): Promise<{ report: TakedownReport; paths: readonly string[] }> {
+        this.#holdingDeploys = true
+        try {
+            const report = await this.#takedownWork(removals, undefined, removed, true)
+            return { report, paths: removals }
+        } finally {
+            this.#holdingDeploys = false
+        }
+    }
+
+    /** The ticks of the removals that are done go (issue 224). */
+    #dropRemovals(removed: readonly string[]): void {
+        const gone = new Set(removed)
+        const { choices } = this.#state
+        if (choices.takeDown === undefined || removed.length === 0) {
+            return
+        }
+        this.#set({
+            choices: { ...choices, takeDown: choices.takeDown.filter((path) => !gone.has(path)) }
+        })
     }
 
     /**
@@ -3177,11 +3384,31 @@ export class PublicationCenter {
      * with a plain line, and a note that the author did not tick waits for
      * the next publication.
      */
-    async #publishOnce(done: { pushed: boolean }, clickedAt: number | undefined): Promise<void> {
-        const { queue, choices, edits, guardedEntries, openHashes } = this.#state
+    async #publishOnce(
+        done: { pushed: boolean },
+        clickedAt: number | undefined,
+        atClick?: Choices
+    ): Promise<void> {
+        const { queue, edits, guardedEntries, openHashes } = this.#state
         if (queue === undefined) {
             throw new Error('check the vault first')
         }
+        // The choices of the click, when the removals of the click ran first (issue 224).
+        const clicked = atClick === undefined ? this.#state.choices : reconcile(queue, atClick)
+        // A ticked note whose properties the build cannot read at the click
+        // is left out with one plain line; the others go (issue 224).
+        const brokenAtClick = await this.#brokenTicks(queue, clicked)
+        const choices =
+            brokenAtClick.size === 0
+                ? clicked
+                : withBlocked(clicked, new Map([...(clicked.blocked ?? []), ...brokenAtClick]))
+        if (brokenAtClick.size > 0) {
+            this.#set({ choices: withBlocked(this.#state.choices, choices.blocked ?? new Map()) })
+        }
+        const unreadable: LeftOut[] = [...brokenAtClick].map(([path, problem]) => ({
+            path,
+            text: `"${path}" was not published. ${problem}`
+        }))
         // A publication never runs from the last known lists (R121).
         if (this.#state.listsAsOf !== undefined) {
             throw new Error(STALE_LISTS)
@@ -3217,6 +3444,7 @@ export class PublicationCenter {
                 ticked,
                 tries
             )
+            left.unshift(...unreadable)
             left.push(...(await this.#gone(ticked, stored, left, movedFrom)))
             const leftOut = left.map((one) => one.text)
             for (const line of leftOut) {
@@ -3361,7 +3589,9 @@ export class PublicationCenter {
         await this.#run(
             'taking down',
             'Takedown',
-            () => this.#takedownWork(paths, shown, done),
+            async () => {
+                await this.#takedownWork(paths, shown, done)
+            },
             'author'
         )
         if (done.pushed) {
@@ -3420,8 +3650,9 @@ export class PublicationCenter {
     async #takedownWork(
         paths: readonly string[],
         shown: readonly string[] | undefined,
-        done: { pushed: boolean }
-    ): Promise<void> {
+        done: { pushed: boolean },
+        ticked = false
+    ): Promise<TakedownReport> {
         const device = this.#device()
         // The queue tells where a note is in the content store: after a
         // run that changed the copy, it is checked again first.
@@ -3465,12 +3696,21 @@ export class PublicationCenter {
         this.#set({ report: { kind: 'takedown', report, addresses: [] } })
         this.#log(`Takedown done: ${String(report.takenDown.length)} taken down`)
         this.#oweRefresh(device, [], report.propertyRemoved)
+        if (ticked) {
+            // A removal of a click says nothing of the storage (rule 23):
+            // every deploy deletes the files of every removal again.
+            for (const warning of report.storageWarnings) {
+                console.warn(`Vault Publish: ${warning.path}: ${warning.message}`)
+            }
+            return report
+        }
         if (report.storageWarnings.length > 0) {
             // A file that stays in the storage can still be public (issue 38).
             throw new Error(
                 `The note was taken down, but the attachment storage gave warnings: a file can still be public. Take the note down again, or delete these files by hand: ${report.storageWarnings.map((one) => `${one.path}: ${one.message}`).join('. ')}`
             )
         }
+        return report
     }
 
     /**

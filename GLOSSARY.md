@@ -106,7 +106,7 @@ _Avoid_: dry run (the act that gives a publication plan)
 The result of a publication, shown to the author: what is live, what failed, and the warnings.
 
 **Publication center**:
-The view of the plugin where the author reviews the publication queue, ticks what goes live, and starts a publication, an unpublish or a takedown.
+The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224).
 
 **Check**:
 The read of the vault and of the copy of the content store that fills the lists of the publication center. It tests its prerequisites first (the settings of the device, the Obsidian Starter Kit, the folder of the attachment storage), so a missing one stops it before the vault is read. It checks the copy one time, with its fetch, before it reads a file of the copy. While it runs, the publication center shows its step, its count when the step has one, and the time since its start, also when the view opens again. A second request of a check while one runs joins it and gets its result.
@@ -116,8 +116,8 @@ _Avoid_: scan (the part of a check that reads the notes), refresh (the button th
 To remove a published note from the site through a normal publication.
 
 **Takedown**:
-The immediate and complete removal of a published or unpublished note and of everything derived from it, with no plan. Its addresses answer 404. Its push removes the note from the content store; the deploy with `--takedown` that follows completes it on the site and in the object storage. Until a release that holds it is live, a marker keeps the takedown waiting, and every deploy runs with `--takedown`.
-_Avoid_: unpublish (which waits for a publication)
+The immediate and complete removal of a published or unpublished note and of everything derived from it, with no plan. Its addresses answer 404. Its push removes the note from the content store; the deploy with `--takedown` that follows completes it on the site and in the object storage. Until a release that holds it is live, a marker keeps the takedown waiting, and every deploy runs with `--takedown`. In the publication center, the author ticks it on the row of a published note ("Remove from the site"), and the click on Publish does it in the same run as the additions and the updates (a removal, ADR 0014).
+_Avoid_: unpublish (which leaves an answer 410)
 
 **Forced removal**:
 The removal of a published note that came under a guard. Every publication does it, whatever the author selects, and it removes everything as a takedown does.

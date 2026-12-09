@@ -23,7 +23,10 @@ import {
     progressStepText,
     progressText,
     lastKnownText,
-    withheldCardsText
+    withheldCardsText,
+    labelOf,
+    removalsOf,
+    toggleRemoval
 } from './center.ts'
 import type { Choices, Row } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
@@ -940,6 +943,122 @@ describe('the state of a canvas that a confirmed unignore holds (issue 164)', ()
         )
         expect(stateOfNote(queue, NO_CHOICES, 'New place.md', false).label).toBe(
             'Live: moves to this path at the next publication, and its new text waits for a tick'
+        )
+    })
+})
+
+describe('a removal ticked from the row menu (issue 224)', () => {
+    test('toggles on every published row, and a second click unticks it', () => {
+        let choices = toggleRemoval(QUEUE, NO_CHOICES, 'Garden/Stable.md')
+        choices = toggleRemoval(QUEUE, choices, 'Garden/Edited.md')
+        choices = toggleRemoval(QUEUE, choices, 'Garden/Gone.md')
+        expect(removalsOf(QUEUE, choices)).toEqual([
+            'Garden/Edited.md',
+            'Garden/Gone.md',
+            'Garden/Stable.md'
+        ])
+        choices = toggleRemoval(QUEUE, choices, 'Garden/Stable.md')
+        expect(removalsOf(QUEUE, choices)).toEqual(['Garden/Edited.md', 'Garden/Gone.md'])
+    })
+
+    test('a note that was never published cannot be ticked for a removal', () => {
+        expect(toggleRemoval(QUEUE, NO_CHOICES, 'Drafts/Idea.md')).toBe(NO_CHOICES)
+    })
+
+    test('a note ticked for a removal is neither published nor unpublished by the publication', () => {
+        let choices = markUnpublish(QUEUE, NO_CHOICES, 'Garden/Stable.md')
+        choices = toggleRemoval(QUEUE, choices, 'Garden/Stable.md')
+        choices = toggleRemoval(QUEUE, choices, 'Garden/Edited.md')
+        choices = toggleRemoval(QUEUE, choices, 'Garden/Linked.md')
+        expect(selectionOf(QUEUE, choices)).toEqual({
+            accept: [],
+            include: [],
+            hold: ['Garden/Edited.md', 'Garden/Linked.md'],
+            remove: [],
+            pair: []
+        })
+        expect(planOfChoices(QUEUE, choices, [], [])).toMatchObject({ update: [], remove: [] })
+    })
+
+    test('the row carries a removal mark, and is no tick of the publication', () => {
+        const choices = toggleRemoval(
+            QUEUE,
+            toggleRemoval(QUEUE, NO_CHOICES, 'Garden/Edited.md'),
+            'Garden/Stable.md'
+        )
+        const rows = rowsOf(QUEUE, choices)
+        expect(rows.changed.find((one) => one.path === 'Garden/Edited.md')).toMatchObject({
+            removal: true,
+            ticked: false
+        })
+        expect(rows.unchanged.find((one) => one.path === 'Garden/Stable.md')).toMatchObject({
+            removal: true
+        })
+        expect(
+            rows.unchanged.find((one) => one.path === 'Garden/Moved.md')?.removal
+        ).toBeUndefined()
+    })
+
+    test('the publish button counts the removals', () => {
+        const one = toggleRemoval(QUEUE, NO_CHOICES, 'Garden/Stable.md')
+        expect(labelOf(planOfChoices(QUEUE, one, [], []), removalsOf(QUEUE, one))).toBe(
+            'Publish: 2 updates, 2 forced removals, 1 move · Remove 1'
+        )
+        const empty = queueOf({ unchanged: ['Garden/Stable.md'] })
+        const only = toggleRemoval(empty, NO_CHOICES, 'Garden/Stable.md')
+        expect(labelOf(planOfChoices(empty, only, [], []), removalsOf(empty, only))).toBe(
+            'Remove 1'
+        )
+        expect(labelOf(planOfChoices(empty, NO_CHOICES, [], []), [])).toBe('Nothing to publish')
+    })
+
+    test('a check keeps the removals of the notes that are still published', () => {
+        const choices = toggleRemoval(QUEUE, NO_CHOICES, 'Garden/Stable.md')
+        const later = queueOf({ new: ['Garden/Stable.md'] })
+        expect(removalsOf(later, reconcile(later, choices))).toEqual([])
+        expect(removalsOf(QUEUE, reconcile(QUEUE, choices))).toEqual(['Garden/Stable.md'])
+    })
+})
+
+describe('a note whose properties the site cannot read (issue 224)', () => {
+    const blocked = new Map([
+        ['Drafts/Idea.md', 'The properties cannot be read: line 4 has a second `tags`.'],
+        ['Garden/Edited.md', 'The properties cannot be read: line 2 is not valid.'],
+        ['Garden/Linked.md', 'The properties cannot be read: line 3 is not valid.']
+    ])
+
+    test('is never part of the plan, also when the author ticked it', () => {
+        let choices = toggleRow(QUEUE, NO_CHOICES, 'Drafts/Idea.md')
+        choices = { ...choices, blocked }
+        expect(selectionOf(QUEUE, choices)).toEqual({
+            accept: [],
+            include: [],
+            hold: ['Garden/Edited.md', 'Garden/Linked.md'],
+            remove: [],
+            pair: []
+        })
+        expect(planOfChoices(QUEUE, choices, [], [])).toMatchObject({ publish: [], update: [] })
+    })
+
+    test('its row has a warning line and a box that cannot be ticked', () => {
+        const rows = rowsOf(QUEUE, { ...toggleRow(QUEUE, NO_CHOICES, 'Drafts/Idea.md'), blocked })
+        expect(rows.new.find((one) => one.path === 'Drafts/Idea.md')).toMatchObject({
+            ticked: false,
+            locked: true,
+            problem: 'The properties cannot be read: line 4 has a second `tags`.'
+        })
+        expect(rows.changed.find((one) => one.path === 'Garden/Edited.md')).toMatchObject({
+            ticked: false,
+            locked: true
+        })
+        expect(toggleRow(QUEUE, { ...NO_CHOICES, blocked }, 'Drafts/Idea.md').include).toEqual([])
+    })
+
+    test('the box comes back with the tick of the author once the note is fixed', () => {
+        const ticked = { ...toggleRow(QUEUE, NO_CHOICES, 'Drafts/Idea.md'), blocked }
+        const fixed = { ...ticked, blocked: new Map<string, string>() }
+        expect(rowsOf(QUEUE, fixed).new.find((one) => one.path === 'Drafts/Idea.md')).toMatchObject(
+            { ticked: true, locked: false }
         )
     })
 })

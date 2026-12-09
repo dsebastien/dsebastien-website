@@ -32,6 +32,19 @@ export interface Choices {
     readonly unpublish: readonly string[]
     /** The confirmed pairings, and the pairings by hand (PUB-62, PUB-96). */
     readonly pair: readonly Move[]
+    /**
+     * The published notes that the author ticked for a removal from the row
+     * menu (issue 224): the click on Publish removes everything of them, as
+     * a takedown, in the same run as the additions and the updates.
+     */
+    readonly takeDown?: readonly string[]
+    /**
+     * The new and changed notes whose properties the build of the site
+     * cannot read, with one plain line each (issue 224). The center sets
+     * them at each check and at each edit: such a note cannot be ticked, and
+     * its tick comes back once it is fixed.
+     */
+    readonly blocked?: ReadonlyMap<string, string>
 }
 
 /** No tick changed: the default selection. */
@@ -65,6 +78,61 @@ function pairsOf(queue: QueueLists, choices: Choices): Move[] {
     return pairs
 }
 
+/**
+ * The notes that the author can tick for a removal (issue 224): every note
+ * with a published or unpublished entry in the content store.
+ */
+function removableOf(queue: QueueLists): Set<string> {
+    return new Set([
+        ...queue.changed,
+        ...queue.unchanged,
+        ...queue.toRemove,
+        ...queue.unpublishedUnderGuard
+    ])
+}
+
+/** The notes ticked for a removal that the queue still allows, sorted by path (issue 224). */
+export function removalsOf(queue: QueueLists, choices: Choices): string[] {
+    const removable = removableOf(queue)
+    return sortByCodePoint(
+        [...new Set(choices.takeDown ?? [])].filter((path) => removable.has(path))
+    )
+}
+
+/**
+ * The choices after the menu item "Remove from the site" of a row (issue
+ * 224): it ticks the removal of a published note, and a second click
+ * unticks it. A removal wins over a tick and a mark for the unpublish.
+ */
+export function toggleRemoval(queue: QueueLists, choices: Choices, path: string): Choices {
+    if (!removableOf(queue).has(path)) {
+        return choices
+    }
+    const ticked = choices.takeDown ?? []
+    if (ticked.includes(path)) {
+        return { ...choices, takeDown: without(ticked, path) }
+    }
+    return {
+        ...choices,
+        include: without(choices.include, path),
+        unpublish: without(choices.unpublish, path),
+        pair: choices.pair.filter((one) => one.from !== path && one.to !== path),
+        takeDown: [...ticked, path]
+    }
+}
+
+/**
+ * The label of the publish button (issue 224): what the plan does, and the
+ * count of the removals ("Publish: 3 new · Remove 1").
+ */
+export function labelOf(plan: PublicationPlan, removals: readonly string[]): string {
+    if (removals.length === 0) {
+        return describePlan(plan)
+    }
+    const remove = `Remove ${removals.length.toLocaleString('en-US')}`
+    return isEmptyPlan(plan) ? remove : `${describePlan(plan)} · ${remove}`
+}
+
 /** The published notes that the author can unpublish: not the forced removals. */
 function publishedOf(queue: QueueLists): Set<string> {
     return new Set([...queue.changed, ...queue.unchanged, ...queue.missing])
@@ -94,20 +162,35 @@ function includableOf(queue: QueueLists): Set<string> {
 
 /** The selection of the choices, for `plan` of the logic. Each list is sorted by path. */
 export function selectionOf(queue: QueueLists, choices: Choices): NormalSelection {
-    const pairs = pairsOf(queue, choices)
+    // A note that the build cannot read is no pairing of a plan (issue 224).
+    const pairs = pairsOf(queue, choices).filter(
+        (pairing) => choices.blocked?.has(pairing.to) !== true
+    )
     const pairFrom = new Set(pairs.map((pairing) => pairing.from))
     const pairTo = new Set(pairs.map((pairing) => pairing.to))
     const candidates = includableOf(queue)
     const published = publishedOf(queue)
+    // A note ticked for a removal leaves with its own step (issue 224): the
+    // publication neither publishes nor unpublishes it.
+    const removals = new Set(removalsOf(queue, choices))
     const remove = new Set(
-        choices.unpublish.filter((path) => published.has(path) && !pairFrom.has(path))
+        choices.unpublish.filter(
+            (path) => published.has(path) && !pairFrom.has(path) && !removals.has(path)
+        )
     )
     const edited = new Set(editedOf(queue))
+    const technical = new Set(queue.technicalUpdates)
     const ticked = new Set(choices.include)
+    // A note that the build cannot read is never part of a plan (issue 224).
+    const blocked = new Set(choices.blocked?.keys() ?? [])
     const hold = [
+        ...[...blocked].filter((path) => edited.has(path) || technical.has(path)),
         ...choices.hold.filter((path) => edited.has(path)),
         // A ticked moved note wins over the hold of the technical updates.
-        ...(choices.holdTechnical ? queue.technicalUpdates.filter((path) => !ticked.has(path)) : [])
+        ...(choices.holdTechnical
+            ? queue.technicalUpdates.filter((path) => !ticked.has(path))
+            : []),
+        ...[...removals].filter((path) => edited.has(path) || technical.has(path))
     ].filter((path) => !remove.has(path))
     return {
         // The view never needs accept: the face plugin applies every plan (rule 10).
@@ -116,7 +199,12 @@ export function selectionOf(queue: QueueLists, choices: Choices): NormalSelectio
             ...new Set(
                 // A mark for the unpublish wins over a tick of the same note.
                 choices.include.filter(
-                    (path) => candidates.has(path) && !pairTo.has(path) && !remove.has(path)
+                    (path) =>
+                        candidates.has(path) &&
+                        !pairTo.has(path) &&
+                        !remove.has(path) &&
+                        !removals.has(path) &&
+                        !blocked.has(path)
                 )
             )
         ]),
@@ -233,6 +321,10 @@ export interface Row {
     readonly locked: boolean
     /** The other note of a confirmed pairing. */
     readonly pairedWith?: string
+    /** True when the author ticked the removal of the note from the row menu (issue 224). */
+    readonly removal?: true
+    /** Why the note cannot be ticked: the build of the site cannot read its properties (issue 224). */
+    readonly problem?: string
 }
 
 function row(path: string, group: RowGroup, ticked: boolean, locked = false): Row {
@@ -258,44 +350,63 @@ export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Ro
     const marked = sortByCodePoint(
         [...queue.changed, ...queue.unchanged].filter((path) => remove.has(path))
     )
+    // The rows ticked for a removal carry its mark (issue 224).
+    const removals = new Set(removalsOf(queue, choices))
+    const lists = listsOf()
     return {
-        new: queue.new.map((path) => {
-            const other = pairTo.get(path)
-            return other === undefined
-                ? row(path, 'candidate', include.has(path))
-                : paired(path, other)
-        }),
-        changed: queue.changed
-            .filter((path) => !remove.has(path) && !older.has(path))
-            .map((path) =>
-                movedEdited.has(path)
-                    ? row(path, 'movedEdited', include.has(path))
-                    : technical.has(path)
-                      ? row(path, 'technical', !hold.has(path), true)
-                      : row(path, 'changed', !hold.has(path))
-            ),
-        // Apart, unticked until the author ticks one by hand (R108).
-        older: queue.olderThanPublished
-            .filter((path) => !remove.has(path))
-            .map((path) => row(path, 'older', include.has(path))),
-        toRemove: [
-            ...queue.toRemove
-                .filter((path) => !missing.has(path))
-                .map((path) => row(path, 'forced', true, true)),
-            ...queue.unpublishedUnderGuard.map((path) =>
-                row(path, 'unpublishedUnderGuard', true, true)
-            ),
-            ...marked.map((path) => row(path, 'unpublish', true)),
-            ...queue.missing.map((path) => {
-                const other = pairFrom.get(path)
+        new: lists.new.map(markOf),
+        changed: lists.changed.map(markOf),
+        older: lists.older.map(markOf),
+        toRemove: lists.toRemove.map(markOf),
+        unchanged: lists.unchanged.map(markOf)
+    }
+    function markOf(one: Row): Row {
+        const problem = choices.blocked?.get(one.path)
+        const marked: Row = removals.has(one.path) ? { ...one, removal: true } : one
+        return problem === undefined || !one.checkable
+            ? marked
+            : { ...marked, ticked: false, locked: true, problem }
+    }
+    function listsOf(): Record<ViewList, Row[]> {
+        return {
+            new: queue.new.map((path) => {
+                const other = pairTo.get(path)
                 return other === undefined
-                    ? row(path, 'missing', remove.has(path))
+                    ? row(path, 'candidate', include.has(path))
                     : paired(path, other)
-            })
-        ],
-        unchanged: queue.unchanged
-            .filter((path) => !remove.has(path))
-            .map((path) => row(path, 'unchanged', false))
+            }),
+            changed: queue.changed
+                .filter((path) => !remove.has(path) && !older.has(path))
+                .map((path) =>
+                    movedEdited.has(path)
+                        ? row(path, 'movedEdited', include.has(path))
+                        : technical.has(path)
+                          ? row(path, 'technical', !hold.has(path), true)
+                          : row(path, 'changed', !hold.has(path))
+                ),
+            // Apart, unticked until the author ticks one by hand (R108).
+            older: queue.olderThanPublished
+                .filter((path) => !remove.has(path))
+                .map((path) => row(path, 'older', include.has(path))),
+            toRemove: [
+                ...queue.toRemove
+                    .filter((path) => !missing.has(path))
+                    .map((path) => row(path, 'forced', true, true)),
+                ...queue.unpublishedUnderGuard.map((path) =>
+                    row(path, 'unpublishedUnderGuard', true, true)
+                ),
+                ...marked.map((path) => row(path, 'unpublish', true)),
+                ...queue.missing.map((path) => {
+                    const other = pairFrom.get(path)
+                    return other === undefined
+                        ? row(path, 'missing', remove.has(path))
+                        : paired(path, other)
+                })
+            ],
+            unchanged: queue.unchanged
+                .filter((path) => !remove.has(path))
+                .map((path) => row(path, 'unchanged', false))
+        }
     }
 }
 
@@ -538,7 +649,9 @@ export function reconcile(queue: QueueLists, choices: Choices): Choices {
         hold: choices.hold.filter((path) => edited.has(path)),
         holdTechnical: choices.holdTechnical,
         unpublish: choices.unpublish.filter((path) => published.has(path)),
-        pair: pairsOf(queue, choices)
+        pair: pairsOf(queue, choices),
+        ...(choices.takeDown === undefined ? {} : { takeDown: removalsOf(queue, choices) }),
+        ...(choices.blocked === undefined ? {} : { blocked: choices.blocked })
     }
 }
 
