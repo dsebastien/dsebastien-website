@@ -217,25 +217,27 @@ describe('the stop request', () => {
         expect(state.stopping).toBe(true)
     })
 
-    test('a deploy of a takedown never stops: the request is ignored', async () => {
+    test('a deploy of a removal stops as any deploy (decision of the author, issue 224)', async () => {
         const folder = await folderOfTest()
         const { progress } = setUp(folder, () => undefined)
         await progress.begin(true)
         await writeFile(join(folder, STOP_FILE), 'stop\n')
 
-        await progress.checkpoint()
-        expect(await progress.stopRequested()).toBe(false)
+        expect(await progress.stopRequested()).toBe(true)
+        const error = await progress.checkpoint().catch((failure: unknown) => failure)
+        expect(error).toBeInstanceOf(StopRequested)
     })
 
-    test('a deploy that became a takedown after its start ignores the request too, and says so', async () => {
+    test('a deploy that became a removal after its start says so, and stops as any deploy', async () => {
         const folder = await folderOfTest()
         const { progress } = setUp(folder, () => undefined)
         await progress.begin(false)
         progress.markTakedown()
         await writeFile(join(folder, STOP_FILE), 'stop\n')
 
-        await progress.checkpoint()
-        await progress.finish(true)
+        const error = await progress.checkpoint().catch((failure: unknown) => failure)
+        expect(error).toBeInstanceOf(StopRequested)
+        await progress.finish(false)
 
         expect(foldProgress(await fileEvents(folder)).takedown).toBe(true)
     })

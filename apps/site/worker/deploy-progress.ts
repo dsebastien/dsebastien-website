@@ -227,10 +227,13 @@ export class DeployProgress {
         })
     }
 
-    /** True when the author asked to stop and this deploy can stop (not a takedown). */
+    /**
+     * True when the author asked to stop. The deploy of a removal stops as
+     * any deploy (rule 16, issue 224): the next deploy removes again.
+     */
     async stopRequested(): Promise<boolean> {
         const { stopFile } = this.#options
-        return !this.#takedown && stopFile !== undefined && (await exists(stopFile))
+        return stopFile !== undefined && (await exists(stopFile))
     }
 
     /** A point where the deploy can stop safely: it throws `StopRequested` when the author asked. */

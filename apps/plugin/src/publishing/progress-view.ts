@@ -72,9 +72,6 @@ export function rowsDone(rows: readonly PublicationRow[]): PublicationRow[] {
     }))
 }
 
-/** The line that says a takedown cannot be stopped (rule 16). */
-export const STOP_TAKEDOWN = 'A takedown must finish: it cannot be stopped.'
-
 /** The line after a Stop of a step that ends at once. */
 export const STOP_ASKED = 'Stopping. Your notes stay saved, and the site stays as it was.'
 
@@ -155,7 +152,6 @@ export function everyMessage(): string[] {
         onlineNotice(undefined),
         onlineNotice('https://example.org/'),
         ...Object.values(ROW_LABELS),
-        STOP_TAKEDOWN,
         STOP_ASKED,
         STOP_WAITS,
         STOPPED,

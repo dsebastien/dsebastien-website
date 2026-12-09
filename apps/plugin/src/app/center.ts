@@ -12,7 +12,6 @@ import {
     rowsOfPlan,
     rowsSaved,
     STOP_ASKED,
-    STOP_TAKEDOWN,
     STOP_WAITS,
     STOPPED
 } from '../publishing/progress-view.ts'
@@ -1252,8 +1251,6 @@ export class PublicationCenter {
     #onPush: (() => void) | undefined
     /** True when the deploy of the run that works now started at its push: its end asks for no other one. */
     #pushDeployed = false
-    /** The kind of the deploy that runs now. */
-    #deployKind: DeployKind | undefined
     /** True when the author asked to stop the deploy that runs. */
     #stopRequested = false
     /** True when a deploy that an earlier load started runs and the center follows its progress file (issue 231). */
@@ -1921,8 +1918,9 @@ export class PublicationCenter {
      * for the end of a step that cannot stop safely (the switch to the new
      * version, a removal of images). The programs of the deploy are stopped
      * by force only when the deploy gives no sign (no progress file), or when
-     * a step that stops at once did not, after `STOP_GRACE`. A takedown
-     * cannot be stopped (rule 16): the center says so. After a reload the
+     * a step that stops at once did not, after `STOP_GRACE`. The deploy of a
+     * removal stops as any deploy (rule 16, issue 224): the next deploy
+     * removes its pages again, with no message. After a reload the
      * request and the force go through the record of the device. False when
      * no deploy runs or nothing was stopped.
      */
@@ -1937,20 +1935,12 @@ export class PublicationCenter {
             return false
         }
         const progress = this.#state.deployProgress
-        if (
-            this.#deployKind?.takedown === true ||
-            this.#state.takedownWaits === true ||
-            progress?.state.takedown === true
-        ) {
-            this.#set({ stopNote: STOP_TAKEDOWN })
-            return false
-        }
         this.#stopRequested = true
         this.#log('Deploy stopped by the author')
-        // The deploy that waits goes too, unless it holds a takedown (rule
-        // 16): the next publication deploys the notes.
+        // The deploy that waits goes too: the next publication deploys the
+        // notes, and the marker of a removal makes it remove them again.
         const pending = this.#pendingDeploy
-        if (pending !== undefined && !pending.kind.takedown) {
+        if (pending !== undefined) {
             pending.dropped = true
             this.#pendingDeploy = undefined
         }
@@ -1970,18 +1960,14 @@ export class PublicationCenter {
             return true
         }
         this.#set({ stopNote: STOP_ASKED, deployProgress: { ...progress, stopRequested: true } })
-        // The force after the grace reaches only the deploy that was stopped:
-        // never the one that follows it, and never a takedown (rule 16).
+        // The force after the grace reaches only the deploy that was stopped,
+        // never the one that follows it.
         const stopped = this.#deploying ?? this.#followed
         this.host.later?.(STOP_GRACE, () => {
             if (stopped === undefined || (this.#deploying ?? this.#followed) !== stopped) {
                 return
             }
-            const view = this.#state.deployProgress
-            if (view?.state.takedown === true || this.#deployKind?.takedown === true) {
-                return
-            }
-            const now = view?.state.current
+            const now = this.#state.deployProgress?.state.current
             if (now === undefined || stopPolicy(now.step) === 'now') {
                 this.#hardStop()
             }
@@ -2489,7 +2475,6 @@ export class PublicationCenter {
         this.#drop('stopNote', 'deployProgress')
         this.#set({ deployment: { running: true } })
         this.#stopRequested = false
-        this.#deployKind = kind
         // The deploy builds the copy as it is at its start: every push of this load so far.
         const holds = this.#pushes
         const stop = new AbortController()
@@ -2512,7 +2497,6 @@ export class PublicationCenter {
             if (this.#deploying === running) {
                 this.#deploying = undefined
                 this.#stopDeploy = undefined
-                this.#deployKind = undefined
             }
         })
         return running

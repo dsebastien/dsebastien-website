@@ -105,7 +105,7 @@ import {
     UNPUBLISH_NOT_KNOWN
 } from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
-import { STOPPED } from '../publishing/progress-view.ts'
+import { STOP_ASKED, STOPPED } from '../publishing/progress-view.ts'
 import type { RetryClock } from './starter-kit.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
@@ -3225,7 +3225,7 @@ describe('the progress of a deploy in the center (issue 231)', () => {
         expect(center.state.stopNote).toContain('as soon as this step can end safely')
     }, 60_000)
 
-    test('there is no Stop while the deploy of a takedown runs: the center says that it must finish', async () => {
+    test('the deploy of a removal stops as any deploy (decision of the author, issue 224)', async () => {
         const stores = await makeTestStores()
         const fake = fakeDeploy(live)
         fake.held = true
@@ -3245,10 +3245,10 @@ describe('the progress of a deploy in the center (issue 231)', () => {
         record.text = building(100)
         await timer.fire()
 
-        expect(center.stopDeploy()).toBe(false)
+        expect(center.stopDeploy()).toBe(true)
 
-        expect(record.stops).toBe(0)
-        expect(center.state.stopNote).toBe('A takedown must finish: it cannot be stopped.')
+        expect(record.stops).toBe(1)
+        expect(center.state.stopNote).toBe(STOP_ASKED)
         fake.release()
     }, 60_000)
 
@@ -3572,10 +3572,9 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
         await center.publish()
         record.text = building
         await timer.fire()
-        // A takedown waits behind the deploy, and is never dropped by a Stop.
-        await center.takedown([NOTE])
-
         expect(center.stopDeploy()).toBe(true)
+        // A deploy asked after the Stop follows the stopped one.
+        void center.deploy(true)
         ends[0]?.({
             report: reportOfStop('author', 30, { push: 'ok', takedown: false }),
             output: ''
@@ -3782,7 +3781,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         expect(center.state.takedownWaits).toBe(false)
     }, 60_000)
 
-    test('the author stops a deploy, and the deploy that waits runs after it', async () => {
+    test('the author stops a deploy, and the deploy of a removal that waits goes too (issue 224)', async () => {
         await using stores = await makeTestStores()
         const runs: DeployKind[] = []
         // A deploy that runs until it is stopped, then one that ends at once.
@@ -3810,13 +3809,9 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         expect(center.state.log.map((line) => line.text)).toContain(
             'Deploy failed (build failed, deploy failed): the deploy was stopped by the author, with the programs that it started: read the output of the deploy'
         )
-        while (runs.length < 2 || center.state.deployment?.running !== false) {
-            await Bun.sleep(5)
-        }
-        expect(runs).toEqual([
-            { push: 'ok', takedown: false },
-            { push: 'ok', takedown: true }
-        ])
+        await Bun.sleep(50)
+        // The next deploy removes the note again (rule 16).
+        expect(runs).toEqual([{ push: 'ok', takedown: false }])
         expect(center.stopDeploy()).toBe(false)
     }, 60_000)
 
