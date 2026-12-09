@@ -257,10 +257,35 @@ describe('the seal of the content store', () => {
         const last = await git(setup.copy, 'rev-parse', 'HEAD')
         await setNetwork(stores, setup.copy, { push: 'drops', fetch: 'fails after the push' })
 
-        expect(await rejectionOf(confirmState(device, last, RUN))).toContain('the push')
+        expect(await rejectionOf(confirmState(device, last, RUN))).toContain(
+            'not known whether the confirmation arrived'
+        )
 
         expect(await git(setup.copy, 'rev-parse', 'HEAD')).toBe(last)
         expect(await git(stores.contentStore, 'rev-parse', 'main')).toBe(last)
+    }, 60_000)
+
+    test('a confirmation that arrived while the content store stopped answering says that it is not known, and the next run finds it', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const device: Device = {
+            ...setup.device,
+            seal: { environment: () => '6f'.repeat(32), envFile: () => Promise.resolve(undefined) }
+        }
+        const last = await git(setup.copy, 'rev-parse', 'HEAD')
+        await setNetwork(stores, setup.copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        const message = await rejectionOf(confirmState(device, last, RUN))
+
+        expect(message).not.toContain('refused')
+        expect(message).toContain('not known whether the confirmation arrived')
+        expect(await git(setup.copy, 'rev-parse', 'HEAD')).toBe(last)
+        const confirmed = await git(stores.contentStore, 'rev-parse', 'main')
+        expect(confirmed).not.toBe(last)
+        // It arrived: after the pull, the state is sealed, and nothing is confirmed twice.
+        await setNetwork(stores, setup.copy, { push: 'answers', fetch: 'answers' })
+        await git(setup.copy, 'pull', '--quiet', '--ff-only', 'origin', 'main')
+        expect(await confirmState(device, confirmed, LATER)).toEqual({ confirmed: false })
     }, 60_000)
 
     test('without a key, nothing is planned, and the message says how to make one', async () => {

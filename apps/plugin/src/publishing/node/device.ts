@@ -1387,10 +1387,8 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                 // A confirmation has no run journal: unless it arrived, it is
                 // taken back, also when the content store cannot be reached.
                 // When it arrived all the same, the copy is only behind.
-                const arrived =
-                    refused === undefined ||
-                    (await arrival(made).then((known) => 'arrived' in known && known.arrived))
-                if (refused !== undefined && !arrived) {
+                const known = refused === undefined ? { arrived: true } : await arrival(made)
+                if (refused !== undefined && !('arrived' in known && known.arrived)) {
                     // No path to unstage: only the branch goes back.
                     const commit = made
                     const failures = await git('update-ref', 'HEAD', last, commit).then(
@@ -1399,7 +1397,13 @@ function gitContentStore(folder: string, program = 'git', fetchLimit = FETCH_LIM
                             error instanceof Error ? error.message.trim() : 'git failed'
                         ]
                     )
-                    throw failed(refused, failures)
+                    // Never "refused" when it is not known (issue 224).
+                    throw failed(
+                        'unknown' in known
+                            ? `the content store did not answer after the confirmation was sent, so it is not known whether the confirmation arrived (${known.unknown}). The copy is as before: confirm the state again. When it arrived, the next run asks for a pull first, and the state is then sealed`
+                            : refused,
+                        failures
+                    )
                 }
                 await markSealed(made)
                 return
