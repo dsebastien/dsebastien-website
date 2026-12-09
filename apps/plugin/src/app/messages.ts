@@ -182,25 +182,63 @@ export const PUSH_WAITS =
     'The notes were sent, but the content store did not answer. Waiting for it, then the publication finishes. Nothing is published twice.'
 
 /**
- * The message of a push whose result is not known (issue 224): the content
- * store did not answer, and the next run asks it again.
+ * The message of a publication whose push has no known result (issue 224):
+ * the content store did not answer, and the next check or publication asks
+ * it again.
  */
 export const PUSH_NOT_KNOWN =
-    'The notes were sent, but the content store did not answer, so it is not known yet whether they arrived. The next publication asks it again and finishes the work. Nothing is published twice.'
+    'The notes were sent, but the content store did not answer, so it is not known yet whether they arrived. The next check or publication asks it again and finishes the work. Nothing is published twice.'
+
+/** The message of an unpublish whose push has no known result (issue 224). */
+export const UNPUBLISH_NOT_KNOWN =
+    'The unpublish was sent, but the content store did not answer, so it is not known yet whether it arrived. The next check or publication asks it again and finishes the work.'
+
+/** The message of a takedown whose push has no known result (issue 224, business rule 16). */
+export const TAKEDOWN_NOT_KNOWN =
+    'The takedown was sent, but the content store did not answer, so it is not known yet whether it arrived. The next check asks it again and finishes the work, and the next deploy takes the notes off the site.'
+
+/** The message of another change whose push has no known result (issue 224). */
+export const CHANGE_NOT_KNOWN =
+    'The change was sent, but the content store did not answer, so it is not known yet whether it arrived. The next check asks it again and finishes the work.'
+
+/** The runs whose push can have no known result, as the messages name them. */
+export type PushedRun = 'publication' | 'unpublish' | 'takedown' | 'change'
+
+const NOT_KNOWN: Record<PushedRun, string> = {
+    publication: PUSH_NOT_KNOWN,
+    unpublish: UNPUBLISH_NOT_KNOWN,
+    takedown: TAKEDOWN_NOT_KNOWN,
+    change: CHANGE_NOT_KNOWN
+}
+
+/** A failure of a run of the publication center, with the kind of the run: the message names it. */
+export class FailedRun extends Error {
+    constructor(
+        readonly run: PushedRun,
+        cause: unknown
+    ) {
+        super(cause instanceof Error ? cause.message : 'the run failed', { cause })
+    }
+}
 
 /**
- * The plain message of a push whose result is not known (issue 224), and
- * its technical text for the console. `undefined` for every other error.
+ * The plain message of a push whose result is not known (issue 224), by the
+ * kind of its run (`change` when no `FailedRun` names it), and its
+ * technical text for the console. `undefined` for every other error.
  */
 export function pushNotKnownText(
     error: unknown
 ): { text: string; technical: string; busy: false } | undefined {
     const seen = new Set<unknown>()
+    let run: PushedRun | undefined
     for (let current = error; current instanceof Error && !seen.has(current);) {
+        if (current instanceof FailedRun) {
+            run ??= current.run
+        }
         if (current instanceof PushNotKnown) {
             return {
-                text: PUSH_NOT_KNOWN,
-                technical: error instanceof Error ? error.message : current.message,
+                text: NOT_KNOWN[run ?? 'change'],
+                technical: current.message,
                 busy: false
             }
         }

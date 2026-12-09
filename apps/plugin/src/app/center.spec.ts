@@ -86,7 +86,14 @@ import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { ListRefresh, RefreshMoment } from '../publishing/ports.ts'
 import type { Destination } from './destination.ts'
-import { LONG_WAIT_MINUTES, PUBLICATION_WAITS, PUSH_NOT_KNOWN, PUSH_WAITS } from './messages.ts'
+import {
+    LONG_WAIT_MINUTES,
+    PUBLICATION_WAITS,
+    PUSH_NOT_KNOWN,
+    PUSH_WAITS,
+    TAKEDOWN_NOT_KNOWN,
+    UNPUBLISH_NOT_KNOWN
+} from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { RetryClock } from './starter-kit.ts'
 import { REFRESH_LIMIT } from './serializer.ts'
@@ -2268,15 +2275,14 @@ describe('the settings of the content store in the publication center (R114)', (
     test('a check that stops before it reads the configuration still shows the settings', async () => {
         await using stores = await makeTestStores()
         const { center, copy } = await setUp(stores)
+        // A run journal that cannot be read: a check settles a run that
+        // stopped halfway first (issue 224), and this journal stops it.
         await mkdir(join(copy, '.git', 'vault-publish'), { recursive: true })
-        await writeFile(
-            join(copy, '.git', 'vault-publish', 'journal.json'),
-            '{"step":"write","correctionOwed":false,"paths":[],"plan":"0000000000000000"}\n'
-        )
+        await writeFile(join(copy, '.git', 'vault-publish', 'journal.json'), '{"step":"write"}\n')
 
         await center.check()
 
-        expect(center.state.error).toContain('stopped halfway')
+        expect(center.state.error).toContain('the run journal of this device cannot be read')
         expect(center.state.settings).toEqual({
             denyList: ['80 Templates', LOCKED],
             noindexFolders: [],
@@ -3281,7 +3287,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
         await using stores = await makeTestStores()
         const fake = fakeDeploy(live)
         const later = scheduler()
-        const { center, copy } = await setUp(
+        const { center, copy, vault } = await setUp(
             stores,
             true,
             fake.deploy,
@@ -3310,6 +3316,83 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
         expect(center.state.notReady).toBeUndefined()
         expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
         expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(await mainOf(stores))
+        // Done as after a normal push: the vault is corrected, and the report shows.
+        expect(await Bun.file(join(vault, NOTE)).text()).toContain('public_note: true')
+        const { report } = center.state
+        expect(report?.kind === 'publication' ? report.report.published : []).toEqual([NOTE])
+        expect(report?.kind === 'publication' ? report.report.propertySet : []).toEqual([NOTE])
+    }, 60_000)
+
+    test('a click after a push whose result was not known settles it first: the deploy starts, and the vault is corrected', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const { center, copy, vault } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const before = await mainOf(stores)
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'fails after the push' })
+        await quietly(() => center.publish())
+        expect(center.state.error).toBe(PUSH_NOT_KNOWN)
+        await setNetwork(stores, copy, { push: 'answers', fetch: 'answers' })
+
+        await quietly(() => center.publish())
+
+        expect(center.state.error).toBeUndefined()
+        await deployEnd(center)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(await Bun.file(join(vault, NOTE)).text()).toContain('public_note: true')
+        const { report } = center.state
+        expect(report?.kind === 'publication' ? report.report.published : []).toEqual([NOTE])
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main^')).toBe(before)
+    }, 60_000)
+
+    test('a takedown whose result is not known keeps its marker, and the next check settles it and deploys it as a takedown', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const marker = memoryMarker()
+        const { center, copy, vault } = await setUp(stores, true, fake.deploy, () => marker)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        await quietly(() => center.takedown([NOTE]))
+
+        expect(center.state.error).toBe(TAKEDOWN_NOT_KNOWN)
+        expect(center.state.takedownWaits).toBe(true)
+        expect(marker.held.size).toBe(1)
+
+        // The network is back: the next check settles the takedown.
+        await setNetwork(stores, copy, { push: 'answers', fetch: 'answers' })
+        await quietly(() => center.check())
+        await deployEnd(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(fake.runs.at(-1)).toEqual({ push: 'ok', takedown: true })
+        expect([...marker.held.values()]).toEqual([{ commit: await mainOf(stores) }])
+        expect(await Bun.file(join(vault, NOTE)).text()).not.toContain('public_note')
+        expect(center.state.queue?.unchanged ?? []).not.toContain(NOTE)
+    }, 60_000)
+
+    test('an agent unpublish whose result is not known gets the plain line of an unpublish', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        const { center, copy } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        await setNetwork(stores, copy, { push: 'arrives', fetch: 'fails after the push' })
+
+        let message = ''
+        await quietly(async () => {
+            message = await rejectionOf(center.serve({ tool: 'unpublish', paths: [NOTE] }))
+        })
+
+        expect(message).toStartWith(UNPUBLISH_NOT_KNOWN)
+        expect(message).toContain('Details: ')
+        expect(center.state.error).toBe(UNPUBLISH_NOT_KNOWN)
     }, 60_000)
 
     test('a push that did not arrive, while the content store stopped answering, is published once when it answers', async () => {

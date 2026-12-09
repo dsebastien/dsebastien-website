@@ -21,7 +21,7 @@ import type { EditEvent } from '../publishing/edits.ts'
 import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
-import type { Device, Recovery, RefreshResult } from '../publishing/ports.ts'
+import type { Device, RefreshResult } from '../publishing/ports.ts'
 import {
     lastText,
     reportOfStartError,
@@ -64,6 +64,7 @@ import {
     guards,
     plan,
     publish,
+    PublicationNotKnown,
     rejectProposal,
     settle,
     status,
@@ -79,12 +80,14 @@ import type {
     ProposalReview,
     PublicationReport,
     Run,
+    Settled,
     StoreSettingReview,
     StoredPlan,
     TakedownReport,
     WithheldCards
 } from '../publishing/tool.ts'
 import {
+    FailedRun,
     isolateName,
     LONG_WAIT_MINUTES,
     PUBLICATION_WAITS,
@@ -92,7 +95,7 @@ import {
     pushNotKnownText,
     starterKitText
 } from './messages.ts'
-import type { FailedStep } from './messages.ts'
+import type { FailedStep, PushedRun } from './messages.ts'
 import { starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
@@ -587,6 +590,46 @@ interface PendingDeploy {
 export const STALE_LISTS =
     'the lists are the last known ones of this device, from the stored state: wait for the end of the check, then try again'
 
+/** The names of the runs in the run log (issue 224). */
+const RUN_NAMES: Record<PushedRun, string> = {
+    publication: 'Publication',
+    unpublish: 'Unpublish',
+    takedown: 'Takedown',
+    change: 'The last change'
+}
+
+/** What a wait gives when another run settled the journal meanwhile: the click goes again. */
+const NOTHING_SETTLED: Settled = {
+    result: 'undone',
+    propertySet: [],
+    propertyRemoved: [],
+    attachmentsDeleted: [],
+    warnings: []
+}
+
+/** The report of a publication whose push had no known result, in the error or its causes (issue 224). */
+function publicationOf(error: unknown): PublicationReport | undefined {
+    const seen = new Set<unknown>()
+    for (let current = error; current instanceof Error && !seen.has(current);) {
+        if (current instanceof PublicationNotKnown) {
+            return current.report
+        }
+        seen.add(current)
+        current = current.cause
+    }
+    return undefined
+}
+
+/** The step of the run journal of the device, or `undefined` when it has none or it cannot be read. */
+async function journalStep(device: Device): Promise<unknown> {
+    const journal = await device.local.loadJournal().catch(() => undefined)
+    try {
+        return journal === undefined ? undefined : (JSON.parse(journal) as { step?: unknown }).step
+    } catch {
+        return undefined
+    }
+}
+
 /** The most lines that the run log keeps. */
 const LOG_LINES = 200
 
@@ -1026,6 +1069,18 @@ export class PublicationCenter {
     #busySince: number | undefined
     /** Ends the wait of a publication for the index of Obsidian, at the unload. */
     #wake: (() => void) | undefined
+    /**
+     * The run of this load whose push had no known result (issue 224): its
+     * kind, the entry of a takedown in the marker, and the report of a
+     * publication, until `#settleUnknown` knows.
+     */
+    #unknown:
+        | {
+              readonly run: Exclude<PushedRun, 'change'>
+              readonly entry?: { readonly marker: TakedownMarker; readonly id: string }
+              readonly report?: PublicationReport
+          }
+        | undefined
     /** The tick of the last count of a step that the state got (`PROGRESS_INTERVAL`). */
     #progressAt = 0
     /** False after a run changed the copy, until the next check: the queue is old then. */
@@ -1547,16 +1602,20 @@ export class PublicationCenter {
      * that the deploy still starts, and the message says so. A takedown
      * writes its entry in the marker of the takedowns before its push, with
      * the commit of the copy before it, then the commit of its push after
-     * it; the entry goes when nothing was pushed.
+     * it; the entry goes when nothing was pushed. When the result of the
+     * push is not known (issue 224), the entry stays: a deploy with
+     * `--takedown` too many is harmless, a lost one breaks business rule 16.
+     * The center keeps what it needs to settle the run later, and the error
+     * names the kind of the run.
      */
     async #pushing<T>(
         device: Device,
         work: () => Promise<T>,
         pushed: () => void,
-        isTakedown = false
+        run: Exclude<PushedRun, 'change'>
     ): Promise<T> {
         const before = await device.store.head().catch(() => undefined)
-        const entry = isTakedown ? await this.#addTakedown(before) : undefined
+        const entry = run === 'takedown' ? await this.#addTakedown(before) : undefined
         const settle = async (done: boolean): Promise<void> => {
             if (entry === undefined) {
                 return
@@ -1578,6 +1637,16 @@ export class PublicationCenter {
             await settle(true)
             return result
         } catch (error) {
+            if (pushNotKnownText(error) !== undefined) {
+                const report = publicationOf(error)
+                this.#unknown = {
+                    run,
+                    ...(entry === undefined ? {} : { entry }),
+                    ...(report === undefined ? {} : { report })
+                }
+                await this.refreshTakedowns()
+                throw new FailedRun(run, error)
+            }
             if (!(await this.#pushedAnyway(device, before))) {
                 await settle(false)
                 throw error
@@ -2040,31 +2109,32 @@ export class PublicationCenter {
      * Waits for the content store after a push whose result is not known
      * (issue 224), as a publication waits for the index of Obsidian: one
      * plain line, and the content store is asked again every
-     * `NOT_READY_RETRY` milliseconds, for `LONG_WAIT_MINUTES` at most.
-     * `pushed` when the commit arrived: the publication is done. `undone`
-     * when it did not, or no run stopped halfway any more: the publication
-     * goes again, and nothing goes twice. `undefined` when it must stop
-     * with the error: another error, no scheduler, the unload, or the end of
-     * the wait. The next publication then settles it.
+     * `NOT_READY_RETRY` milliseconds, for `LONG_WAIT_MINUTES` at most, until
+     * `#settleUnknown` knows. It throws the error when it must stop: no
+     * scheduler, the unload, or the end of the wait. The next check or
+     * publication then settles it.
      */
-    async #waitForStore(error: unknown): Promise<Recovery | undefined> {
-        if (pushNotKnownText(error) === undefined) {
-            return undefined
-        }
+    async #waitForStore(
+        device: Device,
+        error: unknown,
+        show: (report: PublicationReport) => Promise<void>
+    ): Promise<Settled> {
         // The technical text goes to the console, once (business rule 23).
         plainOf(error, { kind: 'change' })
         const since = this.host.ticks?.() ?? performance.now()
         for (;;) {
             if (!(await this.#waitWith(PUSH_WAITS))) {
-                this.#endWait(undefined)
-                return undefined
+                this.#endWait()
+                throw error
             }
             try {
-                return this.#endWait((await settle(this.#device(), this.#pluginRun())) ?? 'undone')
+                const settled = await this.#settleUnknown(device, show)
+                this.#endWait()
+                return settled ?? NOTHING_SETTLED
             } catch (next) {
                 const now = this.host.ticks?.() ?? performance.now()
                 if (pushNotKnownText(next) === undefined || now - since >= LONG_WAIT) {
-                    this.#endWait(undefined)
+                    this.#endWait()
                     throw next
                 }
                 plainOf(next, { kind: 'change' })
@@ -2072,19 +2142,94 @@ export class PublicationCenter {
         }
     }
 
-    /** Removes the line of the wait for the content store (issue 224), and gives the result. */
-    #endWait<T>(result: T): T {
+    /** Removes the line of the wait for the content store (issue 224). */
+    #endWait(): void {
         if (this.#state.notReady === PUSH_WAITS) {
             const { notReady: _waited, ...rest } = this.#state
             this.#state = rest
             this.#set({})
         }
-        if (result === 'pushed') {
-            this.#log('Publication done: the content store has the notes')
-        } else if (result === 'undone') {
-            this.#log('Publication: the content store did not get the notes, so they go again')
+    }
+
+    /**
+     * Settles a run of this device whose push had no known result (issue
+     * 224), or any run that stopped halfway, before a check or a click. When
+     * the commit arrived, the run ends as after its push: the vault is
+     * corrected, the report of a publication shows (through `show` when
+     * given), the entry of a takedown in the marker gets its commit, and the
+     * deploy starts. When it did not, the copy is as before the run, and the
+     * entry of a takedown goes. `undefined` when no run stopped halfway. It
+     * throws while the content store cannot be reached, with the plain line
+     * of the run.
+     */
+    async #settleUnknown(
+        device: Device,
+        show?: (report: PublicationReport) => Promise<void>
+    ): Promise<Settled | undefined> {
+        if ((await journalStep(device)) !== 'write') {
+            this.#unknown = undefined
+            return undefined
         }
-        return result
+        const unknown = this.#unknown
+        const name = RUN_NAMES[unknown?.run ?? 'change']
+        let settled: Settled | undefined
+        try {
+            settled = await settle(device, this.#pluginRun())
+        } catch (error) {
+            throw pushNotKnownText(error) === undefined
+                ? error
+                : new FailedRun(unknown?.run ?? 'change', error)
+        }
+        this.#unknown = undefined
+        if (settled === undefined) {
+            return undefined
+        }
+        if (unknown?.entry !== undefined) {
+            const { marker, id } = unknown.entry
+            try {
+                const head = await device.store.head()
+                await (settled.result === 'pushed' && head !== undefined
+                    ? marker.replace(id, { commit: head })
+                    : marker.remove(id))
+            } catch (error) {
+                this.#log(`The marker of the takedown could not be written: ${messageOf(error)}`)
+            }
+        }
+        if (settled.result === 'undone') {
+            this.#log(`${name}: the content store did not get it, so nothing changed`)
+            await this.refreshTakedowns()
+            return settled
+        }
+        const pending = unknown?.report
+        if (pending !== undefined) {
+            const report: PublicationReport = {
+                ...pending,
+                attachmentsDeleted: settled.attachmentsDeleted,
+                propertyRemoved: settled.propertyRemoved,
+                propertySet: settled.propertySet,
+                warnings: [...pending.warnings, ...settled.warnings].sort((one, two) =>
+                    compareCodePoints(one.path, two.path)
+                )
+            }
+            if (show !== undefined) {
+                await show(report)
+            } else {
+                await this.#wrote([...report.propertySet, ...report.propertyRemoved])
+                this.#set({
+                    report: { kind: 'publication', report, addresses: addressesOf(report) }
+                })
+                this.#log(`${name} done: ${countsOf(report)}`)
+                this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
+            }
+        } else {
+            await this.#wrote([...settled.propertySet, ...settled.propertyRemoved])
+            this.#log(`${name} done: the content store has it`)
+            this.#oweRefresh(device, settled.propertySet, settled.propertyRemoved)
+        }
+        // A takedown that waits makes the deploy a takedown (business rule 16).
+        const takedown = unknown?.run === 'takedown' || (await this.refreshTakedowns())
+        void this.#deploy({ push: 'ok', takedown })
+        return settled
     }
 
     /** Removes the line of the note types that are not ready, and its retry (issue 219). */
@@ -2150,6 +2295,9 @@ export class PublicationCenter {
         const read = { settings: false }
         let status: Awaited<ReturnType<typeof statusWithEdits>>
         try {
+            // A push of an earlier run whose result was not known is settled
+            // first (issue 224): the check reads the copy as it is after it.
+            await this.#settleUnknown(device)
             status = await statusWithEdits(device, {
                 fetch: 'try',
                 full,
@@ -2350,23 +2498,12 @@ export class PublicationCenter {
             async () => {
                 // A publication waits by itself while Obsidian indexes the
                 // notes (issue 219): nothing was written before the question.
-                // After a push whose answer was lost, it waits for the
-                // content store (issue 224): when the commit arrived, the
-                // publication is done; when it did not, it goes again.
                 for (;;) {
                     try {
                         await this.#publishOnce(done, clickedAt)
                         return
                     } catch (error) {
-                        if (await this.#waitForIndex(error)) {
-                            continue
-                        }
-                        const settled = await this.#waitForStore(error)
-                        if (settled === 'pushed') {
-                            done.pushed = true
-                            return
-                        }
-                        if (settled === undefined) {
+                        if (!(await this.#waitForIndex(error))) {
                             throw error
                         }
                     }
@@ -2408,6 +2545,10 @@ export class PublicationCenter {
         const first = withMovedTicks(selectionOf(queue, choices), moved)
         const ticked = tickedOf(expected, first, moved)
         const device = this.#device()
+        // A push of an earlier run whose result was not known is settled
+        // first (issue 224): when it arrived, it is done, and its deploy
+        // starts.
+        const earlier = await this.#settleUnknown(device)
         // The place of this run, read at the click (issue 154): the
         // report names it.
         const destination = await this.#readDestination()
@@ -2432,6 +2573,10 @@ export class PublicationCenter {
                 throw new Error(leftOut.join(' '))
             }
             if (isEmptyPlan(stored.plan) && !isEmptyPlan(expected)) {
+                // The earlier run that arrived published the ticked notes.
+                if (earlier?.result === 'pushed') {
+                    return
+                }
                 throw new Error(NOTHING_LEFT)
             }
             this.#logLists(stored)
@@ -2453,9 +2598,31 @@ export class PublicationCenter {
                         }),
                     () => {
                         done.pushed = true
-                    }
+                    },
+                    'publication'
                 )
             } catch (error) {
+                // A push whose result is not known (issue 224): the click
+                // waits for the content store. When the commit arrived, the
+                // publication is done as after its push; when it did not,
+                // the click prepares again, and nothing goes twice.
+                if (!done.pushed && pushNotKnownText(error) !== undefined) {
+                    const settled = await this.#waitForStore(device, error, (report) =>
+                        this.#published(
+                            device,
+                            report,
+                            queue,
+                            selection,
+                            stored,
+                            leftOut,
+                            destination
+                        )
+                    )
+                    if (settled.result === 'pushed') {
+                        return
+                    }
+                    continue
+                }
                 // The vault changed between the preparation and the write
                 // (issue 223): the click prepares again, with no message.
                 if (done.pushed || !isStale(error, stored.id)) {
@@ -2631,7 +2798,7 @@ export class PublicationCenter {
             () => {
                 done.pushed = true
             },
-            true
+            'takedown'
         )
         done.pushed = true
         await this.#wrote(report.propertyRemoved)
@@ -2797,7 +2964,8 @@ export class PublicationCenter {
                             : unpublish(device, call.paths, run, call.accept ?? []),
                     () => {
                         this.#served.pushed = true
-                    }
+                    },
+                    call.tool === 'publish' ? 'publication' : 'unpublish'
                 )
                 await this.#wrote([...report.propertySet, ...report.propertyRemoved])
                 this.#set({
@@ -2818,7 +2986,7 @@ export class PublicationCenter {
                     () => {
                         this.#served.pushed = true
                     },
-                    true
+                    'takedown'
                 )
                 await this.#wrote(report.propertyRemoved)
                 this.#set({ report: { kind: 'takedown', report, addresses: [] } })

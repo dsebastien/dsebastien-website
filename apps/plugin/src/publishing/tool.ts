@@ -644,16 +644,29 @@ async function recoverRun(
     return { after: undefined, result }
 }
 
+/** What `settle` did (issue 224). */
+// A type alias, not an interface: the canonical form takes any object of data.
+export type Settled = {
+    /** `pushed` when the commit of the run arrived, `undone` when the copy is as before the run. */
+    readonly result: Recovery
+    /** The notes whose state property was set or removed, as after a push. */
+    readonly propertySet: readonly string[]
+    readonly propertyRemoved: readonly string[]
+    /** The keys of the files that the cleanup deleted from the attachment storage. */
+    readonly attachmentsDeleted: readonly string[]
+    readonly warnings: readonly { readonly path: string; readonly message: string }[]
+}
+
 /**
- * Settles a run of this device that stopped halfway, with nothing else
- * (issue 224): the publication center calls it after a push whose result was
- * not known, once the content store answers. `pushed` when the commit of the
- * run arrived: the run is done, and the next publication corrects the
- * property. `undone` when it did not: the copy is as before the run, and the
- * run can go again. `undefined` when no run stopped halfway. It throws
+ * Settles a run of this device that stopped halfway (issue 224): the
+ * publication center calls it after a push whose result was not known. When
+ * the commit of the run arrived, the run ends as after its push: the state
+ * property of the notes says what the content store holds, and the storage
+ * is cleaned. When it did not, the copy is as before the run, and the run can
+ * go again. `undefined` when no run stopped halfway. It throws
  * `PushNotKnown` while the content store cannot be reached.
  */
-export async function settle(given: Device, run: Run): Promise<Recovery | undefined> {
+export async function settle(given: Device, run: Run): Promise<Settled | undefined> {
     const device = forRun(given)
     checkRun(run)
     const holder: LockHolder = {
@@ -663,7 +676,48 @@ export async function settle(given: Device, run: Run): Promise<Recovery | undefi
         time: run.time
     }
     return await withLock(device, holder, async (ownLock) => {
-        return (await recoverRun(device, ownLock)).result
+        const { after, result } = await recoverRun(device, ownLock)
+        if (result === undefined) {
+            return undefined
+        }
+        const none = { propertySet: [], propertyRemoved: [], attachmentsDeleted: [] }
+        if (after?.step !== 'correct') {
+            return { result, ...none, warnings: [] }
+        }
+        try {
+            const { scan } = await readState(device, 'must')
+            const published = new Set(
+                [...scan.manifest]
+                    .filter(([, entry]) => entry.state === 'published')
+                    .map(([path]) => path)
+            )
+            const correction = await correctState(device, scan, published)
+            const cleanup = await cleanStorage(device, scan.manifest, scan.isGuardedFile)
+            await ownLock()
+            await device.local.removeJournal()
+            return {
+                result,
+                propertySet: correction.propertySet,
+                propertyRemoved: correction.propertyRemoved,
+                attachmentsDeleted: cleanup.deleted,
+                warnings: [...correction.warnings, ...cleanup.warnings].sort(byPath)
+            }
+        } catch (error) {
+            if (error instanceof LockLost) {
+                throw error
+            }
+            // The journal stays `correct`: the next publication corrects.
+            return {
+                result,
+                ...none,
+                warnings: [
+                    {
+                        path: '',
+                        message: `the state property of the notes is corrected at the next publication: ${messageOf(error)}`
+                    }
+                ]
+            }
+        }
     })
 }
 
@@ -2721,22 +2775,55 @@ async function writeAll(
         ...done,
         skipped
     }
+    const outcome: Written = { report, written: [...new Set(written)], manifest }
     if (written.length > 0) {
         await run.ownLock()
-        await device.store.commitAndPush(
-            [
-                `Publish: ${String(done.published.length)} new, ${String(done.updated.length)} updated, ${String(done.removed.length)} removed, ${String(lists.forcedRemove.length)} forced, ${String(skipped.length)} skipped, ${String(lists.move.length)} moved`,
-                '',
-                `Device: ${run.device}`,
-                `Face: ${run.face}`,
-                // The recovery of a run that stopped halfway finds its commit by this line.
-                `Plan: ${run.plan}`
-            ].join('\n'),
-            [...new Set(written)],
-            await sealerOf(device)
-        )
+        try {
+            await device.store.commitAndPush(
+                [
+                    `Publish: ${String(done.published.length)} new, ${String(done.updated.length)} updated, ${String(done.removed.length)} removed, ${String(lists.forcedRemove.length)} forced, ${String(skipped.length)} skipped, ${String(lists.move.length)} moved`,
+                    '',
+                    `Device: ${run.device}`,
+                    `Face: ${run.face}`,
+                    // The recovery of a run that stopped halfway finds its commit by this line.
+                    `Plan: ${run.plan}`
+                ].join('\n'),
+                outcome.written,
+                await sealerOf(device)
+            )
+        } catch (error) {
+            // What the commit holds goes with the error (issue 224): when
+            // the push arrived, it is the report of the publication.
+            throw error instanceof PushNotKnown ? new WrittenNotKnown(error, outcome) : error
+        }
     }
-    return { report, written: [...new Set(written)], manifest }
+    return outcome
+}
+
+/** A push with no known result, with what the commit of the publication holds (issue 224). */
+class WrittenNotKnown extends PushNotKnown {
+    constructor(
+        cause: PushNotKnown,
+        readonly outcome: Written
+    ) {
+        super(cause.message, { cause })
+    }
+}
+
+/**
+ * A publication whose push has no known result (issue 224). `report` is the
+ * report of the commit that the run made, before the correction of the
+ * property and the cleanup of the storage: when `settle` finds that the
+ * commit arrived, they come from its result.
+ */
+export class PublicationNotKnown extends PushNotKnown {
+    constructor(
+        message: string,
+        readonly report: PublicationReport,
+        options: ErrorOptions
+    ) {
+        super(message, options)
+    }
 }
 
 /**
@@ -3373,6 +3460,35 @@ async function applyCurrent(
         // or it would put its files back over the work of the other run. A
         // push whose result is not known keeps its commit, its uploads and
         // its journal: the next run settles it (issue 224).
+        if (error instanceof WrittenNotKnown) {
+            const { report, manifest } = error.outcome
+            throw new PublicationNotKnown(
+                error.message,
+                {
+                    ...report,
+                    attachmentsDeleted: [],
+                    attachmentsRemoved: removedAttachments(
+                        publishedAttachments(scan.manifest),
+                        publishedAttachments(manifest)
+                    ),
+                    attachmentsUploaded: sortByCodePoint(uploads.uploaded),
+                    propertyRemoved: [],
+                    propertySet: [],
+                    warnings: [
+                        ...scan.renameWarnings,
+                        ...reservedAliasWarnings(current.texts, [
+                            ...report.published,
+                            ...report.updated
+                        ]),
+                        ...liveQueryWarnings(current.texts, [
+                            ...report.published,
+                            ...report.updated
+                        ])
+                    ].sort((one, two) => compareCodePoints(one.path, two.path))
+                },
+                { cause: error }
+            )
+        }
         if (error instanceof LockLost || error instanceof PushNotKnown) {
             throw error
         }
