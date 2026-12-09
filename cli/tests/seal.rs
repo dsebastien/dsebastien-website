@@ -519,6 +519,38 @@ fn a_confirmation_with_the_right_head_writes_one_empty_sealed_commit_and_then_pl
     );
 }
 
+/// A confirmation whose push arrived while the content store stopped
+/// answering (issue 224): it has no run journal, so the copy goes back, and
+/// the message says that it is not known, never that it was refused.
+#[test]
+fn a_confirmation_that_arrived_while_the_content_store_stopped_answering_says_that_it_is_not_known()
+{
+    let setup = set_up();
+    setup.commit_by_hand(&[(
+        "notes/Elsewhere.md",
+        "A note of another device
+",
+    )]);
+    let head = setup.head();
+    setup.stores.set_network(&setup.copy, "arrives", true);
+
+    let output = setup.run(
+        "confirm-state",
+        &["--head", &head, "--time", TIME, "--device", "garden-shed"],
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    let message = errors_of(&output);
+    assert!(!message.contains("refused"), "{message}");
+    assert!(
+        message.contains("not known whether the confirmation arrived"),
+        "{message}"
+    );
+    assert_eq!(setup.head(), head);
+    let remote = text(setup.stores.content_store());
+    assert_eq!(git(&["--git-dir", remote, "rev-parse", "main^"]), head);
+}
+
 #[test]
 fn a_confirmation_needs_the_key() {
     let setup = set_up();

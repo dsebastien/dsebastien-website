@@ -1535,7 +1535,14 @@ impl ContentStore {
             Err(unknown) if !paths.is_empty() => Err(format!(
                 "{refused}, and the content store cannot be reached to know whether the commit arrived ({unknown}). {PUSH_NOT_KNOWN}: the commit and the run journal stay, and the next publication, takedown or edit asks the content store again, then finishes the run or takes the commit back"
             )),
-            Ok(false) | Err(_) => Err(failed(refused.to_owned(), undo(Some(&made)))),
+            // Never "refused" when it is not known.
+            Err(unknown) => Err(failed(
+                format!(
+                    "the content store did not answer after the confirmation was sent, so it is not known whether the confirmation arrived ({unknown}). The copy is as before: confirm the state again. When it arrived, the next run asks for a pull first, and the state is then sealed"
+                ),
+                undo(Some(&made)),
+            )),
+            Ok(false) => Err(failed(refused.to_owned(), undo(Some(&made)))),
         }
     }
 

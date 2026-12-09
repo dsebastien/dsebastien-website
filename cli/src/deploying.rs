@@ -12,7 +12,7 @@ use crate::deploy::{
     self, DeployFiles, DeployKind, DeployRecord, DeployReport, DeploySettings, TakedownEntry,
     TakedownMarker,
 };
-use crate::device::{ChildProcess, ContentStore};
+use crate::device::{ChildProcess, ContentStore, PUSH_NOT_KNOWN};
 use crate::tool::Outcome;
 
 /// A deploy of the site to run: its settings, and what it follows.
@@ -49,7 +49,8 @@ fn pushed_anyway(store: &ContentStore, before: Option<&String>) -> bool {
 /// says so. A takedown writes its entry in the marker of the takedowns before
 /// its push, with the commit of the copy before it, then the commit of its
 /// push after it, also with `--no-deploy`; the entry goes when nothing was
-/// pushed. A marker that cannot be written is a warning.
+/// pushed, and stays when the result of the push is not known (issue 224). A
+/// marker that cannot be written is a warning.
 pub fn pushing(
     content_store: &Path,
     takedown: bool,
@@ -91,6 +92,13 @@ pub fn pushing(
         }
         Err(error) => error,
     };
+    // A push whose result is not known keeps the entry of a takedown (issue
+    // 224): every deploy runs with `--takedown` until one holds it, which is
+    // harmless when the takedown did not arrive, and keeps business rule 16
+    // when it did.
+    if error.contains(PUSH_NOT_KNOWN) {
+        return Err(error);
+    }
     if !pushed_anyway(&store, before.as_ref()) {
         settle(false);
         return Err(error);

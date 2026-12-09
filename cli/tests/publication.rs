@@ -1592,6 +1592,39 @@ fn take_down(setup: &Setup, note: &str) -> Output {
     )
 }
 
+/// A takedown whose push arrived while the content store stopped answering
+/// (issue 224): its result is not known, so its entry stays in the marker of
+/// the takedowns, and every deploy runs with `--takedown` until one holds it
+/// (business rule 16).
+#[test]
+fn a_takedown_whose_push_result_is_not_known_keeps_its_marker() {
+    let setup = set_up();
+    setup.publish(NOTE);
+    let remote = text(setup.stores.content_store()).to_owned();
+    let before = git(&["--git-dir", &remote, "rev-parse", "main"]);
+    setup.stores.set_network(&setup.copy, "arrives", true);
+
+    let output = take_down(&setup, NOTE);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        errors_of(&output).contains("not known"),
+        "{}",
+        errors_of(&output)
+    );
+    assert_eq!(git(&["--git-dir", &remote, "rev-parse", "main^"]), before);
+    let marker = setup
+        .copy
+        .join(".git")
+        .join("vault-publish")
+        .join("takedowns");
+    let entries = fs::read_dir(&marker).map_or(0, Iterator::count);
+    assert_eq!(
+        entries, 1,
+        "the takedown can have arrived: its marker stays"
+    );
+}
+
 #[test]
 fn a_takedown_removes_the_note_and_its_entry_in_one_commit_which_names_the_takedown() {
     let setup = set_up();
