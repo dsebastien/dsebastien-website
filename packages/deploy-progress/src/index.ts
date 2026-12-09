@@ -86,7 +86,13 @@ export type ProgressEvent =
     | { readonly kind: 'end'; readonly step: StepId; readonly at: string }
     | { readonly kind: 'takedown'; readonly at: string }
     | { readonly kind: 'stopping'; readonly at: string }
-    | { readonly kind: 'finish'; readonly at: string; readonly ok: boolean }
+    | {
+          readonly kind: 'finish'
+          readonly at: string
+          readonly ok: boolean
+          /** The result line of the deploy, as an object: a later load of the plugin reads it from the file. */
+          readonly result?: Readonly<Record<string, unknown>>
+      }
 
 /** The line of the standard output for an event. */
 export function progressLine(event: ProgressEvent): string {
@@ -146,8 +152,16 @@ export function eventOf(line: string): ProgressEvent | undefined {
         case 'takedown':
         case 'stopping':
             return { kind, at }
-        case 'finish':
-            return typeof event['ok'] === 'boolean' ? { kind, at, ok: event['ok'] } : undefined
+        case 'finish': {
+            const result = event['result']
+            const kept =
+                typeof result === 'object' && result !== null && !Array.isArray(result)
+                    ? { result: result as Readonly<Record<string, unknown>> }
+                    : {}
+            return typeof event['ok'] === 'boolean'
+                ? { kind, at, ok: event['ok'], ...kept }
+                : undefined
+        }
         default:
             return undefined
     }
@@ -179,7 +193,12 @@ export interface ProgressState {
     readonly steps: readonly StepState[]
     /** The step that runs now: absent between two steps and after the end. */
     readonly current?: StepState
-    readonly finished?: { readonly at: number; readonly ok: boolean }
+    readonly finished?: {
+        readonly at: number
+        readonly ok: boolean
+        /** The result line of the deploy, when the deploy wrote it. */
+        readonly result?: Readonly<Record<string, unknown>>
+    }
     /** True when the deploy saw the request to stop. */
     readonly stopping: boolean
 }
@@ -234,7 +253,11 @@ export function foldProgress(events: readonly ProgressEvent[]): ProgressState {
                 stopping = true
                 break
             case 'finish':
-                finished = { at: time, ok: event.ok }
+                finished = {
+                    at: time,
+                    ok: event.ok,
+                    ...(event.result === undefined ? {} : { result: event.result })
+                }
                 break
         }
     }

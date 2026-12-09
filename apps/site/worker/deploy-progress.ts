@@ -68,9 +68,41 @@ export function progressOptionsOf(
     }
 }
 
-/** How many pages of the build a piece of its output tells: one line for each page, with the mark of its tree. */
+/** True for a line of the build that names one page: the mark of its tree, inside a folder or last in it. */
+function isPageLine(line: string): boolean {
+    return line.includes('├─') || line.includes('└─')
+}
+
+/** How many pages of the build a text of whole lines tells: one line for each page, with the mark of its tree. */
 export function pagesIn(text: string): number {
-    return text.split('├─').length - 1
+    return text.split('\n').filter(isPageLine).length
+}
+
+/**
+ * The count of the pages of the build from the pieces of its output, which
+ * can cut a line in two: the part after the last end of line waits for the
+ * next piece, so that each line counts once.
+ */
+export class PageCounter {
+    #pages = 0
+    #rest = ''
+
+    /** Adds a piece of the output, and gives the pages counted so far. */
+    add(text: string): number {
+        const lines = `${this.#rest}${text}`.split('\n')
+        this.#rest = lines.pop() ?? ''
+        this.#pages += lines.filter(isPageLine).length
+        return this.#pages
+    }
+
+    /** The output ended: its last line counts too. */
+    end(): number {
+        if (isPageLine(this.#rest)) {
+            this.#pages += 1
+        }
+        this.#rest = ''
+        return this.#pages
+    }
 }
 
 export class DeployProgress {
@@ -107,18 +139,20 @@ export class DeployProgress {
         return this.#options.now().toISOString()
     }
 
-    /** Starts a deploy: a new progress file, and no request of an earlier deploy. */
+    /**
+     * Starts a deploy: a new progress file. A stop request that is there is
+     * kept: the plugin removes the request of an earlier deploy before it
+     * starts this one, so a request now was asked for this deploy, before
+     * its first step (issue 231).
+     */
     async begin(takedown: boolean): Promise<void> {
         this.#began = true
         this.#takedown = takedown
-        const { file, stopFile } = this.#options
+        const { file } = this.#options
         try {
             if (file !== undefined) {
                 await mkdir(dirname(file), { recursive: true })
                 await writeFile(file, '')
-            }
-            if (stopFile !== undefined) {
-                await rm(stopFile, { force: true })
             }
         } catch {
             // The files are a help: a deploy never fails for them.
@@ -210,12 +244,21 @@ export class DeployProgress {
         }
     }
 
-    /** Ends the deploy. A deploy that went live adds its step lengths to the history. */
-    async finish(ok: boolean): Promise<void> {
+    /**
+     * Ends the deploy, with its result line as an object: a later load of the
+     * plugin reads it from the file. A deploy that went live adds its step
+     * lengths to the history.
+     */
+    async finish(ok: boolean, result?: Readonly<Record<string, unknown>>): Promise<void> {
         if (!this.#began) {
             return
         }
-        this.#emit({ kind: 'finish', at: this.#at(), ok })
+        this.#emit({
+            kind: 'finish',
+            at: this.#at(),
+            ok,
+            ...(result === undefined ? {} : { result })
+        })
         await this.#chain
         const { historyFile, stopFile } = this.#options
         try {

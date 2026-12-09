@@ -99,6 +99,23 @@ describe('the state that the events give', () => {
         expect(state.takedown).toBe(true)
     })
 
+    test('the end of a deploy carries its result, so that a later load of the plugin reads it', () => {
+        const result = { deploy: 'ok', live: true, url: 'https://example.org/', error: null }
+        const line = progressLine({ kind: 'finish', at: at(5), ok: true, result })
+
+        const event = eventOf(line)
+        const state = foldProgress(event === undefined ? [] : [event])
+
+        expect(event).toEqual({ kind: 'finish', at: at(5), ok: true, result })
+        expect(state.finished).toEqual({ at: ms(5), ok: true, result })
+        // A result that is no object is left out, and the end still counts.
+        expect(eventOf(`{"kind":"finish","at":"${at(5)}","ok":false,"result":[1]}`)).toEqual({
+            kind: 'finish',
+            at: at(5),
+            ok: false
+        })
+    })
+
     test('a new begin starts again: only the last deploy of a file counts', () => {
         const state = foldProgress([
             { kind: 'begin', at: at(0), takedown: false },

@@ -12,7 +12,13 @@ import {
     STOP_FILE
 } from '@dsebastien-website/deploy-progress'
 import type { ProgressEvent } from '@dsebastien-website/deploy-progress'
-import { DeployProgress, pagesIn, progressOptionsOf, StopRequested } from './deploy-progress.ts'
+import {
+    DeployProgress,
+    PageCounter,
+    pagesIn,
+    progressOptionsOf,
+    StopRequested
+} from './deploy-progress.ts'
 
 // The events that the deploy writes (issue 231): to its standard output with
 // a prefix, and into the progress file of the device, which survives a reload
@@ -80,20 +86,33 @@ describe('the events of the deploy script', () => {
         expect(lines.map(eventOf)).toEqual(events)
     })
 
-    test('a new deploy starts a new progress file and removes a stop request of the earlier one', async () => {
+    test('a new deploy starts a new progress file, and keeps a stop that the author asked before its first step', async () => {
         const folder = await folderOfTest()
         await writeFile(
             join(folder, PROGRESS_FILE),
             '{"kind":"begin","at":"2020-01-01T00:00:00Z","takedown":false}\n'
         )
+        // The plugin clears the request of an earlier deploy before it starts
+        // this one: a request that is there now is for this deploy.
         await writeFile(join(folder, STOP_FILE), 'stop\n')
         const { progress } = setUp(folder, () => undefined)
 
         await progress.begin(false)
-        await progress.finish(false)
+        const stopped = await progress.checkpoint().catch((error: unknown) => error)
 
-        expect((await fileEvents(folder)).map((event) => event.kind)).toEqual(['begin', 'finish'])
-        expect(await Bun.file(join(folder, STOP_FILE)).exists()).toBe(false)
+        expect(stopped).toBeInstanceOf(StopRequested)
+        expect((await fileEvents(folder)).map((event) => event.kind)).toEqual(['begin', 'stopping'])
+    })
+
+    test('the end of the deploy carries its result into the file', async () => {
+        const folder = await folderOfTest()
+        const { progress } = setUp(folder, () => undefined)
+        const result = { deploy: 'ok', live: true, url: 'https://example.org/', error: null }
+
+        await progress.begin(false)
+        await progress.finish(true, result)
+
+        expect(foldProgress(await fileEvents(folder)).finished?.result).toEqual(result)
     })
 
     test('a count is sent once a second at most, and the last one always', async () => {
@@ -257,5 +276,17 @@ describe('the environment of the deploy', () => {
         )
         expect(pagesIn(output)).toBe(2)
         expect(pagesIn('building client\n')).toBe(0)
+    })
+
+    test('the last page of a folder of the build counts too, and a line split across two pieces counts once', () => {
+        const counter = new PageCounter()
+
+        counter.add('  ├─ /a/index.html (+3ms)\n  └─ /b/index.html (+1ms)\n  ├')
+        const total = counter.add('─ /c/index.html (+2ms)\nbuilding client\n  └─ /d/index.html')
+
+        expect(total).toBe(3)
+        // The last line counts once the output ends.
+        expect(counter.end()).toBe(4)
+        expect(pagesIn('  └─ /a/index.html\n')).toBe(1)
     })
 })

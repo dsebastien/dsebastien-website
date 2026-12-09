@@ -38,7 +38,11 @@ import {
     takeDeployLock
 } from '../apps/site/worker/deploy-lock.ts'
 import { attachmentFolder, encodeVariants } from '../apps/site/worker/image-variants.ts'
-import { DeployProgress, pagesIn, progressOptionsOf } from '../apps/site/worker/deploy-progress.ts'
+import {
+    DeployProgress,
+    PageCounter,
+    progressOptionsOf
+} from '../apps/site/worker/deploy-progress.ts'
 import { r2Storage } from '../apps/site/worker/r2.ts'
 import { STORE_CATALOG_URL } from '../apps/site/src/site.ts'
 import {
@@ -127,7 +131,7 @@ async function run(
     options: {
         cwd?: string
         environment?: Record<string, string>
-        /** Sees each piece of the output of the command (the pages of a build). */
+        /** Sees each piece of the standard output of the command (the pages of a build). */
         onOutput?: (text: string) => void
         /** True when the author's stop request ends the command at once. */
         stoppable?: boolean
@@ -150,7 +154,10 @@ async function run(
             } catch {
                 // A closed pipe.
             }
-            options.onOutput?.(text)
+            // The errors never name a page: only the standard output is counted.
+            if (!error) {
+                options.onOutput?.(text)
+            }
         }
     }
     const stop = { asked: false }
@@ -548,11 +555,11 @@ async function deploy(
                 await writeFile(catalogReport, '')
                 const pagesFile = join(folder, 'build-pages.txt')
                 const before = Number(await readFile(pagesFile, 'utf8').catch(() => '0'))
-                let pages = 0
+                const counter = new PageCounter()
                 await run(['bun', 'run', 'build:site'], {
                     stoppable: true,
                     onOutput: (text) => {
-                        pages += pagesIn(text)
+                        const pages = counter.add(text)
                         // The total is the count of the last build, until this one passes it.
                         progress.count(
                             'build',
@@ -576,6 +583,7 @@ async function deploy(
                         ...buildHeapVariable(process.env)
                     }
                 })
+                const pages = counter.end()
                 if (pages > 0) {
                     await writeFile(pagesFile, `${String(pages)}\n`)
                 }
@@ -684,7 +692,7 @@ async function main(): Promise<number> {
                 warning === undefined
                     ? result
                     : { ...result, warnings: [warning, ...result.warnings] }
-            await progress.finish(shown.error === null)
+            await progress.finish(shown.error === null, { ...shown })
             return finish(shown)
         })
     } catch (error) {
