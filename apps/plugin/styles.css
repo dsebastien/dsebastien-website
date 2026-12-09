@@ -447,3 +447,9 @@
     display: inline-flex;
     color: var(--text-warning);
 }
+
+/* The work of an action of the author runs (issue 224). */
+.vault-publish-progress-mark {
+    display: inline-flex;
+    color: var(--text-muted);
+}

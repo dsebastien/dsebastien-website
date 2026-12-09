@@ -13,6 +13,7 @@ import {
     togglePairing,
     toggleRemoval,
     toggleRow,
+    withProgress,
     toggleTechnical,
     progressMeter,
     progressStepText,
@@ -236,7 +237,16 @@ export class PublicationCenterView extends ItemView {
     #frame = 0
     #renderFrame = 0
     /** The rows of the last queue and choices: a scroll and a filter do not compute them again. */
-    #allRowsOf: { queue: unknown; choices: unknown; rows: Record<ViewList, Row[]> } | undefined
+    #allRowsOf:
+        | {
+              queue: unknown
+              choices: unknown
+              removing: unknown
+              failed: unknown
+              publication: unknown
+              rows: Record<ViewList, Row[]>
+          }
+        | undefined
     /** The sections that the author opened, by their names: a render keeps them open. */
     readonly #open = new Set<string>()
     /** The sections that showed one time: their default applies only then. */
@@ -385,14 +395,25 @@ export class PublicationCenterView extends ItemView {
     }
 
     #allRows(): Record<ViewList, Row[]> | undefined {
-        const { queue, choices } = this.host.center.state
+        const { center } = this.host
+        const { queue, choices, removing, failedRemovals, publication } = center.state
         if (queue === undefined) {
             return undefined
         }
-        if (this.#allRowsOf?.queue !== queue || this.#allRowsOf.choices !== choices) {
-            this.#allRowsOf = { queue, choices, rows: rowsOf(queue, choices) }
+        const kept = this.#allRowsOf
+        if (
+            kept?.queue === queue &&
+            kept.choices === choices &&
+            kept.removing === removing &&
+            kept.failed === failedRemovals &&
+            kept.publication === publication
+        ) {
+            return kept.rows
         }
-        return this.#allRowsOf.rows
+        // Every action of the author shows at once, with its mark (issue 224).
+        const rows = withProgress(rowsOf(queue, choices), center.rowsInProgress())
+        this.#allRowsOf = { queue, choices, removing, failed: failedRemovals, publication, rows }
+        return rows
     }
 
     /** A section that keeps its open state between two renders. */
@@ -904,6 +925,14 @@ export class PublicationCenterView extends ItemView {
                 attr: { 'aria-label': 'Removed from the site at the next Publish' }
             })
             setIcon(mark, 'trash-2')
+        }
+        // The work of an action of the author runs: a small mark, with no message (issue 224).
+        if (row.inProgress === true) {
+            const mark = line.createSpan({
+                cls: 'vault-publish-progress-mark',
+                attr: { 'aria-label': 'In progress' }
+            })
+            setIcon(mark, 'loader')
         }
         // A note that the build cannot read (issue 224): a warning mark and its line.
         if (row.problem !== undefined) {

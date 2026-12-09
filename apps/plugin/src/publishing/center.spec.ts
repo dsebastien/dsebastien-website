@@ -26,7 +26,9 @@ import {
     withheldCardsText,
     labelOf,
     removalsOf,
-    toggleRemoval
+    REMOVAL_FAILED,
+    toggleRemoval,
+    withProgress
 } from './center.ts'
 import type { Choices, Row } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
@@ -1060,5 +1062,53 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
         expect(rowsOf(QUEUE, fixed).new.find((one) => one.path === 'Drafts/Idea.md')).toMatchObject(
             { ticked: true, locked: false }
         )
+    })
+})
+
+describe('the rows of an action in progress (issue 224)', () => {
+    test('a ticked removal moves its row to the new notes at the click, with a mark', () => {
+        const choices = toggleRemoval(QUEUE, NO_CHOICES, 'Garden/Stable.md')
+        const rows = withProgress(rowsOf(QUEUE, choices), {
+            removing: new Set(['Garden/Stable.md']),
+            publishing: new Set(),
+            failed: new Set()
+        })
+        expect(rows.unchanged.map((one) => one.path)).toEqual(['Garden/Moved.md'])
+        expect(rows.new.find((one) => one.path === 'Garden/Stable.md')).toMatchObject({
+            inProgress: true,
+            ticked: false,
+            locked: true
+        })
+        expect(rows.new.map((one) => one.path)).toEqual([
+            'Drafts/Idea.md',
+            'Garden/Renamed outside.md',
+            'Garden/Stable.md'
+        ])
+    })
+
+    test('a row of the publication that runs carries the mark until the site shows it', () => {
+        const rows = withProgress(rowsOf(QUEUE, NO_CHOICES), {
+            removing: new Set(),
+            publishing: new Set(['Garden/Edited.md']),
+            failed: new Set()
+        })
+        expect(rows.changed.find((one) => one.path === 'Garden/Edited.md')?.inProgress).toBe(true)
+        expect(rows.changed.find((one) => one.path === 'Garden/Linked.md')?.inProgress).toBe(
+            undefined
+        )
+    })
+
+    test('a removal that failed stays in its list with one plain line', () => {
+        const choices = toggleRemoval(QUEUE, NO_CHOICES, 'Garden/Stable.md')
+        const rows = withProgress(rowsOf(QUEUE, choices), {
+            removing: new Set(),
+            publishing: new Set(),
+            failed: new Set(['Garden/Stable.md'])
+        })
+        expect(rows.unchanged.find((one) => one.path === 'Garden/Stable.md')).toMatchObject({
+            removal: true,
+            problem: REMOVAL_FAILED
+        })
+        expect(REMOVAL_FAILED).toBe('Could not remove this note. Click Publish to try again.')
     })
 })

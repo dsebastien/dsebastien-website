@@ -323,8 +323,10 @@ export interface Row {
     readonly pairedWith?: string
     /** True when the author ticked the removal of the note from the row menu (issue 224). */
     readonly removal?: true
-    /** Why the note cannot be ticked: the build of the site cannot read its properties (issue 224). */
+    /** Why the note cannot be ticked, or why its removal failed, in one plain line (issue 224). */
     readonly problem?: string
+    /** True while the work of an action of the author on the row runs: its small mark (issue 224). */
+    readonly inProgress?: true
 }
 
 function row(path: string, group: RowGroup, ticked: boolean, locked = false): Row {
@@ -407,6 +409,73 @@ export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Ro
                 .filter((path) => !remove.has(path))
                 .map((path) => row(path, 'unchanged', false))
         }
+    }
+}
+
+/** The line of a row whose removal failed (rule 23, issue 224). */
+export const REMOVAL_FAILED = 'Could not remove this note. Click Publish to try again.'
+
+/** The actions of the author whose work runs, for the rows (issue 224). */
+export interface RowsInProgress {
+    /** The notes whose removal runs: their rows show among the new notes at once. */
+    readonly removing: ReadonlySet<string>
+    /** The notes of the publication that runs, until the site shows them. */
+    readonly publishing: ReadonlySet<string>
+    /** The notes whose removal failed: their rows went back, with one plain line. */
+    readonly failed: ReadonlySet<string>
+}
+
+/**
+ * The rows with the actions of the author that run (issue 224): every action
+ * shows its result at once. A ticked removal moves its row to the new notes
+ * at the click; a row of the publication that runs carries a small mark
+ * until the site shows it; a removal that failed stays where it was, with
+ * one plain line. The check after the work puts each row where it is.
+ */
+export function withProgress(
+    rows: Record<ViewList, Row[]>,
+    progress: RowsInProgress
+): Record<ViewList, Row[]> {
+    const { removing, publishing, failed } = progress
+    if (removing.size + publishing.size + failed.size === 0) {
+        return rows
+    }
+    const marked = (one: Row): Row =>
+        failed.has(one.path) && !removing.has(one.path)
+            ? { ...one, problem: REMOVAL_FAILED }
+            : publishing.has(one.path)
+              ? { ...one, inProgress: true }
+              : one
+    const moved: Row[] = []
+    const stay = (list: readonly Row[]): Row[] =>
+        list.flatMap((one) => {
+            if (removing.has(one.path)) {
+                moved.push({
+                    path: one.path,
+                    group: 'candidate',
+                    checkable: true,
+                    ticked: false,
+                    locked: true,
+                    inProgress: true
+                })
+                return []
+            }
+            return [marked(one)]
+        })
+    const changed = stay(rows.changed)
+    const older = stay(rows.older)
+    const toRemove = stay(rows.toRemove)
+    const unchanged = stay(rows.unchanged)
+    const known = new Set(rows.new.map((one) => one.path))
+    const added = moved.filter((one) => !known.has(one.path))
+    return {
+        new: [...rows.new.map(marked), ...added].sort((one, two) =>
+            compareCodePoints(one.path, two.path)
+        ),
+        changed,
+        older,
+        toRemove,
+        unchanged
     }
 }
 

@@ -25,11 +25,12 @@ import {
     labelOf,
     reconcile,
     removalsOf,
+    REMOVAL_FAILED,
     selectionOf,
     skippedReasons,
     stateOfNote
 } from '../publishing/center.ts'
-import type { Choices, NoteState } from '../publishing/center.ts'
+import type { Choices, NoteState, RowsInProgress } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
 import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
 import { IGNORE_PROPERTY } from '../publishing/guards.ts'
@@ -624,6 +625,10 @@ export interface CenterState {
     readonly stopNote?: string
     /** "This publication": one row per ticked note, until the author closes it (issue 231). */
     readonly publication?: { readonly rows: readonly PublicationRow[] }
+    /** The notes whose removal runs (issue 224): their rows show among the new notes at once. */
+    readonly removing?: readonly string[]
+    /** The notes whose removal failed (issue 224): their rows went back, with one plain line. */
+    readonly failedRemovals?: readonly string[]
     /** True when something blocked and the author did not open the center since (issue 231): the status bar keeps its line. */
     readonly attention?: true
     /** True when a takedown of this device waits for a deploy that succeeds. */
@@ -3409,11 +3414,40 @@ export class PublicationCenter {
         removed: { pushed: boolean }
     ): Promise<{ report: TakedownReport; paths: readonly string[] }> {
         this.#holdingDeploys = true
+        // The rows move at once, with a mark, until the work confirms them.
+        const gone = new Set(removals)
+        this.#set({
+            removing: removals,
+            failedRemovals: (this.#state.failedRemovals ?? []).filter((path) => !gone.has(path))
+        })
         try {
             const report = await this.#takedownWork(removals, undefined, removed, true)
             return { report, paths: removals }
+        } catch (error) {
+            // The rows go back, each with one plain line; the detail goes to the console.
+            console.warn(`Vault Publish: the removal failed: ${messageOf(error)}`)
+            if (this.#cancelAsked && !this.#clickPushed) {
+                throw error
+            }
+            this.#set({ failedRemovals: [...(this.#state.failedRemovals ?? []), ...removals] })
+            throw new Error(REMOVAL_FAILED, { cause: error })
         } finally {
             this.#holdingDeploys = false
+            this.#drop('removing')
+        }
+    }
+
+    /** The actions of the author whose work runs, for the rows of the view (issue 224). */
+    rowsInProgress(): RowsInProgress {
+        const rows = this.#state.publication?.rows ?? []
+        return {
+            removing: new Set(this.#state.removing ?? []),
+            publishing: new Set(
+                rows
+                    .filter((row) => row.state === 'waiting' || row.state === 'saved')
+                    .map((row) => row.path)
+            ),
+            failed: new Set(this.#state.failedRemovals ?? [])
         }
     }
 

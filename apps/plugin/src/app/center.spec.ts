@@ -33,6 +33,7 @@ import {
     SKIP_REASONS,
     summaryOf,
     toggleRow,
+    REMOVAL_FAILED,
     toggleRemoval,
     toggleTechnical,
     markUnpublish,
@@ -6971,5 +6972,62 @@ describe('the lists never lock (issue 224)', () => {
         await Bun.sleep(50)
 
         expect(started).toEqual(['Publish: 1 new'])
+    }, 60_000)
+})
+
+describe('the rows show each action at once (issue 224)', () => {
+    test('a ticked removal shows among the new notes while it runs, and the check confirms it', async () => {
+        await using stores = await makeTestStores()
+        const holder: { center?: PublicationCenter; seen: string[][] } = { seen: [] }
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                commitAndPush: async (...args) => {
+                    holder.seen.push([...(holder.center?.rowsInProgress().removing ?? [])])
+                    await device.store.commitAndPush(...args)
+                }
+            }
+        }))
+        holder.center = center
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        center.choose((queue, choices) => toggleRemoval(queue, choices, NOTE))
+        holder.seen.length = 0
+
+        await center.publish()
+
+        expect(holder.seen).toEqual([[NOTE]])
+        expect([...center.rowsInProgress().removing]).toEqual([])
+        expect(center.state.queue?.new).toContain(NOTE)
+    }, 60_000)
+
+    test('a removal that fails goes back to its row with one plain line, and its tick stays', async () => {
+        await using stores = await makeTestStores()
+        const fails = { armed: false }
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                commitAndPush: async (...args) => {
+                    if (fails.armed) {
+                        throw new Error('fatal: unable to access the remote: connection refused')
+                    }
+                    await device.store.commitAndPush(...args)
+                }
+            }
+        }))
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        center.choose((queue, choices) => toggleRemoval(queue, choices, NOTE))
+        fails.armed = true
+
+        await center.publish()
+
+        expect(center.state.error).toBe(REMOVAL_FAILED)
+        expect([...center.rowsInProgress().failed]).toEqual([NOTE])
+        expect(center.label()).toBe('Remove 1')
     }, 60_000)
 })
