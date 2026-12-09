@@ -105,6 +105,10 @@ const FAILED = 'the update of the lists stopped on an error: they stay as they a
 /** The reason of a note whose text cannot be read, for the author (the detail is in the console). */
 const NOT_READ = 'the note cannot be read, so its lists are not updated'
 
+/** The line of a refresh that the author stopped before it asked the serializer (issue 231). */
+export const REFRESH_STOPPED =
+    'the update of the lists was stopped: it goes on at the next publication'
+
 /** The reason of a note that the refresh leaves out because it is older than the published version (R108). */
 export const OLDER_NOT_REFRESHED = 'older than the published version, not refreshed'
 
@@ -207,12 +211,16 @@ export async function notesToRefreshAfter(
     readonly owed?: true
     /** The count of the notes asked only because an earlier refresh left them to do (issue 231). */
     readonly continued?: number
+    /** The notes that could not be read, sorted by path: they stay owed (review of issue 231). */
+    readonly unread?: string[]
 }> {
     const vault = device.vault.forRun()
     const configuration = parseConfiguration(await configurationText(device))
     const seen = check?.seen
     const isOlder = await olderTest(device, configuration, check)
     const problems: { path: string; message: string }[] = []
+    // A read error can pass: such a note stays owed (review of issue 231).
+    const unread: string[] = []
     // The listing reads no file: the twins are computed over every file of
     // now, whatever the check read (R72, issue 115).
     const { notes, others } = await scanVault(vault, configuration)
@@ -228,6 +236,7 @@ export async function notesToRefreshAfter(
             } catch (error) {
                 detail(`the note "${path}" cannot be read`, error)
                 problems.push({ path, message: NOT_READ })
+                unread.push(path)
             }
         }
         candidates = found
@@ -248,6 +257,7 @@ export async function notesToRefreshAfter(
         } catch (error) {
             detail(`the note "${path}" cannot be read`, error)
             problems.push({ path, message: NOT_READ })
+            unread.push(path)
             continue
         }
         if (
@@ -287,7 +297,8 @@ export async function notesToRefreshAfter(
         leftOut: sortByCodePoint(leftOut),
         ...(linksUnknown === undefined ? {} : { linksUnknown }),
         ...(changes?.owed === true ? { owed: true as const } : {}),
-        ...(resumed.length > 0 ? { continued: resumed.length } : {})
+        ...(resumed.length > 0 ? { continued: resumed.length } : {}),
+        ...(unread.length > 0 ? { unread: sortByCodePoint(unread) } : {})
     }
 }
 
@@ -313,9 +324,11 @@ export async function refreshAfterRun(
     if (lists === undefined) {
         return { listsRefreshed: [], refreshProblems: [] }
     }
-    let found: Awaited<ReturnType<typeof notesToRefreshAfter>>
+    let found: Awaited<ReturnType<typeof notesToRefreshAfter>> | 'stopped'
     try {
-        found = await notesToRefreshAfter(device, check, changes)
+        // The Stop of the author ends the search too (review of issue 231):
+        // the search goes on unseen, and its result is dropped.
+        found = await untilStopped(notesToRefreshAfter(device, check, changes), options?.signal)
     } catch (error) {
         detail('the notes with a list to refresh could not be found', error)
         return {
@@ -329,7 +342,17 @@ export async function refreshAfterRun(
             ]
         }
     }
+    if (found === 'stopped') {
+        // The mark stays as it is: the next run goes on from there.
+        return { listsRefreshed: [], refreshProblems: [{ path: '', message: REFRESH_STOPPED }] }
+    }
     const { paths, problems } = found
+    // A note that could not be read stays owed, with the notes not reached.
+    const unread = found.unread ?? []
+    const owedToo = (left: readonly string[]): Partial<ListsAfterRun> => {
+        const all = [...new Set([...left, ...unread])]
+        return all.length === 0 ? { ranToEnd: true as const } : { remaining: sortByCodePoint(all) }
+    }
     const counts = {
         asked: paths.length,
         leftOut: found.leftOut.length,
@@ -338,7 +361,7 @@ export async function refreshAfterRun(
         ...(found.continued === undefined ? {} : { continued: found.continued })
     }
     if (paths.length === 0) {
-        return { listsRefreshed: [], refreshProblems: problems, ...counts, ranToEnd: true }
+        return { listsRefreshed: [], refreshProblems: problems, ...counts, ...owedToo([]) }
     }
     asking(paths.length, paths)
     try {
@@ -351,9 +374,7 @@ export async function refreshAfterRun(
             listsRefreshed: sortByCodePoint([...result.written.keys()]),
             refreshProblems: [...problems, ...result.problems],
             ...counts,
-            ...(remaining.length === 0
-                ? { ranToEnd: true as const }
-                : { remaining: sortByCodePoint(remaining) })
+            ...owedToo(remaining)
         }
     } catch (error) {
         detail('the refresh of the Dataview Serializer failed', error)
@@ -361,7 +382,35 @@ export async function refreshAfterRun(
             listsRefreshed: [],
             refreshProblems: [...problems, ...paths.map((path) => ({ path, message: FAILED }))],
             ...counts,
-            remaining: sortByCodePoint(paths)
+            ...owedToo(paths)
         }
+    }
+}
+
+/** The value of `work`, or `stopped` as soon as `signal` aborts (issue 231). */
+export async function untilStopped<T>(
+    work: Promise<T>,
+    signal: AbortSignal | undefined
+): Promise<T | 'stopped'> {
+    if (signal === undefined) {
+        return await work
+    }
+    if (signal.aborted) {
+        // The work runs on; a failure of it is not seen.
+        work.catch(() => undefined)
+        return 'stopped'
+    }
+    let onAbort = (): void => undefined
+    const stopped = new Promise<'stopped'>((resolve) => {
+        onAbort = () => {
+            resolve('stopped')
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+        return await Promise.race([work, stopped])
+    } finally {
+        signal.removeEventListener('abort', onAbort)
+        work.catch(() => undefined)
     }
 }

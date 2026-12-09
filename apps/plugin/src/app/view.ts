@@ -1624,9 +1624,14 @@ export class PublicationCenterView extends ItemView {
         // its end, its result (issue 154).
         const { refreshing } = center.state
         if (after === undefined && refreshing !== undefined) {
-            this.#refreshLine = panel.createDiv({
-                cls: 'vault-publish-refreshing',
-                text: refreshingText(refreshing, new Date())
+            const line = panel.createDiv({ cls: 'vault-publish-refreshing' })
+            this.#refreshLine = line.createSpan({ text: refreshingText(refreshing, new Date()) })
+            // Its own Stop: the Stop of the deploy is there only while a
+            // deploy runs (review of issue 231). The notes not reached stay
+            // owed, and the next publication goes on from there.
+            const stop = line.createEl('button', { text: 'Stop updating the lists' })
+            stop.addEventListener('click', () => {
+                center.stopRefresh()
             })
         }
         if (after !== undefined) {

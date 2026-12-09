@@ -18,7 +18,13 @@ import { isCanvasFile } from '../publishing/canvas.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
 import { compareCodePoints, sortByCodePoint } from '../publishing/order.ts'
 import type { EditEvent } from '../publishing/edits.ts'
-import { refreshAfterRun, SeenNotes, seeingVault } from '../publishing/after.ts'
+import {
+    REFRESH_STOPPED,
+    refreshAfterRun,
+    SeenNotes,
+    seeingVault,
+    untilStopped
+} from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type { Device, RefreshProgress, RefreshResult } from '../publishing/ports.ts'
@@ -1107,6 +1113,12 @@ export class PublicationCenter {
     #stopDeploy: AbortController | undefined
     /** Stops the refresh of the lists after a run, while it runs (issue 231). */
     #stopRefresh: AbortController | undefined
+    /**
+     * True when a takedown wrote the state property while a refresh ran: that
+     * refresh does not cover it, so the mark stays set and the next refresh
+     * after a run asks every note (review of issue 231).
+     */
+    #takedownInRefresh = false
     /** When the view last heard of the progress of the refresh: it is told a few times a second. */
     #refreshTold = Number.NEGATIVE_INFINITY
     /** True when the call of an agent that runs failed after its push. */
@@ -1505,13 +1517,16 @@ export class PublicationCenter {
         seen: SeenNotes | undefined,
         owed: RefreshOwed
     ): Promise<void> {
+        // A takedown during an earlier refresh is covered now: every note is asked.
+        const asked: RefreshOwed = this.#takedownInRefresh ? true : owed
+        this.#takedownInRefresh = false
         // The view shows the refresh while it runs, with its progress (issue 154, issue 231).
         this.#set({ refreshing: { startedAt: this.host.now() } })
         const stop = new AbortController()
         this.#stopRefresh = stop
         let lists: ListsAfterRun
         try {
-            lists = await this.#refreshOnce(written, seen, owed, stop.signal)
+            lists = await this.#refreshOnce(written, seen, asked, stop.signal)
         } catch (error) {
             // Nothing of the refresh fails the run, which is done.
             console.warn(`Vault Publish: the refresh after the run failed: ${messageOf(error)}`)
@@ -1538,18 +1553,28 @@ export class PublicationCenter {
         try {
             device = this.#device()
         } catch (error) {
-            this.#log(`Lists not refreshed after the run: ${messageOf(error)}`)
-            return {
-                listsRefreshed: [],
-                refreshProblems: [{ path: '', message: messageOf(error) }]
-            }
+            // Rule 23: a plain line; the detail goes to the console.
+            console.warn(
+                `Vault Publish: the refresh after the run could not start: ${error instanceof Error ? error.message : String(error)}`
+            )
+            const message = 'the update of the lists could not start: they stay as they are'
+            this.#log(`Lists not refreshed after the run: ${message}`)
+            return { listsRefreshed: [], refreshProblems: [{ path: '', message }] }
         }
         if (device.lists === undefined) {
             return { listsRefreshed: [], refreshProblems: [] }
         }
         const indexed = this.host.indexed?.bind(this.host)
+        // The Stop of the author ends the wait for Obsidian too (review of issue 231).
         const late =
-            written.length > 0 && indexed !== undefined ? await indexed(written, INDEX_LIMIT) : []
+            written.length > 0 && indexed !== undefined
+                ? await untilStopped(indexed(written, INDEX_LIMIT), signal)
+                : []
+        if (late === 'stopped') {
+            // Nothing was asked: the mark stays as it is.
+            this.#log(`Lists not refreshed after the run: ${REFRESH_STOPPED}`)
+            return { listsRefreshed: [], refreshProblems: [{ path: '', message: REFRESH_STOPPED }] }
+        }
         // The notes that are older than the published version, of the same
         // check as `seen`; without that check, the refresh computes them (R108).
         const older = this.#state.queue?.olderThanPublished
@@ -1596,8 +1621,8 @@ export class PublicationCenter {
                       : links === undefined
                         ? ': the links of Obsidian are not given, so every note was asked'
                         : found.linksUnknown === undefined
-                          ? ' (no note whose public_note the run wrote links to the note that their query names)'
-                          : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose public_note the run wrote, so every note was asked`
+                          ? ' (no note whose publication state the run changed links to the note that their list names)'
+                          : `: Obsidian does not know for sure the links of "${found.linksUnknown}", whose publication state the run changed, so every note was asked`
             this.#log(
                 `Lists after the run: ${count(found.asked)} asked, ${count(found.leftOut)} left out${why}`
             )
@@ -1620,7 +1645,10 @@ export class PublicationCenter {
         // mark: asking it again would not repair it. A refresh that did not
         // reach some notes (stopped, not settled, timed out) keeps these notes
         // in the mark, and only them (issue 231).
-        if (late.length === 0 && found.ranToEnd === true) {
+        if (this.#takedownInRefresh) {
+            // A takedown wrote the state property during this refresh (review of issue 231).
+            this.#keepOwed(true)
+        } else if (late.length === 0 && found.ranToEnd === true) {
             this.#keepOwed(false)
         } else if (late.length === 0 && found.remaining !== undefined) {
             this.#keepOwed(found.remaining)
@@ -2831,6 +2859,10 @@ export class PublicationCenter {
             const { error: _old, failure: _kept, ...rest } = this.#state
             this.#state = rest
             this.#log('Takedown started while the lists are refreshed')
+            // The takedown can write the state property, and the refresh that
+            // runs does not cover it: the mark stays set (R131, review of issue 231).
+            this.#takedownInRefresh = true
+            this.#keepOwed(true)
             try {
                 await this.#takedownWork(paths, shown, done)
             } catch (error) {

@@ -632,6 +632,83 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
         ])
     }, 60_000)
 
+    // Review of issue 231: a note of the mark dropped out of it on a read
+    // error, which can pass.
+    test('a note that cannot be read stays owed, also when an earlier refresh left it', async () => {
+        await using stores = await makeTestStores()
+        const { device: plain, calls } = await setUp(stores)
+        const { device } = counting(plain, PUBLIC_LIST)
+        const links: NoteLinks = {
+            resolve: () => PLAIN,
+            linksOf: () => new Set(),
+            tagsOf: () => new Set()
+        }
+
+        const after = await refreshAfterRun(device, undefined, () => {}, {
+            written: [PLAIN],
+            links,
+            owed: false,
+            owedPaths: [PUBLIC_LIST]
+        })
+
+        expect(calls).toEqual([])
+        expect(after.remaining).toEqual([PUBLIC_LIST])
+        expect(after.ranToEnd).toBeUndefined()
+    }, 60_000)
+
+    // Review of issue 231: the Stop of the author was seen only once the
+    // serializer was called, not during the search of the notes.
+    test('a stop during the search of the notes ends the refresh at once, and asks nothing', async () => {
+        await using stores = await makeTestStores()
+        const { device: plain, calls } = await setUp(stores)
+        let release = (): void => undefined
+        const held = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const slow = (vault: Vault): Vault => ({
+            ...vault,
+            list: (folder) => vault.list(folder),
+            listNames: (folder) => vault.listNames(folder),
+            readBytes: (path) => vault.readBytes(path),
+            size: (path) => vault.size(path),
+            hasFolder: (path) => vault.hasFolder(path),
+            write: (path, text, before) => vault.write(path, text, before),
+            read: async (path) => {
+                await held
+                return await vault.read(path)
+            },
+            forRun: () => slow(vault.forRun())
+        })
+        const stop = new AbortController()
+        setTimeout(() => {
+            stop.abort()
+        }, 50)
+        // The reads end after 2 s, so a search that ignores the stop ends too.
+        setTimeout(() => {
+            release()
+        }, 2000)
+
+        const started = performance.now()
+        const after = await refreshAfterRun(
+            { ...plain, vault: slow(plain.vault) },
+            undefined,
+            () => {},
+            undefined,
+            { signal: stop.signal }
+        )
+        const took = performance.now() - started
+
+        expect(took).toBeLessThan(1000)
+        expect(calls).toEqual([])
+        expect(after.ranToEnd).toBeUndefined()
+        expect(after.refreshProblems).toEqual([
+            {
+                path: '',
+                message: 'the update of the lists was stopped: it goes on at the next publication'
+            }
+        ])
+    }, 60_000)
+
     test('the serializer is told that the refresh comes after a run', async () => {
         await using stores = await makeTestStores()
         const { device } = await setUp(stores)

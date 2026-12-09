@@ -821,23 +821,22 @@ describe('the progress and the stop of a refresh (issue 231)', () => {
         ])
     })
 
-    test('a signal that is already aborted is given to the serializer, which refreshes nothing', async () => {
+    test('a signal that is already aborted asks nothing, and refreshes nothing', async () => {
         const stop = new AbortController()
         stop.abort()
+        let calls = 0
         const lists = listsOf(
             host(
-                plugin((paths, options) =>
-                    Promise.resolve(
-                        options.signal.aborted
-                            ? stoppedAnswer(paths, 0)
-                            : stoppedAnswer(paths, paths.length)
-                    )
-                )
+                plugin((paths) => {
+                    calls += 1
+                    return Promise.resolve(stoppedAnswer(paths, paths.length))
+                })
             )
         )
 
         const result = await lists.refresh(['A.md'], 'after-run', { signal: stop.signal })
 
+        expect(calls).toBe(0)
         expect(result.answered?.size).toBe(0)
         expect(result.refreshed.size).toBe(0)
     })
@@ -850,6 +849,67 @@ describe('the progress and the stop of a refresh (issue 231)', () => {
         expect(result.answered?.size).toBe(0)
         expect(result.wrote).toBe(true)
         expect(result.problems.map((problem) => problem.path)).toEqual(['A.md', 'B.md'])
+    })
+
+    // Review of issue 231: the time limit fired after the Stop of the author
+    // and the line then said that the serializer made no progress.
+    test('a refresh that the author stopped never says that it made no progress', async () => {
+        const stop = new AbortController()
+        const lists = listsOf(
+            host(
+                plugin(async (paths, options) => {
+                    await aborted(options.signal)
+                    // The answer comes after the time limit, within the wait of a stop.
+                    await Bun.sleep(150)
+                    return stoppedAnswer(paths, 0)
+                })
+            ),
+            200
+        )
+        setTimeout(() => {
+            stop.abort()
+        }, 100)
+
+        const result = await lists.refresh(['A.md'], 'after-run', { signal: stop.signal })
+
+        expect(result.problems.map((problem) => problem.message)).toEqual([
+            'the update of the lists was stopped before this note: it goes on at the next publication'
+        ])
+    })
+
+    // Review of issue 231: the wait for an earlier call ignored the Stop.
+    test('a stop during the wait for an earlier call ends the refresh at once, and asks nothing', async () => {
+        let calls = 0
+        const lists = listsOf(
+            host(
+                plugin(() => {
+                    calls += 1
+                    return new Promise(() => undefined)
+                })
+            ),
+            400
+        )
+        const first = new AbortController()
+        setTimeout(() => {
+            first.abort()
+        }, 5)
+        // The first call never answers: it still runs after its own stop.
+        await lists.refresh(['A.md'], 'after-run', { signal: first.signal })
+        const stop = new AbortController()
+        setTimeout(() => {
+            stop.abort()
+        }, 20)
+
+        const started = performance.now()
+        const result = await lists.refresh(['A.md', 'B.md'], 'after-run', { signal: stop.signal })
+
+        expect(performance.now() - started).toBeLessThan(250)
+        expect(calls).toBe(1)
+        expect(result.answered?.size ?? 0).toBe(0)
+        expect(result.problems.map((problem) => problem.message)).toEqual([
+            'the update of the lists was stopped before this note: it goes on at the next publication',
+            'the update of the lists was stopped before this note: it goes on at the next publication'
+        ])
     })
 
     test('a note that did not settle after a stop is owed too, with a plain line', async () => {

@@ -321,7 +321,17 @@ export function serializerLists(
         const changed = given.filter((path) => changedByObsidian(path, normalize))
         const paths = given.filter((path) => !changedByObsidian(path, normalize))
         const started = performance.now()
-        if ((await settledWithin(running, limit)) === 'late') {
+        // The Stop of the author ends the wait too (review of issue 231).
+        const waited = await settledWithin(running, limit, options?.signal)
+        if (waited === 'stopped') {
+            // The earlier call can still write: the plan is computed again. No
+            // note was reached: every note stays owed.
+            return {
+                ...noneRefreshed(given, stoppedText({ moment, stalled: false, limit }), true),
+                answered: new Set()
+            }
+        }
+        if (waited === 'late') {
             return noneRefreshed(
                 given,
                 'the Dataview Serializer still runs an earlier refresh: the lists are published as saved',
@@ -348,13 +358,27 @@ export function serializerLists(
     }
 }
 
-/** Waits for a promise, at most `limit` milliseconds. */
-async function settledWithin(promise: Promise<unknown>, limit: number): Promise<'done' | 'late'> {
+/** Waits for a promise, at most `limit` milliseconds, and until `signal` aborts. */
+async function settledWithin(
+    promise: Promise<unknown>,
+    limit: number,
+    signal: AbortSignal | undefined
+): Promise<'done' | 'late' | 'stopped'> {
+    if (signal?.aborted === true) {
+        return 'stopped'
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort = (): void => undefined
     const late = new Promise<'late'>((resolve) => {
         timer = setTimeout(() => {
             resolve('late')
         }, limit)
+    })
+    const stopped = new Promise<'stopped'>((resolve) => {
+        onAbort = () => {
+            resolve('stopped')
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
     })
     try {
         return await Promise.race([
@@ -362,10 +386,12 @@ async function settledWithin(promise: Promise<unknown>, limit: number): Promise<
                 () => 'done' as const,
                 () => 'done' as const
             ),
-            late
+            late,
+            stopped
         ])
     } finally {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
     }
 }
 
@@ -447,8 +473,11 @@ async function refreshOf(
     const arm = (wait = limit): void => {
         clearTimeout(idle)
         idle = setTimeout(() => {
-            stalled = true
-            own.abort()
+            // After a Stop of the author, the time limit says nothing (review of issue 231).
+            if (!own.signal.aborted) {
+                stalled = true
+                own.abort()
+            }
         }, wait)
     }
     const outer = options?.signal

@@ -3527,6 +3527,10 @@ describe('the refresh of the frozen lists after a run in the publication center 
             noSerializer?: boolean
             /** The query of this note always fails, and the serializer says so (R131). */
             broken?: string
+            /** The metadata cache answers once this ends (review of issue 231). */
+            indexHold?: Promise<void>
+            /** While true, the device of the host throws (review of issue 231). */
+            deviceThrows?: () => boolean
         } = {}
     ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string }> {
         const deploys: DeployKind[] = []
@@ -3626,15 +3630,20 @@ describe('the refresh of the frozen lists after a run in the publication center 
             }
         }
         const center: PublicationCenter = new PublicationCenter({
-            device: () => ({
-                ...nodeDevice({
-                    vault,
-                    contentStore: copy,
-                    attachmentStorage: stores.attachmentStorage,
-                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-                }),
-                ...(options.noSerializer === true ? {} : { lists: serializer })
-            }),
+            device: () => {
+                if (options.deviceThrows?.() === true) {
+                    throw new Error('EACCES: permission denied, open .obsidian/data.json')
+                }
+                return {
+                    ...nodeDevice({
+                        vault,
+                        contentStore: copy,
+                        attachmentStorage: stores.attachmentStorage,
+                        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+                    }),
+                    ...(options.noSerializer === true ? {} : { lists: serializer })
+                }
+            },
             pull: () => pullContentStore({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
             ...(options.owed === undefined
@@ -3658,16 +3667,15 @@ describe('the refresh of the frozen lists after a run in the publication center 
                     output: `${LIVE_LINE}\n`
                 })
             },
-            indexed: (written) => {
+            indexed: async (written) => {
                 if (options.indexThrows === true) {
                     throw new Error('the metadata cache stopped')
                 }
                 events.push(
                     `indexed: ${written.map((one) => `${one.path} ${String(one.published)}`).join(', ')}`
                 )
-                return Promise.resolve(
-                    written.map((one) => one.path).filter((path) => late.includes(path))
-                )
+                await options.indexHold
+                return written.map((one) => one.path).filter((path) => late.includes(path))
             },
             ...(options.links === undefined ? {} : { links: () => options.links as NoteLinks })
         })
@@ -3866,6 +3874,148 @@ describe('the refresh of the frozen lists after a run in the publication center 
         expect(owed.value).toEqual([PUBLIC_LIST])
     }, 60_000)
 
+    // Review of issue 231: no test read the mark while the serializer works.
+    test('while the serializer works, the mark holds the notes that the refresh asked', async () => {
+        await using stores = await makeTestStores()
+        const owed: { value: boolean | readonly string[] } = { value: false }
+        let release = (): void => {}
+        const hold = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const { center, asked } = await setUpAfter(stores, [], { hold, owed })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        while (asked.length === 0) {
+            await Bun.sleep(10)
+        }
+
+        // A crash now leaves these notes, not every note.
+        expect(owed.value).toEqual([PUBLIC_LIST])
+        release()
+        await idle(center)
+    }, 60_000)
+
+    // Review of issue 231: the wait for Obsidian ignored the Stop.
+    test('Stop during the wait for Obsidian ends the refresh at once: nothing is asked, the mark stays', async () => {
+        await using stores = await makeTestStores()
+        const owed: { value: boolean | readonly string[] } = { value: false }
+        let release = (): void => {}
+        const indexHold = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const { center, asked, events } = await setUpAfter(stores, [], { indexHold, owed })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        while (!events.some((event) => event.startsWith('indexed'))) {
+            await Bun.sleep(10)
+        }
+        // Obsidian answers 2 s later, so a refresh that ignores the Stop goes on.
+        setTimeout(() => {
+            release()
+        }, 2000)
+
+        expect(center.stopRefresh()).toBe(true)
+        const started = performance.now()
+        await idle(center)
+
+        expect(performance.now() - started).toBeLessThan(1000)
+        expect(asked).toEqual([])
+        expect(owed.value).toBe(true)
+        expect(center.state.report?.lists?.refreshProblems).toEqual([
+            {
+                path: '',
+                message: 'the update of the lists was stopped: it goes on at the next publication'
+            }
+        ])
+    }, 60_000)
+
+    // Review of issue 231: a takedown during the refresh wrote the state
+    // property, and the end of the refresh then cleared the mark.
+    test('a takedown during the refresh leaves the mark set: the refresh does not cover it', async () => {
+        await using stores = await makeTestStores()
+        // Every value that the center saves in the mark, in order.
+        const saved: (boolean | readonly string[])[] = []
+        let mark: boolean | readonly string[] = false
+        const owed = {
+            get value(): boolean | readonly string[] {
+                return mark
+            },
+            set value(value: boolean | readonly string[]) {
+                saved.push(value)
+                mark = value
+            }
+        }
+        let release = (): void => {}
+        const hold = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const links: NoteLinks = {
+            resolve: () => '10 Garden/Other.md',
+            linksOf: () => new Set(),
+            tagsOf: () => new Set(['#garden'])
+        }
+        const { center, asked } = await setUpAfter(stores, [], { hold, owed, links })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        while (asked.length === 0) {
+            await Bun.sleep(10)
+        }
+
+        await center.takedown([NOTE])
+        expect(owed.value).toBe(true)
+        release()
+        await idle(center)
+
+        expect(center.state.error).toBeUndefined()
+        // Set at the publication, the notes asked, set by the takedown, and
+        // kept set at the end of the refresh that the takedown came into.
+        expect(saved.slice(0, 4)).toEqual([true, [PUBLIC_LIST], true, true])
+        // The next refresh after a run covers the takedown: it asks every note.
+        expect(asked).toHaveLength(2)
+        const counts = center.state.log
+            .map((line) => line.text)
+            .filter((text) => text.startsWith('Lists after the run'))
+        expect(counts.at(-1)).toContain(OWED_REFRESH_TEXT)
+        expect(owed.value).toBe(false)
+    }, 60_000)
+
+    // Rule 23: a device that cannot be made shows a plain line; the detail goes to the console.
+    test('a device that cannot be made for the refresh gives a plain line, and the detail to the console', async () => {
+        await using stores = await makeTestStores()
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            const setup: { center?: PublicationCenter } = {}
+            const { center } = await setUpAfter(stores, [], {
+                deviceThrows: () => setup.center?.state.activity === 'refreshing the lists'
+            })
+            setup.center = center
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+            await center.publish()
+            await idle(center)
+
+            const shown = [
+                ...center.state.log.map((line) => line.text),
+                ...(center.state.report?.lists?.refreshProblems ?? []).map((one) => one.message)
+            ]
+            expect(shown.some((text) => text.includes('EACCES'))).toBe(false)
+            expect(center.state.report?.lists?.refreshProblems).toEqual([
+                {
+                    path: '',
+                    message: 'the update of the lists could not start: they stay as they are'
+                }
+            ])
+            expect(warn.mock.calls.some((call) => String(call[0]).includes('EACCES'))).toBe(true)
+        } finally {
+            warn.mockRestore()
+        }
+    }, 60_000)
+
     // Rule 23: the center shows no internal term about the refresh.
     test('no message about the refresh that the center can show has an internal term', async () => {
         const START = new Date(Date.UTC(2031, 3, 1, 8, 0, 0))
@@ -4055,7 +4205,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
             'Asked the Dataview Serializer about 2 notes; left out 1 note whose lists cannot change. Lists refreshed: 2 notes written by the Dataview Serializer.'
         )
         expect(center.state.log.map((line) => line.text)).toContain(
-            'Lists after the run: 2 notes asked, 1 note left out (no note whose public_note the run wrote links to the note that their query names)'
+            'Lists after the run: 2 notes asked, 1 note left out (no note whose publication state the run changed links to the note that their list names)'
         )
     }, 60_000)
 
@@ -4267,9 +4417,9 @@ describe('the refresh of the frozen lists after a run in the publication center 
         expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
         const log = center.state.log.map((line) => line.text)
         expect(log).toContain(
-            `Lists after the run: 2 notes asked, 0 notes left out: Obsidian does not know for sure the links of "${NOTE}", whose public_note the run wrote, so every note was asked`
+            `Lists after the run: 2 notes asked, 0 notes left out: Obsidian does not know for sure the links of "${NOTE}", whose publication state the run changed, so every note was asked`
         )
-        expect(log.some((text) => text.includes('no note whose public_note'))).toBe(false)
+        expect(log.some((text) => text.includes('no note whose'))).toBe(false)
     }, 60_000)
 
     test('a refresh that throws is reported, and the deploy starts', async () => {

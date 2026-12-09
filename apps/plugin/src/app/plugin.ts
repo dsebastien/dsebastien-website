@@ -146,6 +146,10 @@ export class VaultPublishPlugin extends Plugin {
             // A journal that lost lines that this device wrote gets a new name (issue 105).
             { storage: this.app, random }
         )
+        // The refresh of the frozen lists before a plan (PUB-35, R71), made once
+        // (review of issue 231): a face made at each device would forget an
+        // earlier call that still runs (issue 151).
+        const lists = serializerLists(this.app as unknown as PluginHost, normalizePath)
         this.center = new PublicationCenter({
             device: () =>
                 deviceOf(
@@ -155,7 +159,9 @@ export class VaultPublishPlugin extends Plugin {
                     // checks every step of it (starter-kit.ts).
                     starterKitNoteTypes(this.app as unknown as PluginHost),
                     // The refresh of the frozen lists before a plan (PUB-35, R71).
-                    serializerLists(this.app as unknown as PluginHost, normalizePath),
+                    // One face for the life of the plugin: it keeps the call
+                    // that still runs, so a new refresh waits for it (issue 151).
+                    lists,
                     // The writes into the notes, as edits of Obsidian (issue 106).
                     (vault) =>
                         editorWrites(vault, {
