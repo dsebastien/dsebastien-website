@@ -400,6 +400,69 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 300_000)
 
+    // Issue 227: the list view of the list pages on a phone, in both modes:
+    // the rules pass (the two buttons of the switch are 44 px high on a touch
+    // screen), and the meta line of a row is under its title.
+    for (const mode of MODES) {
+        test(`the list view of the list pages passes at 320 and 390 px in the ${mode} mode`, async () => {
+            const failures: string[] = []
+            for (const width of [320, 390]) {
+                const context = await phone(width, mode)
+                try {
+                    await context.addInitScript(() => {
+                        localStorage.setItem('list-view', 'list')
+                    })
+                    const page = await context.newPage()
+                    const lists = (await pagesToCheck(page)).filter(({ path }) =>
+                        /^\/-\/(types|tags|other|recent)\//u.test(path)
+                    )
+                    expect(lists.length).toBeGreaterThanOrEqual(5)
+                    for (const { name, path } of lists) {
+                        await visit(page, path)
+                        const where = `${name} (${path}) at ${String(width)} px`
+                        const shown = await page.evaluate(() => {
+                            const rows = [...document.querySelectorAll('[data-listed-note]')]
+                            return {
+                                view: document.documentElement.dataset['listView'],
+                                display: getComputedStyle(
+                                    document.querySelector('[data-list]') ?? document.body
+                                ).display,
+                                buttons: [
+                                    ...document.querySelectorAll('[data-list-view-choice]')
+                                ].map((button) => button.getBoundingClientRect().height),
+                                under: rows.every((row) => {
+                                    const title = row.firstElementChild
+                                    const meta = row.lastElementChild
+                                    if (title === null || meta === null || title === meta) {
+                                        return true
+                                    }
+                                    return (
+                                        meta.getBoundingClientRect().top >=
+                                        title.getBoundingClientRect().bottom - 1
+                                    )
+                                })
+                            }
+                        })
+                        expect(shown.view, where).toBe('list')
+                        expect(shown.display, where).toBe('block')
+                        expect(shown.buttons, where).toHaveLength(2)
+                        for (const height of shown.buttons) {
+                            expect(height, where).toBeGreaterThanOrEqual(44)
+                        }
+                        expect(shown.under, where).toBe(true)
+                        for (const finding of await check(page)) {
+                            failures.push(`${where}: ${finding}`)
+                        }
+                        await screenshot(page, `${String(width)}-${mode}-list-view-${name}`)
+                    }
+                } finally {
+                    await context.close()
+                }
+            }
+            expect(failures).toEqual([])
+        }, 300_000)
+    }
+
     // The guard of the hover (R95, issue 153): a media block about the pointer
     // that the screen does not match does not count, any other block does. A
     // laptop with a touch screen matches `(hover: hover)` and has a coarse

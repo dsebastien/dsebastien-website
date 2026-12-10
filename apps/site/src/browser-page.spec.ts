@@ -19,8 +19,10 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
+import { recentPath } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
 import { pageViewScript } from './analytics/analytics.ts'
+import { LIST_VIEW_KEY } from './list-view.ts'
 import { NEWSLETTER_KEY } from './newsletter/bar.ts'
 import { MESSAGES } from './newsletter/newsletter-bar.ts'
 
@@ -130,13 +132,14 @@ const SIGNUP_SENT: MembersStub = (url) =>
 /** A browser context whose every request is intercepted. */
 async function contextOf(
     traffic: Traffic,
-    options: { mobile?: boolean; members?: MembersStub } = {}
+    options: { mobile?: boolean; members?: MembersStub; scripts?: boolean } = {}
 ): Promise<BrowserContext> {
     if (browser === undefined) throw new Error('no browser')
     // No service worker (issue 109): its requests would pass the routes of
     // the test. The worker has its own test below, with no route.
     const context = await browser.newContext({
         serviceWorkers: 'block',
+        javaScriptEnabled: options.scripts ?? true,
         ...(options.mobile === true
             ? { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }
             : { viewport: { width: 1280, height: 800 } })
@@ -337,7 +340,13 @@ describe('the built site in a browser', () => {
         const traffic = noTraffic()
         const context = await contextOf(traffic, { members: SIGNUP_SENT })
         const page = await context.newPage()
-        const pages = ['/', ...NOTES.map(pathOf), '/No-such-note', '/-/search']
+        const pages = [
+            '/',
+            ...NOTES.map(pathOf),
+            recentPath('added', 1),
+            '/No-such-note',
+            '/-/search'
+        ]
         for (const path of pages) {
             const answer = await page.goto(`${ORIGIN}${path}`)
             const policy = (await answer?.allHeaders())?.['content-security-policy'] ?? ''
@@ -432,6 +441,179 @@ describe('the built site in a browser', () => {
         })
         // The store opens in a new tab, which the test refuses.
         expect(traffic.refused.every((url) => url.startsWith('https://store.example/'))).toBe(true)
+        await context.close()
+    })
+})
+
+// Issue 227: the view of a list page, Cards or List. The head shows the
+// stored view before the first paint, so nothing moves at the load; the
+// choice holds on every list page; a page with no script shows the cards
+// and no switch.
+describe('the view of a list page in a browser (issue 227)', () => {
+    const RECENT = recentPath('added', 1)
+
+    /** The path of the type hub of a note: another list page. */
+    async function hubOf(page: Page): Promise<string> {
+        await page.goto(`${ORIGIN}${pathOf('10 Garden/Drip irrigation.md')}`)
+        const href = await page.locator('[data-type-badge]').getAttribute('href')
+        if (href === null) throw new Error('no type badge')
+        return href
+    }
+
+    /** What a list page shows: the view of its root, the pressed button, and the layout of its list. */
+    async function shown(page: Page): Promise<{
+        view: string | undefined
+        pressed: (string | null)[]
+        display: string
+        switchShows: boolean
+    }> {
+        return await page.evaluate(() => {
+            const list = document.querySelector('[data-list]')
+            const switcher = document.querySelector('[data-list-view-switch]')
+            if (list === null || switcher === null) throw new Error('no list or no switch')
+            return {
+                view: document.documentElement.dataset['listView'],
+                pressed: [...switcher.querySelectorAll('button')].map((button) =>
+                    button.getAttribute('aria-pressed')
+                ),
+                display: getComputedStyle(list).display,
+                switchShows: getComputedStyle(switcher).display !== 'none'
+            }
+        })
+    }
+
+    test('the switch shows the list, and the choice holds on another list page', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        const page = await context.newPage()
+        const hub = await hubOf(page)
+        await page.goto(`${ORIGIN}${RECENT}`)
+        expect(await shown(page)).toEqual({
+            view: 'cards',
+            pressed: ['true', 'false'],
+            display: 'grid',
+            switchShows: true
+        })
+        const list = page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'List' })
+        await list.click()
+        expect(await shown(page)).toEqual({
+            view: 'list',
+            pressed: ['false', 'true'],
+            display: 'block',
+            switchShows: true
+        })
+        expect(await page.evaluate((key) => localStorage.getItem(key), LIST_VIEW_KEY)).toBe('list')
+        // Another list page shows the list from its first paint, and so does the
+        // page of the back button.
+        await page.goto(`${ORIGIN}${hub}`)
+        expect(await shown(page)).toEqual({
+            view: 'list',
+            pressed: ['false', 'true'],
+            display: 'block',
+            switchShows: true
+        })
+        await page.getByRole('button', { name: 'Cards' }).click()
+        await page.goBack()
+        expect(await shown(page)).toMatchObject({ view: 'cards', display: 'grid' })
+        expect(traffic.violations).toEqual([])
+        expect(traffic.refused).toEqual([])
+        await context.close()
+    })
+
+    test('the meta line of each row of the list sits in the same place, whatever the length of the title', async () => {
+        const context = await contextOf(noTraffic())
+        await context.addInitScript((key) => {
+            localStorage.setItem(key, 'list')
+        }, LIST_VIEW_KEY)
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${RECENT}`)
+        // The first title takes several lines, as a long real title does.
+        const rows = await page.evaluate(() => {
+            const title = document.querySelector('[data-listed-note] > :first-child')
+            if (title !== null) title.textContent = `${title.textContent} `.repeat(30).trim()
+            return [...document.querySelectorAll('[data-listed-note]')].map((row) => {
+                const box = row.getBoundingClientRect()
+                const first = row.firstElementChild?.getBoundingClientRect()
+                const meta = row.lastElementChild?.getBoundingClientRect()
+                return {
+                    titleHeight: first?.height ?? 0,
+                    metaTop: (meta?.top ?? 0) - box.top,
+                    metaRight: box.right - (meta?.right ?? 0),
+                    width: box.width
+                }
+            })
+        })
+        expect(rows.length).toBeGreaterThan(1)
+        const heights = rows.map((row) => row.titleHeight)
+        expect(Math.max(...heights)).toBeGreaterThan(2 * Math.min(...heights))
+        for (const row of rows) {
+            expect(Math.abs(row.metaTop - (rows[0]?.metaTop ?? -1))).toBeLessThanOrEqual(1)
+            expect(Math.abs(row.metaRight - (rows[0]?.metaRight ?? -1))).toBeLessThanOrEqual(1)
+            // One note per line: each row is the full width of the list.
+            expect(row.width).toBe(rows[0]?.width ?? 0)
+        }
+        await context.close()
+    })
+
+    // CLS (R57): with either stored view, on a desktop and on a phone, the
+    // load moves nothing.
+    for (const view of ['cards', 'list'] as const) {
+        for (const mobile of [false, true]) {
+            test(`the load with the stored ${view} moves nothing${mobile ? ' on a phone' : ''}`, async () => {
+                const context = await contextOf(noTraffic(), { mobile })
+                await context.addInitScript(
+                    ([key, value]) => {
+                        localStorage.setItem(key, value)
+                        const page = window as unknown as { shifts: string[] }
+                        page.shifts = []
+                        // Each shift with what moved, from where to where.
+                        new PerformanceObserver((entries) => {
+                            for (const entry of entries.getEntries()) {
+                                const shift = entry as unknown as {
+                                    value: number
+                                    sources: {
+                                        node: Element | null
+                                        previousRect: DOMRectReadOnly
+                                        currentRect: DOMRectReadOnly
+                                    }[]
+                                }
+                                const moved = shift.sources.map(
+                                    (source) =>
+                                        `${source.node?.outerHTML.slice(0, 80) ?? '?'} ${JSON.stringify(source.previousRect)} -> ${JSON.stringify(source.currentRect)}`
+                                )
+                                page.shifts.push(`${String(shift.value)}: ${moved.join(', ')}`)
+                            }
+                        }).observe({ type: 'layout-shift', buffered: true })
+                    },
+                    [LIST_VIEW_KEY, view] as const
+                )
+                const page = await context.newPage()
+                await page.goto(`${ORIGIN}${RECENT}`, { waitUntil: 'load' })
+                await Bun.sleep(1_000)
+                expect(await shown(page)).toMatchObject({
+                    view,
+                    display: view === 'list' ? 'block' : 'grid',
+                    switchShows: true
+                })
+                expect(
+                    await page.evaluate(() => (window as unknown as { shifts: string[] }).shifts)
+                ).toEqual([])
+                await context.close()
+            })
+        }
+    }
+
+    test('a page with no script shows the cards and no switch', async () => {
+        const context = await contextOf(noTraffic(), { scripts: false })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${RECENT}`)
+        expect(await shown(page)).toEqual({
+            view: undefined,
+            pressed: ['true', 'false'],
+            display: 'grid',
+            switchShows: false
+        })
+        expect(await page.locator('[data-listed-note]').count()).toBeGreaterThan(1)
         await context.close()
     })
 })

@@ -1,5 +1,6 @@
 ---
 import type { GetStaticPaths } from 'astro'
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import NoteList from '../../../components/NoteList.astro'
 import Page from '../../../layouts/Page.astro'
 import { publishedSite } from '../../../published-site.ts'
@@ -23,6 +24,14 @@ export const getStaticPaths = (async () => {
 const { list, page } = Astro.props
 ---
 
-<Page title={page.title} description={page.description} path={page.path} noindex={!page.indexed}>
+<Page
+    title={page.title}
+    description={page.description}
+    path={page.path}
+    noindex={!page.indexed}
+    parts={['list-view']}
+>
+    {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
     <NoteList list={list} page={page} />
 </Page>

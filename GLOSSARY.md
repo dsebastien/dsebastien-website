@@ -295,6 +295,10 @@ The rules that say which URL each note has and which other URLs lead to it.
 **Generated page**:
 A page that the site makes from many notes and that is not a note: home, type hub, tag page, search, graph.
 
+**View of a list**:
+How a list page (a type hub, a tag page, a recent list, the notes with no type) shows its notes: as cards in a grid, the default, or as a list, one note per line. The reader chooses it, and the choice holds on every list page.
+_Avoid_: layout, display mode (the mode is dark or light)
+
 **Reserved prefix**:
 The path prefix under which every generated page lives, so that a generated page can never collide with a note.
 

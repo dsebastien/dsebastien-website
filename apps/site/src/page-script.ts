@@ -6,6 +6,7 @@ import type { AstroIntegration } from 'astro'
 import { ctaScript } from './ads/cta.ts'
 import { pageViewScript } from './analytics/analytics.ts'
 import { videoPlayerScript } from './link-previews/player.ts'
+import { listViewScript } from './list-view.ts'
 import { modeSwitchScript } from './mode.ts'
 import { noteSheetsScript } from './note-sheets.ts'
 import { propertiesScript } from './properties-panel.ts'
@@ -40,6 +41,7 @@ export const PAGE_PARTS = [
     'note-sheets',
     'cta',
     'video-player',
+    'list-view',
     'mode-switch'
 ] as const
 
@@ -57,6 +59,7 @@ export const PART_SCRIPTS: Readonly<Record<PagePart, string>> = {
     'note-sheets': noteSheetsScript,
     'cta': ctaScript,
     'video-player': videoPlayerScript,
+    'list-view': listViewScript,
     'mode-switch': modeSwitchScript
 }
 

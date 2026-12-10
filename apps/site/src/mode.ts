@@ -5,6 +5,7 @@
 
 import { appearanceScript, installItemScript } from './appearance.ts'
 import { designScript, designSwitchScript } from './designs.ts'
+import { listViewHeadScript } from './list-view.ts'
 
 /** The key of the stored choice of the reader. */
 export const MODE_KEY = 'mode'
@@ -50,7 +51,12 @@ export const SHOW_MODE = `(mode, page) => {
         }
     }`
 
-/** The script of the head: the same functions, run with the globals of the page. */
+/**
+ * The script of the head: the same functions, run with the globals of the
+ * page. It also shows the stored theme (`designScript`) and the stored view
+ * of a list page (`listViewHeadScript`, issue 227), so that a page keeps its
+ * count of inline scripts.
+ */
 export const modeScript = `{
     let stored = null
     try {
@@ -61,6 +67,7 @@ export const modeScript = `{
         document
     )
     ;${designScript}
+    ;${listViewHeadScript}
 }`
 
 /**

@@ -1387,3 +1387,55 @@
 .cv-c6 {
     color: var(--color-canvas-6);
 }
+
+/* The view of a list page (issue 227): out of the layers, as the reader mode,
+   so it wins over the utilities of the list. The head sets `data-list-view` on
+   the root before the first paint (`list-view.ts`): the switch shows only with
+   scripts, the stored view and its pressed button show at once, and nothing
+   moves. The list: one card, a note per line, the title on the left and the
+   meta line on the right from 640 px, so the meta line of each row sits in the
+   same place whatever the length of the title; on a phone it stays under the
+   title, as in a card. */
+:root:not([data-list-view]) [data-list-view-switch] {
+    display: none;
+}
+
+:root[data-list-view] [data-list] {
+    @apply mt-3;
+}
+
+:root[data-list-view='cards'] [data-list-view-choice='cards'],
+:root[data-list-view='list'] [data-list-view-choice='list'] {
+    @apply border-secondary bg-secondary text-on-secondary;
+}
+
+:root[data-list-view='list'] [data-list] {
+    @apply card block;
+}
+
+:root[data-list-view='list'] [data-list] > li + li {
+    @apply border-t border-border;
+}
+
+:root[data-list-view='list'] [data-listed-note] {
+    @apply border-transparent px-4 py-3 shadow-none;
+    background: none;
+}
+
+:root[data-list-view='list'] [data-listed-note]:hover {
+    @apply bg-surface-elevated;
+}
+
+@media (width >= 40rem) {
+    :root[data-list-view='list'] [data-listed-note] {
+        @apply flex-row items-baseline;
+    }
+
+    :root[data-list-view='list'] [data-listed-note] > :first-child {
+        @apply min-w-0;
+    }
+
+    :root[data-list-view='list'] [data-listed-note] > * + * {
+        @apply shrink-0 justify-end;
+    }
+}
