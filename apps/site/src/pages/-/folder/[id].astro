@@ -6,6 +6,7 @@ import { canonicalPath, folderPath } from '@dsebastien-website/resolver'
 import { compareEachCodePoint as compareCodePoints } from '../../../../../plugin/src/publishing/order.ts'
 import { CANVAS_LABEL } from '../../../canvas/canvas-pages.ts'
 import { readPublication } from '../../../content-store.ts'
+import { publishedSite } from '../../../published-site.ts'
 import Page from '../../../layouts/Page.astro'
 import { fullTitle } from '../../../page-titles.ts'
 import { folderId, folderLinkOf, listedFoldersOf } from '../../../site-files.ts'
@@ -19,7 +20,9 @@ import { foldersOf } from '@dsebastien-website/resolver'
 // (issue 173, D20); a folder that holds canvases only has no list (a canvas
 // has no folder of its own in the resolver map).
 export const getStaticPaths = (async () => {
-    const { notes, canvases } = await readPublication()
+    // A note whose properties cannot be read is offline: in no list (issue 224).
+    const { canvases } = await readPublication()
+    const { notes } = await publishedSite()
     const all = new Map(
         foldersOf(notes.map((note) => ({ path: note.vaultPath, aliases: note.aliases }))).map(
             (folder) => [folder.path, folder]

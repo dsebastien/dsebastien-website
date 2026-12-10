@@ -41,3 +41,17 @@ describe('the entry types of the notes', () => {
         expect(info).toEqual({ data: { title: 'A' }, body: 'Text', slug: '', rawData: '' })
     })
 })
+
+// A note whose properties cannot be read is offline (issue 224): every page
+// that lists notes or gives their Markdown takes them from the published
+// site, which leaves such a note out, never from the manifest alone.
+describe('the pages that read the notes', () => {
+    test('take the notes of the published site, which leaves out a note that cannot be read', async () => {
+        for (const page of ['pages/-/folder/[id].astro', 'pages/-/md/[id].md.ts']) {
+            const text = await Bun.file(new URL(page, import.meta.url)).text()
+            expect(text, page).toContain('publishedSite()')
+            expect(text, page).not.toContain('readPublishedNotes()')
+            expect(text, page).not.toMatch(/const \{ notes[^}]*\} = await readPublication\(\)/u)
+        }
+    })
+})

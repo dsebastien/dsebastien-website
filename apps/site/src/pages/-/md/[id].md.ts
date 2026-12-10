@@ -1,5 +1,5 @@
 import type { APIRoute, GetStaticPaths } from 'astro'
-import { readCleanedNote, readPublishedNotes } from '../../../content-store.ts'
+import { readCleanedNote } from '../../../content-store.ts'
 import { publishedSite } from '../../../published-site.ts'
 
 // The Markdown of a published note (URL-10 of the spec): its cleaned note, as
@@ -7,7 +7,8 @@ import { publishedSite } from '../../../published-site.ts'
 // The Markdown form of a published canvas (issue 172, D17) is here too: the
 // build makes it from the shown canvas, in the same step as its page.
 export const getStaticPaths = (async () => [
-    ...(await readPublishedNotes()).map((note) => ({
+    // A note whose properties cannot be read is offline: no Markdown (issue 224).
+    ...(await publishedSite()).notes.map((note) => ({
         params: { id: note.id },
         props: { vaultPath: note.vaultPath, canvas: false }
     })),
