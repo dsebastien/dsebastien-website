@@ -1136,6 +1136,18 @@ interface MovedTicks {
  * paths of their notes now (issue 223). A moved note whose update waits for
  * a tick of its own at the new path (R67) gets it.
  */
+/** The selection with no note that the build cannot read: no tick, no pairing (issue 224). */
+function withoutBlocked(selection: NormalSelection, blocked: ReadonlySet<string>): NormalSelection {
+    if (blocked.size === 0) {
+        return selection
+    }
+    return {
+        ...selection,
+        include: selection.include.filter((path) => !blocked.has(path)),
+        pair: selection.pair.filter((pairing) => !blocked.has(pairing.to))
+    }
+}
+
 function withMovedTicks(
     selection: NormalSelection,
     moved: ReadonlyMap<string, MovedTicks>
@@ -3441,7 +3453,8 @@ export class PublicationCenter {
                             await this.#publishOnce(
                                 done,
                                 clickedAt,
-                                removals === undefined && only === undefined ? undefined : clicked
+                                removals === undefined && only === undefined ? undefined : clicked,
+                                only
                             )
                             break
                         } catch (error) {
@@ -3615,7 +3628,8 @@ export class PublicationCenter {
     async #publishOnce(
         done: { pushed: boolean },
         clickedAt: number | undefined,
-        atClick?: Choices
+        atClick?: Choices,
+        only?: ChangedTicks
     ): Promise<void> {
         const { queue, edits, guardedEntries, openHashes } = this.#state
         if (queue === undefined) {
@@ -3649,9 +3663,17 @@ export class PublicationCenter {
             guardedEntries ?? [],
             openHashes
         )
-        const moved = new Map(this.#moved)
+        // The publication that follows a run takes only the renames of the
+        // rows that the author changed during it (issue 224).
+        const moved = new Map(
+            [...this.#moved].filter(([path]) => only === undefined || only.paths.has(path))
+        )
         const movedFrom = new Set(this.#movedFrom)
-        const first = withMovedTicks(selectionOf(queue, choices), moved)
+        // A note that the build cannot read never goes, also through a rename (issue 224).
+        const first = withoutBlocked(
+            withMovedTicks(selectionOf(queue, choices), moved),
+            new Set(choices.blocked?.keys() ?? [])
+        )
         const ticked = tickedOf(expected, first, moved)
         const device = this.#device()
         // A push of an earlier run whose result was not known is settled

@@ -6913,6 +6913,7 @@ describe('one Publish for add, update and remove (issue 224)', () => {
 describe('a note whose properties the site cannot read (issue 224)', () => {
     const BROKEN = '---\ntags: garden\ntitle: Frost\ntags: soil\n---\nThe text.\n'
     const LINE = 'The properties cannot be read: line 4 has a second `tags`.'
+    const MOVED_BROKEN = '10 Garden/Frost dates moved.md'
 
     test('a check shows the note with its line, its box cannot be ticked, and a fix gives the box back', async () => {
         await using stores = await makeTestStores()
@@ -6933,6 +6934,21 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
         expect(center.state.choices.blocked).toBeUndefined()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         expect(center.label()).toBe('Publish: 1 new')
+    }, 60_000)
+
+    test('a ticked note broken and renamed after the check is left out at its new path', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await writeFile(join(vault, NOTE), BROKEN)
+        await renameNote(vault, center, NOTE, MOVED_BROKEN)
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', MOVED_BROKEN)).exists()).toBe(false)
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
     }, 60_000)
 
     test('a ticked note broken after the check is left out at the click with one plain line, and the others go', async () => {
