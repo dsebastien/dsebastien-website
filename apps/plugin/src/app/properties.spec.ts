@@ -38,4 +38,16 @@ describe('where the properties are', () => {
         expect(propertiesProblem('Text\n---\na: 1\na: 2\n---\n')).toBeUndefined()
         expect(propertiesProblem('---\n---\nText\n')).toBeUndefined()
     })
+
+    // The build reads a block that blank lines come before (the reader of
+    // Astro, `extractFrontmatter`), so the check reads it too (issue 224).
+    test('a block after blank lines is read as the build reads it, with the line of the note', () => {
+        expect(propertiesProblem('\n\n---\na: 1\na: 2\n---\nText\n')).toBe(
+            'The properties cannot be read: line 5 has a second `a`.'
+        )
+        expect(propertiesProblem(' \t\n---\na: 1\na: 2\n---\n')).toBe(
+            'The properties cannot be read: line 4 has a second `a`.'
+        )
+        expect(propertiesProblem('  ---\na: 1\na: 2\n---\n')).toBeUndefined()
+    })
 })

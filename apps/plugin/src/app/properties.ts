@@ -13,8 +13,13 @@ const TIMESTAMP_AS_TEXT: ScalarTag = {
     resolve: (text) => text
 }
 
-/** The block of properties at the start of a note: a line `---`, the properties, a line `---`. */
-const BLOCK = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/u
+/**
+ * The block of properties at the start of a note: a line `---`, the
+ * properties, a line `---`. Blank lines can come before it, as the build
+ * reads it (`extractFrontmatter` of Astro, issue 224); the first group holds
+ * them.
+ */
+const BLOCK = /^(\uFEFF?(?:[^\S\n]*\n)*)---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/u
 
 /**
  * One plain line when the build of the site cannot read the properties of
@@ -29,7 +34,9 @@ export function propertiesProblem(text: string): string | undefined {
     if (block === null) {
         return undefined
     }
-    const yaml = block[1] ?? ''
+    const yaml = block[2] ?? ''
+    // The lines before the block move every line of the properties.
+    const before = (block[1] ?? '').split('\n').length - 1
     const document = parseDocument(yaml, {
         merge: true,
         schema: 'core',
@@ -40,8 +47,8 @@ export function propertiesProblem(text: string): string | undefined {
     if (error === undefined) {
         return undefined
     }
-    // The first line of the note opens the properties.
-    const line = (error.linePos?.[0].line ?? 1) + 1
+    // The line `---` opens the properties, after the blank lines before it.
+    const line = (error.linePos?.[0].line ?? 1) + 1 + before
     if (error.code === 'DUPLICATE_KEY') {
         const key = /^\s*([^:\n]+?)\s*:/u.exec(yaml.slice(error.pos[0]))?.[1]
         if (key !== undefined) {
