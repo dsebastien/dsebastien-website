@@ -111,6 +111,18 @@ async function neighborPoint(
         for (let x = 16; x < box.width; x += 32) {
             if (isDesktop(projectName)) {
                 await page.mouse.move(box.x + x, box.y + y)
+                // The canvas marks its lit node when it draws, at the next
+                // frame: before it, the mark is the one of the last point.
+                await page.evaluate(
+                    () =>
+                        new Promise<void>((done) => {
+                            requestAnimationFrame(() => {
+                                requestAnimationFrame(() => {
+                                    done()
+                                })
+                            })
+                        })
+                )
                 const focus = await canvas.getAttribute('data-graph-focus')
                 if (focus === null || focus === '0') continue
                 await canvas.click({ position: { x, y } })
