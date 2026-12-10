@@ -347,6 +347,8 @@ describe('build of a content store with one published note', () => {
                     type: 'text'
                 },
                 [`/-/md${NOTE_URL}.md`]: { file: `-/md/${NOTE_ID}.md`, type: 'markdown' },
+                // The Markdown form of the home page (issue 215).
+                '/-/md/-/index.md': { file: '-/home.md', type: 'markdown' },
                 // The files of the PWA (issue 109).
                 '/-/sw.js': { file: '-/sw.js', type: 'worker' },
                 // The ownership file of Bing Webmaster Tools, from public/.
@@ -378,7 +380,11 @@ describe('build of a content store with one published note', () => {
                     rowFallback: 0,
                     shadowed: 0
                 }
-            }
+            },
+            // The home page names its Markdown form (issue 215), and the
+            // list of the folder is marked: it has one form (issue 216).
+            forms: { '/': '/-/md/-/index.md' },
+            folderLists: { '/10+Garden': true }
         })
     })
 })
