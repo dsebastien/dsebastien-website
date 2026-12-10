@@ -16,7 +16,7 @@ import { SITE_NAME } from './site.ts'
 // 2026-12-10): the type index (`/-/types`), the tag index by first letter
 // (`/-/tags`, then `/-/tags/letter/<letter>`) and the recent page
 // (`/-/recent`). A type hub, a tag page and a recent list name their parent in
-// their breadcrumb. These pages are HTML only (no Markdown form, #215), in the
+// their breadcrumb. These pages are HTML only (no Markdown form, issue 215), in the
 // sitemaps when they are indexed, and each has a budget (`budgets.ts`).
 
 /** A generated page of one address, with its texts. */

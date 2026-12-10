@@ -36,6 +36,12 @@ const SITEMAP_LINE =
 /** The row of the published canvas in the recent list of the added pages, with its badge (issue 173, D20). */
 const RECENT_ROW =
     '<li class="min-w-0" aria-posinset="1" aria-setsize="2"><a class="card-link flex h-full flex-col justify-between gap-2" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span><span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></a></li>'
+/** The row of the canvas on the recent page (issue 236). */
+const RECENT_PAGE_ROW =
+    '<li class="flex items-baseline justify-between gap-4"><span class="flex min-w-0 flex-wrap items-baseline gap-x-2"><a class="link-control min-w-0" href="/50+Field+guide/Bed+layout.canvas">Bed layout</a><span class="badge" data-canvas-badge>Canvas</span></span><span class="shrink-0 text-sm text-muted tabular-nums" data-listed-when>Added <time datetime="2031-04-01">2031-04-01</time></span></li>'
+/** The row of the canvas in the hub of the canvases (issue 236). */
+const CANVAS_HUB_ROW =
+    '<li class="min-w-0"><a class="card-link flex h-full flex-col justify-between gap-2" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span></a></li>'
 /**
  * What the full-text index reads of the page of the stale canvas (issue 173,
  * D18): its title and its list, the text card, the label of its edge and the
@@ -149,8 +155,9 @@ describe('a built site with one published canvas', () => {
     // Issue 172 changed this test: the Markdown form and `llms.txt` name the
     // canvas too (D17, D20); before it, the page alone. Issue 173 changed it
     // again: the search, the sitemap and the recent list name it too (D18,
-    // D20); its folder has no published note, so no list.
-    test('the canvas is named only by its page, its Markdown form, llms.txt, the search, the sitemap, the recent list and the resolver map', async () => {
+    // D20); its folder has no published note, so no list. Issue 236 changed
+    // it again: the recent page and the hub of the canvases name it too.
+    test('the canvas is named only by its page, its Markdown form, llms.txt, the search, the sitemap, the recent lists, its hub and the resolver map', async () => {
         const naming = (await outputFiles())
             .filter((file) =>
                 ['Bed layout', 'Bed+layout', 'Bed%20layout', CANVAS_ID, 'bed layout'].some((mark) =>
@@ -168,11 +175,14 @@ describe('a built site with one published canvas', () => {
         expect(naming.filter((name) => !name.startsWith('-/resolver-map')).sort()).toEqual([
             `-/canvas/${CANVAS_ID}.html`,
             `-/md/${CANVAS_ID}.md`,
+            // The recent page and the hub of the canvases (issue 236).
+            '-/recent.html',
             '-/recent/added.html',
             '-/search/pagefind/fragment/<page>.pf_fragment (gunzip)',
             // The parts of the title index of "be" and "la".
             '-/search/titles/6265.<hash>.json',
             '-/search/titles/6c61.<hash>.json',
+            '-/types/canvas.html',
             'llms.txt',
             'sitemap-notes.xml'
         ])
@@ -243,7 +253,8 @@ describe('a built site with one published canvas', () => {
     // `llms.txt` name the canvas. Issue 173 changed it again: the sitemap,
     // the recent list and the search name the published canvas, each in its
     // one expected line, row or record (D18, D20); every other output, and
-    // every other line of those, still names no canvas.
+    // every other line of those, still names no canvas. Issue 236: the row of
+    // the recent page and of the hub of the canvases too.
     test('every other output, and every other line, names no canvas', async () => {
         let fragments = 0
         for (const file of await outputFiles()) {
@@ -263,6 +274,8 @@ describe('a built site with one published canvas', () => {
             if (file.name === 'llms.txt') takeOut([LLMS_CANVAS_LINE, LLMS_CANVAS_SENTENCE])
             if (file.name === 'sitemap-notes.xml') takeOut([SITEMAP_LINE])
             if (file.name === '-/recent/added.html') takeOut([RECENT_ROW])
+            if (file.name === '-/recent.html') takeOut([RECENT_PAGE_ROW])
+            if (file.name === '-/types/canvas.html') takeOut([CANVAS_HUB_ROW])
             if (/^-\/search\/titles\/(?:6265|6c61)\./u.test(file.name)) takeOut([TITLE_ROW])
             if (/\.pf_fragment \(gunzip\)$/u.test(file.name) && text.includes('Bed+layout')) {
                 // The one record of the page of the canvas in the full-text index.

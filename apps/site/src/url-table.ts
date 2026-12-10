@@ -395,7 +395,10 @@ export async function checkUrlCase(
     // The page of a note has a Markdown form too (URL-11), and so has the
     // home page (issue 215); a folder list and a generated page under `/-/`
     // have one form (issue 236).
-    if (entry.page?.startsWith('folder:') === true || entry.page?.startsWith('generated:') === true) {
+    if (
+        entry.page?.startsWith('folder:') === true ||
+        entry.page?.startsWith('generated:') === true
+    ) {
         same('vary', response.headers.get('vary'), null)
         same('link', response.headers.get('link'), null)
     } else if (entry.page !== undefined) {

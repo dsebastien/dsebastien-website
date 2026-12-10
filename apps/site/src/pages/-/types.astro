@@ -9,7 +9,7 @@ import { publishedSite } from '../../published-site.ts'
 // The type index (issue 236, decision 1): every note type with published
 // notes, from A to Z, with its count and a link to its type hub, and the hub
 // of the canvases among them (`Canvases`). The parent
-// of the type hubs in their breadcrumb. HTML only (#215). It is indexed when
+// of the type hubs in their breadcrumb. HTML only (issue 215). It is indexed when
 // one of its hubs is indexed (IDX-22), as the library is.
 const site = await publishedSite()
 const index = site.typeIndex
