@@ -303,9 +303,18 @@ describe('output of the build with a redirect list', () => {
         expect(await answer.text()).not.toContain('old library')
     })
 
-    // Issue 121: nor a file of the map in parts.
+    // Issue 121: nor a file of the map in parts. Its gone addresses (an
+    // unpublished note, a removed note: issue 224) are never readable from
+    // outside: every file of the folder of the map answers 404.
     test.each(HOSTS)('gives no part of the resolver map on %s', async (host: Host) => {
-        for (const path of ['/-/resolver-map/head.json', '/-/resolver-map/0.json']) {
+        const parts = (
+            await readdir(join(outDir ?? '', '-', 'resolver-map'), { withFileTypes: true })
+        )
+            .filter((entry) => entry.isFile())
+            .map((entry) => `/-/resolver-map/${entry.name}`)
+        expect(parts).toContain('/-/resolver-map/head.json')
+        expect(parts.length).toBeGreaterThan(1)
+        for (const path of parts) {
             const answer = await get(path, {}, host)
             expect(answer.status).toBe(404)
             expect(await answer.text()).not.toContain('"pages"')
