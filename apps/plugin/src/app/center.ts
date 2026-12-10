@@ -978,6 +978,10 @@ function withBlocked(choices: Choices, blocked: ReadonlyMap<string, string>): Ch
     return blocked.size === 0 ? rest : { ...rest, blocked }
 }
 
+/** The line of a Cancel that came while the push was on its way (issue 224). */
+export const CANCEL_TOO_LATE =
+    'Cancel came while the notes were being saved: they are saved, and the site stays as it was until the next publication.'
+
 /** The message of a publication whose ticked notes have nothing left to publish (issue 223). */
 const NOTHING_LEFT = 'Nothing was published: the ticked notes have no change to publish any more.'
 
@@ -1349,8 +1353,17 @@ export class PublicationCenter {
     #pendingDeploy: PendingDeploy | undefined
     /** True when the author cancelled the publication that runs, before its push (issue 224). */
     #cancelAsked = false
-    /** True once a push of the publication that runs happened: Cancel then stops its deploy. */
+    /**
+     * True once the publication part of the click pushed (not its removals):
+     * Cancel then stops its deploy (issue 224).
+     */
     #clickPushed = false
+    /** True while a push of the click is on its way: a Cancel then stops the deploy that follows it. */
+    #pushInFlight = false
+    /** True once the removals of the click pushed. */
+    #removalPushed = false
+    /** True when Cancel came while a push was on its way. */
+    #stopAfterPush = false
     /**
      * The rows that the author changed while a publication ran: a
      * publication of only those follows it, when one is still ticked (issue
@@ -1585,13 +1598,30 @@ export class PublicationCenter {
                     if (this.#cancelAsked) {
                         throw new Error('the author cancelled the publication before its push')
                     }
-                    await store.commitAndPush(...args)
-                    this.#clickPushed = true
+                    this.#pushInFlight = true
+                    try {
+                        await store.commitAndPush(...args)
+                    } finally {
+                        this.#pushInFlight = false
+                    }
+                    // The push of the removals of a click is not the push of
+                    // its publication part, which Cancel can still keep.
+                    if (this.#holdingDeploys) {
+                        this.#removalPushed = true
+                    } else {
+                        this.#clickPushed = true
+                    }
                     this.#pushes += 1
                     if (this.#onPush === undefined) {
                         this.#pushedOutsideRun()
                     } else {
                         this.#onPush()
+                    }
+                    // A Cancel that came during the push stops the deploy of it.
+                    if (this.#stopAfterPush) {
+                        this.#stopAfterPush = false
+                        this.#log(CANCEL_TOO_LATE)
+                        this.stopDeploy()
                     }
                 }
             }
@@ -2701,7 +2731,11 @@ export class PublicationCenter {
                         console.warn(
                             `Vault Publish: the publication was cancelled: ${messageOf(error)}`
                         )
-                        this.#log('Publication cancelled: nothing left the vault')
+                        this.#log(
+                            this.#removalPushed
+                                ? 'Publication cancelled: the removals are done, and nothing else left the vault'
+                                : 'Publication cancelled: nothing left the vault'
+                        )
                     } else {
                         // A check only reads; every other step could publish or change something.
                         const reads = activity === 'checking' || activity === 'answering'
@@ -3371,6 +3405,8 @@ export class PublicationCenter {
         const removed = { pushed: false }
         this.#cancelAsked = false
         this.#clickPushed = false
+        this.#stopAfterPush = false
+        this.#removalPushed = false
         this.#runTicks = NO_CHANGED_TICKS
         const result = await this.#run(
             'publishing',
@@ -3453,6 +3489,8 @@ export class PublicationCenter {
         const ended = { cancelled: this.#cancelAsked, follow: this.#runTicks }
         this.#cancelAsked = false
         this.#clickPushed = false
+        this.#stopAfterPush = false
+        this.#removalPushed = false
         this.#runTicks = NO_CHANGED_TICKS
         return ended
     }
@@ -3464,6 +3502,12 @@ export class PublicationCenter {
      * False when nothing could be cancelled or stopped.
      */
     cancel(): boolean {
+        if (this.#state.activity === 'publishing' && this.#pushInFlight) {
+            // The push is on its way: its notes are saved, and the deploy
+            // that follows it stops at its start.
+            this.#stopAfterPush = true
+            return true
+        }
         if (this.#state.activity === 'publishing' && !this.#clickPushed) {
             if (!this.#cancelAsked) {
                 this.#cancelAsked = true

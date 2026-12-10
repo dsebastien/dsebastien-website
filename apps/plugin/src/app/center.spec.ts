@@ -89,7 +89,8 @@ import {
     shownWarnings,
     NOT_READY_RETRY,
     PublicationCenter,
-    STALE_LISTS
+    STALE_LISTS,
+    CANCEL_TOO_LATE
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
@@ -6992,6 +6993,72 @@ describe('Cancel until the push (issue 224)', () => {
         await center.publish()
         expect(center.state.error).toBeUndefined()
         expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+    }, 60_000)
+
+    test('a Cancel after the removals of the click pushed still keeps the publication part in the vault', async () => {
+        await using stores = await makeTestStores()
+        const holder: { center?: PublicationCenter; armed: boolean; answer?: boolean | undefined } =
+            {
+                armed: false
+            }
+        const { copy, center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            local: {
+                ...device.local,
+                // The author clicks Cancel while the publication part is prepared.
+                save: async (id: string, record: string) => {
+                    await device.local.save(id, record)
+                    if (holder.armed) {
+                        holder.armed = false
+                        holder.answer = holder.center?.cancel()
+                    }
+                }
+            }
+        }))
+        holder.center = center
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        center.choose((queue, choices) =>
+            toggleRemoval(queue, toggleRow(queue, choices, SECOND), NOTE)
+        )
+        holder.armed = true
+
+        await center.publish()
+
+        expect(holder.answer).toBe(true)
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
+    }, 60_000)
+
+    test('a Cancel while the push is on its way stops the deploy that follows it, with one plain line', async () => {
+        await using stores = await makeTestStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const holder: { center?: PublicationCenter; answer?: boolean | undefined } = {}
+        const { center } = await setUp(stores, true, fake.deploy, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                commitAndPush: async (...args) => {
+                    holder.answer = holder.center?.cancel()
+                    await device.store.commitAndPush(...args)
+                }
+            }
+        }))
+        holder.center = center
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await deployAsked(fake)
+
+        expect(holder.answer).toBe(true)
+        expect(center.state.stopNote).toBe(STOP_ASKED)
+        expect(center.state.log.map((line) => line.text)).toContain(CANCEL_TOO_LATE)
+        fake.release()
+        await deployEnd(center)
     }, 60_000)
 
     test('a Cancel after the push stops the deploy', async () => {
