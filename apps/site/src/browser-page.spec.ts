@@ -971,6 +971,13 @@ describe('the section links of a note page in a browser', () => {
         const id = await heading.getAttribute('id')
         const link = heading.locator('a.section-link')
         expect(await link.getAttribute('href')).toBe(`#${encodeURIComponent(id ?? '')}`)
+        // An icon, with no line or fill of a link of the text.
+        expect(
+            await link.evaluate((element) => {
+                const style = getComputedStyle(element)
+                return [style.backgroundImage, style.textDecorationLine]
+            })
+        ).toEqual(['none', 'none'])
         // With a mouse, the icon shows under the pointer only.
         expect(await link.evaluate((element) => getComputedStyle(element).opacity)).toBe('0')
         await heading.hover()

@@ -538,7 +538,10 @@
         @apply display text-3xl sm:text-4xl;
     }
 
-    .note-text a[href] {
+    /* Not the section link of a heading (issue 221): an icon, not a link of
+       text. In :where(), so the rule keeps its weight and the rules of a tag
+       and of a link card still win over it. */
+    .note-text a[href]:where(:not(.section-link)) {
         @apply link;
     }
 
@@ -559,7 +562,7 @@
     }
 
     .note-text a.section-link {
-        @apply ml-1.5 inline-flex h-[1em] w-[1em] items-center justify-center rounded-control align-middle text-muted no-underline transition-colors any-pointer-coarse:-my-3 any-pointer-coarse:ml-0 any-pointer-coarse:h-11 any-pointer-coarse:w-11;
+        @apply ml-1.5 inline-flex h-[1em] w-[1em] items-center justify-center rounded-control align-middle text-muted transition-colors any-pointer-coarse:-my-3 any-pointer-coarse:ml-0 any-pointer-coarse:h-11 any-pointer-coarse:w-11;
     }
 
     .note-text a.section-link svg {
