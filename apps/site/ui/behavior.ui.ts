@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
     FIXED_TIME,
     PAGES,
@@ -67,6 +67,61 @@ async function inTheScreen(page: Page, selector: string): Promise<boolean> {
 /** True when the project is a desktop size: its outline is a rail, not a folding block. */
 function isDesktop(projectName: string): boolean {
     return projectName.endsWith('-desktop')
+}
+
+/**
+ * A click or a tap, one or two times, at a point of a canvas. The two taps
+ * of a double tap go with no check between them (`touchscreen.tap`), so a
+ * slow machine does not part them by more than the time of a double tap.
+ */
+async function pressNode(
+    page: Page,
+    canvas: Locator,
+    point: { x: number; y: number },
+    projectName: string,
+    times: 1 | 2
+): Promise<void> {
+    if (isDesktop(projectName)) {
+        await canvas.click({ position: point, clickCount: times })
+        return
+    }
+    const box = await canvas.boundingBox()
+    if (box === null) throw new Error('no canvas')
+    for (let tap = 0; tap < times; tap += 1) {
+        await page.touchscreen.tap(box.x + point.x, box.y + point.y)
+    }
+}
+
+/**
+ * A point of a neighbor on the canvas of a local graph: a pointer over it on a
+ * desktop lights a node that is not the note of the page, and a tap on it
+ * shows a card (the note of the page has none); the neighbor is then selected
+ * and its card shows. The points are 32 px apart, so two taps of the search
+ * are never a double tap.
+ */
+async function neighborPoint(
+    page: Page,
+    canvas: Locator,
+    card: Locator,
+    projectName: string
+): Promise<{ x: number; y: number }> {
+    const box = await canvas.boundingBox()
+    if (box === null) throw new Error('no canvas')
+    for (let y = 16; y < box.height; y += 32) {
+        for (let x = 16; x < box.width; x += 32) {
+            if (isDesktop(projectName)) {
+                await page.mouse.move(box.x + x, box.y + y)
+                const focus = await canvas.getAttribute('data-graph-focus')
+                if (focus === null || focus === '0') continue
+                await canvas.click({ position: { x, y } })
+                await expect(card).toBeVisible()
+                return { x, y }
+            }
+            await canvas.tap({ position: { x, y } })
+            if (await card.isVisible()) return { x, y }
+        }
+    }
+    throw new Error('no neighbor on the canvas')
 }
 
 test.describe('the layout', () => {
@@ -747,6 +802,49 @@ test.describe('the graph', () => {
                 await block.locator('[data-graph-neighbors] a').count()
             )
         }
+    })
+
+    // Issue 206: a tap or a click on a node shows its card and opens nothing; a
+    // double click or a double tap opens its note.
+    test('a double click or a double tap on a node of the graph opens its note', async ({
+        page
+    }, info) => {
+        await openPage(page, 'graph', 'dark')
+        await page.locator('[data-graph-search]').fill('Rain barrel')
+        await page.locator('.graph-answer').first().click()
+        await page.locator('[data-graph-card-close]').click()
+        const canvas = page.locator('[data-graph-canvas]')
+        const box = await canvas.boundingBox()
+        if (box === null) throw new Error('no canvas')
+        const middle = { x: box.width / 2, y: box.height / 2 }
+        const graph = page.url()
+        await pressNode(page, canvas, middle, info.project.name, 1)
+        await expect(page.locator('[data-graph-card-link]')).toHaveText('Rain barrel')
+        await page.waitForTimeout(700)
+        expect(page.url()).toBe(graph)
+        await pressNode(page, canvas, middle, info.project.name, 2)
+        await page.waitForURL(/\/10\+Garden\/Rain\+barrel$/u)
+    })
+
+    test('a double click or a double tap on a neighbor of a local graph opens its note', async ({
+        page
+    }, info) => {
+        await openPage(page, 'short', 'dark')
+        const block = page.locator('[data-local-graph]')
+        if (isDesktop(info.project.name)) await block.locator('> summary').click()
+        else await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+        await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+        const canvas = block.locator('[data-graph-canvas]')
+        const card = block.locator('[data-graph-card]')
+        const point = await neighborPoint(page, canvas, card, info.project.name)
+        await expect(card).toBeVisible()
+        const href = await card.locator('[data-graph-card-link]').getAttribute('href')
+        if (href === null) throw new Error('no card')
+        const note = page.url()
+        await page.waitForTimeout(700)
+        expect(page.url()).toBe(note)
+        await pressNode(page, canvas, point, info.project.name, 2)
+        await page.waitForURL((url) => url.href === new URL(href, note).href)
     })
 
     // The size of a real full screen depends on the engine and its screen: the

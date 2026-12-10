@@ -1296,6 +1296,38 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 60_000)
 
+    // Issue 206: a tap on a node shows its card and opens nothing; a double tap opens its note.
+    test('a double tap on a node of the graph opens its note', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const note = canonicalPath('10 Garden/Rain barrel.md')
+            await visit(page, `${GRAPH_PATH}?note=${encodeURIComponent(note)}`)
+            await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+            await page.locator('[data-graph-card-close]').tap()
+            await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+            await page.waitForFunction(
+                () =>
+                    !document
+                        .querySelector('[data-graph-canvas]')
+                        ?.hasAttribute('data-graph-moving')
+            )
+            const box = await page.locator('[data-graph-canvas]').boundingBox()
+            const x = (box?.x ?? 0) + (box?.width ?? 0) / 2
+            const y = (box?.y ?? 0) + (box?.height ?? 0) / 2
+            const graph = page.url()
+            await page.touchscreen.tap(x, y)
+            await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+            await page.waitForTimeout(700)
+            expect(page.url()).toBe(graph)
+            await page.touchscreen.tap(x, y)
+            await page.touchscreen.tap(x, y)
+            await page.waitForURL((url) => url.pathname === note)
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
     // Issue 52: only the graph covers the safe areas, and pads its edges.
     test('only the graph page covers the safe areas of a phone', async () => {
         const context = await phone(390, 'dark')

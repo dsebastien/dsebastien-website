@@ -7,7 +7,9 @@
 // The reader moves the picture with a mouse (drag, wheel), a finger (drag,
 // pinch) or the keyboard (arrow keys, `+`, `-`, `0`); a tap or a click on a
 // node selects it, and the page shows its card. A tap moves nothing: a press
-// that moves less than a few pixels is a tap.
+// that moves less than a few pixels is a tap. A double click or a double tap
+// on a node opens its note (issue 206); the link of its card stays the way of
+// the keyboard.
 //
 // A pointer over a node, the selected node (a tap on a touch screen) or a
 // node that the page previews (the focus of its entry in a list) lights its
@@ -67,6 +69,7 @@ import {
     type Camera,
     type Tween
 } from './motion.ts'
+import { isSecondTap, type Tap } from './double-tap.ts'
 import { PAN_STEP, resized, wheelFactor, wheelZooms, ZOOM_STEP } from './transform.ts'
 
 /** The clusters of a graph, as the view draws them (the global graph). */
@@ -118,6 +121,8 @@ export interface ViewOptions {
     colors(): ViewColors
     /** Called with the node that the reader selects, or `undefined`. */
     onSelect?(node: number | undefined, how: 'pointer' | 'program'): void
+    /** Called with the node of a double click or a double tap (issue 206): its note opens. */
+    onOpen?(node: number): void
     /** True when the reader can move the picture (the global graph). */
     movable: boolean
     /**
@@ -186,6 +191,8 @@ export class GraphView {
     #drawn = false
     readonly #pointers = new Map<number, { x: number; y: number }>()
     #press: { x: number; y: number; moved: boolean } | undefined
+    /** The last tap or click on a node, for a double tap. */
+    #tap: Tap | undefined
     #pinch: { distance: number; x: number; y: number } | undefined
     readonly #abort = new AbortController()
     readonly #resize: ResizeObserver
@@ -1551,12 +1558,24 @@ export class GraphView {
             const press = this.#press
             if (this.#pointers.size < 2) this.#pinch = undefined
             if (this.#pointers.size === 0) this.#press = undefined
-            if (cancelled || press === undefined || press.moved) return
+            if (cancelled || press === undefined || press.moved) {
+                // A drag, a pinch or a cancel between two taps makes no double tap.
+                this.#tap = undefined
+                return
+            }
             const point = this.#point(event)
             const node = this.nodeAt(point.x, point.y)
             this.#selected = node
             this.#options.onSelect?.(node, 'pointer')
             this.redraw()
+            // The second tap of a double tap, or the second click of a double click, opens the note.
+            const tap = node === undefined ? undefined : { node, time: event.timeStamp, ...point }
+            if (tap !== undefined && isSecondTap(this.#tap, tap)) {
+                this.#tap = undefined
+                this.#options.onOpen?.(tap.node)
+                return
+            }
+            this.#tap = tap
         }
         canvas.addEventListener(
             'pointerup',

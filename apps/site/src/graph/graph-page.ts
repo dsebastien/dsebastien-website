@@ -139,6 +139,11 @@ export async function startGraphPage(document: Document): Promise<void> {
         colors: () => colorsOf(root, data.families, true),
         onSelect: (node) => {
             if (card !== null) showCard(card, node === undefined ? undefined : cardOf(node))
+        },
+        // A double click or a double tap on a node opens its note (issue 206).
+        onOpen: (node) => {
+            const path = paths[node]
+            if (path !== undefined) location.assign(path)
         }
     })
     if (card !== null)

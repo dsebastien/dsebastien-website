@@ -7,7 +7,8 @@ import { ZOOM_STEP } from './transform.ts'
 // note in the middle and its neighbors around it, from the list of the
 // neighbors that the page holds as links (so the picture needs no data file).
 // The neighbors sit on rings, in the order of the list: no physics. A tap or
-// a click on a neighbor shows its card, as on the global graph. The picture
+// a click on a neighbor shows its card, as on the global graph, and a double
+// click or a double tap opens its note (issue 206). The picture
 // zooms and pans as the global graph does, has buttons for the zoom, the
 // whole graph and the full screen, and a pointer over an entry of the list
 // or its focus lights its node (issue 150, R122). The size of a node follows
@@ -91,6 +92,12 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
                               family: link.dataset['graphFamily'] ?? 'others'
                           }
                 )
+            },
+            // A double click or a double tap on a neighbor opens its note (issue 206);
+            // the note of the page is already open.
+            onOpen: (node) => {
+                const link = node === 0 ? undefined : links[node - 1]
+                if (link !== undefined) location.assign(link.href)
             }
         }
     )
