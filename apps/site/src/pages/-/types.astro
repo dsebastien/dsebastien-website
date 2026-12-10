@@ -3,7 +3,7 @@ import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght
 import { pageTrail } from '../../breadcrumb.ts'
 import Breadcrumb from '../../components/Breadcrumb.astro'
 import Page from '../../layouts/Page.astro'
-import { TYPES_NAME } from '../../list-indexes.ts'
+import { CANVAS_HUB_KEY, TYPES_NAME } from '../../list-indexes.ts'
 import { publishedSite } from '../../published-site.ts'
 
 // The type index (issue 236, decision 1): every note type with published
@@ -13,6 +13,9 @@ import { publishedSite } from '../../published-site.ts'
 // one of its hubs is indexed (IDX-22), as the library is.
 const site = await publishedSite()
 const index = site.typeIndex
+// The hub of the canvases is no note type: it is not counted as one.
+const types = index.hubs.filter((hub) => hub.key !== CANVAS_HUB_KEY).length
+const canvases = types < index.hubs.length
 ---
 
 <Page
@@ -29,7 +32,7 @@ const index = site.typeIndex
     <p class='mt-2 max-w-2xl text-muted' data-index-count>
         {index.hubs.length === 0
             ? 'No note type yet.'
-            : `${index.hubs.length.toLocaleString('en')} note ${index.hubs.length === 1 ? 'type' : 'types'}, from A to Z.`}
+            : `${types.toLocaleString('en')} note ${types === 1 ? 'type' : 'types'}${canvases ? ' and the canvases' : ''}, from A to Z.`}
     </p>
     <ul class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' data-type-index>
         {index.hubs.map((hub) => (

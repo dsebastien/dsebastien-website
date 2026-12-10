@@ -486,6 +486,10 @@ describe('the hub of the canvases (issue 236)', () => {
 
     test('the type index shows it with its count', async () => {
         const types = await output(pageFile('/-/types'))
+        // The hub is no note type: the count of the types leaves it out.
+        expect(/data-index-count>([^<]*)</u.exec(types)?.[1]).toMatch(
+            /^\d+ note types and the canvases, from A to Z\.$/u
+        )
         expect(types).toMatch(
             /<a class="card-link[^"]*" href="\/-\/types\/canvas"><span[^>]*>Canvases<\/span><span[^>]*>2 canvases<\/span><\/a>/u
         )
