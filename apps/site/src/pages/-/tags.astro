@@ -1,0 +1,23 @@
+---
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
+import TagIndex from '../../components/TagIndex.astro'
+import Page from '../../layouts/Page.astro'
+import { publishedSite } from '../../published-site.ts'
+
+// The tag index (issue 236, decision 2): the bar of the first letters and
+// the tags of the first letter that has tags. The parent of the tag pages in
+// their breadcrumb; each other letter has its page (`tags/letter/`). HTML
+// only (#215). Indexed when one of its tags is indexed (IDX-22).
+const site = await publishedSite()
+const index = site.tagIndex
+const page = index.pages[0]
+if (page === undefined) {
+    throw new Error('the tag index has no first page')
+}
+---
+
+<Page title={page.title} description={page.description} path={page.path} noindex={!page.indexed}>
+    {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <TagIndex index={index} page={page} />
+</Page>

@@ -324,6 +324,11 @@ describe('build of a content store with one published note', () => {
                 '/-/graph': '-/graph.html',
                 '/-/folders': '-/folders.html',
                 '/-/offline': '-/offline.html',
+                // The parents of the lists (issue 236): the tags of the note
+                // start with T, the first letter of the tag index.
+                '/-/types': '-/types.html',
+                '/-/tags': '-/tags.html',
+                '/-/recent': '-/recent.html',
                 '/-/recent/added': '-/recent/added.html',
                 '/-/recent/added/permanent-notes': '-/recent/added.permanent-notes.html',
                 '/-/recent/updated': '-/recent/updated.html',

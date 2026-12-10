@@ -1,0 +1,72 @@
+---
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
+import { pageTrail } from '../../breadcrumb.ts'
+import Breadcrumb from '../../components/Breadcrumb.astro'
+import { CANVAS_LABEL } from '../../canvas/canvas-pages.ts'
+import Page from '../../layouts/Page.astro'
+import { RECENT_NAME } from '../../list-indexes.ts'
+import { publishedSite } from '../../published-site.ts'
+
+// The recent page (issue 236, decision 3): the 10 notes most recently added
+// and the 10 most recently updated, newest first, each list with a link to
+// the whole list. The parent of the recent lists in their breadcrumb. HTML
+// only (#215). A canvas of a list keeps its badge (issue 173).
+const site = await publishedSite()
+const index = site.recentIndex
+---
+
+<Page
+    title={index.title}
+    description={index.description}
+    path={index.path}
+    noindex={!index.indexed}
+>
+    {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <Breadcrumb trail={pageTrail({ name: RECENT_NAME, path: index.path })} />
+    <p class='section-title mt-4'>Recent notes</p>
+    <h1 class='display text-3xl sm:text-4xl'>{RECENT_NAME}</h1>
+    <p class='mt-2 max-w-2xl text-muted'>The newest notes, and the notes that changed last.</p>
+    {index.lists.length === 0 && <p class='mt-8'>No note yet.</p>}
+    <div class='mt-8 grid gap-12 lg:grid-cols-2'>
+        {index.lists.map((list) => (
+            <section aria-labelledby={`recent-${list.key}`} data-recent={list.key}>
+                <h2 id={`recent-${list.key}`} class='section-title'>
+                    {list.label}
+                </h2>
+                <ol class='grid gap-2'>
+                    {list.notes.map((note) => (
+                        <li class='flex items-baseline justify-between gap-4'>
+                            <span class='flex min-w-0 flex-wrap items-baseline gap-x-2'>
+                                <a class='link-control min-w-0' href={note.path}>
+                                    {note.title}
+                                </a>
+                                {note.canvas && (
+                                    <span class='badge' data-canvas-badge>
+                                        {CANVAS_LABEL}
+                                    </span>
+                                )}
+                            </span>
+                            {note.date !== undefined && (
+                                <span
+                                    class='shrink-0 text-sm text-muted tabular-nums'
+                                    data-listed-when
+                                >
+                                    {list.key === 'added' ? 'Added' : 'Changed'}{' '}
+                                    <time datetime={note.date.datetime}>{note.date.shown}</time>
+                                </span>
+                            )}
+                        </li>
+                    ))}
+                </ol>
+                <p class='mt-4'>
+                    {/* The gap, not a space: a flex link (a touch screen) drops the space. */}
+                    <a class='link-control inline-flex items-center gap-1.5' href={list.path}>
+                        <span aria-hidden='true'>{list.key === 'added' ? '🆕' : '🔄'}</span>
+                        All {list.label.toLowerCase()}
+                    </a>
+                </p>
+            </section>
+        ))}
+    </div>
+</Page>

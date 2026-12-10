@@ -11,7 +11,7 @@ import {
     makeTestStores,
     type TestStores
 } from '@dsebastien-website/testing'
-import { folderPath, recentPath, type ResolverMap } from '@dsebastien-website/resolver'
+import { folderPath, recentPath, typeHubPath, type ResolverMap } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
 import { createSearch } from '../search/engine.ts'
@@ -435,6 +435,9 @@ describe('the lists (D20)', () => {
                 pageFile(folderPath(NOINDEX_FOLDER)),
                 '-/md/<id>.md',
                 pageFile(recentPath('added', 1)),
+                // The recent page and the hub of the canvases (issue 236).
+                '-/recent.html',
+                pageFile(typeHubPath('canvas', 1)),
                 '-/resolver-map.json',
                 '-/resolver-map/<part>',
                 '-/search/pagefind/<file>',
@@ -446,4 +449,65 @@ describe('the lists (D20)', () => {
             ].sort()
         )
     }, 120_000)
+})
+
+// Decision of the author of 2026-12-10 (issue 236): the canvases have a hub,
+// as a note type, and the page of a canvas goes through it in its breadcrumb.
+describe('the hub of the canvases (issue 236)', () => {
+    /** The items of the visible breadcrumb of a page, as `name path`. */
+    function trailOf(html: string): string[] {
+        const nav = /<nav aria-label="Breadcrumb">([\s\S]*?)<\/nav>/u.exec(html)?.[1] ?? ''
+        return [...nav.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gu)].map(([, item = '']) => {
+            const href = /href="([^"]*)"/u.exec(item)?.[1]
+            const name = item
+                .replace(/<[^>]*>/gu, '')
+                .replace('/', '')
+                .trim()
+            return href === undefined ? name : `${name} ${href}`
+        })
+    }
+
+    test('lists every canvas with a page from A to Z, as a type hub with its count', async () => {
+        const hub = await output(pageFile(typeHubPath('canvas', 1)))
+        const rows = [
+            ...hub.matchAll(/<a class="card-link[^"]*" href="([^"]*)" data-listed-note>/gu)
+        ]
+        expect(rows.map(([, href]) => href)).toEqual([BOARD_PATH, FILM_BOARD_PATH])
+        expect(/data-list-count>([^<]*)</u.exec(hub)?.[1]).toBe('2 canvases, from A to Z.')
+        expect(hub).toContain('<title>Canvases · Sébastien’s Notes</title>')
+        // The switch of the view of a list page (issue 227).
+        expect(hub).toContain('data-list-view-switch')
+        // Fewer than 5 canvases: not indexed, in no sitemap (IDX-22).
+        expect(hub).toContain('<meta name="robots" content="noindex, follow">')
+        const sitemaps = (await outputFiles()).filter((file) => /^sitemap.*\.xml$/u.test(file.name))
+        expect(sitemaps.some((file) => file.text.includes('/-/types/canvas<'))).toBe(false)
+        expect(trailOf(hub)).toEqual(['Home /', 'Types /-/types', 'Canvases'])
+    })
+
+    test('the type index shows it with its count', async () => {
+        const types = await output(pageFile('/-/types'))
+        expect(types).toMatch(
+            /<a class="card-link[^"]*" href="\/-\/types\/canvas"><span[^>]*>Canvases<\/span><span[^>]*>2 canvases<\/span><\/a>/u
+        )
+    })
+
+    test('the page of a canvas goes through the type index and the hub', async () => {
+        const page = await output(pageFile(BOARD_PATH))
+        expect(trailOf(page)).toEqual([
+            'Home /',
+            'Types /-/types',
+            'Canvases /-/types/canvas',
+            'Garden board'
+        ])
+        const data = /<script type="application\/ld\+json">([^<]*)<\/script>/u.exec(page)?.[1]
+        const items = (
+            JSON.parse(data ?? '{}') as { itemListElement?: { name: string; item: string }[] }
+        ).itemListElement
+        expect(items?.map((item) => [item.name, item.item])).toEqual([
+            ['Home', 'https://notes.dsebastien.net/'],
+            ['Types', 'https://notes.dsebastien.net/-/types'],
+            ['Canvases', 'https://notes.dsebastien.net/-/types/canvas'],
+            ['Garden board', `https://notes.dsebastien.net${BOARD_PATH}`]
+        ])
+    })
 })

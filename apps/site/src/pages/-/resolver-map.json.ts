@@ -15,6 +15,8 @@ export const GET: APIRoute = async () => {
         site.notesWithBacklinksPage(),
         [
             ...site.typeHubs,
+            // The hub of the canvases (issue 236).
+            ...(site.canvasHub === undefined ? [] : [site.canvasHub]),
             ...(site.otherNotes === undefined ? [] : [site.otherNotes]),
             ...site.tagLists,
             ...site.recentLists

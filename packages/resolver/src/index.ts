@@ -110,8 +110,12 @@ export {
     type RecentKind,
     SEARCH_PATH,
     tagPagePath,
+    RECENT_PATH,
+    tagLetterPath,
+    TAGS_PATH,
     tagPath,
-    typeHubPath
+    typeHubPath,
+    TYPES_PATH
 } from './url.ts'
 export {
     FILE_POLICY,

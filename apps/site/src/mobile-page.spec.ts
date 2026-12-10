@@ -24,8 +24,13 @@ import {
     canonicalPath,
     folderPath,
     otherNotesPath,
+    RECENT_PATH,
     recentPath,
-    tagPagePath
+    tagLetterPath,
+    tagPagePath,
+    TAGS_PATH,
+    typeHubPath,
+    TYPES_PATH
 } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
@@ -240,6 +245,13 @@ async function pagesToCheck(
         { name: 'notes with no type', path: otherNotesPath(1) },
         { name: 'library', path: LIBRARY_PATH },
         { name: 'recent list', path: recentPath('updated', 1) },
+        // The parents of the lists (issue 236): the bar of the letters and the chips of the tags.
+        { name: 'type index', path: TYPES_PATH },
+        { name: 'tag index', path: TAGS_PATH },
+        { name: 'page of a letter of the tag index', path: tagLetterPath('g') },
+        { name: 'recent page', path: RECENT_PATH },
+        // The hub of the canvases (issue 236): a list page of the canvases.
+        { name: 'hub of the canvases', path: typeHubPath('canvas', 1) },
         { name: 'search', path: `${SEARCH_PATH}?q=garden` },
         { name: 'graph', path: GRAPH_PATH },
         // The folder tree (issue 205): its rows are 44 px high on a touch screen.
@@ -413,8 +425,9 @@ describe('the mobile rules (issue 91)', () => {
                         localStorage.setItem('list-view', 'list')
                     })
                     const page = await context.newPage()
+                    // A page of the tag index (issue 236) lists tags, not notes.
                     const lists = (await pagesToCheck(page)).filter(({ path }) =>
-                        /^\/-\/(types|tags|other|recent)\//u.test(path)
+                        /^\/-\/(types|tags|other|recent)\/(?!letter\/)/u.test(path)
                     )
                     expect(lists.length).toBeGreaterThanOrEqual(5)
                     for (const { name, path } of lists) {

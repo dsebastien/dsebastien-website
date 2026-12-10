@@ -10,9 +10,11 @@ import {
     LIBRARY_PATH,
     MANIFEST_PATH,
     OFFLINE_PATH,
+    RECENT_PATH,
     resolverMapOf,
     SEARCH_PATH,
     SERVICE_WORKER_PATH,
+    TYPES_PATH,
     type ResolverMap,
     type SiteFile,
     type SiteFiles,
@@ -22,6 +24,7 @@ import {
 import type { PublishedCanvas, PublishedNote, RemovedCanvas, RemovedNote } from './content-store.ts'
 import type { NoteList } from './generated-pages.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
+import { tagIndexOf } from './list-indexes.ts'
 import { LLMS_PATH } from './llms.ts'
 import { SITEMAP_INDEX_PATH, sitemapGroupsOf, sitemapPath } from './sitemaps.ts'
 
@@ -172,11 +175,25 @@ export const GRAPH_FILE = '-/graph.html'
 /** The file of the folder tree (issue 205). */
 export const FOLDERS_FILE = '-/folders.html'
 
+/** The file of the type index (issue 236). */
+export const TYPES_FILE = '-/types.html'
+
+/** The file of the recent page (issue 236). */
+export const RECENT_FILE = '-/recent.html'
+
+/**
+ * The file of a page of the tag index (issue 236): `-/tags.html` for
+ * `/-/tags`, `-/tags/letter/<letter>.html` for the page of another letter.
+ */
+export function tagIndexFile(path: string): string {
+    return `${path.slice(1)}.html`
+}
+
 /**
  * The resolver map of the site of these published notes.
  *
  * @param withBacklinksPage the notes that have a page with every backlink
- * @param lists the type hubs and the tag pages
+ * @param lists the type hubs and the tag pages, which give the pages of the tag index too
  * @param llmsIndexes the paths of the indexes for agents (issue 10)
  * @param canvases the published and the unpublished canvases (issue 165)
  */
@@ -206,6 +223,12 @@ export function resolverMapFor(
     generated[GRAPH_PATH] = GRAPH_FILE
     generated[FOLDERS_PATH] = FOLDERS_FILE
     generated[OFFLINE_PATH] = OFFLINE_FILE
+    // The parents of the lists (issue 236).
+    generated[TYPES_PATH] = TYPES_FILE
+    generated[RECENT_PATH] = RECENT_FILE
+    for (const page of tagIndexOf(lists).pages) {
+        generated[page.path] = tagIndexFile(page.path)
+    }
     for (const list of lists) {
         for (const page of list.pages) {
             generated[page.path] = listPageFile(list, page.number)

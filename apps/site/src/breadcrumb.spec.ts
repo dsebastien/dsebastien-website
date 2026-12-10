@@ -35,6 +35,34 @@ describe('the trail of a generated page', () => {
         ])
     })
 
+    // Issue 236: a type hub, a tag page and a recent list go through their parent.
+    test('is Home, the parent, then the page, for a list with a parent', () => {
+        expect(
+            pageTrail(
+                { name: 'Movies', path: '/-/types/movies' },
+                { name: 'Types', path: '/-/types' }
+            )
+        ).toEqual([
+            { name: 'Home', path: '/' },
+            { name: 'Types', path: '/-/types' },
+            { name: 'Movies', path: '/-/types/movies' }
+        ])
+    })
+
+    test('is Home, the type index, the hub of the canvases, then the canvas, for a canvas', () => {
+        expect(
+            pageTrail({ name: 'Bed plan', path: '/Bed+plan.canvas' }, [
+                { name: 'Types', path: '/-/types' },
+                { name: 'Canvases', path: '/-/types/canvas' }
+            ])
+        ).toEqual([
+            { name: 'Home', path: '/' },
+            { name: 'Types', path: '/-/types' },
+            { name: 'Canvases', path: '/-/types/canvas' },
+            { name: 'Bed plan', path: '/Bed+plan.canvas' }
+        ])
+    })
+
     test('keeps a page with no address of its own without a path', () => {
         expect(pageTrail({ name: 'Not found' })).toEqual([
             { name: 'Home', path: '/' },

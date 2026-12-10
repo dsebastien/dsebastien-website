@@ -1,0 +1,27 @@
+---
+import type { GetStaticPaths } from 'astro'
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
+import TagIndex from '../../../../components/TagIndex.astro'
+import Page from '../../../../layouts/Page.astro'
+import { publishedSite } from '../../../../published-site.ts'
+
+// A page of the tag index for one first letter (issue 236, decision 2): the
+// bar of the letters and the tags of the letter. `/-/tags` has the first
+// letter with tags; each other letter with tags has this page, at
+// `/-/tags/letter/<letter>`. Indexed when one of its tags is indexed (IDX-22).
+export const getStaticPaths = (async () => {
+    const site = await publishedSite()
+    return site.tagIndex.pages.slice(1).map((page) => ({
+        params: { letter: page.letter.key },
+        props: { index: site.tagIndex, page }
+    }))
+}) satisfies GetStaticPaths
+
+const { index, page } = Astro.props
+---
+
+<Page title={page.title} description={page.description} path={page.path} noindex={!page.indexed}>
+    {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <TagIndex index={index} page={page} />
+</Page>

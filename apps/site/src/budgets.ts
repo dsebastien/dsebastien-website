@@ -82,6 +82,25 @@ export const FIRST_PALETTE_BROTLI = 12_500
 export const FIRST_FOLDERS_BROTLI = 30_000
 
 /**
+ * The HTML budgets of the parents of the lists (issue 236), with Brotli, each
+ * from its size on the fixture site with the budget sample (measured on
+ * 2026-12-10) and a margin of about 15 percent; every other budget of a page
+ * (`PAGE_BUDGET`) holds for them too. The page of the tag index is measured
+ * on a letter of 450 invented tags (`page-budgets.spec.ts`), about the
+ * busiest letter of the 2,940 tags of the real site; it stays within the HTML
+ * budget of a page (decision 2). The hub of the canvases has the budgets of a
+ * type hub: the ones of a page.
+ */
+export const LIST_PARENT_BUDGET = {
+    /** `/-/types`: every note type with its count; 3,101 bytes measured. */
+    typesHtmlBrotli: 3_600,
+    /** A page of the tag index: the bar of the letters and the tags of one letter; 6,513 bytes for 540 tags. */
+    tagsHtmlBrotli: 7_500,
+    /** `/-/recent`: the 10 newest notes of each recent list; 3,360 bytes measured. */
+    recentHtmlBrotli: 3_900
+} as const
+
+/**
  * The budget of the music of a note page (R57, PERF-21, issue 53), loaded
  * after the page shows and only on a page with a music block (REN-07): the
  * diagram part of the library (its code and its style sheet), with Brotli;

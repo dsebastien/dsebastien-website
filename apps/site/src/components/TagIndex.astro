@@ -1,0 +1,73 @@
+---
+import { TAGS_PATH } from '@dsebastien-website/resolver'
+import { pageTrail } from '../breadcrumb.ts'
+import Breadcrumb from './Breadcrumb.astro'
+import { TAGS_NAME, type TagIndex, type TagIndexPage } from '../list-indexes.ts'
+
+// One page of the tag index (issue 236, decision 2): the bar of the first
+// letters, A to Z and Other, each with its number of tags (a letter with no
+// tag is plain text), then the tags of the letter of the page from A to Z,
+// each with its number of notes and a link to its tag page. Every link is a
+// chip: 44 px on a touch screen (R95). No script.
+interface Props {
+    index: TagIndex
+    page: TagIndexPage
+}
+
+const { index, page } = Astro.props
+const first = page.path === TAGS_PATH
+const total = index.letters.reduce((sum, letter) => sum + letter.count, 0)
+const tags = (value: number): string =>
+    `${value.toLocaleString('en')} ${value === 1 ? 'tag' : 'tags'}`
+const trail = first
+    ? pageTrail({ name: TAGS_NAME, path: page.path })
+    : pageTrail({ name: page.letter.label, path: page.path }, { name: TAGS_NAME, path: TAGS_PATH })
+---
+
+<Breadcrumb trail={trail} />
+<p class='section-title mt-4'>Tag index</p>
+<h1 class='display text-3xl sm:text-4xl'>
+    {first ? TAGS_NAME : `${TAGS_NAME}: ${page.letter.label}`}
+</h1>
+<p class='mt-2 max-w-2xl text-muted' data-index-count>
+    {total === 0 ? 'No tag yet.' : `${tags(total)} by first letter.`}
+</p>
+<nav class='mt-6' aria-label='Tags by first letter' data-tag-letters>
+    <ul class='flex flex-wrap gap-2'>
+        {index.letters.map((letter) => (
+            <li>
+                {letter.key === page.letter.key && letter.count > 0 ? (
+                    <span class='chip-current' aria-current='page'>
+                        {letter.label}{' '}
+                        <span class='font-normal'>{letter.count.toLocaleString('en')}</span>
+                    </span>
+                ) : letter.path === undefined ? (
+                    <span class='chip text-muted' data-empty-letter>
+                        {letter.label}
+                    </span>
+                ) : (
+                    <a class='chip' href={letter.path}>
+                        {letter.label}{' '}
+                        <span class='text-muted'>{letter.count.toLocaleString('en')}</span>
+                    </a>
+                )}
+            </li>
+        ))}
+    </ul>
+</nav>
+{page.tags.length > 0 && (
+    <section class='mt-8' aria-labelledby='index-letter'>
+        <h2 id='index-letter' class='section-title'>
+            {page.letter.label}: {tags(page.tags.length)}
+        </h2>
+        <ul class='flex flex-wrap gap-2' data-tag-index>
+            {page.tags.map((tag) => (
+                <li class='max-w-full'>
+                    <a class='chip' href={tag.path}>
+                        {tag.label} <span class='text-muted'>{tag.count.toLocaleString('en')}</span>
+                    </a>
+                </li>
+            ))}
+        </ul>
+    </section>
+)}

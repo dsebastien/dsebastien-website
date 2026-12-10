@@ -28,6 +28,16 @@ import {
 } from './generated-pages.ts'
 import { newestDay, topicsOf, type Linked, type SiteStats } from './home.ts'
 import {
+    canvasHubOf,
+    recentIndexOf,
+    refuseTagsThatTakeLetterPaths,
+    tagIndexOf,
+    typeIndexOf,
+    type RecentIndex,
+    type TagIndex,
+    type TypeIndex
+} from './list-indexes.ts'
+import {
     byTitle,
     isSystemTag,
     refuseTagsThatTakePagePaths,
@@ -146,6 +156,12 @@ export interface PublishedSite {
     readonly otherNotes: NoteList | undefined
     /** The recent lists: `added`, `updated`, then the filter of each note type of each (NAV-05, R62). */
     readonly recentLists: readonly NoteList[]
+    /** The hub of the canvases with a page (issue 236), when the site has one: a type hub at `/-/types/canvas`. */
+    readonly canvasHub: NoteList | undefined
+    /** The parents of the lists (issue 236): the type index, the tag index and the recent page. */
+    readonly typeIndex: TypeIndex
+    readonly tagIndex: TagIndex
+    readonly recentIndex: RecentIndex
     /** The entry points by topic of the home page: the most linked maps of content (R62). */
     readonly topics: readonly Linked[]
     /** What the stats line of the home page counts (R62). */
@@ -350,8 +366,25 @@ async function read(): Promise<PublishedSite> {
             return { note: listed(note, titleOf(note)), tags }
         })
         const typeHubs = typeHubsOf(tagged.map((item) => item.note))
+        // The canvases with a page (issue 173, D20): in the recent lists with
+        // a badge and in their own hub (issue 236), in no type hub, tag page
+        // or list of the notes with no type.
+        const canvasSources = canvases.map((canvas) => ({
+            note: {
+                vaultPath: canvas.vaultPath,
+                path: canvas.path,
+                title: canvas.title,
+                canvas: true as const
+            },
+            firstPublished: canvas.firstPublished,
+            lastPublished: canvas.lastPublished,
+            created: undefined,
+            updated: undefined
+        }))
+        const canvasNotes: ListedNote[] = canvasSources.map((source) => source.note)
         return {
             typeHubs,
+            canvasHub: canvasHubOf(canvasNotes, typeHubs),
             otherNotes: otherNotesOf(tagged.map((item) => item.note)),
             tagLists: tagListsOf(tagged),
             recentLists: recentListsOf(
@@ -367,21 +400,7 @@ async function read(): Promise<PublishedSite> {
                             updated: noteProperties['updated']
                         }
                     }),
-                    // The canvases with a page (issue 173, D20): in the recent
-                    // lists with a badge, in no type hub, tag page or list of
-                    // the notes with no type.
-                    ...canvases.map((canvas) => ({
-                        note: {
-                            vaultPath: canvas.vaultPath,
-                            path: canvas.path,
-                            title: canvas.title,
-                            canvas: true as const
-                        },
-                        firstPublished: canvas.firstPublished,
-                        lastPublished: canvas.lastPublished,
-                        created: undefined,
-                        updated: undefined
-                    }))
+                    ...canvasSources
                 ],
                 { importRun, labels: new Map(typeHubs.map((hub) => [hub.key, hub.label])) }
             )
@@ -389,13 +408,19 @@ async function read(): Promise<PublishedSite> {
     }
     const draft = listsOf((note) => raw.get(note.vaultPath)?.title ?? note.title)
     refuseTagsThatTakePagePaths(draft.tagLists.map((list) => list.key))
+    refuseTagsThatTakeLetterPaths(draft.tagLists.map((list) => list.key))
     const draftLists = [
         ...draft.typeHubs,
+        ...(draft.canvasHub === undefined ? [] : [draft.canvasHub]),
         ...(draft.otherNotes === undefined ? [] : [draft.otherNotes]),
         ...draft.tagLists,
         ...draft.recentLists
     ]
-    const taken = generatedTexts(draftLists)
+    const taken = generatedTexts(draftLists, [
+        typeIndexOf(draftLists),
+        ...tagIndexOf(draft.tagLists).pages,
+        recentIndexOf(draft.recentLists)
+    ])
     // The indexes for agents (issue 10, R110): every published note with a
     // page, noindex or not (R85, R103, IDX-14), by the note type of its title
     // band, as the type hubs group them, with the post that its canonical
@@ -485,6 +510,12 @@ async function read(): Promise<PublishedSite> {
             updated: properties.get(note.vaultPath)?.['updated']
         })
     const library = libraryOf(lists.typeHubs)
+    const typeIndex = typeIndexOf([
+        ...lists.typeHubs,
+        ...(lists.canvasHub === undefined ? [] : [lists.canvasHub])
+    ])
+    const tagIndex = tagIndexOf(lists.tagLists)
+    const recentIndex = recentIndexOf(lists.recentLists)
     const llmsIndexes = llmsIndexesOf(
         llmsNotesOf((note) => ({
             title: headers.get(note.vaultPath)?.title ?? note.title,
@@ -679,6 +710,10 @@ async function read(): Promise<PublishedSite> {
         library: libraryOf(lists.typeHubs),
         otherNotes: lists.otherNotes,
         recentLists: lists.recentLists,
+        canvasHub: lists.canvasHub,
+        typeIndex,
+        tagIndex,
+        recentIndex,
         topics: topicsOf(
             notes.map((note) => ({
                 note: listed(note, headers.get(note.vaultPath)?.title ?? note.title),
@@ -766,11 +801,13 @@ async function read(): Promise<PublishedSite> {
             ],
             lists: [
                 ...lists.typeHubs,
+                ...(lists.canvasHub === undefined ? [] : [lists.canvasHub]),
                 ...(lists.otherNotes === undefined ? [] : [lists.otherNotes]),
                 ...lists.tagLists,
                 ...lists.recentLists
             ],
-            library
+            library,
+            pages: [typeIndex, ...tagIndex.pages, recentIndex]
         }),
         llms,
         llmsIndexPaths,

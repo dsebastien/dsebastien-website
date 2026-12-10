@@ -13,7 +13,9 @@ import { listPageId } from '../../../site-files.ts'
 // `/-/types/<name>` and `/-/types/<name>/page/<number>` to these files.
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
-    return site.typeHubs.flatMap((list) =>
+    // The hub of the canvases is a type hub too (issue 236): `/-/types/canvas`.
+    const hubs = [...site.typeHubs, ...(site.canvasHub === undefined ? [] : [site.canvasHub])]
+    return hubs.flatMap((list) =>
         list.pages.map((page) => ({
             params: { id: listPageId(list, page.number) },
             props: { list, page }

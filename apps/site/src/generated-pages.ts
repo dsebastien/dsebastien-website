@@ -81,9 +81,10 @@ export interface NoteList {
     readonly total?: number
     /**
      * `pages` for a recent list that holds a canvas (issue 173): its counts
-     * say "pages", as a canvas is no note; absent, they say "notes".
+     * say "pages", as a canvas is no note; `canvases` for the hub of the
+     * canvases (issue 236); absent, they say "notes".
      */
-    readonly countedAs?: 'pages'
+    readonly countedAs?: 'pages' | 'canvases'
     /** False for a list whose pages search engines must not index (IDX-22). */
     readonly indexed: boolean
     readonly pages: readonly ListPage[]
@@ -325,7 +326,14 @@ function listName(list: NoteList): string {
  * may take one (IDX-04). It throws when two generated pages share a title,
  * indexed or not: a reader could not tell them apart.
  */
-export function generatedTexts(lists: readonly NoteList[]): {
+export function generatedTexts(
+    lists: readonly NoteList[],
+    parents: readonly {
+        readonly title: string
+        readonly description: string
+        readonly indexed: boolean
+    }[] = []
+): {
     titles: Set<string>
     descriptions: Set<string>
 } {
@@ -340,6 +348,21 @@ export function generatedTexts(lists: readonly NoteList[]): {
     if (library.indexed) {
         titles.add(library.title)
         descriptions.add(library.description)
+    }
+    // The parents of the lists (issue 236): the type index, the pages of the
+    // tag index and the recent page.
+    for (const parent of parents) {
+        const owner = owners.get(parent.title)
+        if (owner !== undefined) {
+            throw new Error(
+                `two generated pages have the title "${parent.title}" (IDX-04): ${owner} and a parent of the lists`
+            )
+        }
+        owners.set(parent.title, 'a parent of the lists')
+        if (parent.indexed) {
+            titles.add(parent.title)
+            descriptions.add(parent.description)
+        }
     }
     for (const list of lists) {
         for (const page of list.pages) {

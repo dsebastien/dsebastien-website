@@ -24,6 +24,7 @@ import {
     checkNotePage,
     CANVAS_BUDGET,
     GRAPH_BUDGET,
+    LIST_PARENT_BUDGET,
     MOTION_BUDGET,
     PAGE_BUDGET,
     pageBudgetReport,
@@ -108,6 +109,29 @@ const ID_TRAPS_TEXT = [
     ''
 ].join('\n')
 
+/**
+ * The note of the tag sample (issue 236): 450 invented tags that start with
+ * S, about the busiest first letter of the tags of the real site, so that the
+ * page of that letter of the tag index is measured at its size. A tag has two
+ * to four invented syllables, and one in five a nested level.
+ */
+const TAG_SAMPLE = '97 Tag sample/Tags of one letter.md'
+const TAG_SAMPLE_COUNT = 450
+const SYLLABLES = ['sa', 'le', 'mor', 'ti', 'ven', 'ka', 'lu', 'rin', 'do', 'pel', 'stra', 'qui']
+
+/** The invented tags of the tag sample: all start with S, all different. */
+function sampleTags(): string[] {
+    return Array.from({ length: TAG_SAMPLE_COUNT }, (_item, index) => {
+        const parts = [
+            SYLLABLES[index % SYLLABLES.length],
+            SYLLABLES[Math.floor(index / SYLLABLES.length) % SYLLABLES.length],
+            ...(index % 3 === 0 ? [SYLLABLES[(index * 7) % SYLLABLES.length]] : [])
+        ].join('')
+        const tag = `s${parts}-${String(index)}`
+        return index % 5 === 0 ? `${tag}/sub${parts}` : tag
+    })
+}
+
 /** Every element of a tree, with the elements above it. */
 function* elementsOf(
     node: Root | Element,
@@ -147,6 +171,20 @@ beforeAll(async () => {
     })
     await mkdir(join(vault, '96 Id traps'), { recursive: true })
     await Bun.write(join(vault, ID_TRAPS), ID_TRAPS_TEXT)
+    await mkdir(join(vault, '97 Tag sample'), { recursive: true })
+    await Bun.write(
+        join(vault, TAG_SAMPLE),
+        [
+            '---',
+            'tags:',
+            ...sampleTags().map((tag) => `  - ${tag}`),
+            '---',
+            '# Tags of one letter',
+            '',
+            'An invented note with many tags.',
+            ''
+        ].join('\n')
+    )
     const queue = await status(device)
     // The canvases by their paths: the queue lists no canvas (issue 164).
     const planned = await plan(device, {
@@ -637,6 +675,43 @@ describe('budgets of the motion', () => {
         expect(await readFile(join(dist(), '_astro', loader), 'utf8')).toContain(
             `import(\`./${script}\`)`
         )
+    })
+})
+
+// Issue 236: the parents of the lists, each with the budgets of a page and
+// an HTML budget of its own. The page of the letter S of the tag index holds
+// the 450 tags of the tag sample.
+describe('budgets of the parents of the lists', () => {
+    const PARENTS = [
+        { file: join('-', 'types.html'), budget: LIST_PARENT_BUDGET.typesHtmlBrotli },
+        { file: join('-', 'tags.html'), budget: LIST_PARENT_BUDGET.tagsHtmlBrotli },
+        { file: join('-', 'tags', 'letter', 's.html'), budget: LIST_PARENT_BUDGET.tagsHtmlBrotli },
+        { file: join('-', 'recent.html'), budget: LIST_PARENT_BUDGET.recentHtmlBrotli },
+        // The hub of the canvases has the budgets of a type hub: the ones of a page.
+        { file: join('-', 'types', 'canvas.html'), budget: PAGE_BUDGET.htmlBrotli }
+    ]
+
+    test('each passes the budgets of a page and its own HTML budget', async () => {
+        const dist = outDir ?? ''
+        const read = async (address: string): Promise<Uint8Array> =>
+            new Uint8Array(await readFile(join(dist, decodeURIComponent(address))))
+        for (const { file, budget } of PARENTS) {
+            const html = await readFile(join(dist, file), 'utf8')
+            const check = await checkNotePage(html, read, { analytics: TEST_ANALYTICS })
+            console.warn(
+                `${file}: HTML ${String(check.measure.html)} B (budget ${String(budget)}), CSS ${String(check.measure.css)} B, script ${String(check.measure.script)} B, ${String(check.measure.requests.length)} requests (with Brotli)`
+            )
+            expect(check.failures, file).toEqual([])
+            expect(check.measure.html, file).toBeLessThanOrEqual(budget)
+        }
+        expect(LIST_PARENT_BUDGET.tagsHtmlBrotli).toBeLessThanOrEqual(PAGE_BUDGET.htmlBrotli)
+    })
+
+    test('the page of the letter S holds every tag of the tag sample', async () => {
+        const html = await readFile(join(outDir ?? '', '-', 'tags', 'letter', 's.html'), 'utf8')
+        const links = html.match(/<a class="chip" href="\/-\/tags\/s[a-z]+-\d+/gu) ?? []
+        // The 450 tags, and the parent level of each nested one.
+        expect(links.length).toBeGreaterThanOrEqual(TAG_SAMPLE_COUNT)
     })
 })
 

@@ -117,4 +117,26 @@ describe('the entries of the sitemaps', () => {
         expect(groups.get('notes')).toEqual([{ path: '/Loose+note', lastmod: undefined }])
         expect(groups.get('generated')).toEqual([{ path: '/' }, { path: '/-/types/movies' }])
     })
+
+    // Issue 236: the parents of the lists are in the sitemaps when they are indexed.
+    test('hold the parents of the lists that are indexed', () => {
+        const groups = sitemapEntriesOf({
+            notes: [],
+            lists: [],
+            library: { path: '/-/library', indexed: true },
+            pages: [
+                { path: '/-/types', indexed: true },
+                { path: '/-/tags', indexed: true },
+                { path: '/-/tags/letter/b', indexed: false },
+                { path: '/-/recent', indexed: true }
+            ]
+        })
+        expect(groups.get('generated')).toEqual([
+            { path: '/' },
+            { path: '/-/library' },
+            { path: '/-/types' },
+            { path: '/-/tags' },
+            { path: '/-/recent' }
+        ])
+    })
 })

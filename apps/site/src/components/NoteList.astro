@@ -3,6 +3,7 @@ import type { ListPage, NoteList } from '../generated-pages.ts'
 import { pageTrail } from '../breadcrumb.ts'
 import Breadcrumb from './Breadcrumb.astro'
 import { CANVAS_LABEL } from '../canvas/canvas-pages.ts'
+import { listParentOf } from '../list-indexes.ts'
 import { LIST_VIEWS } from '../list-view.ts'
 import { typeFamilyOf } from '../type-labels.ts'
 
@@ -12,7 +13,9 @@ import { typeFamilyOf } from '../type-labels.ts'
 // tags of a tag on its page 1; the filter of a recent list; a published
 // canvas with its badge in a recent list (issue 173); and a link to
 // every page of the list, so that a note is at most three links from the home
-// page (NAV-07). Above them, the breadcrumb: Home, then the page (NAV-08).
+// page (NAV-07). Above them, the breadcrumb (NAV-08): Home, the parent of the
+// list (the type index, the tag index or the recent page, issue 236), then
+// the page; Home, then the page, for the notes with no type.
 // The meta line of a card (type, date) sits at its bottom, so the cards of a
 // row keep it aligned whatever the length of the title (issue 226).
 // Right above the notes, the switch of the view (issue 227): Cards or List,
@@ -28,12 +31,18 @@ interface Props {
 
 const { list, page } = Astro.props
 const pages = list.pages.length
-// A recent list that holds a canvas counts pages (issue 173): a canvas is no note.
-const word = list.countedAs === 'pages' ? 'page' : 'note'
-const notes = `${list.count.toLocaleString('en')} ${word}${list.count === 1 ? '' : 's'}`
+// A recent list that holds a canvas counts pages (issue 173): a canvas is no
+// note. The hub of the canvases counts canvases (issue 236).
+const [word, words] =
+    list.countedAs === 'pages'
+        ? ['page', 'pages']
+        : list.countedAs === 'canvases'
+          ? ['canvas', 'canvases']
+          : ['note', 'notes']
+const notes = `${list.count.toLocaleString('en')} ${list.count === 1 ? word : words}`
 const cut =
     list.total !== undefined && list.total > list.count
-        ? `${list.count.toLocaleString('en')} newest of ${list.total.toLocaleString('en')} ${word}s`
+        ? `${list.count.toLocaleString('en')} newest of ${list.total.toLocaleString('en')} ${words}`
         : undefined
 const order = list.kind === 'recent' ? 'newest first' : 'from A to Z'
 const summary = `${cut ?? `${notes}, ${order}`}${pages > 1 ? `, page ${String(page.number)} of ${String(pages)}` : ''}.`
@@ -45,7 +54,7 @@ const List = list.kind === 'recent' ? 'ol' : 'ul'
 const when = list.key.startsWith('added') ? 'Added' : 'Changed'
 ---
 
-<Breadcrumb trail={pageTrail({ name: list.label, path: page.path })} />
+<Breadcrumb trail={pageTrail({ name: list.label, path: page.path }, listParentOf(list))} />
 <p class='section-title mt-4'>
     {{ type: 'Type hub', tag: 'Tag', other: 'Notes', recent: 'Recent notes' }[list.kind]}
 </p>

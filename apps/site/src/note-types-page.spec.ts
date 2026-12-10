@@ -482,14 +482,22 @@ describe('the breadcrumb of a note page (NAV-08)', () => {
 describe('the breadcrumb of a generated page (NAV-08)', () => {
     /** Generated pages with an address of their own, and the H1 that their trail ends with. */
     const PAGES = [
-        '/-/types/movies',
-        '/-/tags/compost',
-        '/-/recent/added',
         '/-/other',
         '/-/library',
         '/-/search',
-        '/-/folders'
+        '/-/folders',
+        '/-/types',
+        '/-/tags',
+        '/-/recent'
     ]
+    /** The lists and their parents (issue 236): Home, the parent, then the page. */
+    const LISTS = [
+        ['/-/types/movies', { name: 'Types', path: '/-/types' }],
+        ['/-/tags/compost', { name: 'Tags', path: '/-/tags' }],
+        ['/-/tags/topic/water', { name: 'Tags', path: '/-/tags' }],
+        ['/-/recent/added', { name: 'Recent', path: '/-/recent' }],
+        ['/-/recent/updated/movies', { name: 'Recent', path: '/-/recent' }]
+    ] as const
 
     test('is Home, then the page, with the same items as BreadcrumbList data', async () => {
         for (const path of PAGES) {
@@ -505,7 +513,35 @@ describe('the breadcrumb of a generated page (NAV-08)', () => {
             const canonical = select('link[rel="canonical"]', page)?.properties['href']
             expect(breadcrumbDataOf(page), path).toEqual(expectedData(trail, String(canonical)))
         }
-        expect(trailOf(await served('/-/types/movies'))[1]?.name).toBe('Movies')
+    })
+
+    test('of a type hub, a tag page and a recent list goes through its parent (issue 236)', async () => {
+        for (const [path, parent] of LISTS) {
+            const page = await served(path)
+            const trail = trailOf(page)
+            expect(trail, path).toEqual([
+                { name: 'Home', path: '/' },
+                parent,
+                { name: textOf(select('h1', page)) }
+            ])
+            const canonical = select('link[rel="canonical"]', page)?.properties['href']
+            expect(breadcrumbDataOf(page), path).toEqual(expectedData(trail, String(canonical)))
+        }
+        expect(trailOf(await served('/-/types/movies'))[2]?.name).toBe('Movies')
+    })
+
+    test('of a page of the tag index goes through the tag index (issue 236)', async () => {
+        const page = await served('/-/tags/letter/t')
+        const trail = trailOf(page)
+        expect(trail).toEqual([
+            { name: 'Home', path: '/' },
+            { name: 'Tags', path: '/-/tags' },
+            { name: 'T' }
+        ])
+        expect(textOf(select('h1', page))).toBe('Tags: T')
+        expect(breadcrumbDataOf(page)).toEqual(
+            expectedData(trail, `${SITE_ORIGIN}/-/tags/letter/t`)
+        )
     })
 
     test('of the graph, the offline page and a folder page ends with the page', async () => {
@@ -873,6 +909,134 @@ describe('the 404 page (NAV-06, URL-26, R62)', () => {
 // Decision R85 (issue 54): a note with `publish_noindex: true` stays on the
 // site with noindex, and is in no sitemap; `lastmod` is the `updated`
 // property of a note.
+/** The links of a part of a page, each with what the built site answers for it. */
+function answersOf(page: Root, selector: string): { href: string; kind: string }[] {
+    return selectAll(`${selector} a`, page).map((link) => {
+        const href = String(link.properties['href'])
+        return { href, kind: resolve(href, map ?? { pages: {} }).kind }
+    })
+}
+
+// Issue 236 (decisions of the author of 2026-12-10): the parents of the list
+// pages, HTML only, in the sitemaps when they are indexed.
+describe('the parents of the list pages (issue 236)', () => {
+    test('the type index lists every type hub with its count, each link a page', async () => {
+        const page = await served('/-/types')
+        expect(titleOf(page)).toBe('Types · Sébastien’s Notes')
+        expect(textOf(select('h1', page))).toBe('Types')
+        const cards = selectAll('[data-type-index] a', page)
+        const home = selectAll('[data-type-hubs] a', await served('/'))
+            .map((link) => String(link.properties['href']))
+            .filter((href) => href.startsWith('/-/types/'))
+        expect(cards.map((link) => link.properties['href'])).toEqual(home)
+        expect(
+            cards.map((link) => selectAll('span', link).map((span) => textOf(span)))
+        ).toContainEqual(['Movies', '2 notes'])
+        for (const link of answersOf(page, 'main')) {
+            expect(link.kind, link.href).toBe('page')
+        }
+        // Permanent notes has 5 notes or more: its hub is indexed, so is the index (IDX-22).
+        expect(metaOf(page, 'robots')).toBeUndefined()
+        expect(select('link[rel="canonical"]', page)?.properties['href']).toBe(
+            `${SITE_ORIGIN}/-/types`
+        )
+    })
+
+    test('the tag index has the bar of the letters and the tags of the first letter, each link a page', async () => {
+        const page = await served('/-/tags')
+        expect(titleOf(page)).toBe('Tags · Sébastien’s Notes')
+        const bar = selectAll('[data-tag-letters] li', page).map((item) => textOf(item))
+        expect(bar).toHaveLength(27)
+        expect(bar.at(-1)?.startsWith('Other')).toBe(true)
+        const current = select('[data-tag-letters] [aria-current="page"]', page)
+        expect(textOf(current).charAt(0)).toBe(textOf(select('#index-letter', page)).charAt(0))
+        for (const link of answersOf(page, 'main')) {
+            expect(link.kind, link.href).toBe('page')
+        }
+        // Every tag of the site is on one page of the index, with its count.
+        const pages = [
+            page,
+            ...(await Promise.all(
+                answersOf(page, '[data-tag-letters]').map((link) => served(link.href))
+            ))
+        ]
+        const listed = pages.flatMap((one) =>
+            selectAll('[data-tag-index] a', one).map((link) => String(link.properties['href']))
+        )
+        const tagPages = Object.keys(map?.pages ?? {}).filter(
+            (path) => /^\/-\/tags\/(?!letter\/)/u.test(path) && !/\/page\/\d+$/u.test(path)
+        )
+        expect(new Set(listed).size).toBe(listed.length)
+        expect([...listed].sort()).toEqual([...tagPages].sort())
+        // The first letter with tags of the fixture vault is C.
+        expect(selectAll('[data-tag-index] a', page).map((link) => textOf(link))).toEqual([
+            '#compost 1'
+        ])
+        expect(
+            selectAll('[data-tag-index] a', await served('/-/tags/letter/l')).map((link) =>
+                textOf(link)
+            )
+        ).toEqual(['#légumes 1'])
+    })
+
+    test('a page of the tag index for each other letter with tags, each link a page', async () => {
+        const letters = answersOf(await served('/-/tags'), '[data-tag-letters]')
+        expect(letters.length).toBeGreaterThan(2)
+        for (const letter of letters) {
+            expect(letter.kind, letter.href).toBe('page')
+            const page = await served(letter.href)
+            for (const link of answersOf(page, 'main')) {
+                expect(link.kind, `${letter.href}: ${link.href}`).toBe('page')
+            }
+            if (letter.href !== '/-/tags') {
+                expect(textOf(select('h1', page))).toMatch(/^Tags: [A-Z]$|^Tags: Other$/u)
+            }
+        }
+    })
+
+    test('the recent page has the 10 newest notes of each list and a link to each list', async () => {
+        const page = await served('/-/recent')
+        expect(titleOf(page)).toBe('Recent · Sébastien’s Notes')
+        for (const key of ['added', 'updated']) {
+            const part = select(`[data-recent="${key}"]`, page)
+            const rows = selectAll('ol > li', part ?? { type: 'root', children: [] })
+            expect(rows.length, key).toBeGreaterThan(0)
+            expect(rows.length, key).toBeLessThanOrEqual(10)
+            expect(
+                select(`a[href="/-/recent/${key}"]`, part ?? { type: 'root', children: [] })
+            ).toBeDefined()
+        }
+        const newest = selectAll('[data-recent="added"] ol a', page).map((link) => textOf(link))
+        const list = selectAll(
+            '[data-listed-note] > span:first-child',
+            await served('/-/recent/added')
+        )
+            .map((link) => textOf(link))
+            .slice(0, newest.length)
+        expect(newest).toEqual(list)
+        for (const link of answersOf(page, 'main')) {
+            expect(link.kind, link.href).toBe('page')
+        }
+        expect(metaOf(page, 'robots')).toBeUndefined()
+    })
+
+    test('are HTML only, and in the sitemaps when they are indexed', async () => {
+        const sitemap = await readFile(join(outDir ?? '', 'sitemap-generated.xml'), 'utf8')
+        const parents = ['/-/types', '/-/tags', '/-/tags/letter/g', '/-/tags/letter/t', '/-/recent']
+        for (const path of parents) {
+            const resolution = resolve(path, map ?? { pages: {} })
+            expect(resolution, path).toEqual({ kind: 'page', file: `-${path.slice(2)}.html` })
+            const indexed = metaOf(await served(path), 'robots') === undefined
+            expect(sitemap.includes(`<loc>${SITE_ORIGIN}${path}</loc>`), path).toBe(indexed)
+        }
+        expect(sitemap).toContain(`<loc>${SITE_ORIGIN}/-/types</loc>`)
+        expect(sitemap).toContain(`<loc>${SITE_ORIGIN}/-/recent</loc>`)
+        // No tag of the fixture vault is indexed (5 notes or more, not of the
+        // system): no page of the tag index is either (IDX-22).
+        expect(metaOf(await served('/-/tags'), 'robots')).toBe('noindex, follow')
+    })
+})
+
 describe('the sitemaps of the fixture vault', () => {
     const NOINDEX_URL = 'https://notes.dsebastien.net/10+Garden/Seed+swap+draft'
 

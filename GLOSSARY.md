@@ -330,6 +330,18 @@ A group of note types whose badges share one color: knowledge notes, my own work
 **Library**:
 The generated page that lists the type hubs of the media types (movies, games, shows).
 
+**Type index**:
+The generated page that lists every note type with its number of notes, each leading to its type hub, and the hub of the canvases. The parent of the type hubs.
+
+**Hub of the canvases**:
+The generated page that lists every published canvas, as a type hub lists the notes of a type.
+
+**Tag index**:
+The generated pages that list every tag by its first letter, each with its number of notes and a link to its tag page, under a bar of the letters A to Z. The parent of the tag pages.
+
+**Recent page**:
+The generated page with the newest notes of the two recent lists, each with a link to the whole list. The parent of the recent lists.
+
 **Global graph**:
 The generated page that draws every published note as a node and every link between two published notes as an edge, at places that the build computes. The notes that belong together sit in one cluster. The reader zooms, pans, filters it by type family and folder, searches a note in it, lights the neighborhood of a node and shows it full screen. The size of a node follows its number of neighbors.
 _Avoid_: graph view, network

@@ -15,7 +15,11 @@ import {
     recentTypePath,
     tagPagePath,
     tagPath,
-    typeHubPath
+    typeHubPath,
+    TYPES_PATH,
+    TAGS_PATH,
+    RECENT_PATH,
+    tagLetterPath
 } from './url.ts'
 
 // URL-01 of the spec: the canonical URL of a note is the URL that it has
@@ -125,6 +129,21 @@ describe('paths of the pages of a list', () => {
 
     test('the library is a generated page', () => {
         expect(LIBRARY_PATH).toBe('/-/library')
+    })
+
+    // Issue 236: the parents of the type hubs, the tag pages and the recent lists.
+    test('the parents of the lists are generated pages', () => {
+        expect(TYPES_PATH).toBe('/-/types')
+        expect(TAGS_PATH).toBe('/-/tags')
+        expect(RECENT_PATH).toBe('/-/recent')
+    })
+
+    test('a page of the tags of a letter is under the tag index, with a path that no tag has', () => {
+        expect(tagLetterPath('b')).toBe('/-/tags/letter/b')
+        expect(tagLetterPath('other')).toBe('/-/tags/letter/other')
+        for (const letter of ['B', 'ab', 'é', '', '1']) {
+            expect(() => tagLetterPath(letter), letter).toThrow('letter')
+        }
     })
 
     test('the graph is a generated page, with its data file under its path (issue 52)', () => {

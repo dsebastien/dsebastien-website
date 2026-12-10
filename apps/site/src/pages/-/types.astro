@@ -1,0 +1,56 @@
+---
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
+import { pageTrail } from '../../breadcrumb.ts'
+import Breadcrumb from '../../components/Breadcrumb.astro'
+import Page from '../../layouts/Page.astro'
+import { TYPES_NAME } from '../../list-indexes.ts'
+import { publishedSite } from '../../published-site.ts'
+
+// The type index (issue 236, decision 1): every note type with published
+// notes, from A to Z, with its count and a link to its type hub, and the hub
+// of the canvases among them (`Canvases`). The parent
+// of the type hubs in their breadcrumb. HTML only (#215). It is indexed when
+// one of its hubs is indexed (IDX-22), as the library is.
+const site = await publishedSite()
+const index = site.typeIndex
+---
+
+<Page
+    title={index.title}
+    description={index.description}
+    path={index.path}
+    noindex={!index.indexed}
+>
+    {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <Breadcrumb trail={pageTrail({ name: TYPES_NAME, path: index.path })} />
+    <p class='section-title mt-4'>Note types</p>
+    <h1 class='display text-3xl sm:text-4xl'>{TYPES_NAME}</h1>
+    <p class='mt-2 max-w-2xl text-muted' data-index-count>
+        {index.hubs.length === 0
+            ? 'No note type yet.'
+            : `${index.hubs.length.toLocaleString('en')} note ${index.hubs.length === 1 ? 'type' : 'types'}, from A to Z.`}
+    </p>
+    <ul class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' data-type-index>
+        {index.hubs.map((hub) => (
+            <li>
+                <a
+                    class='card-link flex h-full flex-col justify-between gap-1'
+                    href={hub.pages[0]?.path}
+                >
+                    <span class='font-semibold break-words'>{hub.label}</span>
+                    <span class='text-sm text-muted'>
+                        {hub.count.toLocaleString('en')}{' '}
+                        {hub.countedAs === 'canvases'
+                            ? hub.count === 1
+                                ? 'canvas'
+                                : 'canvases'
+                            : hub.count === 1
+                              ? 'note'
+                              : 'notes'}
+                    </span>
+                </a>
+            </li>
+        ))}
+    </ul>
+</Page>

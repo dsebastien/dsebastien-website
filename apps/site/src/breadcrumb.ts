@@ -2,8 +2,9 @@
 // the note type: Home, the type hub of the note (with the title of that hub
 // page), then the note; a note with no type gets Home, then the note. Folder
 // notes are normal notes, and the names of vault folders are never in it. A
-// generated page gets Home, then the page. The page shows the trail, and the
-// same items are its `BreadcrumbList` data, with absolute links.
+// generated page gets Home, then the page; a type hub, a tag page and a recent
+// list get Home, their parent, then the page (issue 236). The page shows the
+// trail, and the same items are its `BreadcrumbList` data, with absolute links.
 
 /** One item of a trail. */
 export interface Crumb {
@@ -20,9 +21,14 @@ export function noteTrail(note: Crumb, hub?: Crumb): Crumb[] {
     return hub === undefined ? [HOME, note] : [HOME, hub, note]
 }
 
-/** The trail of a generated page: Home, then the page. */
-export function pageTrail(page: Crumb): Crumb[] {
-    return [HOME, page]
+/**
+ * The trail of a generated page: Home, then the page; for a type hub, a tag
+ * page or a recent list, Home, its parent, then the page; for a canvas, Home,
+ * the type index, the hub of the canvases, then the canvas (issue 236).
+ */
+export function pageTrail(page: Crumb, parents?: Crumb | readonly Crumb[]): Crumb[] {
+    const above = parents === undefined ? [] : 'name' in parents ? [parents] : parents
+    return [HOME, ...above, page]
 }
 
 /**

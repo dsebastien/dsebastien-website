@@ -5,6 +5,8 @@ import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
 import { CANVAS_LABEL, canvasDescription, holdsVideoCard } from '../../../canvas/canvas-pages.ts'
+import { TYPES_PATH } from '@dsebastien-website/resolver'
+import { TYPES_NAME } from '../../../list-indexes.ts'
 import { fullTitle } from '../../../page-titles.ts'
 import { publishedSite } from '../../../published-site.ts'
 
@@ -28,6 +30,16 @@ export const getStaticPaths = (async () => {
 
 const { canvas, site } = Astro.props
 const html = await site.canvasPageOf(canvas.vaultPath)
+// Home / Types / Canvases / the canvas (issue 236): the depth of a note
+// through its type hub, with the hub of the canvases.
+const hub = site.canvasHub
+const parents =
+    hub === undefined
+        ? []
+        : [
+              { name: TYPES_NAME, path: TYPES_PATH },
+              { name: hub.label, path: hub.pages[0]?.path ?? TYPES_PATH }
+          ]
 ---
 
 <Page
@@ -38,7 +50,7 @@ const html = await site.canvasPageOf(canvas.vaultPath)
     parts={holdsVideoCard(html) ? ['video-player'] : []}
 >
     <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
-    <Breadcrumb trail={pageTrail({ name: canvas.title, path: canvas.path })} />
+    <Breadcrumb trail={pageTrail({ name: canvas.title, path: canvas.path }, parents)} />
     <h1
         class='display mt-2 text-3xl break-words sm:text-5xl'
         data-canvas-title

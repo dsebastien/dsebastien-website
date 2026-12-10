@@ -156,6 +156,35 @@ export function typeHubPath(name: string, page: number): string {
 /** The path of the library: the type hubs of the media types (NAV-03, decision R61). */
 export const LIBRARY_PATH = '/-/library'
 
+/** The path of the type index: every note type with its count, the parent of the type hubs (issue 236). */
+export const TYPES_PATH = '/-/types'
+
+/**
+ * The path of the tag index (issue 236): the bar of the first letters and the
+ * tags of the first letter that has tags. The parent of the tag pages.
+ */
+export const TAGS_PATH = '/-/tags'
+
+/** The path of the recent page: the newest notes of the two recent lists, their parent (issue 236). */
+export const RECENT_PATH = '/-/recent'
+
+/** A first letter of the tag index: `a` to `z`, or `other` for every other first sign. */
+const TAG_LETTER = /^(?:[a-z]|other)$/u
+
+/**
+ * The path of the page of the tag index for one first letter (issue 236):
+ * `/-/tags/letter/<letter>`. The build stops when a tag would have that path
+ * (`refuseTagsThatTakeLetterPaths()` of the site).
+ *
+ * @param letter `a` to `z`, or `other`
+ */
+export function tagLetterPath(letter: string): string {
+    if (!TAG_LETTER.test(letter)) {
+        throw new Error(`"${letter}" is not a letter of the tag index`)
+    }
+    return `${TAGS_PATH}/letter/${letter}`
+}
+
 /**
  * The path of the search page (SRCH-01, decision R63). A query in its
  * address (`?q=compost`) starts a search; the files of its indexes are

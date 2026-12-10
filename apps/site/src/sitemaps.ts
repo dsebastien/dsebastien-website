@@ -154,6 +154,8 @@ export interface SitemapSource {
     readonly lists: readonly { readonly pages: readonly { path: string; indexed: boolean }[] }[]
     /** The library, with whether it is indexed. */
     readonly library: { readonly path: string; readonly indexed: boolean }
+    /** The other generated pages, with whether each is indexed: the parents of the lists (issue 236). */
+    readonly pages?: readonly { readonly path: string; readonly indexed: boolean }[]
 }
 
 /**
@@ -161,7 +163,8 @@ export interface SitemapSource {
  * note that is indexed (IDX-20: no note type is out of the index; a note
  * with `publish_noindex` is, R85; its group keeps its file, which the
  * resolver map names from the note types alone), and the home page, the
- * library and the pages of the lists that are indexed.
+ * library, the parents of the lists and the pages of the lists that are
+ * indexed.
  */
 export function sitemapEntriesOf(source: SitemapSource): Map<string, SitemapEntry[]> {
     const groups = new Map<string, SitemapEntry[]>(
@@ -175,6 +178,11 @@ export function sitemapEntriesOf(source: SitemapSource): Map<string, SitemapEntr
     generated.push({ path: '/' })
     if (source.library.indexed) {
         generated.push({ path: source.library.path })
+    }
+    for (const page of source.pages ?? []) {
+        if (page.indexed) {
+            generated.push({ path: page.path })
+        }
     }
     for (const list of source.lists) {
         for (const page of list.pages) {
