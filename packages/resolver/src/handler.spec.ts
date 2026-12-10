@@ -677,6 +677,94 @@ describe('a path that no note has', () => {
     })
 })
 
+// Issue 189: the file of a published canvas (JSON Canvas 1.0), a file to save.
+describe('the file of a canvas', () => {
+    const boards = resolverMapOf(
+        [{ path: 'Welcome.md', aliases: [] }],
+        { ...FILES, canvasFile: (path) => `-/canvas-file/${path}` },
+        {},
+        {},
+        [{ path: 'Plans/Old board.canvas.md', aliases: [] }],
+        [{ path: '10 Garden/Garden plan.canvas.md', aliases: [] }]
+    )
+    const ask = (path: string, headers: Record<string, string> = {}): Promise<Response> =>
+        get(path, headers, { map: boards })
+
+    test('is JSON to save, with the file name of the query, never kept, out of the index', async () => {
+        const response = await ask(
+            '/-/canvas-file/10+Garden/Garden+plan.canvas?download=Garden%20plan%20(notes.example%202031-05-01).canvas'
+        )
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
+        expect(response.headers.get('content-disposition')).toBe(
+            'attachment; filename="Garden plan (notes.example 2031-05-01).canvas"; ' +
+                "filename*=UTF-8''Garden%20plan%20%28notes.example%202031-05-01%29.canvas"
+        )
+        expect(response.headers.get('cache-control')).toBe('no-store')
+        expect(response.headers.get('x-robots-tag')).toBe('noindex')
+        expect(response.headers.get('link')).toBe(
+            `<${SITE_ORIGIN}/10+Garden/Garden+plan.canvas>; rel="canonical"`
+        )
+        expect(response.headers.get('content-security-policy')).toBe(FILE_POLICY)
+        expect(response.headers.get('vary')).toBeNull()
+        expect(await response.text()).toBe('file -/canvas-file/10 Garden/Garden plan.canvas.md')
+    })
+
+    test('is a file to save also with no name in the query, or a name that is not safe', async () => {
+        const bare = await ask('/-/canvas-file/10+Garden/Garden+plan.canvas')
+        expect(bare.status).toBe(200)
+        expect(bare.headers.get('content-disposition')).toBe(
+            `attachment; filename="Garden plan.canvas"; filename*=UTF-8''Garden%20plan.canvas`
+        )
+        const unsafe = await ask('/-/canvas-file/10+Garden/Garden+plan.canvas?download=..%2Fa%3Fb')
+        expect(unsafe.headers.get('content-disposition')).toBe(
+            `attachment; filename="..-a-b.canvas"; filename*=UTF-8''..-a-b.canvas`
+        )
+    })
+
+    test('answers 304 with its tag, still as a file to save', async () => {
+        const first = await ask('/-/canvas-file/10+Garden/Garden+plan.canvas')
+        const tag = first.headers.get('etag') ?? ''
+        const again = await ask('/-/canvas-file/10+Garden/Garden+plan.canvas', {
+            'if-none-match': tag
+        })
+        expect(again.status).toBe(304)
+        expect(again.headers.get('content-disposition')).toStartWith('attachment; ')
+    })
+
+    test('of an unpublished canvas is gone, as its page; of a canvas that never existed, not found', async () => {
+        expect((await ask('/-/canvas-file/Plans/Old+board.canvas')).status).toBe(410)
+        expect((await ask('/Plans/Old+board.canvas')).status).toBe(410)
+        for (const path of [
+            '/-/canvas-file/Plans/Nothing+here.canvas',
+            '/-/canvas-file/10+garden/garden+plan.canvas',
+            '/-/canvas-file/Welcome',
+            '/-/canvas-file/10+Garden/Garden+plan.canvas.md'
+        ]) {
+            const response = await ask(path)
+            expect(response.status, path).toBe(404)
+            expect(response.headers.get('content-disposition'), path).toBeNull()
+        }
+    })
+
+    test('exists only when the build gives the file of a canvas', async () => {
+        const without = resolverMapOf(
+            [],
+            FILES,
+            {},
+            {},
+            [],
+            [{ path: '10 Garden/Garden plan.canvas.md', aliases: [] }]
+        )
+        const response = await get(
+            '/-/canvas-file/10+Garden/Garden+plan.canvas',
+            {},
+            { map: without }
+        )
+        expect(response.status).toBe(404)
+    })
+})
+
 // URL-27: an unpublished note.
 describe('the address of an unpublished note', () => {
     test('answers 410 with the gone page, never kept', async () => {

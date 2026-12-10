@@ -26,6 +26,7 @@ import {
     type TextNode,
     withheld
 } from './cleaned.ts'
+import { canvasFileText } from './file.ts'
 import { addressLink, canvasMarkdown } from './markdown.ts'
 import { EMPTY_CARD, escaped, renderCanvas, type ShownCard } from './render.ts'
 
@@ -40,7 +41,8 @@ import { EMPTY_CARD, escaped, renderCanvas, type ShownCard } from './render.ts'
 // a note for an address of a video (issue 169, D24, CARD-09). Nothing here reads the
 // vault, and a card of a note that this build does not publish is a chip.
 // The same step makes the Markdown form of each canvas (issue 172, D17) from
-// the same shown canvas and the same cards, so it shows what the page shows.
+// the same shown canvas and the same cards, so it shows what the page shows,
+// and its file to download (issue 189), with no withheld card.
 
 /** The label of a canvas where a note shows its note type: its badge in the lists, the search and the title of its page (issue 173). */
 export const CANVAS_LABEL = 'Canvas'
@@ -341,6 +343,8 @@ export interface CanvasForms {
      * cards, the labels of the groups), which needs the module of the board.
      */
     readonly embed: string
+    /** Its file to download, JSON Canvas 1.0 (issue 189): what the page shows, with no withheld card. */
+    readonly file: string
 }
 
 /**
@@ -649,6 +653,18 @@ export async function canvasFormsOf(build: CanvasBuild): Promise<Map<string, Can
                 title: canvas.title,
                 url: siteUrl(canvas.path),
                 cardOf
+            }),
+            file: canvasFileText(read, {
+                addressOf: (node) => {
+                    const page = boards.get(node.file)?.path ?? notes.get(node.file)?.path
+                    if (page !== undefined) return siteUrl(page)
+                    const item = canvas.attachments.find((file) => file.link === node.file)
+                    return item === undefined ? undefined : siteUrl(item.url)
+                },
+                imageOf: (file) => {
+                    const item = canvas.attachments.find((one) => one.link === file)
+                    return item === undefined ? undefined : siteUrl(item.url)
+                }
             })
         })
     }

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import {
     FIXTURE_NOTE_TYPES,
     copyFixtureVault,
+    jsonCanvasFindings,
     makeContentStoreCopy,
     makeTestStores,
     type TestStores
@@ -368,6 +369,42 @@ describe('build of notes with attachments', () => {
         expect(html).not.toContain('"withheld"')
     })
 
+    // Issue 189: the file of the canvas to download is made from the shown
+    // canvas of this build, never from the stale store as it is: a withheld
+    // card is left out with its edges and leaves no trace.
+    test('writes the file of the canvas: JSON Canvas 1.0, the shown cards only, with nothing of a withheld card', async () => {
+        const text = await readOutput(`-/canvas-file/${CANVAS_ID}.canvas`)
+        expect(jsonCanvasFindings(text)).toEqual([])
+        const file = JSON.parse(text) as {
+            nodes: { id: string; type: string; url?: string }[]
+            edges: unknown[]
+        }
+        expect(file.nodes.map((node) => [node.id, node.type, node.url])).toEqual([
+            ['group', 'group', undefined],
+            ['text', 'text', undefined],
+            ['plan', 'link', 'https://notes.dsebastien.net/10+Garden/Garden+plan'],
+            ['image', 'link', `https://notes.dsebastien.net${CANVAS_IMAGE_URL}`]
+        ])
+        // Both edges end on a withheld card.
+        expect(file.edges).toEqual([])
+        for (const mark of [...CANVAS_MARKS, 'feeds the beds', 'compost', 'secret', '"map"']) {
+            expect(text).not.toContain(mark)
+        }
+    })
+
+    test('links the page of the canvas to its file, with the name of the decision of the author', async () => {
+        const html = await readOutput(`-/canvas/${CANVAS_ID}.html`)
+        const link = /<a [^>]*data-canvas-download[^>]*>/u.exec(html)?.[0] ?? ''
+        const day =
+            /download="Bed layout \(notes\.dsebastien\.net (\d{4}-\d{2}-\d{2})\)\.canvas"/u.exec(
+                link
+            )?.[1]
+        expect(day).toBeDefined()
+        expect(link).toContain(
+            `href="/-/canvas-file/50+Field+guide/Bed+layout.canvas?download=Bed%20layout%20(notes.dsebastien.net%20${day ?? ''}).canvas"`
+        )
+    })
+
     test('writes the hashed path of each attachment into the resolver map, and no file into the output', async () => {
         const map = JSON.parse(await readOutput('-/resolver-map.json')) as {
             attachments: Record<string, string>
@@ -560,6 +597,52 @@ describe('a site and a Worker with the entry of a canvas (issues 161 and 165)', 
                 expect(answer.status, `${path} ${answer.accept}`).toBe(410)
                 expectNoMark(answer.body, path)
             }
+        }
+    })
+
+    // Issue 189: the Worker and the plain server give the file of a published
+    // canvas only, as a file to save; the other canvases answer as their pages.
+    test('the file of the canvas is a file to save, for the published canvas only', async () => {
+        const name = 'Bed layout (notes.example 2031-04-01).canvas'
+        const path = `/-/canvas-file/50+Field+guide/Bed+layout.canvas?download=${encodeURIComponent(name)}`
+        const file = await readOutput(`-/canvas-file/${CANVAS_ID}.canvas`)
+        const local = await fetch(`${serverUrl()}${path}`)
+        for (const answer of [
+            ...(await answers(path)),
+            {
+                accept: 'the plain server',
+                status: local.status,
+                type: local.headers.get('content-type'),
+                vary: local.headers.get('vary'),
+                body: await local.text(),
+                disposition: local.headers.get('content-disposition')
+            }
+        ]) {
+            expect(answer.status, answer.accept).toBe(200)
+            expect(answer.type, answer.accept).toBe('application/json; charset=utf-8')
+            expect(answer.vary, answer.accept).toBeNull()
+            expect(answer.body, answer.accept).toBe(file)
+        }
+        expect(local.headers.get('content-disposition')).toBe(
+            `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name).replaceAll('(', '%28').replaceAll(')', '%29')}`
+        )
+        expect(local.headers.get('cache-control')).toBe('no-store')
+        for (const [gone, status] of [
+            ['/-/canvas-file/50+Field+guide/Old+layout.canvas', 410],
+            ['/-/canvas-file/Old+layout.canvas', 410],
+            ['/-/canvas-file/50+Field+guide/Nothing+here.canvas', 404],
+            [`/-/canvas-file/${CANVAS_ID}.canvas`, 404],
+            ['/-/canvas-file/50+field+guide/bed+layout.canvas', 404]
+        ] as const) {
+            const page = gone.slice('/-/canvas-file'.length)
+            for (const answer of await answers(gone)) {
+                expect(answer.status, `${gone} ${answer.accept}`).toBe(status)
+                expectNoMark(answer.body, gone)
+            }
+            if (status === 410) {
+                expect((await answers(page))[0]?.status, page).toBe(410)
+            }
+            expect((await fetch(`${serverUrl()}${gone}`)).status, gone).toBe(status)
         }
     })
 

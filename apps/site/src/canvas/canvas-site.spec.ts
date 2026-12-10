@@ -7,6 +7,7 @@ import {
     FIXTURE_NOTE_TYPES,
     FIXTURE_VAULT,
     copyFixtureVault,
+    jsonCanvasFindings,
     makeContentStoreCopy,
     makeTestStores,
     type TestStores
@@ -231,6 +232,29 @@ afterAll(async () => {
 describe('a built site with a published canvas', () => {
     test('completes', () => {
         expect(exitCode).toBe(0)
+    })
+})
+
+// Issue 189: the file of each canvas with a page, JSON Canvas 1.0: one file
+// per published canvas with a page, and none for a canvas with no page.
+describe('the files of the canvases to download', () => {
+    test('one per canvas with a page, each JSON Canvas 1.0, each in the resolver map', async () => {
+        const files = await readdir(join(outDir, '-', 'canvas-file'))
+        const mapped = Object.entries(built().map.files ?? {}).filter(
+            ([, file]) => file.type === 'canvas'
+        )
+        expect(mapped.map(([path]) => path).sort()).toEqual(
+            [`/-/canvas-file${BOARD_PATH}`, `/-/canvas-file${FILM_BOARD_PATH}`].sort()
+        )
+        expect(files.map((name) => `-/canvas-file/${name}`).sort()).toEqual(
+            mapped.map(([, file]) => file.file).sort()
+        )
+        for (const name of files) {
+            const text = await readFile(join(outDir, '-', 'canvas-file', name), 'utf8')
+            expect(jsonCanvasFindings(text), name).toEqual([])
+        }
+        process.stdout.write(`files of the canvases to download: ${String(files.length)}
+`)
     })
 })
 

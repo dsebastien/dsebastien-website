@@ -205,6 +205,48 @@ describe('the check of a file', () => {
     })
 })
 
+// Issue 189: the file of a canvas, JSON Canvas 1.0, is always a file to save.
+describe('the check of the file of a canvas', () => {
+    const NAME = 'attachment; filename="Beds.canvas"; filename*=UTF-8\'\'Beds.canvas'
+    const entry: UrlCase = {
+        name: 'the file of a canvas',
+        request: '/-/canvas-file/Beds.canvas',
+        status: 200,
+        file: 'canvas-file:Beds.canvas',
+        disposition: NAME
+    }
+    const file =
+        (body: string, headers: Record<string, string> = {}) =>
+        (): Response =>
+            new Response(body, {
+                headers: {
+                    'content-type': 'application/json; charset=utf-8',
+                    'cache-control': 'no-store',
+                    'content-disposition': NAME,
+                    ...headers
+                }
+            })
+
+    test('has no finding for a canvas to save', async () => {
+        const right = host({ '/-/canvas-file/Beds.canvas': file('{"nodes":[],"edges":[]}') })
+        expect(await checkUrlCase(entry, right, site)).toEqual([])
+    })
+
+    test('names a body that is no canvas, a file that opens in the browser, and a file that a cache keeps', async () => {
+        const wrong = host({
+            '/-/canvas-file/Beds.canvas': file('<h1>Beds</h1>', {
+                'content-disposition': 'inline',
+                'cache-control': 'public, max-age=0, must-revalidate'
+            })
+        })
+        expect(await checkUrlCase(entry, wrong, site)).toEqual([
+            `content-disposition: expected ${JSON.stringify(NAME)}, got "inline"`,
+            'cache-control: expected "no-store", got "public, max-age=0, must-revalidate"',
+            'body: it is not a canvas with a list of nodes and a list of edges'
+        ])
+    })
+})
+
 // URL-11: a note has two forms at its canonical URL, which the `Accept`
 // header chooses; both say `Vary: Accept`, and each has a tag of its own.
 describe('the check of the two forms of a note', () => {

@@ -29,7 +29,8 @@ export interface UrlCase {
     /**
      * The `Content-Disposition` header of the Markdown of a note: the file
      * name of its download form (issue 137). Without it, the Markdown has
-     * no such header and opens in the browser.
+     * no such header and opens in the browser. The file of a canvas always
+     * has one (issue 189).
      */
     disposition?: string
     /**
@@ -345,6 +346,33 @@ export async function checkUrlCase(
                 findings.push(
                     ...(await notModifiedFindings(entry, ask, response.headers.get('etag'), true))
                 )
+            }
+        } else if (kind === 'canvas-file') {
+            // The file of a canvas (issue 189): JSON Canvas 1.0, always a file to save.
+            same(
+                'content-type',
+                response.headers.get('content-type'),
+                'application/json; charset=utf-8'
+            )
+            same(
+                'content-disposition',
+                response.headers.get('content-disposition'),
+                entry.disposition ?? null
+            )
+            same('cache-control', response.headers.get('cache-control'), 'no-store')
+            same('vary', response.headers.get('vary'), null)
+            let read: unknown
+            try {
+                read = JSON.parse(body)
+            } catch {
+                read = undefined
+            }
+            const isList = (key: string): boolean =>
+                typeof read === 'object' &&
+                read !== null &&
+                Array.isArray((read as Record<string, unknown>)[key])
+            if (!isList('nodes') || !isList('edges')) {
+                findings.push('body: it is not a canvas with a list of nodes and a list of edges')
             }
         } else if (kind === 'worker' || kind === 'manifest') {
             // The files of the PWA (issue 109): the worker serves the whole site.

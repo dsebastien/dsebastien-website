@@ -1,11 +1,16 @@
 ---
+import {
+    canvasDownloadName,
+    canvasDownloadPath,
+    SITE_ORIGIN,
+    TYPES_PATH
+} from '@dsebastien-website/resolver'
 import { pageTrail } from '../../../breadcrumb.ts'
 import Breadcrumb from '../../../components/Breadcrumb.astro'
 import type { GetStaticPaths } from 'astro'
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import Page from '../../../layouts/Page.astro'
 import { CANVAS_LABEL, canvasDescription, holdsVideoCard } from '../../../canvas/canvas-pages.ts'
-import { TYPES_PATH } from '@dsebastien-website/resolver'
 import { TYPES_NAME } from '../../../list-indexes.ts'
 import { fullTitle } from '../../../page-titles.ts'
 import { publishedSite } from '../../../published-site.ts'
@@ -21,7 +26,9 @@ import { publishedSite } from '../../../published-site.ts'
 // the first use of the board, never with the page (issue 167, R57). A page
 // with the video card of a link card of a video runs the player of a note
 // page, a part of the shared script, which loads the player after a click
-// (issue 169, issue 232).
+// (issue 169, issue 232). A plain link with `download` gives the file of
+// the canvas, JSON Canvas 1.0, named with its title, the host of the site
+// and the day of the build (issue 189): no script.
 
 export const getStaticPaths = (async () => {
     const site = await publishedSite()
@@ -40,6 +47,11 @@ const parents =
               { name: TYPES_NAME, path: TYPES_PATH },
               { name: hub.label, path: hub.pages[0]?.path ?? TYPES_PATH }
           ]
+const fileName = canvasDownloadName(
+    canvas.title,
+    (Astro.site ?? new URL(SITE_ORIGIN)).host,
+    site.buildDate
+)
 ---
 
 <Page
@@ -59,6 +71,30 @@ const parents =
     >
         {canvas.title}
     </h1>
+    <p class='mt-3'>
+        <a
+            class='button-quiet'
+            href={canvasDownloadPath(canvas.resolverPath, fileName)}
+            download={fileName}
+            type='application/json'
+            data-canvas-download
+        >
+            <svg
+                class='h-4 w-4'
+                viewBox='0 0 24 24'
+                fill='none'
+                stroke='currentColor'
+                stroke-width='2'
+                stroke-linecap='round'
+                stroke-linejoin='round'
+                aria-hidden='true'
+                focusable='false'
+            >
+                <path d='M12 3v12M7 10l5 5 5-5M5 21h14'></path>
+            </svg>
+            Download the canvas
+        </a>
+    </p>
     <div data-canvas data-pagefind-meta={`type:${CANVAS_LABEL}`} set:html={html} />
     <script>
         import { startBoards } from '../../../canvas/board-loader.ts'

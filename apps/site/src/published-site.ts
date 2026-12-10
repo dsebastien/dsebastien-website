@@ -120,6 +120,13 @@ export interface PublishedSite {
     canvasPageOf(vaultPath: string): Promise<string>
     /** The Markdown form of a published canvas (issue 172), made in the same step as its page. */
     canvasMarkdownOf(vaultPath: string): Promise<string>
+    /** The file of a published canvas to download, JSON Canvas 1.0 (issue 189), made in the same step as its page. */
+    canvasFileOf(vaultPath: string): Promise<string>
+    /**
+     * The day of this build, `YYYY-MM-DD` in UTC: the name of the file of a
+     * canvas holds it (issue 189). It is read one time per build.
+     */
+    readonly buildDate: string
     /**
      * True when the page of a published canvas says noindex: a canvas in a
      * noindex folder (R103, issue 173). It has no properties and no
@@ -675,6 +682,8 @@ async function read(): Promise<PublishedSite> {
                 why: item.why
             }
         })
+    // The day of the build, for the names of the files of the canvases (issue 189).
+    const buildDate = new Date().toISOString().slice(0, 'YYYY-MM-DD'.length)
     const formsOf = (vaultPath: string): CanvasForms => {
         const forms = canvasForms.get(vaultPath)
         if (forms === undefined) {
@@ -689,6 +698,8 @@ async function read(): Promise<PublishedSite> {
         removedCanvases,
         canvasPageOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).html),
         canvasMarkdownOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).markdown),
+        canvasFileOf: (vaultPath) => Promise.resolve(formsOf(vaultPath).file),
+        buildDate,
         canvasNoindex: (vaultPath) => noindexCanvases.has(vaultPath),
         pages,
         propertiesOf: (vaultPath) => {

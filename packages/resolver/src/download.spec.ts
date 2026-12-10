@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
+    canvasDownloadName,
+    canvasDownloadPath,
     contentDisposition,
     downloadName,
     downloadNameOf,
@@ -120,5 +122,68 @@ describe('the header of a download', () => {
         expect(contentDisposition('100% rain.md')).toBe(
             `attachment; filename="100_ rain.md"; filename*=UTF-8''100%25%20rain.md`
         )
+    })
+})
+
+// Issue 189: the file of a canvas, JSON Canvas 1.0, named by the decision of
+// the author: its title, the host of the site and the day of the build.
+describe('the file name of the download of a canvas', () => {
+    test('is the title, the host and the day, with .canvas', () => {
+        expect(canvasDownloadName('Garden plan', 'notes.example', '2031-05-01')).toBe(
+            'Garden plan (notes.example 2031-05-01).canvas'
+        )
+    })
+
+    test('is safe on every file system', () => {
+        expect(canvasDownloadName('Beds: north/south?', 'notes.example', '2031-05-01')).toBe(
+            'Beds- north-south- (notes.example 2031-05-01).canvas'
+        )
+        expect(canvasDownloadName('Plan‮gpj', 'notes.example', '2031-05-01')).toBe(
+            'Plan-gpj (notes.example 2031-05-01).canvas'
+        )
+        expect(canvasDownloadName('CON', 'localhost:4321', '2031-05-01')).toBe(
+            'CON (localhost-4321 2031-05-01).canvas'
+        )
+        expect(canvasDownloadName('  ', 'notes.example', '2031-05-01')).toBe(
+            'canvas (notes.example 2031-05-01).canvas'
+        )
+    })
+
+    test('cuts a long title, never the host and the day, inside 255 bytes', () => {
+        const name = canvasDownloadName('é'.repeat(300), 'notes.example', '2031-05-01')
+        expect(name).toEndWith(' (notes.example 2031-05-01).canvas')
+        expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255)
+        expect(name).toStartWith('éé')
+    })
+
+    test('does not change when it is read again', () => {
+        const name = canvasDownloadName('A plan.', 'notes.example', '2031-05-01')
+        expect(
+            downloadNameOf(
+                '/-/canvas-file/A+plan.canvas',
+                `?download=${encodeURIComponent(name)}`,
+                '.canvas'
+            )
+        ).toBe(name)
+    })
+})
+
+describe('the address of the download of a canvas', () => {
+    test('is the path of its file with the file name in the query', () => {
+        expect(
+            canvasDownloadPath(
+                '10 Garden/Garden plan.canvas.md',
+                'Garden plan (notes.example 2031-05-01).canvas'
+            )
+        ).toBe(
+            '/-/canvas-file/10+Garden/Garden+plan.canvas?download=Garden%20plan%20(notes.example%202031-05-01).canvas'
+        )
+    })
+
+    test('without a name in the query, the file name of the path', () => {
+        expect(
+            downloadNameOf('/-/canvas-file/10+Garden/Garden+plan.canvas', '?download', '.canvas')
+        ).toBe('Garden plan.canvas')
+        expect(downloadName('NUL', '.canvas')).toBe('NUL-canvas.canvas')
     })
 })

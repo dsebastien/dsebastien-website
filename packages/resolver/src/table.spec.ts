@@ -49,6 +49,7 @@ const FILES: SiteFiles = {
     },
     page: (path) => `page:${path}`,
     markdown: (path) => `markdown:${path}`,
+    canvasFile: (path) => `canvas-file:${path}`,
     folder: (path) => `folder:${path}`,
     // The name only: the expected file comes from the canonical paths of the table.
     choice: (paths) => `choice:${paths.map(canonicalPath).join('|')}`
@@ -125,6 +126,13 @@ function expected(entry: Case): Resolution {
         }
         if (kind === 'worker' || kind === 'manifest') {
             return { kind: 'file', file: entry.request.slice(1), type: kind }
+        }
+        if (kind === 'canvas-file') {
+            return {
+                kind: 'file',
+                file: FILES.canvasFile?.(resolverPathOf(path)) ?? '',
+                type: 'canvas'
+            }
         }
         return kind === 'markdown'
             ? { kind: 'file', file: FILES.markdown(resolverPathOf(path)), type: 'markdown' }

@@ -6,7 +6,13 @@ import {
     type ResolverMap,
     type SiteFile
 } from './resolver.ts'
-import { canonicalPath, folderPath, HOME_MARKDOWN_PATH, markdownPath } from './url.ts'
+import {
+    canonicalPath,
+    canvasFilePath,
+    folderPath,
+    HOME_MARKDOWN_PATH,
+    markdownPath
+} from './url.ts'
 
 // What the site has, from its published notes: the folders, the names, the
 // aliases, and the resolver map. The build uses it, so the resolver map and
@@ -76,6 +82,12 @@ export interface SiteFiles {
     page(path: string): string
     /** The file of the Markdown of a note, from its vault path. */
     markdown(path: string): string
+    /**
+     * The file of the download of a canvas (JSON Canvas 1.0, issue 189), from
+     * the vault path that a note of its address would have. Without it, a
+     * canvas has no file to download.
+     */
+    canvasFile?(path: string): string
     /** The file of the generated list of a folder without a folder note, from the vault path of the folder. */
     folder(path: string): string
     /**
@@ -286,6 +298,9 @@ export function choicesOf(notes: readonly SiteNote[]): string[][] {
     return [...lists.values()]
 }
 
+/** The end of the vault path that a note of the address of a canvas has (D21). */
+const CANVAS_NOTE_END = '.canvas.md'
+
 /** The prefix of the generated pages and files (URL-08). No note has a path under it. */
 const GENERATED = '/-/'
 
@@ -358,6 +373,13 @@ export function resolverMapOf(
         siteFiles[markdownPath(canvas.path)] = {
             file: files.markdown(canvas.path),
             type: 'markdown'
+        }
+        // Its file to download (issue 189): only a canvas with a page has one.
+        if (files.canvasFile !== undefined) {
+            siteFiles[canvasFilePath(canvas.path)] = {
+                file: files.canvasFile(canvas.path),
+                type: 'canvas'
+            }
         }
         fold(canvas.path.slice(0, -'.md'.length), path)
     }
@@ -526,7 +548,12 @@ function goneMapOf(removed: readonly SiteNote[], file: string): GoneMap {
     // The former paths of an unpublished note are gone too (R64, R66).
     const formers = formersOf(ordered)
     const every = ordered.flatMap((note) => [note.path, ...formerPathsOf(note)])
-    const paths = every.flatMap((path) => [canonicalPath(path), markdownPath(path)])
+    // The file of an unpublished canvas is gone with its page (issue 189).
+    const paths = every.flatMap((path) => [
+        canonicalPath(path),
+        markdownPath(path),
+        ...(path.endsWith(CANVAS_NOTE_END) ? [canvasFilePath(path)] : [])
+    ])
     const folded = [
         ...ordered.map((note) => foldedForm(note.path.slice(0, -'.md'.length))),
         ...formers.texts.keys()

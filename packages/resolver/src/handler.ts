@@ -1,5 +1,10 @@
 import { errorFormat, errorText, type ErrorStatus } from './errors.ts'
-import { contentDisposition, downloadNameOf } from './download.ts'
+import {
+    CANVAS_EXTENSION,
+    contentDisposition,
+    DOWNLOAD_PARAMETER,
+    downloadNameOf
+} from './download.ts'
 import { resolve, type Resolution, type ResolverMap, type SiteFile } from './resolver.ts'
 import {
     FILE_POLICY,
@@ -9,6 +14,7 @@ import {
     WORKER_POLICY
 } from './security.ts'
 import {
+    CANVAS_FILE_PREFIX,
     LLMS_PATH,
     pageMarkdownPath,
     pageOfMarkdownPath,
@@ -178,7 +184,9 @@ const FILE_TYPES: Record<SiteFile['type'], string> = {
     icon: 'image/x-icon',
     xml: 'application/xml; charset=utf-8',
     worker: 'text/javascript; charset=utf-8',
-    manifest: 'application/manifest+json; charset=utf-8'
+    manifest: 'application/manifest+json; charset=utf-8',
+    // JSON Canvas 1.0 has no media type of its own: it is JSON (issue 189).
+    canvas: 'application/json; charset=utf-8'
 }
 
 /**
@@ -266,6 +274,32 @@ async function markdownFormResponse(
     headers['vary'] = form.vary
     const tagged: StoredFile = file.tag === undefined ? file : { ...file, tag: formTag(file.tag) }
     return await siteFileResponse(request, tagged, FILE_TYPES.markdown, 200, headers)
+}
+
+/**
+ * The answer of the file of a canvas (JSON Canvas 1.0, issue 189): always a
+ * file to save, named by the query `download` (made safe again) or by the
+ * file name of its path, which no cache keeps. It stays out of the index and
+ * names the page of its canvas as canonical, as the Markdown form does.
+ */
+async function canvasFileResponse(
+    request: Request,
+    file: StoredFile,
+    pathname: string,
+    search: string
+): Promise<Response> {
+    const page = pathname.slice(CANVAS_FILE_PREFIX.length)
+    const name =
+        downloadNameOf(pathname, search, CANVAS_EXTENSION) ??
+        downloadNameOf(pathname, `?${DOWNLOAD_PARAMETER}`, CANVAS_EXTENSION) ??
+        `canvas${CANVAS_EXTENSION}`
+    return await siteFileResponse(request, file, FILE_TYPES.canvas, 200, {
+        'x-robots-tag': 'noindex',
+        'link': `<${new URL(page, SITE_ORIGIN).href}>; rel="canonical"`,
+        'content-security-policy': FILE_POLICY,
+        'content-disposition': contentDisposition(name),
+        'cache-control': 'no-store'
+    })
 }
 
 /**
@@ -698,6 +732,12 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                               'service-worker-allowed': '/',
                               'content-security-policy': WORKER_POLICY
                           })
+                }
+                if (resolution.type === 'canvas') {
+                    const file = await release.file(resolution.file)
+                    return file === undefined
+                        ? undefined
+                        : await canvasFileResponse(request, file, pathname, search)
                 }
                 if (resolution.type !== 'markdown') {
                     return await fileOf(resolution.file, FILE_TYPES[resolution.type])

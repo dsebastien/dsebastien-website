@@ -77,6 +77,19 @@ export const LLMS_PATH = '/llms.txt'
 /** The path of the sitemap index (issue 54, URL-09). */
 export const SITEMAP_INDEX_PATH = '/sitemap.xml'
 
+/** The prefix of the path of the file of a canvas (issue 189). */
+export const CANVAS_FILE_PREFIX = '/-/canvas-file'
+
+/**
+ * The path of the file of a canvas (issue 189, JSON Canvas 1.0), from the
+ * vault path that a note of its address would have (`<path>.canvas.md`,
+ * D21): `/-/canvas-file/` and the canonical path of its page, which ends in
+ * `.canvas`.
+ */
+export function canvasFilePath(vaultPath: string): string {
+    return `${CANVAS_FILE_PREFIX}${canonicalPath(vaultPath)}`
+}
+
 /** The form of a key of the attachment storage: the SHA-256 of the bytes of a file, in 64 small hexadecimal digits. */
 const ATTACHMENT_KEY = /^[0-9a-f]{64}$/u
 

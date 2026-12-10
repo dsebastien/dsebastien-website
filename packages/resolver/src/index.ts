@@ -1,4 +1,7 @@
 export {
+    CANVAS_EXTENSION,
+    canvasDownloadName,
+    canvasDownloadPath,
     contentDisposition,
     DOWNLOAD_PARAMETER,
     downloadName,
@@ -88,6 +91,8 @@ export {
     backlinksPath,
     isAttachmentKey,
     canonicalPath,
+    CANVAS_FILE_PREFIX,
+    canvasFilePath,
     folderPath,
     FOLDERS_DATA_PATH,
     FOLDERS_PATH,

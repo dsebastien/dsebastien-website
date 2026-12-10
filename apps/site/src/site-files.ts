@@ -66,6 +66,7 @@ export function siteFilesOf(
     const canvasMarkdownFiles = new Map(
         canvases.map((canvas) => [canvas.resolverPath, canvas.markdownFile])
     )
+    const canvasIds = new Map(canvases.map((canvas) => [canvas.resolverPath, canvas.id]))
     const noteOf = (path: string): PublishedNote => {
         const note = byPath.get(path)
         if (note === undefined) {
@@ -94,10 +95,23 @@ export function siteFilesOf(
             byPath.get(path)?.markdownFile ??
             canvasMarkdownFiles.get(path) ??
             noteOf(path).markdownFile,
+        // The file of a canvas to download (issue 189).
+        canvasFile: (path) => {
+            const id = canvasIds.get(path)
+            if (id === undefined) {
+                throw new Error(`"${path}" is not a published canvas`)
+            }
+            return canvasFileOf(id)
+        },
         folder: (path) => `-/folder/${folderId(path)}.html`,
         homeMarkdown: HOME_MARKDOWN_FILE,
         choice: (paths) => `-/choice/${choiceId(paths)}.html`
     }
+}
+
+/** The file of a canvas to download (JSON Canvas 1.0, issue 189), from the identity of the canvas. */
+export function canvasFileOf(id: string): string {
+    return `-/canvas-file/${id}.canvas`
 }
 
 /**
