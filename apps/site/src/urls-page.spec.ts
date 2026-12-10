@@ -151,8 +151,9 @@ describe('site of the URL table', () => {
         expect(aliasesOf('published')).toEqual(
             Object.fromEntries(table.notes.map((note) => [note.path, note.aliases]))
         )
+        // An unpublish keeps the paths of the note only (issue 224).
         expect(aliasesOf('unpublished')).toEqual(
-            Object.fromEntries(table.removed.map((note) => [note.path, note.aliases]))
+            Object.fromEntries(table.removed.map((note) => [note.path, []]))
         )
     })
 

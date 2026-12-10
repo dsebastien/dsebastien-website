@@ -138,7 +138,7 @@ impl Setup {
             .arg(&self.vault)
             .arg("--content-store")
             .arg(&self.copy);
-        if command == "publish" || command == "takedown" {
+        if command == "publish" || command == "takedown" || command == "unpublish" {
             program
                 .arg("--attachment-storage")
                 .arg(self.stores.attachment_storage())
@@ -2238,4 +2238,84 @@ fn the_lock_of_a_plan_that_puts_the_copy_back_names_its_run() {
     assert_eq!(lock["face"], "command-line");
     assert_eq!(lock["device"], lock["host"]);
     assert_eq!(lock["program"], "command-line-program");
+}
+
+/// The entry of the note at a path in the copy, as JSON.
+fn manifest_entry_at(setup: &Setup, path: &str) -> serde_json::Value {
+    for file in std::fs::read_dir(setup.copy.join("manifest")).expect("the manifest") {
+        let text = std::fs::read_to_string(file.expect("a file").path()).expect("an entry");
+        let entry: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        if entry["path"] == serde_json::json!(path) {
+            return entry;
+        }
+    }
+    panic!("no entry for {path}");
+}
+
+/// The keys of the entry that a removal leaves (issue 224).
+const GONE_KEYS: [&str; 12] = [
+    "aliases",
+    "attachments",
+    "cleanedHash",
+    "cleaningVersion",
+    "firstPublished",
+    "formerPaths",
+    "id",
+    "lastPublished",
+    "links",
+    "path",
+    "sourceHash",
+    "state",
+];
+
+/// An unpublish keeps the id and the paths of the note only (issue 224): no
+/// alias, link, attachment, note type, original or fingerprint.
+#[test]
+fn an_unpublish_keeps_the_id_and_the_paths_only() {
+    let setup = set_up();
+    let rain = "10 Garden/Rain barrel.md";
+    setup.publish(rain);
+    let before = manifest_entry_at(&setup, rain);
+    assert_eq!(before["aliases"], serde_json::json!(["Water butt"]));
+
+    let output = setup.run(
+        "unpublish",
+        &[
+            "--path",
+            rain,
+            "--time",
+            "2031-04-02T08:00:00Z",
+            "--device",
+            "garden-shed",
+        ],
+    );
+
+    assert!(output.status.success(), "{}", errors_of(&output));
+    let after = manifest_entry_at(&setup, rain);
+    let keys: Vec<&String> = after.as_object().expect("an object").keys().collect();
+    assert_eq!(keys, GONE_KEYS);
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["aliases"], serde_json::json!([]));
+    assert_eq!(after["state"], serde_json::json!("unpublished"));
+}
+
+/// A takedown at the time of the first publication still gives a new id
+/// (issue 224): the deploy must see the entry of the note leave.
+#[test]
+fn a_takedown_at_the_time_of_the_first_publication_gives_a_new_id() {
+    let setup = set_up();
+    let rain = "10 Garden/Rain barrel.md";
+    setup.publish(rain);
+    let before = manifest_entry_at(&setup, rain);
+
+    let output = setup.run(
+        "takedown",
+        &["--path", rain, "--time", TIME, "--device", "garden-shed"],
+    );
+
+    assert!(output.status.success(), "{}", errors_of(&output));
+    let after = manifest_entry_at(&setup, rain);
+    assert_ne!(after["id"], before["id"]);
+    let keys: Vec<&String> = after.as_object().expect("an object").keys().collect();
+    assert_eq!(keys, GONE_KEYS);
 }

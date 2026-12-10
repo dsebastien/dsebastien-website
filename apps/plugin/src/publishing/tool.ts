@@ -1949,13 +1949,22 @@ function filesOfNote(path: string, id: string): readonly [string, string] {
 }
 
 /**
- * The entry that a takedown leaves for a note (issue 224, R65): its paths
- * only, so that its addresses answer the gone page, with no alias, no link,
- * no attachment, no note type, no original and no fingerprint. It has a new
- * id, from its path and the time of the takedown, so that the deploy sees
- * the entry of the note leave and deletes its files at once.
+ * The id of the gone entry of a takedown (issue 224): from the path, the
+ * time of the takedown and a word that no id of a publication holds, so it
+ * is never the id of the entry before, also when the takedown runs at the
+ * time of the first publication. The deploy then sees that entry leave and
+ * deletes its files at once.
  */
-function goneEntry(entry: ManifestEntry, time: string): ManifestEntry {
+function goneId(path: string, time: string): string {
+    return sha256Hex(`${path}\n${time}\ntakedown`).slice(0, 16)
+}
+
+/**
+ * The entry that a removal leaves for a note (issue 224, R65): its paths
+ * only, so that its addresses answer the gone page, with no alias, no link,
+ * no attachment, no note type, no original and no fingerprint.
+ */
+function goneEntry(entry: ManifestEntry, id: string): ManifestEntry {
     return {
         ...(entry.aliases === undefined ? {} : { aliases: [] }),
         attachments: [],
@@ -1963,7 +1972,7 @@ function goneEntry(entry: ManifestEntry, time: string): ManifestEntry {
         cleaningVersion: entry.cleaningVersion,
         firstPublished: entry.firstPublished,
         formerPaths: entry.formerPaths,
-        id: noteId(entry.path, time),
+        id,
         lastPublished: entry.lastPublished,
         links: [],
         path: entry.path,
@@ -2716,11 +2725,13 @@ async function writeAll(
             if (entry === undefined) {
                 throw new Error('the note has no manifest entry')
             }
-            // The entry of an unpublished canvas keeps no item: it never keeps
-            // the path of a note that leaves after it (issue 163).
-            const unpublished: ManifestEntry = isCanvasFile(path)
-                ? { ...entry, state: 'unpublished', links: [], attachments: [] }
-                : { ...entry, state: 'unpublished' }
+            // An unpublished entry keeps the paths of the note only, with its
+            // id and a held update (issue 224): no alias, link, attachment,
+            // note type, original or fingerprint.
+            const unpublished: ManifestEntry = {
+                ...goneEntry(entry, entry.id),
+                ...(entry.updateHeld === true ? { updateHeld: true } : {})
+            }
             return {
                 files: [
                     { path: contentFileOf(path), text: undefined },
@@ -3038,7 +3049,7 @@ async function takeDownLocked(
     )
     // Each note leaves a gone entry (issue 224, R65): its addresses answer
     // the gone page, and nothing else of it stays.
-    const gone = entries.map((entry) => goneEntry(entry, run.time))
+    const gone = entries.map((entry) => goneEntry(entry, goneId(entry.path, run.time)))
     const paths = sortByCodePoint([
         ...new Set([
             ...entries.flatMap((entry) => filesOfNote(entry.path, entry.id)),

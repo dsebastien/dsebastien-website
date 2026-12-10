@@ -459,10 +459,11 @@ describe('the import run of a content store', () => {
 })
 
 // The notes that the author unpublished keep their entries: their addresses
-// answer 410 (URL-27, decision R64). The build reads their paths and aliases
-// only, never their cleaned notes.
+// answer 410 (URL-27, decision R64). The build reads their paths only, never
+// their cleaned notes: an alias that an older entry still lists answers 404,
+// as after a takedown (issue 224).
 describe('unpublished notes of a content store', () => {
-    test('are the entries in the state unpublished, by path, with their aliases', async () => {
+    test('are the entries in the state unpublished, by path, with no alias', async () => {
         await contentStore({
             'a.json': {
                 ...ENTRY,
@@ -477,7 +478,7 @@ describe('unpublished notes of a content store', () => {
         })
         expect((await readPublication()).removed).toEqual([
             { vaultPath: 'A/Older.md', aliases: [], formerPaths: [] },
-            { vaultPath: 'Z/Old.md', aliases: ['Gone'], formerPaths: ['Y/Older name.md'] }
+            { vaultPath: 'Z/Old.md', aliases: [], formerPaths: ['Y/Older name.md'] }
         ])
         expect((await readPublishedNotes()).map((note) => note.vaultPath)).toEqual(['Live.md'])
     })

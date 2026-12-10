@@ -1475,16 +1475,13 @@ fn note_unit(
 /// stays with another state.
 fn removal_unit(path: &str, before: Option<&ManifestEntry>) -> Result<Unit, String> {
     let entry = before.ok_or("the note has no manifest entry")?;
-    let mut unpublished = ManifestEntry {
-        state: State::Unpublished,
-        ..entry.clone()
+    // An unpublished entry keeps the paths of the note only, with its id
+    // and a held update (issue 224): no alias, link, attachment, note type,
+    // original or fingerprint.
+    let unpublished = ManifestEntry {
+        update_held: entry.update_held,
+        ..gone_entry(entry, entry.id.clone())
     };
-    // The entry of an unpublished canvas keeps no item: it never keeps the
-    // path of a note that leaves after it (issue 163).
-    if is_canvas_file(path) {
-        unpublished.links.clear();
-        unpublished.attachments.clear();
-    }
     Ok(Unit {
         files: vec![
             StoreFile {
@@ -3554,12 +3551,19 @@ fn take_down_locked(
     after_push(device, storage, manifest, named, owed, early)
 }
 
-/// The entry that a takedown leaves for a note (issue 224, R65): its paths
+/// The id of the gone entry of a takedown (issue 224): from the path, the
+/// time of the takedown and a word that no id of a publication holds, so it
+/// is never the id of the entry before, also when the takedown runs at the
+/// time of the first publication. The deploy then sees that entry leave and
+/// deletes its files at once.
+fn gone_id(path: &str, time: &str) -> String {
+    sha256_hex(&format!("{path}\n{time}\ntakedown"))[..16].to_owned()
+}
+
+/// The entry that a removal leaves for a note (issue 224, R65): its paths
 /// only, so that its addresses answer the gone page, with no alias, no link,
-/// no attachment, no note type, no original and no fingerprint. It has a new
-/// id, from its path and the time of the takedown, so that the deploy sees
-/// the entry of the note leave and deletes its files at once.
-fn gone_entry(entry: &ManifestEntry, time: &str) -> ManifestEntry {
+/// no attachment, no note type, no original and no fingerprint.
+fn gone_entry(entry: &ManifestEntry, id: String) -> ManifestEntry {
     ManifestEntry {
         aliases: entry.aliases.as_ref().map(|_| Vec::new()),
         attachments: Vec::new(),
@@ -3568,7 +3572,7 @@ fn gone_entry(entry: &ManifestEntry, time: &str) -> ManifestEntry {
         fingerprints: None,
         first_published: entry.first_published.clone(),
         former_paths: entry.former_paths.clone(),
-        id: note_id(&entry.path, time),
+        id,
         last_published: entry.last_published.clone(),
         links: Vec::new(),
         note_type: None,
@@ -3590,7 +3594,7 @@ fn gone_files(
     let mut files = Vec::new();
     for path in named {
         if let Some(entry) = manifest.get(path) {
-            let gone = gone_entry(entry, time);
+            let gone = gone_entry(entry, gone_id(&entry.path, time));
             files.push(StoreFile {
                 path: manifest_file(&gone.id),
                 text: Some(canonical(&to_value(&gone)?)?),

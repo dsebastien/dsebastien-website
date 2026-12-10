@@ -15,7 +15,7 @@ import {
 } from '@dsebastien-website/testing'
 import { nodeDevice } from './node/device.ts'
 import { noteId } from './manifest.ts'
-import { plan, publish, status, takedown, unlock } from './tool.ts'
+import { plan, publish, status, takedown, unlock, unpublish } from './tool.ts'
 import type { Device, Vault } from './ports.ts'
 
 // The first slice (issue 31): one invented note goes through the plan, the
@@ -859,11 +859,75 @@ describe('a push whose answer was lost', () => {
     }, 60_000)
 })
 
+// A removal of either kind keeps the paths of the note only (issue 224):
+// no alias, link, attachment, note type, original or fingerprint, so an
+// alias never answers 410 and names nothing.
+describe('the entry that a removal leaves', () => {
+    const RAIN = '10 Garden/Rain barrel.md'
+    const LATER = { ...RUN, time: '2031-04-02T08:00:00Z' }
+    const KEYS = [
+        'aliases',
+        'attachments',
+        'cleanedHash',
+        'cleaningVersion',
+        'firstPublished',
+        'formerPaths',
+        'id',
+        'lastPublished',
+        'links',
+        'path',
+        'sourceHash',
+        'state'
+    ]
+
+    async function entryAt(copy: string, path: string): Promise<Record<string, unknown>> {
+        for (const name of await readdir(join(copy, 'manifest'))) {
+            const entry = JSON.parse(await Bun.file(join(copy, 'manifest', name)).text()) as Record<
+                string,
+                unknown
+            >
+            if (entry['path'] === path) {
+                return entry
+            }
+        }
+        throw new Error(`no entry for ${path}`)
+    }
+
+    test('an unpublish keeps the id and the paths only', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        await publish(setup.device, (await plan(setup.device, { include: [RAIN] })).id, RUN)
+        const before = await entryAt(setup.copy, RAIN)
+        expect(before['aliases']).toEqual(['Water butt'])
+
+        await unpublish(setup.device, [RAIN], LATER)
+
+        const after = await entryAt(setup.copy, RAIN)
+        expect(Object.keys(after).sort()).toEqual(KEYS)
+        expect(after).toMatchObject({ id: before['id'], aliases: [], links: [], attachments: [] })
+        expect(after['state']).toBe('unpublished')
+    }, 60_000)
+
+    test('a takedown at the time of the first publication still gives a new id', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        await publish(setup.device, (await plan(setup.device, { include: [RAIN] })).id, RUN)
+        const before = await entryAt(setup.copy, RAIN)
+
+        await takedown(setup.device, [RAIN], RUN)
+
+        const after = await entryAt(setup.copy, RAIN)
+        expect(after['id']).not.toBe(before['id'])
+        expect(Object.keys(after).sort()).toEqual(KEYS)
+    }, 60_000)
+})
+
 // The takedown (issue 38, PUB-81, PUB-99): one commit with the removals, and
 // nothing taken down when the copy is behind or the push is refused.
 describe('takedown', () => {
     const LATER = { ...RUN, time: '2031-04-02T08:00:00Z' }
-    const GONE_ID = noteId(NOTE, LATER.time)
+    // The id of the gone entry: from the path, the time and a word (issue 224).
+    const GONE_ID = noteId(NOTE, `${LATER.time}\ntakedown`)
 
     test('removes the note and its entry in one commit, which names the takedown', async () => {
         await using stores = await makeTestStores()
@@ -1567,7 +1631,7 @@ describe('attachments of a publication', () => {
     test.each([
         ['held', { include: [], hold: [EMBED] }, true],
         ['updated', { include: [] }, false],
-        ['unpublished', { include: [], remove: [EMBED] }, true],
+        ['unpublished', { include: [], remove: [EMBED] }, false],
         ['removed by force', { include: [] }, false]
     ] as const)(
         'the canvas of an older entry leaves the storage and goes to withdrawn.json when its note is %s',
@@ -1589,8 +1653,9 @@ describe('attachments of a publication', () => {
             expect(report.attachmentsDeleted).toEqual([CANVAS_KEY])
             expect(await storage(stores)).toEqual([])
             expect(await Bun.file(join(setup.copy, 'withdrawn.json')).text()).toBe(WITHDRAWN)
-            // A held entry still names the canvas until its update, and an
-            // unpublished entry keeps its last lists: the site reads neither.
+            // A held entry still names the canvas until its update, which the
+            // site does not read; an unpublished entry keeps its paths only
+            // (issue 224).
             const named = (await entries(setup.copy)).filter((text) => text.includes(CANVAS))
             expect(named.length).toBe(listed ? 1 : 0)
             // The pushed commit holds the same list.

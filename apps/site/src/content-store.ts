@@ -539,9 +539,12 @@ function manifestOf(files: readonly { readonly file: string; readonly text: stri
             throw new Error(`two entries of the manifest have the path "${vaultPath}"`)
         }
         if (entry['state'] === 'unpublished') {
+            // An alias of a removed note answers 404, never 410: the gone
+            // page confirms nothing that the note named (issue 224). An entry
+            // of an older tool can still list them.
             removed.set(vaultPath, {
                 vaultPath,
-                aliases: [...entry['aliases']],
+                aliases: [],
                 formerPaths: formerPathsCopy(entry['formerPaths'])
             })
             continue

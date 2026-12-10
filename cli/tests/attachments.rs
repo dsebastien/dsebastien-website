@@ -605,12 +605,13 @@ fn an_older_entry_that_lists_a_canvas_makes_its_note_a_technical_update() {
 fn the_canvas_of_an_older_entry_leaves_the_storage_and_goes_to_the_withdrawn_keys() {
     let withdrawn = format!("{{\n  \"keys\": [\n    \"{CANVAS_KEY}\"\n  ]\n}}\n");
     // The way of the note in the first publication, and whether an entry
-    // still names the canvas after it: a held entry until its update, and an
-    // unpublished entry, which keeps its last lists. The site reads neither.
+    // still names the canvas after it: a held entry until its update, which
+    // the site does not read; an unpublished entry keeps its paths only
+    // (issue 224).
     for (way, listed) in [
         ("held", true),
         ("updated", false),
-        ("unpublished", true),
+        ("unpublished", false),
         ("removed by force", false),
     ] {
         let setup = set_up();
