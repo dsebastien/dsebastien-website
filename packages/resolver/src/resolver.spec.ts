@@ -188,11 +188,73 @@ describe('resolver map with generated pages', () => {
             file: '-/backlinks/203d446940c02032.html'
         })
         expect(resolve('/-/backlinks/203D446940C02032', map).kind).toBe('not-found')
-        expect(resolve('/-/backlinks/203d446940c02032/', map).kind).toBe('not-found')
         expect(resolve('/Garden/Rain+barrel', map)).toEqual({
             kind: 'page',
             file: 'page:Garden/Rain barrel.md',
             note: true
+        })
+    })
+
+    // Issue 236: a reader who cuts the last part of an address, or adds a
+    // slash, reaches the parent page, or the form with no slash.
+    describe('the parents of the generated pages (issue 236)', () => {
+        const map = resolverMapOf(
+            notes,
+            { ...files, generated: { '/-/sw.js': { file: '-/sw.js', type: 'worker' } } },
+            {},
+            {
+                '/-/types': '-/types.html',
+                '/-/types/movies': '-/types/movies.html',
+                '/-/types/movies/page/2': '-/types/movies.2.html',
+                '/-/folders': '-/folders.html',
+                '/-/backlinks/203d446940c02032': '-/backlinks/203d446940c02032.html'
+            }
+        )
+        const moved = (location: string): Resolution => ({
+            kind: 'redirect',
+            status: 301,
+            location,
+            cacheControl: 'public, max-age=3600'
+        })
+
+        test('the prefix alone leads to the home page', () => {
+            expect(resolve('/-/', map)).toEqual(moved('/'))
+            expect(resolve('/-/', map, '?ref=x')).toEqual(moved('/?ref=x'))
+        })
+
+        test('a page with a slash at its end leads to the page, with the query', () => {
+            expect(resolve('/-/types/', map)).toEqual(moved('/-/types'))
+            expect(resolve('/-/types/movies/', map)).toEqual(moved('/-/types/movies'))
+            expect(resolve('/-/types/movies/page/2/', map)).toEqual(moved('/-/types/movies/page/2'))
+            expect(resolve('/-/backlinks/203d446940c02032/', map)).toEqual(
+                moved('/-/backlinks/203d446940c02032')
+            )
+            expect(resolve('/-/folders/', map, '?q=a')).toEqual(moved('/-/folders?q=a'))
+        })
+
+        test('the folder list with no folder leads to the folder tree', () => {
+            expect(resolve('/-/folder', map)).toEqual(moved('/-/folders'))
+            expect(resolve('/-/folder/', map)).toEqual(moved('/-/folders'))
+            const withoutTree = resolverMapOf(notes, files)
+            expect(resolve('/-/folder', withoutTree).kind).toBe('not-found')
+        })
+
+        test('a slash at the end of no page, of a file or of a technical route stays not found', () => {
+            for (const path of [
+                '/-/sw.js/',
+                '/-/nothing/',
+                '/-/types//',
+                '/-/types/Movies/',
+                '/-/note',
+                '/-/note/',
+                '/-/canvas',
+                '/-/backlinks',
+                '/-/choice',
+                '/-/md',
+                '/-/md/'
+            ]) {
+                expect(resolve(path, map).kind, path).toBe('not-found')
+            }
         })
     })
 

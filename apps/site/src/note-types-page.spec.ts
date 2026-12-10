@@ -1035,6 +1035,23 @@ describe('the parents of the list pages (issue 236)', () => {
         // system): no page of the tag index is either (IDX-22).
         expect(metaOf(await served('/-/tags'), 'robots')).toBe('noindex, follow')
     })
+
+    test('the parent of a page and the form with a slash lead to a page of the built site', () => {
+        const moved = (path: string): unknown => {
+            const answer = resolve(path, map ?? { pages: {} })
+            return answer.kind === 'redirect' ? [answer.status, answer.location] : answer.kind
+        }
+        expect(moved('/-/')).toEqual([301, '/'])
+        expect(moved('/-/types/')).toEqual([301, '/-/types'])
+        expect(moved('/-/types/movies/')).toEqual([301, '/-/types/movies'])
+        expect(moved('/-/graph/')).toEqual([301, '/-/graph'])
+        expect(moved('/-/search/')).toEqual([301, '/-/search'])
+        expect(moved('/-/folders/')).toEqual([301, '/-/folders'])
+        expect(moved('/-/folder')).toEqual([301, '/-/folders'])
+        for (const path of ['/-/note', '/-/canvas', '/-/backlinks', '/-/choice', '/-/md']) {
+            expect(moved(path), path).toBe('not-found')
+        }
+    })
 })
 
 describe('the sitemaps of the fixture vault', () => {

@@ -297,7 +297,8 @@ function toNotes(
  * alias (302) (URL-04); then, in every reading, for a former file name (301).
  * The former Markdown path of a note answers 301 to its Markdown. A slash at the end and a `.md` suffix
  * are left out. A name or an alias of several notes gives the "not found" page
- * with those notes. A path under `/-/` has no variant.
+ * with those notes. A path under `/-/` has no variant: only `/-/` itself, a
+ * page with a slash at its end and `/-/folder` lead to a page (301, issue 236).
  *
  * Only when no published note, folder or page has the path: the canonical
  * path, the Markdown path, a variant, the file name or an alias of a note
@@ -360,7 +361,18 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
                 cacheControl: CACHE.former
             }
         }
-        return isGonePath(path, map.gone) ? gone : notFound
+        if (isGonePath(path, map.gone)) {
+            return gone
+        }
+        const parent = generatedParentOf(path, map)
+        return parent === undefined
+            ? notFound
+            : {
+                  kind: 'redirect',
+                  status: 301,
+                  location: withQuery(parent, query),
+                  cacheControl: CACHE.variant
+              }
     }
     const published = resolvePublished(readingsOf(path), map, query)
     if (published !== undefined) {
@@ -370,6 +382,32 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
         return gone
     }
     return withEncodedQuery(path, map, query, gone) ?? underOldFolder(path, map, query) ?? notFound
+}
+
+/**
+ * The generated addresses that lead to another page (issue 236): the prefix
+ * alone to the home page, and the folder list with no folder to the folder
+ * tree. The other technical routes (`/-/note`, `/-/md`, ...) have no page.
+ */
+const GENERATED_MOVES: Readonly<Record<string, string>> = {
+    '/-/': '/',
+    '/-/folder': '/-/folders'
+}
+
+/**
+ * The page that a path under the prefix leads to, when it is no page itself
+ * (issue 236): a move of `GENERATED_MOVES`, or a page of the map with a slash
+ * at its end, which leads to the page without it. A file keeps its one form.
+ * `undefined` when the target is no page of the map.
+ */
+function generatedParentOf(path: string, map: ResolverMap): string | undefined {
+    const bare = path.endsWith('/') && path !== PREFIX ? path.slice(0, -1) : path
+    const target = own(GENERATED_MOVES, path) ?? own(GENERATED_MOVES, bare) ?? bare
+    if (target === path) {
+        return undefined
+    }
+    // The home page is always there.
+    return target === '/' || own(map.pages, target) !== undefined ? target : undefined
 }
 
 /**

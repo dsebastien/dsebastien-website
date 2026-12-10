@@ -228,13 +228,16 @@ export async function checkUrlCase(
         const target = await ask(entry.location)
         same('status of the target', target.status, 200)
         // The Markdown of a note has no canonical link.
-        // A page that says noindex (a folder list) has none (R85).
+        // A folder list says noindex and has none (R85); another page that
+        // says noindex (the search, the folder tree, issue 236) has its own.
         if (!entry.location.startsWith('/-/md/')) {
             const html = await target.text()
+            const canonical = canonicalLinkOf(html)
+            const noindex = html.includes('<meta name="robots" content="noindex')
             same(
                 'canonical link of the target',
-                canonicalLinkOf(html),
-                html.includes('<meta name="robots" content="noindex')
+                canonical,
+                noindex && canonical === undefined
                     ? undefined
                     : `${ORIGIN}${entry.location.split('?')[0] ?? ''}`
             )
@@ -390,8 +393,9 @@ export async function checkUrlCase(
         entry.canonical === undefined ? undefined : `${ORIGIN}${entry.canonical}`
     )
     // The page of a note has a Markdown form too (URL-11), and so has the
-    // home page (issue 215); a folder list has one form.
-    if (entry.page?.startsWith('folder:') === true) {
+    // home page (issue 215); a folder list and a generated page under `/-/`
+    // have one form (issue 236).
+    if (entry.page?.startsWith('folder:') === true || entry.page?.startsWith('generated:') === true) {
         same('vary', response.headers.get('vary'), null)
         same('link', response.headers.get('link'), null)
     } else if (entry.page !== undefined) {

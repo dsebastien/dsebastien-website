@@ -54,8 +54,17 @@ const FILES: SiteFiles = {
     choice: (paths) => `choice:${paths.map(canonicalPath).join('|')}`
 }
 
-// The generated pages that a row of the redirect list of the table leads to.
-const GENERATED = { '/-/recent/added': '-/recent/added.html' }
+// The generated pages that a row of the redirect list of the table leads to,
+// and the ones that the cases of issue 236 ask for, by the files of the build.
+const GENERATED = {
+    '/-/recent/added': '-/recent/added.html',
+    '/-/types': '-/types.html',
+    '/-/tags': '-/tags.html',
+    '/-/recent': '-/recent.html',
+    '/-/graph': '-/graph.html',
+    '/-/search': '-/search.html',
+    '/-/folders': '-/folders.html'
+}
 
 // A canvas is read as the note of its address, `<path>.canvas.md` (D21).
 const map = applyRedirectList(
@@ -125,6 +134,10 @@ function expected(entry: Case): Resolution {
     // The page of a note or of a canvas.
     if (kind === 'note' || kind === 'canvas') {
         return { kind: 'page', file: FILES.page(resolverPathOf(path)), note: true }
+    }
+    // A generated page under `/-/` (issue 236): the file of the build, no note.
+    if (kind === 'generated') {
+        return { kind: 'page', file: path }
     }
     // A folder list is marked as such: it has one form (issue 216).
     return kind === 'folder'
