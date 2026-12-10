@@ -3536,16 +3536,33 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
         await using stores = await makeTestStores()
         const { center, record, timer } = await following(stores)
 
-        await followedEnds(record, timer, false, {
-            ...RESULT,
-            deploy: 'failed',
-            live: false,
-            error: 'the upload failed'
-        })
+        const console = spyOn(globalThis.console, 'warn').mockImplementation(() => undefined)
+        try {
+            await followedEnds(record, timer, false, {
+                ...RESULT,
+                deploy: 'failed',
+                live: false,
+                error: 'the upload failed'
+            })
+            // The raw text goes to the console only (rule 23, issue 224).
+            expect(
+                console.mock.calls.some((call) =>
+                    call.some((one) => String(one).includes('the upload failed'))
+                )
+            ).toBe(true)
+        } finally {
+            console.mockRestore()
+        }
 
         expect(center.state.deployment).toMatchObject({ running: false })
         expect(center.state.attention).toBe(true)
-        expect(center.state.log.at(-1)?.text).toContain('the upload failed')
+        expect(center.state.log.at(-1)?.text).toBe(`Deploy failed: ${DEPLOY_FAILED}`)
+        // The report keeps it for an agent and the output of the deploy.
+        expect(
+            center.state.deployment?.running === false
+                ? center.state.deployment.report.error
+                : undefined
+        ).toBe('the upload failed')
     }, 60_000)
 
     test('a deploy of an earlier load that the author stopped keeps the Stop line', async () => {
@@ -6233,7 +6250,15 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(center.state.report?.kind).toBe('takedown')
         stored = await canvasesOf(copy)
         expect([...stored.keys()].filter((name) => name.includes('Three'))).toEqual([])
-        expect([...stored.values()].join()).not.toContain(OTHER)
+        // Only its gone entry names it (issue 224): its paths, no card, no text.
+        const naming = [...stored.values()].filter((text) => text.includes(OTHER))
+        expect(naming.length).toBe(1)
+        expect(JSON.parse(naming[0] ?? '{}')).toMatchObject({
+            attachments: [],
+            links: [],
+            path: OTHER,
+            state: 'unpublished'
+        })
     }, 120_000)
 
     test('a dry run and a publication give one line per canvas with withheld cards, in the view only', async () => {

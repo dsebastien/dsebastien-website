@@ -943,9 +943,21 @@ describe('parity of an unpublish and a takedown', () => {
             expect(files, note).not.toContain(`notes/${note}`)
             expect(fromRust.left.vault[note], note).not.toMatch(/public_note/)
         }
-        expect(files.filter((name) => name.startsWith('manifest/')).length).toBe(
-            PUBLISHED.length - 3
-        )
+        // Each note taken down leaves a gone entry, its paths only (issue 224).
+        const manifest = files.filter((name) => name.startsWith('manifest/'))
+        expect(manifest.length).toBe(PUBLISHED.length)
+        const gone = manifest
+            .map((name) => JSON.parse(String(fromRust.left.store[name])) as Record<string, unknown>)
+            .filter((entry) => [PLAN, TOUR, HELD].includes(String(entry['path'])))
+        expect(gone.map((entry) => entry['path']).sort()).toEqual([PLAN, TOUR, HELD].sort())
+        for (const entry of gone) {
+            expect(entry).toMatchObject({
+                aliases: [],
+                attachments: [],
+                links: [],
+                state: 'unpublished'
+            })
+        }
         expect(Object.keys(fromRust.left.storage)).toEqual([])
     })
 })
