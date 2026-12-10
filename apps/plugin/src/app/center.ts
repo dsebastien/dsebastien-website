@@ -789,12 +789,13 @@ function messageOf(error: unknown, step: FailedStep = { kind: 'check' }): string
 }
 
 /**
- * True when a message is technical (rule 23, issue 224): it names a git
- * command or a branch, a flag, a commit, a folder of the machine, or a file
- * of the tool. The plain messages of the center and of the logic name none.
+ * True when a message is the raw text of a program (rule 23, issue 224): it
+ * names a git command or a branch, a flag, a commit, an exit code, an error
+ * code of the system or a fatal line of git. A message of the tool that says
+ * what to fix, also with the folder of a setting, stays as it is.
  */
 export function isTechnical(text: string): boolean {
-    return /\bgit\b|origin\/|(?:^|\s)--[a-z]|\b[0-9a-f]{40}\b|[A-Za-z]:\\|(?:^|[\s"'(])\/(?:home|Users|tmp|var|mnt|root)\/|\.git\b|vault-publish\/|exit code|ENOENT|EACCES|EPERM/u.test(
+    return /\bgit (?:pull|push|fetch|add|commit|merge|rebase|rev-parse|show|log|status|cat-file|clone)\b|origin\/|(?:^|\s)--[a-z]|\b[0-9a-f]{40}\b|exit code|\bfatal:|ENOENT|EACCES|EPERM/u.test(
         text
     )
 }

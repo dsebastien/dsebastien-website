@@ -5291,13 +5291,17 @@ describe('rule 23: no internal term in the deploy lines of the center (issue 224
     test('a technical message of a failed step gives the plain line of its kind; a plain message stays', () => {
         for (const raw of [
             'git pull --ff-only origin main failed: fatal: not possible to fast-forward',
-            'the copy C:\\wks\\store is not clean',
+            'fatal: unable to access the remote: connection refused',
             'the commit 0123456789abcdef0123456789abcdef01234567 is not known',
-            'cannot read /home/someone/store/.git/vault-publish/lock'
+            'the program ended with the exit code 128'
         ]) {
             expect(isTechnical(raw), raw).toBe(true)
         }
+        // A message of the tool that says what to fix stays, also with the
+        // folder of a setting.
         for (const plain of [
+            'the folder of the attachment storage does not exist: "C:\\stores\\none". Set the folder of the attachment storage in the settings of Vault Publish',
+            'the run journal of this device cannot be read (.git/vault-publish/journal.json of the copy): correct the copy by hand, then remove the journal',
             REMOVAL_FAILED,
             DEPLOY_FAILED,
             CANCEL_TOO_LATE,

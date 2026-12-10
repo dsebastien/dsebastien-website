@@ -1319,12 +1319,12 @@ describe('parity of the withdrawn keys', () => {
             expect(JSON.parse(fromTypeScript.status)).toMatchObject({
                 technicalUpdates: [EMBED]
             })
-            // Only a held entry, until its update, and an unpublished entry,
-            // which keeps its last lists, still name the canvas.
+            // Only a held entry, until its update, still names the canvas: an
+            // unpublished entry keeps the paths of its note only (issue 224).
             const naming = Object.entries(fromTypeScript.store).filter(
                 ([path, text]) => path.startsWith('manifest/') && text.includes(CANVAS)
             )
-            expect(naming.length).toBe(way === 'updated' ? 0 : 1)
+            expect(naming.length).toBe(way === 'held' ? 1 : 0)
         },
         240_000
     )
