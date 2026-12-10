@@ -1,4 +1,4 @@
-import { markdownPath, otherNotesPath, typeHubPath } from '@dsebastien-website/resolver'
+import { LLMS_PATH, markdownPath, otherNotesPath, typeHubPath } from '@dsebastien-website/resolver'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { count } from './generated-pages.ts'
 import { SITE_NAME } from './site.ts'
@@ -17,8 +17,8 @@ import { SITE_NAME } from './site.ts'
 // published note with a page is in an index: a noindex note too (R85, R103),
 // and a note whose original is on the main site (IDX-14, OPEN-22).
 
-/** The path of the main file. */
-export const LLMS_PATH = '/llms.txt'
+/** The path of the main file: the Link header of the home page names it too (issue 216). */
+export { LLMS_PATH }
 
 /** The folder of the indexes by note type. */
 export const LLMS_FOLDER = '/-/llms/'

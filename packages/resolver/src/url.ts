@@ -71,6 +71,12 @@ export function pageOfMarkdownPath(path: string): string {
     return path === HOME_MARKDOWN_PATH ? '/' : path.slice('/-/md'.length, -'.md'.length)
 }
 
+/** The path of the index of the site for agents (issue 10, URL-09). */
+export const LLMS_PATH = '/llms.txt'
+
+/** The path of the sitemap index (issue 54, URL-09). */
+export const SITEMAP_INDEX_PATH = '/sitemap.xml'
+
 /** The form of a key of the attachment storage: the SHA-256 of the bytes of a file, in 64 small hexadecimal digits. */
 const ATTACHMENT_KEY = /^[0-9a-f]{64}$/u
 

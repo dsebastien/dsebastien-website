@@ -237,8 +237,19 @@ describe('the check of the two forms of a note', () => {
             status === 304
                 ? null
                 : '<link rel="canonical" href="https://notes.dsebastien.net/Welcome">',
-            { status, headers: { 'content-type': 'text/html; charset=utf-8', ...headers } }
+            {
+                status,
+                headers: {
+                    'content-type': 'text/html; charset=utf-8',
+                    'link': '</-/md/Welcome.md>; rel="alternate"; type="text/markdown"',
+                    ...headers
+                }
+            }
         )
+    // The links of the home page (issue 216).
+    const HOME_LINKS =
+        '</llms.txt>; rel="describedby"; type="text/plain", ' +
+        '</sitemap.xml>; rel="sitemap"; type="application/xml"'
 
     /**
      * A host that gives the form of the note that the `Accept` header asks
@@ -285,11 +296,21 @@ describe('the check of the two forms of a note', () => {
         const ask: Ask = (asked) =>
             Promise.resolve(
                 asked === '/'
-                    ? html('<link rel="canonical" href="https://notes.dsebastien.net/">', 200)
+                    ? html('<link rel="canonical" href="https://notes.dsebastien.net/">', 200, {
+                          link: `</-/md/-/index.md>; rel="alternate"; type="text/markdown", ${HOME_LINKS}`
+                      })
                     : markdown({ vary: 'Accept' })
             )
         expect(await checkUrlCase(path, ask, site)).toEqual(['vary: expected null, got "Accept"'])
         expect(await checkUrlCase(home, ask, site)).toEqual(['vary: expected "Accept", got null'])
+    })
+
+    // Issue 216: a page names its Markdown form in its Link header.
+    test('names a page without the Link header of its Markdown form', async () => {
+        const ask = twoForms({ markdown: '"m"', html: '"h"' }, { vary: 'Accept', link: '' })
+        expect(await checkUrlCase(pageForm, ask, site)).toEqual([
+            'link: expected "</-/md/Welcome.md>; rel=\\"alternate\\"; type=\\"text/markdown\\"", got ""'
+        ])
     })
 
     // Issue 215: the Markdown form of a page that is no note.
@@ -306,7 +327,7 @@ describe('the check of the two forms of a note', () => {
             markdown({
                 'vary': 'Accept',
                 'x-robots-tag': 'noindex',
-                'link': '<https://notes.dsebastien.net/>; rel="canonical"'
+                'link': `<https://notes.dsebastien.net/>; rel="canonical", ${HOME_LINKS}`
             })
         expect(await checkUrlCase(form, () => Promise.resolve(good()), site)).toEqual([
             'body: "# Home\\n" is missing',
@@ -324,7 +345,7 @@ describe('the check of the two forms of a note', () => {
             await checkUrlCase({ ...form, contains: [] }, () => Promise.resolve(bare), site)
         ).toEqual([
             'x-robots-tag: expected "noindex", got null',
-            'link: expected "<https://notes.dsebastien.net/>; rel=\\"canonical\\"", got null',
+            `link: expected ${JSON.stringify(`<https://notes.dsebastien.net/>; rel="canonical", ${HOME_LINKS}`)}, got null`,
             'vary: expected "Accept", got null'
         ])
     })

@@ -8,7 +8,13 @@ import {
     secured,
     WORKER_POLICY
 } from './security.ts'
-import { pageMarkdownPath, pageOfMarkdownPath, SITE_ORIGIN } from './url.ts'
+import {
+    LLMS_PATH,
+    pageMarkdownPath,
+    pageOfMarkdownPath,
+    SITE_ORIGIN,
+    SITEMAP_INDEX_PATH
+} from './url.ts'
 
 // The answer of a request (MOD-09 and HOST-02 of the spec): the URL contract
 // over HTTP, in plain TypeScript with the `Request` and `Response` of the web
@@ -194,6 +200,23 @@ export interface MarkdownForm {
      * own (`formTag()`), never the tag of the other form of its URL.
      */
     readonly vary?: string
+    /** Other values of the `Link` header, after the canonical link (issue 216). */
+    readonly links?: string
+}
+
+/**
+ * The links of the home page to the files for agents and to the sitemap
+ * index (issue 216), with registered relations where one fits (RFC 8288):
+ * `describedby` for `llms.txt`; `sitemap` is the relation that crawlers
+ * read, though no registry holds it.
+ */
+const HOME_LINKS =
+    `<${LLMS_PATH}>; rel="describedby"; type="text/plain", ` +
+    `<${SITEMAP_INDEX_PATH}>; rel="sitemap"; type="application/xml"`
+
+/** The value of the `Link` header that names the Markdown form of a page (issue 216). */
+function alternateLink(markdown: string): string {
+    return `<${markdown}>; rel="alternate"; type="text/markdown"`
 }
 
 /**
@@ -225,7 +248,10 @@ async function markdownFormResponse(
 ): Promise<Response> {
     const headers: Record<string, string> = {
         'x-robots-tag': 'noindex',
-        'link': `<${new URL(form.page, SITE_ORIGIN).href}>; rel="canonical"`,
+        'link': [
+            `<${new URL(form.page, SITE_ORIGIN).href}>; rel="canonical"`,
+            ...(form.links === undefined ? [] : [form.links])
+        ].join(', '),
         'content-security-policy': FILE_POLICY
     }
     if (form.disposition.kind === 'attachment') {
@@ -704,8 +730,16 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                 // Markdown looks for the Markdown form, so a page reads one
                 // part of the map (R94). The entry of the map is the gate.
                 const markdown = format === 'markdown' ? await lookup(form, '') : undefined
+                // The `Link` header names the other form of the page, and the
+                // home page names the files for agents too (issue 216): the
+                // bytes of the page do not change.
+                const home = pathname === '/' ? HOME_LINKS : undefined
                 if (markdown?.kind !== 'file' || markdown.type !== 'markdown') {
-                    return await fileOf(resolution.file, HTML, 200, NOTE_VARY)
+                    const link = [alternateLink(form), ...(home === undefined ? [] : [home])]
+                    return await fileOf(resolution.file, HTML, 200, {
+                        ...NOTE_VARY,
+                        link: link.join(', ')
+                    })
                 }
                 const file = await release.file(markdown.file)
                 return file === undefined
@@ -713,7 +747,8 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                     : await markdownFormResponse(request, file, {
                           page: pathname,
                           disposition: { kind: 'inline' },
-                          vary: NOTE_VARY.vary
+                          vary: NOTE_VARY.vary,
+                          ...(home === undefined ? {} : { links: home })
                       })
             }
         }

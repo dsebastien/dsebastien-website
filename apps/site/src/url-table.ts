@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { canonicalPath } from '@dsebastien-website/resolver'
+import { canonicalPath, pageMarkdownPath } from '@dsebastien-website/resolver'
 
 // The check of one case of the URL table over HTTP (SEAM-04 of the spec,
 // issue 21): what a host must answer for a request of `fixtures/urls.json`.
@@ -111,6 +111,11 @@ export interface UrlTableSite {
      */
     readonly markdownOf: (path: string) => Promise<string>
 }
+
+/** The links of the home page to the files for agents and to the sitemap (issue 216). */
+const HOME_LINKS =
+    '</llms.txt>; rel="describedby"; type="text/plain", ' +
+    '</sitemap.xml>; rel="sitemap"; type="application/xml"'
 
 /** The prefix of the Markdown path of a note (URL-10). */
 const MARKDOWN_PREFIX = '/-/md/'
@@ -320,8 +325,15 @@ export async function checkUrlCase(
                 'public, max-age=0, must-revalidate'
             )
             same('x-robots-tag', response.headers.get('x-robots-tag'), 'noindex')
-            same('link', response.headers.get('link'), `<${ORIGIN}${path}>; rel="canonical"`)
+            // At the address of the home page, it names the files for agents
+            // and the sitemap too (issue 216).
             const canonicalForm = !entry.request.startsWith(MARKDOWN_PREFIX)
+            const canonical = `<${ORIGIN}${path}>; rel="canonical"`
+            same(
+                'link',
+                response.headers.get('link'),
+                path === '/' && canonicalForm ? `${canonical}, ${HOME_LINKS}` : canonical
+            )
             same('vary', response.headers.get('vary'), canonicalForm ? 'Accept' : null)
             for (const part of entry.contains ?? []) {
                 holds('body', body, part)
@@ -381,6 +393,15 @@ export async function checkUrlCase(
     // home page and a folder list (issue 215).
     if (entry.page !== undefined) {
         same('vary', response.headers.get('vary'), 'Accept')
+        // The Link header names that form, and the home page names the files
+        // for agents and the sitemap too (issue 216).
+        const path = entry.request.split('?')[0] ?? ''
+        const alternate = `<${pageMarkdownPath(path)}>; rel="alternate"; type="text/markdown"`
+        same(
+            'link',
+            response.headers.get('link'),
+            path === '/' ? `${alternate}, ${HOME_LINKS}` : alternate
+        )
     }
     if (entry.notModified === true) {
         findings.push(

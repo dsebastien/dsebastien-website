@@ -535,10 +535,10 @@ describe('a page that is no note, on request', () => {
         expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
         expect(response.headers.get('vary')).toBe('Accept')
         expect(response.headers.get('x-robots-tag')).toBe('noindex')
-        expect(response.headers.get('link')).toBe(
-            `<${new URL(path, SITE_ORIGIN).href}>; rel="canonical"`
-        )
-        expect(plain.headers.get('link')).toBe(response.headers.get('link'))
+        // The home page names the files for agents after it (issue 216).
+        const canonical = `<${new URL(path, SITE_ORIGIN).href}>; rel="canonical"`
+        expect(response.headers.get('link')?.split(', <')[0]).toBe(canonical)
+        expect(plain.headers.get('link')).toBe(canonical)
         expect(await response.text()).toBe(`file ${file}`)
     })
 
@@ -1022,6 +1022,57 @@ describe('the origin of the error texts', () => {
             expect(response.headers.get('cache-control')).toBe('no-store')
             expect(await response.text()).toBe('Bad request\n')
         }
+    })
+})
+
+// Issue 216: the `Link` header (RFC 8288) names the other forms of a page,
+// and the home page names the files for agents and the sitemap.
+describe('the Link header', () => {
+    const MARKDOWN = { accept: 'text/markdown' }
+    const alternate = (path: string): string => `<${path}>; rel="alternate"; type="text/markdown"`
+    const SITE =
+        '</llms.txt>; rel="describedby"; type="text/plain", ' +
+        '</sitemap.xml>; rel="sitemap"; type="application/xml"'
+
+    test.each([
+        ['/Welcome', '/-/md/Welcome.md'],
+        ['/10+Garden/Compost+basics', '/-/md/10+Garden/Compost+basics.md'],
+        ['/10+Garden', '/-/md/10+Garden.md'],
+        ['/-/types/movies', '/-/md/-/types/movies.md']
+    ])('of the page %s names its Markdown form', async (path, markdown) => {
+        const response = await get(path)
+        expect(response.headers.get('link')).toBe(alternate(markdown))
+        // The header adds no byte to the page.
+        expect(await response.text()).toBe(await (await get(path)).text())
+    })
+
+    test('of the home page names its Markdown form, llms.txt and the sitemap', async () => {
+        expect((await get('/')).headers.get('link')).toBe(
+            `${alternate('/-/md/-/index.md')}, ${SITE}`
+        )
+    })
+
+    test('of the Markdown form of the home page names its page, llms.txt and the sitemap', async () => {
+        expect((await get('/', MARKDOWN)).headers.get('link')).toBe(
+            `<${SITE_ORIGIN}/>; rel="canonical", ${SITE}`
+        )
+    })
+
+    test('is in a 304 and in an answer of the headers only', async () => {
+        const tag = (await get('/Welcome')).headers.get('etag') ?? ''
+        const again = await get('/Welcome', { 'if-none-match': tag })
+        expect(again.status).toBe(304)
+        expect(again.headers.get('link')).toBe(alternate('/-/md/Welcome.md'))
+        const head = await siteHandler(release())(
+            new Request(`${ORIGIN}/Welcome`, { method: 'HEAD' })
+        )
+        expect(head.headers.get('link')).toBe(alternate('/-/md/Welcome.md'))
+    })
+
+    test('is not in a page with no Markdown form, nor in an error answer', async () => {
+        expect((await get('/-/search')).headers.get('link')).toBeNull()
+        expect((await get('/no-such-note')).headers.get('link')).toBeNull()
+        expect((await get('/no-such-note', MARKDOWN)).headers.get('link')).toBeNull()
     })
 })
 

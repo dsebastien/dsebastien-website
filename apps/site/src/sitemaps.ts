@@ -1,3 +1,4 @@
+import { SITEMAP_INDEX_PATH } from '@dsebastien-website/resolver'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 
 // The sitemaps (IDX-30 to IDX-34, AGENT-01, issue 54): one sitemap index at
@@ -11,8 +12,8 @@ import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publ
 // the date of the last update of a note (IDX-32); a generated page has none.
 // No `priority`, no `changefreq`, no image sitemap (seo items 38 and 40).
 
-/** The path of the sitemap index. */
-export const SITEMAP_INDEX_PATH = '/sitemap.xml'
+/** The path of the sitemap index: the Link header of the home page names it too (issue 216). */
+export { SITEMAP_INDEX_PATH }
 
 /** The note types of each group, by the name of the group (seo item 35). */
 export const SITEMAP_GROUPS: Readonly<Record<string, readonly string[]>> = {
