@@ -1,16 +1,17 @@
 ---
 // The switch of the mode (NAV-01, MODE-01). The icon shows the mode that a
-// click gives: a sun in the dark mode, a moon in the light mode. It is
-// hidden until its script runs: without JavaScript it could do nothing.
+// click gives: a sun in the dark mode, a moon in the light mode. It keeps
+// its place from the first paint, invisible until its script runs, so
+// nothing moves when it shows (CLS, R57); without JavaScript it could do
+// nothing, so a page with no script hides it (`noscript:hidden`).
 // Below the small breakpoint the Appearance panel holds the mode in its place
 // (issue 138).
 ---
 
 <button
     type='button'
-    class='button-quiet h-11 w-11 p-0 max-sm:hidden sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
+    class='button-quiet invisible h-11 w-11 p-0 max-sm:hidden noscript:hidden sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
     data-mode-switch
-    hidden
     aria-label='Switch the mode'
 >
     <svg

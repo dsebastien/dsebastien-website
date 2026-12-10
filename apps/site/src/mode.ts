@@ -104,7 +104,7 @@ export const modeSwitchScript = `{
     show(current())
     mark(current())
     for (const button of buttons) {
-        button.hidden = false
+        button.classList.remove('invisible')
         button.addEventListener('click', () => choose(current() === 'dark' ? 'light' : 'dark'))
     }
     for (const choice of choices) {

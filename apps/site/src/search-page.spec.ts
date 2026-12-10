@@ -319,9 +319,12 @@ describe('the ways to the search page', () => {
         const toggle = select('header [data-reader-toggle="header"]', page)
         expect(toggle?.properties['hidden']).toBeUndefined()
         expect(toggle?.properties['className']).toContain('invisible')
-        expect(select('header [data-appearance]', page)?.properties['hidden']).toBe(true)
-        expect(select('header [data-design-switch]', page)?.properties['hidden']).toBe(true)
-        expect(select('header [data-mode-switch]', page)?.properties['hidden']).toBe(true)
+        // The switches keep their place from the first paint, invisible until their script runs (R57).
+        for (const control of ['[data-appearance]', '[data-design-switch]', '[data-mode-switch]']) {
+            const element = select(`header ${control}`, page)
+            expect(element?.properties['hidden'], control).toBeUndefined()
+            expect(element?.properties['className'], control).toContain('invisible')
+        }
     })
 
     // Issue 138: below the small breakpoint one Appearance button takes the

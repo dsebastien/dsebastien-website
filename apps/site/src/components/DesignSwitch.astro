@@ -3,17 +3,16 @@ import { DESIGNS } from '../designs.ts'
 
 // The switch of the theme (DES-10, decision R107): Aurora or Signal, a native
 // select, so it works with the keyboard, a screen reader and a touch screen
-// as it is. It is hidden until its script runs (`designSwitchScript`), as the
-// switch of the mode, and it shows in the free space of the header, so
-// nothing moves. Below the small breakpoint the Appearance panel holds the
+// as it is. It keeps its place from the first paint, invisible until its
+// script runs (`designSwitchScript`), as the switch of the mode, so nothing
+// moves when it shows. Below the small breakpoint the Appearance panel holds the
 // theme in its place (issue 138).
 ---
 
 <select
-    class='button-quiet h-11 max-w-32 max-sm:hidden bg-surface text-base sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:text-sm'
+    class='button-quiet invisible h-11 max-w-32 max-sm:hidden noscript:hidden bg-surface text-base sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:text-sm'
     aria-label='Theme'
     data-design-switch
-    hidden
 >
     {DESIGNS.map((design) => (
         <option value={design.name}>{design.label}</option>

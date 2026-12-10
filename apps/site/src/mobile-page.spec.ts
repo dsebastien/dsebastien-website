@@ -1015,8 +1015,8 @@ describe('the mobile rules (issue 91)', () => {
         try {
             const page = await context.newPage()
             await visit(page, '/')
-            await page.locator('[data-design-switch]:not([hidden])').waitFor()
-            await page.locator('[data-mode-switch]:not([hidden])').waitFor()
+            await page.locator('[data-design-switch]:not(.invisible)').waitFor()
+            await page.locator('[data-mode-switch]:not(.invisible)').waitFor()
             const header = await page.evaluate(HEADER_BOXES)
             expect(header.controls.map((control) => [control.name, control.height])).toEqual([
                 ['theme', 36],

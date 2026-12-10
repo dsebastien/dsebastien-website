@@ -11,7 +11,8 @@ import { INSTALL_CHANGE, INSTALL_PROMPT } from './pwa/start.ts'
 /**
  * The script of the panel, a part of the script of the switch of the mode
  * (`modeSwitchScript`), in the shared script file (`page-script.ts`). It
- * shows the button, hidden until it runs (CLS, R57; NAV-20). A click on the
+ * shows the button, which keeps its place from the first paint, invisible
+ * until it runs, so nothing moves when it shows (CLS, R57; NAV-20). A click on the
  * button opens the panel and moves the focus to the current theme; a second
  * click, Escape anywhere in the page or a click outside closes it, and the
  * focus goes back to the button unless the click gave it to another control.
@@ -55,7 +56,7 @@ export const appearanceScript = `{
         document.addEventListener('click', (event) => {
             if (!box.contains(event.target)) close()
         })
-        box.hidden = false
+        box.classList.remove('invisible')
     }
 }`
 

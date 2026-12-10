@@ -13,7 +13,7 @@ import { MODE_KEY, modeSwitchScript } from './mode.ts'
 const HEADER = `
     <header class="site-header">
         <a href="/">Site</a>
-        <div data-appearance hidden>
+        <div class="invisible" data-appearance>
             <button type="button" aria-label="Appearance" aria-expanded="false"
                 aria-controls="appearance-panel" data-appearance-button>A</button>
             <div id="appearance-panel" data-appearance-panel hidden>
@@ -27,10 +27,10 @@ const HEADER = `
                 </fieldset>
             </div>
         </div>
-        <select aria-label="Theme" data-design-switch hidden>
+        <select aria-label="Theme" class="invisible" data-design-switch>
             <option value="aurora">Aurora</option><option value="signal">Signal</option>
         </select>
-        <button type="button" data-mode-switch hidden aria-label="Switch the mode">M</button>
+        <button type="button" class="invisible" data-mode-switch aria-label="Switch the mode">M</button>
         <a href="/-/search" data-search-link>Search</a>
     </header>
     <main><p id="text">Text</p></main>`
@@ -86,9 +86,10 @@ afterEach(async () => {
 describe('the controls of the theme and the mode show with their script', () => {
     test('every control shows, with the current choice marked', () => {
         load({ [DESIGN_KEY]: 'signal' }, 'light')
-        expect(one('[data-appearance]').hidden).toBe(false)
-        expect(one('[data-design-switch]').hidden).toBe(false)
-        expect(one('[data-mode-switch]').hidden).toBe(false)
+        // They kept their place, invisible, until the script ran (R57).
+        expect(one('[data-appearance]').classList.contains('invisible')).toBe(false)
+        expect(one('[data-design-switch]').classList.contains('invisible')).toBe(false)
+        expect(one('[data-mode-switch]').classList.contains('invisible')).toBe(false)
         expect(one('[data-appearance-panel]').hidden).toBe(true)
         expect((one('[data-design-switch]') as HTMLSelectElement).value).toBe('signal')
         expect(checked()).toEqual(['signal', 'light'])

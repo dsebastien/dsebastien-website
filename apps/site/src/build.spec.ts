@@ -257,11 +257,18 @@ describe('design base', () => {
         }
     )
 
-    test('has a switch of the mode, hidden until its script runs, and a skip link (DES-11)', async () => {
+    test('has a switch of the mode, invisible until its script runs, and a skip link (DES-11)', async () => {
         const html = await readOutput('index.html')
-        expect(html).toMatch(/<button[^>]*data-mode-switch[^>]*hidden/u)
+        // It keeps its place from the first paint, so nothing moves when it shows (R57).
+        const mode = /<button\b[^>]*\sdata-mode-switch\b[^>]*>/u.exec(html)?.[0] ?? ''
+        const classes = /\sclass="([^"]*)"/u.exec(mode)?.[1]?.split(' ') ?? []
+        expect(classes).toContain('invisible')
+        expect(mode).not.toMatch(/\shidden\b/u)
         const css = await readStylesheets()
         expect(css).toMatch(/\[hidden\][^{]*\{[^}]*display:none/u)
+        // A page with no script gives it no place: it could do nothing (NAV-20).
+        expect(classes).toContain('noscript:hidden')
+        expect(css).toContain('@media (scripting:none){.noscript\\:hidden{display:none')
         expect(html).toMatch(/<a [^>]*href="#content"[^>]*>Skip to the content<\/a>/u)
         expect(html).toContain('id="content"')
     })

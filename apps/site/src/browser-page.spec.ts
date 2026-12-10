@@ -614,6 +614,11 @@ describe('the view of a list page in a browser (issue 227)', () => {
             switchShows: false
         })
         expect(await page.locator('[data-listed-note]').count()).toBeGreaterThan(1)
+        // The switches of the header take no place with no script (NAV-20): with one, they
+        // keep it from the first paint, invisible until it runs, so nothing moves (R57).
+        for (const control of ['[data-design-switch]', '[data-mode-switch]']) {
+            expect(await page.locator(control).boundingBox(), control).toBeNull()
+        }
         await context.close()
     })
 })

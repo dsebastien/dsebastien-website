@@ -94,7 +94,7 @@ export const designSwitchScript = `{
     }
     mark(root.dataset.design ?? ${JSON.stringify(DEFAULT_DESIGN)})
     for (const select of selects) {
-        select.hidden = false
+        select.classList.remove('invisible')
         select.addEventListener('change', () => choose(select.value))
     }
     for (const choice of choices) {
