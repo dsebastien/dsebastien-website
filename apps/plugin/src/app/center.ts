@@ -789,6 +789,28 @@ function messageOf(error: unknown, step: FailedStep = { kind: 'check' }): string
 }
 
 /**
+ * True when a message is technical (rule 23, issue 224): it names a git
+ * command or a branch, a flag, a commit, a folder of the machine, or a file
+ * of the tool. The plain messages of the center and of the logic name none.
+ */
+export function isTechnical(text: string): boolean {
+    return /\bgit\b|origin\/|(?:^|\s)--[a-z]|\b[0-9a-f]{40}\b|[A-Za-z]:\\|(?:^|[\s"'(])\/(?:home|Users|tmp|var|mnt|root)\/|\.git\b|vault-publish\/|exit code|ENOENT|EACCES|EPERM/u.test(
+        text
+    )
+}
+
+/** The plain line of a failed step whose message is technical (rule 23, issue 224). */
+export const FALLBACK: Record<FailedStep['kind'], string> = {
+    check: 'The check of the vault did not finish. Click Refresh to try again; the console of Obsidian shows the details.',
+    change: 'The publication did not finish. Click Publish to try again; the console of Obsidian shows the details.',
+    after: 'The work is done, but the check after it did not finish. Click Refresh to see the lists again.'
+}
+
+/** The plain line of a pull that failed with a technical message (rule 23, issue 224). */
+export const PULL_FAILED =
+    'The copy of the content store could not be brought up to date. Try again; the console of Obsidian shows the details.'
+
+/**
  * The message of an error for the view, and whether Obsidian still indexes
  * the notes (issue 219). A push whose result is not known gets one plain line
  * too (issue 224).
@@ -796,7 +818,14 @@ function messageOf(error: unknown, step: FailedStep = { kind: 'check' }): string
 function plainOf(error: unknown, step: FailedStep, long = false): { text: string; busy: boolean } {
     const plain = starterKitText(error, step, long) ?? pushNotKnownText(error)
     if (plain === undefined) {
-        return { text: error instanceof Error ? error.message : 'it failed', busy: false }
+        const text = error instanceof Error ? error.message : String(error)
+        // A technical text never reaches a visible line (rule 23): the
+        // console keeps it, and the author gets the plain line of the step.
+        if (isTechnical(text)) {
+            console.warn(`Vault Publish: ${text}`)
+            return { text: FALLBACK[step.kind], busy: false }
+        }
+        return { text, busy: false }
     }
     if (typeof error === 'object' && error !== null && !warned.has(error)) {
         warned.add(error)
@@ -2751,7 +2780,12 @@ export class PublicationCenter {
                     } else {
                         // A check only reads; every other step could publish or change something.
                         const reads = activity === 'checking' || activity === 'answering'
-                        const plain = this.#plain(error, { kind: reads ? 'check' : 'change' })
+                        const found = this.#plain(error, { kind: reads ? 'check' : 'change' })
+                        // A pull has a plain line of its own (rule 23).
+                        const plain =
+                            activity === 'pulling' && found.text === FALLBACK.change
+                                ? { ...found, text: PULL_FAILED }
+                                : found
                         failure = plain.text
                         if (plain.busy && reads) {
                             // A busy answer is no failure: the check is postponed (issue 219).
@@ -3882,7 +3916,7 @@ export class PublicationCenter {
             try {
                 await this.#check()
             } catch (error) {
-                this.#log(`Check failed: ${messageOf(error)}`)
+                this.#log(`Check failed: ${plainOf(error, { kind: 'check' }).text}`)
             }
             for (const path of marks) {
                 this.#changed.add(path)
@@ -4460,7 +4494,7 @@ export class PublicationCenter {
             'pulling',
             'Pull',
             async () => {
-                this.#log('Pull started: git pull --ff-only origin main')
+                this.#log('Pull started')
                 this.#fresh = false
                 await this.host.pull()
                 this.#log('Pull done')

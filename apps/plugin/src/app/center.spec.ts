@@ -90,7 +90,10 @@ import {
     NOT_READY_RETRY,
     PublicationCenter,
     STALE_LISTS,
-    CANCEL_TOO_LATE
+    CANCEL_TOO_LATE,
+    FALLBACK,
+    isTechnical,
+    PULL_FAILED
 } from './center.ts'
 import type { CenterHost, CheckProgress, FileStat } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
@@ -5283,6 +5286,46 @@ describe('rule 23: no internal term in the deploy lines of the center (issue 224
         const lines = center.state.log.map((line) => line.text)
         expect(lines).toContain(`Deploy failed: ${DEPLOY_FAILED}`)
         expect(lines.join('\n')).not.toContain(raw)
+    }, 60_000)
+
+    test('a technical message of a failed step gives the plain line of its kind; a plain message stays', () => {
+        for (const raw of [
+            'git pull --ff-only origin main failed: fatal: not possible to fast-forward',
+            'the copy C:\\wks\\store is not clean',
+            'the commit 0123456789abcdef0123456789abcdef01234567 is not known',
+            'cannot read /home/someone/store/.git/vault-publish/lock'
+        ]) {
+            expect(isTechnical(raw), raw).toBe(true)
+        }
+        for (const plain of [
+            REMOVAL_FAILED,
+            DEPLOY_FAILED,
+            CANCEL_TOO_LATE,
+            PULL_FAILED,
+            ...Object.values(FALLBACK)
+        ]) {
+            expect(isTechnical(plain), plain).toBe(false)
+        }
+    })
+
+    test('a pull that fails with a technical message shows one plain line, and the console the detail', async () => {
+        await using stores = await makeTestStores()
+        const raw = 'git pull --ff-only origin main failed: fatal: refusing to merge'
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            pull: () => Promise.reject(new Error(raw))
+        })
+        const console = spyOn(globalThis.console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.pull()
+        } finally {
+            console.mockRestore()
+        }
+
+        expect(center.state.error).toBe(PULL_FAILED)
+        const visible = [center.state.error, ...center.state.log.map((line) => line.text)]
+        for (const line of visible) {
+            expect(isTechnical(line ?? ''), line).toBe(false)
+        }
     }, 60_000)
 
     test('the messages of a push with no known result name no internal term', () => {
