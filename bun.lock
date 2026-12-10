@@ -40,6 +40,7 @@
         "yaml": "2.9.1",
       },
       "devDependencies": {
+        "happy-dom": "21.0.4",
         "obsidian": "1.14.4",
       },
     },

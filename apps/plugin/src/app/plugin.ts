@@ -40,6 +40,7 @@ import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
 import { isolateNames, lockState } from './messages.ts'
 import { obsidianLinks } from './note-links.ts'
 import { noteTarget, vaultPathOf, writePathOf } from './note-paths.ts'
+import { addCopyButton } from './copy.ts'
 import { childProcess, deploySettingsOf, deployFiles } from './deploy.ts'
 import { BLOCKED, onlineNotice, SAVING, statusText } from '../publishing/progress-view.ts'
 import { destinationOf } from './destination.ts'
@@ -1151,13 +1152,14 @@ class MeasuresModal extends Modal {
     override onOpen(): void {
         this.setTitle('Measures of the publication center')
         const text = this.measures.text()
-        this.contentEl.createEl('pre', { cls: 'vault-publish-measures', text })
-        new Setting(this.contentEl).addButton((button) =>
-            button.setButtonText('Copy').onClick(() => {
-                void navigator.clipboard.writeText(text)
-                new Notice('Copied the measures')
-            })
-        )
+        this.contentEl.createEl('pre', {
+            cls: 'vault-publish-measures vault-publish-copyable',
+            text
+        })
+        // The same Copy as the report (issue 196): the text that shows, and a
+        // line that says that it is copied, or why not.
+        const actions = this.contentEl.createDiv({ cls: 'vault-publish-copy-line' })
+        addCopyButton(actions, { what: 'the measures', text: () => text })
     }
 
     override onClose(): void {

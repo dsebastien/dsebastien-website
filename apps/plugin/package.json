@@ -10,6 +10,7 @@
         "build": "bun scripts/build.ts --prod"
     },
     "devDependencies": {
+        "happy-dom": "21.0.4",
         "obsidian": "1.14.4"
     },
     "dependencies": {

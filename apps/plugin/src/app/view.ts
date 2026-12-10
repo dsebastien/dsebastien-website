@@ -27,6 +27,7 @@ import { isCanvasFile } from '../publishing/canvas.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
+import { addCopyButton, plainText } from './copy.ts'
 import { destinationText } from './destination.ts'
 import {
     addressOf,
@@ -270,6 +271,12 @@ export class PublicationCenterView extends ItemView {
     #sections!: HTMLElement
     #footer!: HTMLElement
     #panels!: HTMLElement
+    /**
+     * What the panels showed at their last render: a render with the same
+     * ones keeps them as they are, so a selection of their text stays
+     * (issue 196).
+     */
+    #panelsOf: readonly unknown[] | undefined
     #log!: HTMLElement
 
     constructor(
@@ -321,6 +328,7 @@ export class PublicationCenterView extends ItemView {
         this.#sections = root.createDiv({ cls: 'vault-publish-sections' })
         this.#footer = root.createDiv({ cls: 'vault-publish-footer' })
         this.#panels = root.createDiv({ cls: 'vault-publish-panels' })
+        this.#panelsOf = undefined
         this.#log = root.createEl('details', { cls: 'vault-publish-log' })
         // One render per frame, however many changes of the state come in it.
         this.#unsubscribe = this.host.center.subscribe(() => {
@@ -1589,16 +1597,29 @@ export class PublicationCenterView extends ItemView {
     }
 
     #renderPanels(): void {
-        this.#panels.empty()
         const { center } = this.host
-        const { dryRun, report } = center.state
+        const { dryRun, report, deployment, refreshing, destination } = center.state
+        const stopped = center.state.error?.startsWith('The plan changed') === true
+        // The panels change only when what they show changes (issue 196): a
+        // check after a run renders the view again, and the author can be
+        // selecting the text of the report then.
+        const shown = [dryRun, report, deployment, refreshing, destination, stopped]
+        const before = this.#panelsOf
+        if (before !== undefined && shown.every((one, index) => one === before[index])) {
+            return
+        }
+        this.#panelsOf = shown
+        this.#panels.empty()
         if (dryRun !== undefined) {
-            const panel = this.#panels.createDiv({ cls: 'vault-publish-panel' })
-            const stopped = center.state.error?.startsWith('The plan changed') === true
-            panel.createDiv({
-                cls: 'vault-publish-section-title',
+            const panel = this.#panels.createDiv({
+                cls: 'vault-publish-panel vault-publish-dry-run vault-publish-copyable'
+            })
+            const head = panel.createDiv({ cls: 'vault-publish-section-title' })
+            head.createSpan({
                 text: `${stopped ? 'The plan of the vault now' : 'Dry run'}: ${describePlan(dryRun.plan)}. Nothing was published.${dryRun.offline ? ' No network: the plan uses the last fetch.' : ''}`
             })
+            // The whole text of the plan, as it shows (issue 196).
+            addCopyButton(head, { what: 'the plan', text: () => plainText(panel) }, panel)
             // A dry run says where the publication would go (issue 154).
             if (center.state.destination !== undefined) {
                 panel.createDiv({
@@ -1650,12 +1671,17 @@ export class PublicationCenterView extends ItemView {
     /** The report of the last run (PUB-43). */
     #renderReport(report: Report): void {
         const { center } = this.host
-        const panel = this.#panels.createDiv({ cls: 'vault-publish-panel vault-publish-report' })
+        const panel = this.#panels.createDiv({
+            cls: 'vault-publish-panel vault-publish-report vault-publish-copyable'
+        })
         const head = panel.createDiv({ cls: 'vault-publish-section-title' })
         head.createSpan({
             text: 'Publication report'
         })
-        const close = head.createEl('button', { text: 'Close' })
+        const actions = head.createDiv({ cls: 'vault-publish-panel-actions' })
+        // The whole text of the report, as it shows (issue 196).
+        addCopyButton(actions, { what: 'the report', text: () => plainText(panel) }, panel)
+        const close = actions.createEl('button', { text: 'Close' })
         close.addEventListener('click', () => {
             center.closeReport()
         })
@@ -1781,7 +1807,7 @@ export class PublicationCenterView extends ItemView {
             return
         }
         const panel = this.#panels.createDiv({
-            cls: 'vault-publish-panel vault-publish-deployment'
+            cls: 'vault-publish-panel vault-publish-deployment vault-publish-copyable'
         })
         const head = panel.createDiv({ cls: 'vault-publish-section-title' })
         if (deployment.running) {

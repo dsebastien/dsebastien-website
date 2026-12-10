@@ -215,7 +215,43 @@
 
 .vault-publish-measures {
     white-space: pre-wrap;
+}
+
+/*
+ * The report of a run, the plan of a dry run and the measures (issue 196):
+ * Obsidian makes the text of its interface unselectable (its body has
+ * `user-select: none`), so these texts take it back, for the mouse and for
+ * Ctrl+C. Their buttons stay out of a selection.
+ */
+.vault-publish-copyable {
+    -webkit-user-select: text;
     user-select: text;
+    cursor: auto;
+}
+
+.vault-publish-copyable button {
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.vault-publish-panel-actions,
+.vault-publish-copy-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+}
+
+.vault-publish-copy-line {
+    margin-top: var(--size-4-2);
+}
+
+/* The line after a copy: it says that the text is copied, or why not. */
+.vault-publish-copied {
+    display: block;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    overflow-wrap: anywhere;
 }
 
 /* A right-to-left mark in a file name never reorders the text around it. */
