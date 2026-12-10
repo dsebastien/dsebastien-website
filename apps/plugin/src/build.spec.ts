@@ -380,7 +380,7 @@ describe('the built plugin', () => {
             'open-publication-center',
             'check-for-changes',
             'full-check',
-            'unpublish-open-note',
+            'remove-open-note',
             'copy-live-address',
             'deploy-again',
             'remove-lock',

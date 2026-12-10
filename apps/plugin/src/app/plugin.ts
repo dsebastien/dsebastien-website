@@ -12,7 +12,7 @@ import {
     TFolder
 } from 'obsidian'
 import type { App, TAbstractFile, TFile, WorkspaceLeaf } from 'obsidian'
-import { markUnpublish } from '../publishing/center.ts'
+import { removalsOf, toggleRemoval } from '../publishing/center.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { STATE_PROPERTY } from '../publishing/clean.ts'
 import type { NoteStateKind } from '../publishing/center.ts'
@@ -546,27 +546,28 @@ export class VaultPublishPlugin extends Plugin {
                 void this.center.fullCheck()
             }
         })
+        // The one removal item (issue 224): the same toggle as "Remove from
+        // the site" in the menu of a row. Nothing runs before Publish.
         this.addCommand({
-            id: 'unpublish-open-note',
-            name: 'Unpublish the open note with the next publication',
+            id: 'remove-open-note',
+            name: 'Remove the open note from the site',
             checkCallback: (checking) => {
                 const path = this.#openNote()
-                const kind = path === undefined ? undefined : this.center.stateOf(path).kind
+                const { queue, choices } = this.center.state
                 if (
                     path === undefined ||
-                    !['live', 'changed', 'technical', 'moved', 'movedEdited', 'older'].includes(
-                        kind ?? ''
-                    )
+                    queue === undefined ||
+                    toggleRemoval(queue, choices, path) === choices
                 ) {
                     return false
                 }
                 if (!checking) {
-                    const before = this.center.state.choices
-                    this.center.choose((queue, choices) => markUnpublish(queue, choices, path))
+                    const ticked = removalsOf(queue, choices).includes(path)
+                    this.center.choose((now, chosen) => toggleRemoval(now, chosen, path))
                     notify(
-                        this.center.state.choices === before
-                            ? `"${path}" was already marked for its unpublish`
-                            : `"${path}" is marked: the next publication of the publication center unpublishes it. Obsidian does not keep the mark when it closes.`
+                        ticked
+                            ? `"${path}" stays on the site: its removal is unticked.`
+                            : `"${path}" leaves the site with the next click on Publish. Run the command again to keep it.`
                     )
                 }
                 return true

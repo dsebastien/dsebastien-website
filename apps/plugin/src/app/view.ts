@@ -5,7 +5,6 @@ import {
     bulkText,
     describePlan,
     filterRows,
-    markUnpublish,
     pairByHand,
     rowsOf,
     setTicks,
@@ -1001,23 +1000,6 @@ export class PublicationCenterView extends ItemView {
                     .onClick(() => {
                         void navigator.clipboard.writeText(addressOf(row.path))
                         new Notice(`Copied ${addressOf(row.path)}`)
-                    })
-            )
-        }
-        if (
-            row.group === 'changed' ||
-            row.group === 'technical' ||
-            row.group === 'movedEdited' ||
-            row.group === 'older' ||
-            row.group === 'unchanged'
-        ) {
-            menu.addItem((item) =>
-                item
-                    .setTitle('Unpublish with the next publication')
-                    .setIcon('eye-off')
-                    .onClick(() => {
-                        this.#changed()
-                        center.choose((queue, choices) => markUnpublish(queue, choices, row.path))
                     })
             )
         }
