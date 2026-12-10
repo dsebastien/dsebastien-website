@@ -111,6 +111,7 @@ async function main(): Promise<void> {
         page: (path) => `-/note/${shortHash(path)}.html`,
         markdown: (path) => `-/md/${shortHash(path)}.md`,
         folder: (path) => `-/folder/${shortHash(path)}.html`,
+        folderMarkdown: (path) => `-/folder-md/${shortHash(path)}.md`,
         choice: (list) => `-/choice/${shortHash(list.join('\n'))}.html`
     }
     const built = performance.now()

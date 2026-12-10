@@ -43,6 +43,13 @@ export interface ResolverMap {
     readonly former?: FormerMap
     /** The rows of the redirect list of the content store (issue 44): old paths and old folders. */
     readonly redirects?: RedirectMap
+    /**
+     * The Markdown path of each page that is no note and has a Markdown form
+     * (issue 215): the home page and the pages of the lists, by the path of
+     * the page. The key is the key of the page, so a page reads one part of a
+     * map in parts (R94).
+     */
+    readonly forms?: Readonly<Record<string, string>>
 }
 
 /**
@@ -165,7 +172,7 @@ export type Resolution =
      * only for a request that asks for it, so a page reads one part of the
      * map (R94).
      */
-    | { kind: 'page'; file: string; note?: true }
+    | { kind: 'page'; file: string; note?: true; markdown?: string }
     | { kind: 'file'; file: string; type: SiteFileType }
     /** `image`: the file of the image of a variant (issue 87, R92), for a storage that lacks the variant. */
     | {
@@ -296,9 +303,13 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
     const page = own(map.pages, path)
     if (page !== undefined) {
         // The home page and the pages under `/-/` are no note.
-        return path === '/' || path.startsWith(PREFIX)
-            ? { kind: 'page', file: page }
-            : { kind: 'page', file: page, note: true }
+        if (path === '/' || path.startsWith(PREFIX)) {
+            const markdown = own(map.forms, path)
+            return markdown === undefined
+                ? { kind: 'page', file: page }
+                : { kind: 'page', file: page, markdown }
+        }
+        return { kind: 'page', file: page, note: true }
     }
     const file = own(map.files, path)
     if (file !== undefined) {

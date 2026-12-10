@@ -273,7 +273,7 @@ describe('the check of the two forms of a note', () => {
         ])
     })
 
-    test('names Vary on the Markdown path and on a page of one form', async () => {
+    test('names Vary on the Markdown path, and its lack on the home page (issue 215)', async () => {
         const path: UrlCase = { ...markdownForm, request: '/-/md/Welcome.md' }
         const home: UrlCase = {
             name: 'home',
@@ -285,13 +285,48 @@ describe('the check of the two forms of a note', () => {
         const ask: Ask = (asked) =>
             Promise.resolve(
                 asked === '/'
-                    ? html('<link rel="canonical" href="https://notes.dsebastien.net/">', 200, {
-                          vary: 'Accept'
-                      })
+                    ? html('<link rel="canonical" href="https://notes.dsebastien.net/">', 200)
                     : markdown({ vary: 'Accept' })
             )
         expect(await checkUrlCase(path, ask, site)).toEqual(['vary: expected null, got "Accept"'])
-        expect(await checkUrlCase(home, ask, site)).toEqual(['vary: expected null, got "Accept"'])
+        expect(await checkUrlCase(home, ask, site)).toEqual(['vary: expected "Accept", got null'])
+    })
+
+    // Issue 215: the Markdown form of a page that is no note.
+    test('checks the Markdown form of a page that is no note: its headers and its parts', async () => {
+        const form: UrlCase = {
+            name: 'the home page asked as Markdown',
+            request: '/',
+            accept: 'text/markdown',
+            status: 200,
+            file: 'form:/',
+            contains: ['# Home\n', '/llms.txt)']
+        }
+        const good = (): Response =>
+            markdown({
+                'vary': 'Accept',
+                'x-robots-tag': 'noindex',
+                'link': '<https://notes.dsebastien.net/>; rel="canonical"'
+            })
+        expect(await checkUrlCase(form, () => Promise.resolve(good()), site)).toEqual([
+            'body: "# Home\\n" is missing',
+            'body: "/llms.txt)" is missing'
+        ])
+        expect(
+            await checkUrlCase(
+                { ...form, contains: ['# Welcome'] },
+                () => Promise.resolve(good()),
+                site
+            )
+        ).toEqual([])
+        const bare = markdown({})
+        expect(
+            await checkUrlCase({ ...form, contains: [] }, () => Promise.resolve(bare), site)
+        ).toEqual([
+            'x-robots-tag: expected "noindex", got null',
+            'link: expected "<https://notes.dsebastien.net/>; rel=\\"canonical\\"", got null',
+            'vary: expected "Accept", got null'
+        ])
     })
 
     // URL-18: each form answers 304 to its own tag.

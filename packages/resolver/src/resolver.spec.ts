@@ -110,6 +110,7 @@ describe('resolver of names of the language', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
+        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const map = JSON.parse(JSON.stringify(resolverMapOf(notes, files))) as ResolverMap
@@ -169,6 +170,7 @@ describe('resolver map with generated pages', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
+        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const notes = [{ path: 'Garden/Rain barrel.md', aliases: [] }]
@@ -266,6 +268,58 @@ describe('resolver map with generated pages', () => {
             ).toThrow('generated file')
         }
     })
+
+    // Issue 215: the Markdown forms of the pages that are no note.
+    test('a page that is no note names its Markdown form, which is found at its Markdown path', () => {
+        const map = resolverMapOf(
+            notes,
+            { ...files, forms: { '/': 'home.md', '/-/library': 'library.md' } },
+            {},
+            { '/-/library': 'library.html', '/-/search': 'search.html' }
+        )
+        expect(resolve('/', map)).toEqual({
+            kind: 'page',
+            file: 'index.html',
+            markdown: '/-/md/-/index.md'
+        })
+        expect(resolve('/-/library', map)).toEqual({
+            kind: 'page',
+            file: 'library.html',
+            markdown: '/-/md/-/library.md'
+        })
+        expect(resolve('/-/search', map)).toEqual({ kind: 'page', file: 'search.html' })
+        expect(resolve('/-/md/-/index.md', map)).toEqual({
+            kind: 'file',
+            file: 'home.md',
+            type: 'markdown'
+        })
+        expect(resolve('/-/md/-/library.md', map)).toEqual({
+            kind: 'file',
+            file: 'library.md',
+            type: 'markdown'
+        })
+    })
+
+    test('a folder list has its Markdown form at the Markdown path of a note of its path', () => {
+        const map = resolverMapOf(notes, files)
+        expect(resolve('/Garden', map)).toEqual({ kind: 'page', file: 'folder:Garden', note: true })
+        expect(resolve('/-/md/Garden.md', map)).toEqual({
+            kind: 'file',
+            file: 'folder-md:Garden',
+            type: 'markdown'
+        })
+        // A folder with a published folder note has no list, and no form of its own.
+        const withNote = resolverMapOf([...notes, { path: 'Garden/Garden.md', aliases: [] }], files)
+        expect(resolve('/-/md/Garden.md', withNote).kind).toBe('not-found')
+    })
+
+    test('a Markdown form of a note, of a page that the map lacks, or of a path outside the prefix is refused', () => {
+        for (const path of ['/Garden/Rain+barrel', '/-/graph', '/Garden']) {
+            expect(() => resolverMapOf(notes, { ...files, forms: { [path]: 'x.md' } })).toThrow(
+                'Markdown form'
+            )
+        }
+    })
 })
 
 // The addresses of an unpublished note are gone (410), but a published note,
@@ -280,6 +334,7 @@ describe('resolver of unpublished notes', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
+        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const GONE: Resolution = { kind: 'gone', file: '410.html' }
@@ -335,7 +390,12 @@ describe('resolver of unpublished notes', () => {
             [{ path: 'Shed.md', aliases: [] }]
         )
         expect(resolve('/Shed', map)).toEqual({ kind: 'page', file: 'folder:Shed', note: true })
-        expect(resolve('/-/md/Shed.md', map)).toEqual(GONE)
+        // The Markdown path is the Markdown form of the folder list (issue 215).
+        expect(resolve('/-/md/Shed.md', map)).toEqual({
+            kind: 'file',
+            file: 'folder-md:Shed',
+            type: 'markdown'
+        })
     })
 
     test('a name or an alias of two unpublished notes is gone', () => {
@@ -424,6 +484,7 @@ describe('resolver of former paths', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
+        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     type Note = { path: string; aliases: string[]; formerPaths?: FormerPath[] }
@@ -671,6 +732,7 @@ describe('the address of a canvas', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
+        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const map = JSON.parse(
@@ -763,6 +825,7 @@ describe('a canvas and a note with one address', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
+        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const mapOf = (

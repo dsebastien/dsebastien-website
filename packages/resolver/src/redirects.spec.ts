@@ -18,6 +18,7 @@ const FILES: SiteFiles = {
     page: (path) => `page:${path}`,
     markdown: (path) => `markdown:${path}`,
     folder: (path) => `folder:${path}`,
+    folderMarkdown: (path) => `folder-md:${path}`,
     choice: (paths) => `choice:${paths.join('|')}`
 }
 

@@ -22,6 +22,7 @@ const FILES: SiteFiles = {
     page: (path) => `page/${path}.html`,
     markdown: (path) => `-/md/${path}`,
     folder: (path) => `folder/${path}.html`,
+    folderMarkdown: (path) => `folder-md/${path}.md`,
     choice: (paths) => `choice/${paths.join('+')}.html`
 }
 
@@ -33,9 +34,10 @@ const map = resolverMapOf(
         { path: 'Welcome.md', aliases: [] },
         { path: '10 Garden/Compost basics.md', aliases: ['Compost'] }
     ],
-    FILES,
+    // The Markdown forms of the home page and of a list (issue 215).
+    { ...FILES, forms: { '/': '-/forms/home.md', '/-/types/movies': '-/forms/movies.md' } },
     { [PHOTO]: KEY, [`/-/attachments/${KEY}/plan.pdf`]: KEY },
-    {},
+    { '/-/types/movies': 'types/movies.html', '/-/search': 'search.html' },
     [{ path: '10 Garden/Rain barrel.md', aliases: [] }]
 )
 
@@ -469,16 +471,11 @@ describe('a note on request', () => {
         expect(again.status).toBe(304)
     })
 
-    test('has no Markdown form for a page that is not a note', async () => {
-        for (const path of ['/', '/10+Garden']) {
-            const response = await get(path, MARKDOWN)
-            expect(response.status).toBe(200)
-            expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
-        }
-        // A generated page has one form. A folder list has a path that a note
-        // can have: without a second lookup, it varies as a note does.
-        expect((await get('/', MARKDOWN)).headers.get('vary')).toBeNull()
-        expect((await get('/10+Garden', MARKDOWN)).headers.get('vary')).toBe('Accept')
+    test('has no Markdown form for a generated page that the map gives none', async () => {
+        const response = await get('/-/search', MARKDOWN)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+        expect(response.headers.get('vary')).toBeNull()
     })
 
     // R94: the Markdown of a note is looked for only when a request asks for it.
@@ -517,6 +514,64 @@ describe('a note on request', () => {
         })
         expect(response.status).toBe(500)
         expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+    })
+})
+
+// Issue 215: the home page, the lists and the folder lists answer Markdown when asked.
+describe('a page that is no note, on request', () => {
+    const MARKDOWN = { accept: 'text/markdown' }
+    const BROWSER = { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
+
+    test.each([
+        ['/', '/-/md/-/index.md', '-/forms/home.md'],
+        ['/-/types/movies', '/-/md/-/types/movies.md', '-/forms/movies.md'],
+        ['/10+Garden', '/-/md/10+Garden.md', 'folder-md/10 Garden.md']
+    ])('%s is its Markdown form for an agent', async (path, markdownPath, file) => {
+        const plain = await get(markdownPath)
+        expect(plain.status).toBe(200)
+        expect(await plain.text()).toBe(`file ${file}`)
+        const response = await get(path, MARKDOWN)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+        expect(response.headers.get('vary')).toBe('Accept')
+        expect(response.headers.get('x-robots-tag')).toBe('noindex')
+        expect(response.headers.get('link')).toBe(
+            `<${new URL(path, SITE_ORIGIN).href}>; rel="canonical"`
+        )
+        expect(plain.headers.get('link')).toBe(response.headers.get('link'))
+        expect(await response.text()).toBe(`file ${file}`)
+    })
+
+    test.each(['/', '/-/types/movies', '/10+Garden'])(
+        '%s is HTML for a browser and with no header, which varies too',
+        async (path) => {
+            for (const headers of [BROWSER, {}]) {
+                const response = await get(path, headers)
+                expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+                expect(response.headers.get('vary')).toBe('Accept')
+            }
+        }
+    )
+
+    test('answers 304 in each form, each with a tag of its own', async () => {
+        const pageTag = (await get('/', BROWSER)).headers.get('etag') ?? ''
+        const markdownTag = (await get('/', MARKDOWN)).headers.get('etag') ?? ''
+        expect(markdownTag).not.toBe(pageTag)
+        expect((await get('/', { ...MARKDOWN, 'if-none-match': markdownTag })).status).toBe(304)
+        expect((await get('/', { ...MARKDOWN, 'if-none-match': pageTag })).status).toBe(200)
+    })
+
+    // R94: the form is in the part of the page; its file is read only when asked.
+    test('looks for the Markdown form only for a request that asks for Markdown', async () => {
+        const asked: string[] = []
+        const lookup = (path: string, query: string) => {
+            asked.push(path)
+            return Promise.resolve(resolve(path, map, query))
+        }
+        await get('/', BROWSER, { map: lookup })
+        expect(asked).toEqual(['/'])
+        await get('/', MARKDOWN, { map: lookup })
+        expect(asked.slice(1)).toEqual(['/', '/-/md/-/index.md'])
     })
 })
 

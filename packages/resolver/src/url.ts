@@ -47,6 +47,30 @@ export function markdownPath(vaultPath: string): string {
     return `/-/md${canonicalPath(vaultPath)}.md`
 }
 
+/**
+ * The path of the Markdown form of the home page (issue 215). No note has a
+ * path under `/-/md/-/`: `-` is a reserved root name.
+ */
+export const HOME_MARKDOWN_PATH = '/-/md/-/index.md'
+
+/**
+ * The path of the Markdown form of a page that is no note (issue 215): `/-/md`,
+ * the path of the page, and `.md`, as for a note (a folder list:
+ * `/-/md/<folder>.md`, a list: `/-/md/-/types/<name>.md`); the home page has
+ * `HOME_MARKDOWN_PATH`.
+ */
+export function pageMarkdownPath(path: string): string {
+    if (!path.startsWith('/')) {
+        throw new Error(`"${path}" is not the path of a page`)
+    }
+    return path === '/' ? HOME_MARKDOWN_PATH : `/-/md${path}.md`
+}
+
+/** The path of the page of a Markdown path (`/-/md/<path>.md`): of a note, a folder list, a list or the home page. */
+export function pageOfMarkdownPath(path: string): string {
+    return path === HOME_MARKDOWN_PATH ? '/' : path.slice('/-/md'.length, -'.md'.length)
+}
+
 /** The form of a key of the attachment storage: the SHA-256 of the bytes of a file, in 64 small hexadecimal digits. */
 const ATTACHMENT_KEY = /^[0-9a-f]{64}$/u
 

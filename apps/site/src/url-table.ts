@@ -38,6 +38,11 @@ export interface UrlCase {
      */
     notModified?: boolean
     /**
+     * Parts that the body of a Markdown form of a page that is no note holds
+     * (issue 215, `file`: `form:<path of the page>`).
+     */
+    contains?: string[]
+    /**
      * The answer of the edge of a real host, before the Worker runs (R87): a
      * check of a real host expects this status and no page of the site. The
      * local server and the Worker in a test give the answer of the case.
@@ -301,6 +306,31 @@ export async function checkUrlCase(
                     ...(await notModifiedFindings(entry, ask, response.headers.get('etag'), true))
                 )
             }
+        } else if (kind === 'form') {
+            // The Markdown form of a page that is no note (issue 215): the
+            // headers of the Markdown of a note, with the page as canonical.
+            same(
+                'content-type',
+                response.headers.get('content-type'),
+                'text/markdown; charset=utf-8'
+            )
+            same(
+                'cache-control',
+                response.headers.get('cache-control'),
+                'public, max-age=0, must-revalidate'
+            )
+            same('x-robots-tag', response.headers.get('x-robots-tag'), 'noindex')
+            same('link', response.headers.get('link'), `<${ORIGIN}${path}>; rel="canonical"`)
+            const canonicalForm = !entry.request.startsWith(MARKDOWN_PREFIX)
+            same('vary', response.headers.get('vary'), canonicalForm ? 'Accept' : null)
+            for (const part of entry.contains ?? []) {
+                holds('body', body, part)
+            }
+            if (entry.notModified === true) {
+                findings.push(
+                    ...(await notModifiedFindings(entry, ask, response.headers.get('etag'), true))
+                )
+            }
         } else if (kind === 'worker' || kind === 'manifest') {
             // The files of the PWA (issue 109): the worker serves the whole site.
             same(
@@ -347,11 +377,10 @@ export async function checkUrlCase(
         canonicalLinkOf(body),
         entry.canonical === undefined ? undefined : `${ORIGIN}${entry.canonical}`
     )
-    // The page of a note has a Markdown form too (URL-11). A folder list has
-    // a path that a note can have, so it varies as well; the home page has
-    // one form, whatever the header asks.
+    // The page of a note has a Markdown form too (URL-11), and so have the
+    // home page and a folder list (issue 215).
     if (entry.page !== undefined) {
-        same('vary', response.headers.get('vary'), entry.page === 'home' ? null : 'Accept')
+        same('vary', response.headers.get('vary'), 'Accept')
     }
     if (entry.notModified === true) {
         findings.push(

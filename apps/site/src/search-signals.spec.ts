@@ -13,6 +13,7 @@ const FILES: SiteFiles = {
     page: (path) => `-/note/${path}.html`,
     markdown: (path) => `-/md/${path}`,
     folder: (path) => `-/folder/${path}.html`,
+    folderMarkdown: (path) => `-/folder-md/${path}.md`,
     choice: (paths) => `-/choice/${paths.join('+')}.html`
 }
 

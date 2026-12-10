@@ -92,6 +92,7 @@ export function siteFilesOf(
             canvasMarkdownFiles.get(path) ??
             noteOf(path).markdownFile,
         folder: (path) => `-/folder/${folderId(path)}.html`,
+        folderMarkdown: folderFormFile,
         choice: (paths) => `-/choice/${choiceId(paths)}.html`
     }
 }
@@ -150,6 +151,29 @@ export function listPageFile(list: Pick<NoteList, 'kind' | 'key'>, page: number)
     return `-/${folder}/${listPageId(list, page)}.html`
 }
 
+/**
+ * The folder of the Markdown forms of the pages that are no note (issue 215):
+ * `home.md`, `library.md`, `folder/<id>.md`, and the file of a page of a list
+ * with `.md` (`types/movies.md`, `recent/added.2.md`).
+ */
+export const FORMS_FOLDER = '-/forms'
+
+/** The file of the Markdown form of the home page. */
+export const HOME_FORM_FILE = `${FORMS_FOLDER}/home.md`
+
+/** The file of the Markdown form of the library. */
+export const LIBRARY_FORM_FILE = `${FORMS_FOLDER}/library.md`
+
+/** The file of the Markdown form of the list of a folder, from the vault path of the folder. */
+export function folderFormFile(path: string): string {
+    return `${FORMS_FOLDER}/folder/${folderId(path)}.md`
+}
+
+/** The file of the Markdown form of a page of a list. */
+export function listFormFile(list: Pick<NoteList, 'kind' | 'key'>, page: number): string {
+    return `${FORMS_FOLDER}/${listPageFile(list, page).slice('-/'.length, -'.html'.length)}.md`
+}
+
 /** The file of the library. */
 export const LIBRARY_FILE = '-/library.html'
 
@@ -199,14 +223,17 @@ export function resolverMapFor(
     generated[GRAPH_PATH] = GRAPH_FILE
     generated[FOLDERS_PATH] = FOLDERS_FILE
     generated[OFFLINE_PATH] = OFFLINE_FILE
+    // The Markdown forms of the pages that are no note (issue 215).
+    const forms: Record<string, string> = { '/': HOME_FORM_FILE, [LIBRARY_PATH]: LIBRARY_FORM_FILE }
     for (const list of lists) {
         for (const page of list.pages) {
             generated[page.path] = listPageFile(list, page.number)
+            forms[page.path] = listFormFile(list, page.number)
         }
     }
     return resolverMapOf(
         siteNotesOf(notes),
-        siteFilesOf(notes, llmsIndexes, canvases.published),
+        { ...siteFilesOf(notes, llmsIndexes, canvases.published), forms },
         attachments,
         generated,
         [

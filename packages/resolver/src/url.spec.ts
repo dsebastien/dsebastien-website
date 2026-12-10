@@ -9,6 +9,8 @@ import {
     GRAPH_PATH,
     LIBRARY_PATH,
     otherNotesPath,
+    pageMarkdownPath,
+    pageOfMarkdownPath,
     recentPath,
     recentTypePath,
     tagPagePath,
@@ -171,5 +173,22 @@ describe('path of the page with the backlinks of a note', () => {
     test('is refused for a text that is not the identity of a note', () => {
         expect(() => backlinksPath('../203d446940c02032')).toThrow('identity')
         expect(() => backlinksPath('Garden')).toThrow('identity')
+    })
+})
+
+// Issue 215: the Markdown form of a page that is no note.
+describe('path of the Markdown form of a page', () => {
+    test.each([
+        ['/', '/-/md/-/index.md'],
+        ['/-/library', '/-/md/-/library.md'],
+        ['/-/types/movies/page/2', '/-/md/-/types/movies/page/2.md'],
+        ['/10+Garden', '/-/md/10+Garden.md']
+    ])('%s has its Markdown form at %s, and back', (page, markdown) => {
+        expect(pageMarkdownPath(page)).toBe(markdown)
+        expect(pageOfMarkdownPath(markdown)).toBe(page)
+    })
+
+    test('refuses a path that is no path of a page', () => {
+        expect(() => pageMarkdownPath('10+Garden')).toThrow('not the path of a page')
     })
 })

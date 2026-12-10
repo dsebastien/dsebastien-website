@@ -8,7 +8,7 @@ import {
     secured,
     WORKER_POLICY
 } from './security.ts'
-import { SITE_ORIGIN } from './url.ts'
+import { pageMarkdownPath, pageOfMarkdownPath, SITE_ORIGIN } from './url.ts'
 
 // The answer of a request (MOD-09 and HOST-02 of the spec): the URL contract
 // over HTTP, in plain TypeScript with the `Request` and `Response` of the web
@@ -182,9 +182,9 @@ const FILE_TYPES: Record<SiteFile['type'], string> = {
 export type MarkdownDisposition =
     { readonly kind: 'inline' } | { readonly kind: 'attachment'; readonly name: string }
 
-/** What the answer of the Markdown form of a note needs to know of the request. */
+/** What the answer of a Markdown form needs to know of the request. */
 export interface MarkdownForm {
-    /** The canonical path of the page of the note. */
+    /** The canonical path of its page. */
     readonly page: string
     readonly disposition: MarkdownDisposition
     /**
@@ -209,12 +209,13 @@ function formTag(tag: string): string {
 }
 
 /**
- * The answer of the Markdown form of a note: the bytes of its cleaned note
- * (URL-10), as Markdown, with the tag of the file for a 304 (URL-18). It
+ * The answer of the Markdown form of a page: the bytes of the cleaned note of
+ * a note (URL-10), or of the form that the build makes of a page that is no
+ * note (issue 215), as Markdown, with the tag of the file for a 304 (URL-18). It
  * stays out of the index and names the page of its note as canonical, at the
  * canonical host on every host, as the canonical link of the page does
  * (IDX-16). A download says `Content-Disposition: attachment` with its file
- * name, and no cache keeps it. Every answer of the Markdown of a note goes through it: the Markdown
+ * name, and no cache keeps it. Every answer of a Markdown form goes through it: the Markdown
  * path, its download form (issue 137), and Markdown on request (URL-11).
  */
 async function markdownFormResponse(
@@ -675,30 +676,34 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                 if (resolution.type !== 'markdown') {
                     return await fileOf(resolution.file, FILE_TYPES[resolution.type])
                 }
-                // The resolver gives the Markdown of a note only at its path
-                // `/-/md/<canonical path>.md`.
+                // The resolver gives the Markdown of a page only at its path
+                // `/-/md/<path of the page>.md` (`pageMarkdownPath()`).
                 const file = await release.file(resolution.file)
                 const name = downloadNameOf(pathname, search)
                 return file === undefined
                     ? undefined
                     : await markdownFormResponse(request, file, {
-                          page: pathname.slice('/-/md'.length, -'.md'.length),
+                          page: pageOfMarkdownPath(pathname),
                           disposition:
                               name === undefined ? { kind: 'inline' } : { kind: 'attachment', name }
                       })
             }
             case 'page': {
-                if (resolution.note !== true) {
-                    // A generated page has one form, whatever the header
+                // A page at a path that a note can have (a note, a canvas, a
+                // folder list) has its Markdown form at the Markdown path of
+                // that note; a page that is no note, when the map names one
+                // (issue 215).
+                const form =
+                    resolution.note === true ? pageMarkdownPath(pathname) : resolution.markdown
+                if (form === undefined) {
+                    // A generated page with one form, whatever the header
                     // asks: no `Vary`.
                     return await fileOf(resolution.file, HTML)
                 }
                 // Markdown on request (URL-11): only a request that asks for
-                // Markdown looks for the Markdown of the note, so a page reads
-                // one part of the map (R94). The entry of the map is the gate:
-                // a folder list has none, and stays HTML.
-                const markdown =
-                    format === 'markdown' ? await lookup(`/-/md${pathname}.md`, '') : undefined
+                // Markdown looks for the Markdown form, so a page reads one
+                // part of the map (R94). The entry of the map is the gate.
+                const markdown = format === 'markdown' ? await lookup(form, '') : undefined
                 if (markdown?.kind !== 'file' || markdown.type !== 'markdown') {
                     return await fileOf(resolution.file, HTML, 200, NOTE_VARY)
                 }

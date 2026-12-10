@@ -29,6 +29,7 @@ const FILES: SiteFiles = {
     page: (path) => `-/note/${String(path.length)}.html`,
     markdown: (path) => `-/md/${String(path.length)}.md`,
     folder: (path) => `-/folder/${String(path.length)}.html`,
+    folderMarkdown: (path) => `-/folder-md/${String(path.length)}.md`,
     choice: (paths) => `-/choice/${String(paths.length)}.html`
 }
 
@@ -56,7 +57,7 @@ function fullMap(): ResolverMap {
     ]
     const base = resolverMapOf(
         notes,
-        FILES,
+        { ...FILES, forms: { '/': '-/forms/home.md' } },
         { [`/-/attachments/${KEY}/photo.png`]: KEY },
         { '/-/backlinks/abc': '-/backlinks/abc.html' },
         [{ path: '10 Garden/Rain barrel.md', aliases: ['Barrel'] }]
@@ -276,6 +277,23 @@ describe('the resolver of a map in parts', () => {
         expect(parts.reads).toEqual([
             ...new Set([page, partOfKey('/-/md/Welcome.md', parts.head.parts)])
         ])
+    })
+
+    // Issue 215: the form of a page is in the part of the page.
+    test('the home page reads one part, and its Markdown form the part of its Markdown too', async () => {
+        const parts = stored(fullMap(), 200)
+        const lookup = partedResolver(parts.head, parts.load)
+        expect(await lookup('/', '')).toEqual({
+            kind: 'page',
+            file: 'index.html',
+            markdown: '/-/md/-/index.md'
+        })
+        expect(parts.reads).toEqual([partOfKey('/', parts.head.parts)])
+        expect(await lookup('/-/md/-/index.md', '')).toEqual({
+            kind: 'file',
+            file: '-/forms/home.md',
+            type: 'markdown'
+        })
     })
 
     test('a part is read one time while it is kept', async () => {

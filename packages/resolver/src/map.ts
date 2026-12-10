@@ -80,7 +80,8 @@ export function resolverMapFrom(value: unknown): ResolverMap {
         !(value['notFound'] === undefined || isText(value['notFound'])) ||
         !(value['gone'] === undefined || isGoneMap(value['gone'])) ||
         !(value['former'] === undefined || isFormerMap(value['former'])) ||
-        !(value['redirects'] === undefined || isRedirectMap(value['redirects']))
+        !(value['redirects'] === undefined || isRedirectMap(value['redirects'])) ||
+        !everyValue(value['forms'] ?? {}, isText)
     ) {
         throw new Error(`${RESOLVER_MAP_FILE} is not a resolver map`)
     }
