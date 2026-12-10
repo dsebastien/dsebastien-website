@@ -341,12 +341,14 @@ describe('attack 3: every way to write the link', () => {
         const places = await bodyOf('Places')
         const embeds = selectAll('[data-cv-embed]', places)
         // Point 11: in a callout, a quote, a table cell and a footnote it is
-        // the board; in a heading and in bold text, a link to the page.
+        // the board; in a heading and in bold text, a link to the page. The
+        // section link of the heading (issue 221) leads to the heading itself.
         expect(embeds).toHaveLength(4)
-        expect(selectAll('h2 a, strong a', places).map((node) => node.properties['href'])).toEqual([
-            INNER_PAGE,
-            INNER_PAGE
-        ])
+        expect(
+            selectAll('h2 a:not(.section-link), strong a', places).map(
+                (node) => node.properties['href']
+            )
+        ).toEqual([INNER_PAGE, INNER_PAGE])
         const phrasing =
             /^(?:p|h[1-6]|span|strong|em|b|i|a|label|sup|sub|code|mark|del|s|q|small)$/u
         const wrong: string[] = []
