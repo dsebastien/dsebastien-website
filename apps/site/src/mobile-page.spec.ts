@@ -921,6 +921,76 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 300_000)
 
+    // Issue 240: on a note page the strip of the header shows the reading
+    // progress, the part of the text above the bottom of the screen in its full
+    // color. Other pages, and a reader who asks for less motion, keep the strip
+    // as it was; the header keeps its height.
+    test('the strip of the header shows the reading progress of a note page only', async () => {
+        const read = async (page: Page, at: 'top' | 'middle' | 'end'): Promise<ReadingProgress> => {
+            await page.evaluate((where) => {
+                const text = document.querySelector('article[data-note-body]')
+                if (text === null) throw new Error('no text of a note')
+                const box = text.getBoundingClientRect()
+                const top = scrollY + box.top
+                const tops = {
+                    top: 0,
+                    middle: top + box.height / 2 - innerHeight,
+                    end: document.documentElement.scrollHeight
+                }
+                scrollTo({ top: tops[where], behavior: 'instant' })
+            }, at)
+            await page.evaluate(
+                () =>
+                    new Promise((done) => {
+                        requestAnimationFrame(() => requestAnimationFrame(done))
+                    })
+            )
+            return page.evaluate(READING_PROGRESS)
+        }
+        const home = await phone(390, 'dark')
+        let height: number
+        try {
+            const page = await home.newPage()
+            await visit(page, '/')
+            const progress = await page.evaluate(READING_PROGRESS)
+            expect(progress.read).toBeNull()
+            height = progress.header
+            expect(height).toBeGreaterThan(0)
+            for (const path of [folderPath(LIST_FOLDER), tagPagePath('garden', 1), GRAPH_PATH]) {
+                await visit(page, path)
+                expect((await page.evaluate(READING_PROGRESS)).read, path).toBeNull()
+            }
+        } finally {
+            await home.close()
+        }
+        for (const mode of MODES) {
+            const context = await phone(390, mode)
+            try {
+                const page = await context.newPage()
+                await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                const top = await read(page, 'top')
+                const middle = await read(page, 'middle')
+                const end = await read(page, 'end')
+                expect(top.read ?? -1, mode).toBeGreaterThanOrEqual(0)
+                expect(top.read ?? 1, mode).toBeLessThan(0.25)
+                expect(middle.read ?? 0, mode).toBeCloseTo(0.5, 1)
+                expect(end.read, mode).toBe(1)
+                for (const at of [top, middle, end]) expect(at.header, mode).toBe(height)
+                expect(await check(page)).toEqual([])
+            } finally {
+                await context.close()
+            }
+        }
+        const reduced = await phone(390, 'dark', true)
+        try {
+            const page = await reduced.newPage()
+            await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+            expect((await read(page, 'middle')).read).toBeNull()
+        } finally {
+            await reduced.close()
+        }
+    }, 300_000)
+
     // The newsletter bar (NEWS-01) is hidden when the page loads: the rules
     // run again once it shows, after 30 percent of the note.
     test('the newsletter bar passes once it shows', async () => {
@@ -1342,6 +1412,29 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 120_000)
 })
+
+interface ReadingProgress {
+    /** The share of the strip in its full color, from 0 to 1; null when the strip shows no progress. */
+    read: number | null
+    /** The height of the header. */
+    header: number
+}
+
+/**
+ * The reading progress of the strip of the header (issue 240): its muted part
+ * is the pseudo-element before the header, scaled down from the right as the
+ * reader goes through the text.
+ */
+function READING_PROGRESS(): ReadingProgress {
+    const header = document.querySelector('.site-header')
+    if (header === null) throw new Error('the page has no header')
+    const muted = getComputedStyle(header, '::before')
+    const height = header.getBoundingClientRect().height
+    if (muted.content === 'none' || muted.content === 'normal')
+        return { read: null, header: height }
+    const scale = muted.scale === 'none' ? 1 : parseFloat(muted.scale)
+    return { read: Math.round((1 - scale) * 1000) / 1000, header: height }
+}
 
 /** The boxes of the header of the page: its row, the site name, and each shown control. */
 function HEADER_BOXES(): {

@@ -310,6 +310,35 @@
         animation: strip-drift var(--duration-ambient) linear infinite alternate;
     }
 
+    /* The reading progress of a note page (issue 240): the part of the strip that the reader
+       passed in its full color, the rest muted by this veil, which shrinks to the right as the
+       text goes up, from its first line at the bottom of the screen to its last line there. A
+       view timeline on the text of the note, not the page with its footer; no script. Without
+       support, or for a reader who asks for less motion, the strip stays as it was. */
+    @media (prefers-reduced-motion: no-preference) {
+        @supports (animation-timeline: view()) and (timeline-scope: none) {
+            body {
+                timeline-scope: --reading;
+            }
+
+            .site-header[data-reading-progress] ~ main article[data-note-body] {
+                view-timeline-name: --reading;
+            }
+
+            /* Longhands: the minifier would put the timeline into the shorthand, which drops it. */
+            .site-header[data-reading-progress]::before {
+                @apply pointer-events-none absolute inset-x-0 -bottom-px z-1 origin-right bg-surface/70 content-[''];
+                height: var(--strip-height);
+                scale: 0 1;
+                animation-name: reading-progress;
+                animation-timing-function: linear;
+                animation-fill-mode: both;
+                animation-timeline: --reading;
+                animation-range: entry-crossing;
+            }
+        }
+    }
+
     /* The Appearance panel of a phone (issue 138): it hangs from the sticky
        header, at its right edge, over the page, so it moves nothing. */
     .appearance-panel {
@@ -950,6 +979,17 @@
 
     to {
         background-position: 100% 0;
+    }
+}
+
+/* The veil of the reading progress of a note page (issue 240): the whole strip, then none. */
+@keyframes reading-progress {
+    from {
+        scale: 1 1;
+    }
+
+    to {
+        scale: 0 1;
     }
 }
 
