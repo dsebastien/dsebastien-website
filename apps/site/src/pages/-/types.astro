@@ -2,6 +2,7 @@
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import { pageTrail } from '../../breadcrumb.ts'
 import Breadcrumb from '../../components/Breadcrumb.astro'
+import ListViewSwitch from '../../components/ListViewSwitch.astro'
 import Page from '../../layouts/Page.astro'
 import { CANVAS_HUB_KEY, TYPES_NAME } from '../../list-indexes.ts'
 import { publishedSite } from '../../published-site.ts'
@@ -10,7 +11,10 @@ import { publishedSite } from '../../published-site.ts'
 // notes, from A to Z, with its count and a link to its type hub, and the hub
 // of the canvases among them (`Canvases`). The parent
 // of the type hubs in their breadcrumb. HTML only (issue 215). It is indexed when
-// one of its hubs is indexed (IDX-22), as the library is.
+// one of its hubs is indexed (IDX-22), as the library is. It has the switch of
+// the view of the list pages (issue 227): the list and its rows have their
+// hooks (`data-list`, `data-listed-note`), so a type is a row in the list view,
+// its count on the right from 640 px and under its label on a phone.
 const site = await publishedSite()
 const index = site.typeIndex
 // The hub of the canvases is no note type: it is not counted as one.
@@ -23,6 +27,7 @@ const canvases = types < index.hubs.length
     description={index.description}
     path={index.path}
     noindex={!index.indexed}
+    parts={['list-view']}
 >
     {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
     <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
@@ -34,12 +39,14 @@ const canvases = types < index.hubs.length
             ? 'No note type yet.'
             : `${types.toLocaleString('en')} note ${types === 1 ? 'type' : 'types'}${canvases ? ' and the canvases' : ''}, from A to Z.`}
     </p>
-    <ul class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' data-type-index>
+    {index.hubs.length > 0 && <ListViewSwitch />}
+    <ul class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3' data-list data-type-index>
         {index.hubs.map((hub) => (
-            <li>
+            <li class='min-w-0'>
                 <a
                     class='card-link flex h-full flex-col justify-between gap-1'
                     href={hub.pages[0]?.path}
+                    data-listed-note
                 >
                     <span class='font-semibold break-words'>{hub.label}</span>
                     <span class='text-sm text-muted'>

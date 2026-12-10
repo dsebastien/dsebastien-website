@@ -491,7 +491,7 @@ describe('the hub of the canvases (issue 236)', () => {
             /^\d+ note types and the canvases, from A to Z\.$/u
         )
         expect(types).toMatch(
-            /<a class="card-link[^"]*" href="\/-\/types\/canvas"><span[^>]*>Canvases<\/span><span[^>]*>2 canvases<\/span><\/a>/u
+            /<a class="card-link[^"]*" href="\/-\/types\/canvas" data-listed-note><span[^>]*>Canvases<\/span><span[^>]*>2 canvases<\/span><\/a>/u
         )
     })
 

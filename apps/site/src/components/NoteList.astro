@@ -2,9 +2,9 @@
 import type { ListPage, NoteList } from '../generated-pages.ts'
 import { pageTrail } from '../breadcrumb.ts'
 import Breadcrumb from './Breadcrumb.astro'
+import ListViewSwitch from './ListViewSwitch.astro'
 import { CANVAS_LABEL } from '../canvas/canvas-pages.ts'
 import { listParentOf } from '../list-indexes.ts'
-import { LIST_VIEWS } from '../list-view.ts'
 import { typeFamilyOf } from '../type-labels.ts'
 
 // One page of a list: a type hub, a tag page, the notes with no type
@@ -18,12 +18,9 @@ import { typeFamilyOf } from '../type-labels.ts'
 // the page; Home, then the page, for the notes with no type.
 // The meta line of a card (type, date) sits at its bottom, so the cards of a
 // row keep it aligned whatever the length of the title (issue 226).
-// Right above the notes, the switch of the view (issue 227): Cards or List,
-// two buttons with `aria-pressed` (`list-view.ts`). The style sheet shows it
-// only when the head set the stored view, so a page with no script shows the
-// cards and no switch, and nothing moves when the switch or the view shows.
-// Each button has a fixed least width, so a late font does not move it.
-// Its page names the part `list-view` of the shared script.
+// Right above the notes, the switch of the view (issue 227,
+// `ListViewSwitch.astro`). Its page names the part `list-view` of the shared
+// script.
 interface Props {
     list: NoteList
     page: ListPage
@@ -107,18 +104,7 @@ const when = list.key.startsWith('added') ? 'Added' : 'Changed'
         </nav>
     </details>
 )}
-<div class='mt-6 flex justify-end gap-2' role='group' aria-label='View' data-list-view-switch>
-    {LIST_VIEWS.map((view) => (
-        <button
-            type='button'
-            class='button-quiet min-w-20'
-            aria-pressed={view.name === 'cards' ? 'true' : 'false'}
-            data-list-view-choice={view.name}
-        >
-            {view.label}
-        </button>
-    ))}
-</div>
+<ListViewSwitch />
 <List
     class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3'
     start={List === 'ol' ? page.start : undefined}

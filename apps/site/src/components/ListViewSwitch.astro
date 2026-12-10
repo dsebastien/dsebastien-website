@@ -1,0 +1,24 @@
+---
+import { LIST_VIEWS } from '../list-view.ts'
+
+// The switch of the view of a list (issue 227): Cards or List, two buttons
+// with `aria-pressed` (`list-view.ts`), right above the list (`data-list`).
+// The style sheet shows it only when the head set the stored view, so a page
+// with no script shows the cards and no switch, and nothing moves when the
+// switch or the view shows. Each button has a fixed least width, so a late
+// font does not move it. Its page names the part `list-view` of the shared
+// script. A list page (`NoteList.astro`) and the type index (issue 236) have it.
+---
+
+<div class='mt-6 flex justify-end gap-2' role='group' aria-label='View' data-list-view-switch>
+    {LIST_VIEWS.map((view) => (
+        <button
+            type='button'
+            class='button-quiet min-w-20'
+            aria-pressed={view.name === 'cards' ? 'true' : 'false'}
+            data-list-view-choice={view.name}
+        >
+            {view.label}
+        </button>
+    ))}
+</div>

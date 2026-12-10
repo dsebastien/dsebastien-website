@@ -412,9 +412,10 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 300_000)
 
-    // Issue 227: the list view of the list pages on a phone, in both modes:
-    // the rules pass (the two buttons of the switch are 44 px high on a touch
-    // screen), and the meta line of a row is under its title.
+    // Issue 227: the list view of the list pages and of the type index (issue
+    // 236) on a phone, in both modes: the rules pass (the two buttons of the
+    // switch are 44 px high on a touch screen), and the meta line of a row is
+    // under its title.
     for (const mode of MODES) {
         test(`the list view of the list pages passes at 320 and 390 px in the ${mode} mode`, async () => {
             const failures: string[] = []
@@ -425,11 +426,13 @@ describe('the mobile rules (issue 91)', () => {
                         localStorage.setItem('list-view', 'list')
                     })
                     const page = await context.newPage()
-                    // A page of the tag index (issue 236) lists tags, not notes.
+                    // A page of the tag index (issue 236) lists tags, not notes; the
+                    // type index has the switch too.
                     const lists = (await pagesToCheck(page)).filter(({ path }) =>
-                        /^\/-\/(types|tags|other|recent)\/(?!letter\/)/u.test(path)
+                        /^\/-\/(types$|(types|tags|other|recent)\/(?!letter\/))/u.test(path)
                     )
-                    expect(lists.length).toBeGreaterThanOrEqual(5)
+                    expect(lists.map(({ path }) => path)).toContain(TYPES_PATH)
+                    expect(lists.length).toBeGreaterThanOrEqual(6)
                     for (const { name, path } of lists) {
                         await visit(page, path)
                         const where = `${name} (${path}) at ${String(width)} px`

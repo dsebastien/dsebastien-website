@@ -932,6 +932,18 @@ describe('the parents of the list pages (issue 236)', () => {
         expect(
             cards.map((link) => selectAll('span', link).map((span) => textOf(span)))
         ).toContainEqual(['Movies', '2 notes'])
+        // The switch of the view of the list pages (issue 227), on the same list
+        // and rows, with the part of the shared script that runs it.
+        expect(select('ul[data-type-index]', page)?.properties['dataList']).toBe('')
+        expect(cards.every((link) => link.properties['dataListedNote'] === '')).toBe(true)
+        expect(
+            selectAll('[data-list-view-switch] [data-list-view-choice]', page).map((button) =>
+                textOf(button)
+            )
+        ).toEqual(['Cards', 'List'])
+        expect(
+            String(select('script[data-parts]', page)?.properties['dataParts']).split(' ')
+        ).toContain('list-view')
         for (const link of answersOf(page, 'main')) {
             expect(link.kind, link.href).toBe('page')
         }
