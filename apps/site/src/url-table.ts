@@ -38,8 +38,8 @@ export interface UrlCase {
      */
     notModified?: boolean
     /**
-     * Parts that the body of a Markdown form of a page that is no note holds
-     * (issue 215, `file`: `form:<path of the page>`).
+     * Parts that the body of the Markdown form of the home page holds (issue
+     * 215, `file`: `form:/`).
      */
     contains?: string[]
     /**
@@ -312,8 +312,8 @@ export async function checkUrlCase(
                 )
             }
         } else if (kind === 'form') {
-            // The Markdown form of a page that is no note (issue 215): the
-            // headers of the Markdown of a note, with the page as canonical.
+            // The Markdown form of the home page (issue 215): the headers of
+            // the Markdown of a note, with the page as canonical.
             same(
                 'content-type',
                 response.headers.get('content-type'),
@@ -389,9 +389,12 @@ export async function checkUrlCase(
         canonicalLinkOf(body),
         entry.canonical === undefined ? undefined : `${ORIGIN}${entry.canonical}`
     )
-    // The page of a note has a Markdown form too (URL-11), and so have the
-    // home page and a folder list (issue 215).
-    if (entry.page !== undefined) {
+    // The page of a note has a Markdown form too (URL-11), and so has the
+    // home page (issue 215); a folder list has one form.
+    if (entry.page?.startsWith('folder:') === true) {
+        same('vary', response.headers.get('vary'), null)
+        same('link', response.headers.get('link'), null)
+    } else if (entry.page !== undefined) {
         same('vary', response.headers.get('vary'), 'Accept')
         // The Link header names that form, and the home page names the files
         // for agents and the sitemap too (issue 216).

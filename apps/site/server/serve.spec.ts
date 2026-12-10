@@ -29,7 +29,6 @@ beforeAll(async () => {
         page: (path) => `${path}.html`,
         markdown: (path) => `-/md/${path}`,
         folder: (path) => `${path}.html`,
-        folderMarkdown: (path) => `${path}.md`,
         choice: (paths) => `${paths.join('+')}.html`
     })
     await Bun.write(join(dist, RESOLVER_MAP_FILE), JSON.stringify(map))

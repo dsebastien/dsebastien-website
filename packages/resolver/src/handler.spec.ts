@@ -22,7 +22,6 @@ const FILES: SiteFiles = {
     page: (path) => `page/${path}.html`,
     markdown: (path) => `-/md/${path}`,
     folder: (path) => `folder/${path}.html`,
-    folderMarkdown: (path) => `folder-md/${path}.md`,
     choice: (paths) => `choice/${paths.join('+')}.html`
 }
 
@@ -34,8 +33,8 @@ const map = resolverMapOf(
         { path: 'Welcome.md', aliases: [] },
         { path: '10 Garden/Compost basics.md', aliases: ['Compost'] }
     ],
-    // The Markdown forms of the home page and of a list (issue 215).
-    { ...FILES, forms: { '/': '-/forms/home.md', '/-/types/movies': '-/forms/movies.md' } },
+    // The Markdown form of the home page (issue 215).
+    { ...FILES, homeMarkdown: '-/home.md' },
     { [PHOTO]: KEY, [`/-/attachments/${KEY}/plan.pdf`]: KEY },
     { '/-/types/movies': 'types/movies.html', '/-/search': 'search.html' },
     [{ path: '10 Garden/Rain barrel.md', aliases: [] }]
@@ -517,41 +516,35 @@ describe('a note on request', () => {
     })
 })
 
-// Issue 215: the home page, the lists and the folder lists answer Markdown when asked.
-describe('a page that is no note, on request', () => {
+// Issue 215: the home page answers Markdown when asked; the other generated
+// pages and the folder lists stay HTML (decision of the author, 2026-12-10).
+describe('the home page on request', () => {
     const MARKDOWN = { accept: 'text/markdown' }
     const BROWSER = { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
 
-    test.each([
-        ['/', '/-/md/-/index.md', '-/forms/home.md'],
-        ['/-/types/movies', '/-/md/-/types/movies.md', '-/forms/movies.md'],
-        ['/10+Garden', '/-/md/10+Garden.md', 'folder-md/10 Garden.md']
-    ])('%s is its Markdown form for an agent', async (path, markdownPath, file) => {
-        const plain = await get(markdownPath)
+    test('is its Markdown form for an agent, as at its Markdown path', async () => {
+        const plain = await get('/-/md/-/index.md')
         expect(plain.status).toBe(200)
-        expect(await plain.text()).toBe(`file ${file}`)
-        const response = await get(path, MARKDOWN)
+        expect(await plain.text()).toBe('file -/home.md')
+        const response = await get('/', MARKDOWN)
         expect(response.status).toBe(200)
         expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
         expect(response.headers.get('vary')).toBe('Accept')
         expect(response.headers.get('x-robots-tag')).toBe('noindex')
         // The home page names the files for agents after it (issue 216).
-        const canonical = `<${new URL(path, SITE_ORIGIN).href}>; rel="canonical"`
+        const canonical = `<${SITE_ORIGIN}/>; rel="canonical"`
         expect(response.headers.get('link')?.split(', <')[0]).toBe(canonical)
         expect(plain.headers.get('link')).toBe(canonical)
-        expect(await response.text()).toBe(`file ${file}`)
+        expect(await response.text()).toBe('file -/home.md')
     })
 
-    test.each(['/', '/-/types/movies', '/10+Garden'])(
-        '%s is HTML for a browser and with no header, which varies too',
-        async (path) => {
-            for (const headers of [BROWSER, {}]) {
-                const response = await get(path, headers)
-                expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
-                expect(response.headers.get('vary')).toBe('Accept')
-            }
+    test('is HTML for a browser and with no header, which varies too', async () => {
+        for (const headers of [BROWSER, {}]) {
+            const response = await get('/', headers)
+            expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+            expect(response.headers.get('vary')).toBe('Accept')
         }
-    )
+    })
 
     test('answers 304 in each form, each with a tag of its own', async () => {
         const pageTag = (await get('/', BROWSER)).headers.get('etag') ?? ''
@@ -573,6 +566,24 @@ describe('a page that is no note, on request', () => {
         await get('/', MARKDOWN, { map: lookup })
         expect(asked.slice(1)).toEqual(['/', '/-/md/-/index.md'])
     })
+
+    test.each(['/-/types/movies', '/-/search', '/10+Garden'])(
+        'a list, another generated page or a folder list (%s) stays HTML, with no Vary',
+        async (path) => {
+            const asked: string[] = []
+            const lookup = (requested: string, query: string) => {
+                asked.push(requested)
+                return Promise.resolve(resolve(requested, map, query))
+            }
+            const response = await get(path, MARKDOWN, { map: lookup })
+            expect(response.status).toBe(200)
+            expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+            expect(response.headers.get('vary')).toBeNull()
+            // A folder list is told from a note in the part of its path (R94).
+            expect(asked).toEqual([path])
+            expect((await get(`/-/md${path}.md`)).status).toBe(404)
+        }
+    )
 })
 
 describe('the deployment record', () => {
@@ -1036,9 +1047,7 @@ describe('the Link header', () => {
 
     test.each([
         ['/Welcome', '/-/md/Welcome.md'],
-        ['/10+Garden/Compost+basics', '/-/md/10+Garden/Compost+basics.md'],
-        ['/10+Garden', '/-/md/10+Garden.md'],
-        ['/-/types/movies', '/-/md/-/types/movies.md']
+        ['/10+Garden/Compost+basics', '/-/md/10+Garden/Compost+basics.md']
     ])('of the page %s names its Markdown form', async (path, markdown) => {
         const response = await get(path)
         expect(response.headers.get('link')).toBe(alternate(markdown))
@@ -1069,9 +1078,10 @@ describe('the Link header', () => {
         expect(head.headers.get('link')).toBe(alternate('/-/md/Welcome.md'))
     })
 
-    test('is not in a page with no Markdown form, nor in an error answer', async () => {
-        expect((await get('/-/search')).headers.get('link')).toBeNull()
-        expect((await get('/no-such-note')).headers.get('link')).toBeNull()
+    test('is not in a page with no Markdown form (a list, a folder list), nor in an error answer', async () => {
+        for (const path of ['/-/search', '/-/types/movies', '/10+Garden', '/no-such-note']) {
+            expect((await get(path)).headers.get('link')).toBeNull()
+        }
         expect((await get('/no-such-note', MARKDOWN)).headers.get('link')).toBeNull()
     })
 })

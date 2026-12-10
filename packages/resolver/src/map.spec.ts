@@ -12,7 +12,6 @@ const FILES: SiteFiles = {
     page: (path) => `page/${path}.html`,
     markdown: (path) => `-/md/${path}`,
     folder: (path) => `folder/${path}.html`,
-    folderMarkdown: (path) => `folder-md/${path}.md`,
     choice: (paths) => `choice/${paths.join('+')}.html`
 }
 
@@ -25,7 +24,7 @@ function written(): Record<string, unknown> {
             { path: 'Welcome.md', aliases: ['Hello'] },
             { path: '10 Garden/Mint.md', aliases: [], formerPaths: ['10 Garden/Herbs/Mint.md'] }
         ],
-        { ...FILES, forms: { '/': '-/md/-/index.md' } },
+        { ...FILES, homeMarkdown: '-/home.md' },
         { [`/-/attachments/${KEY}/photo.png`]: KEY },
         {},
         [{ path: '10 Garden/Rain barrel.md', aliases: [] }]
@@ -86,6 +85,7 @@ describe('the reader of a resolver map', () => {
         ['gone', { longest: -1, paths: {}, folded: {}, names: {}, aliases: {} }],
         ['gone', { longest: 3, paths: { a: 'yes' }, folded: {}, names: {}, aliases: {} }],
         ['forms', { '/': 1 }],
+        ['folderLists', { '/Garden': 'yes' }],
         ['former', { folded: {}, names: {} }],
         ['former', { folded: { a: '/A' }, names: {}, markdown: {} }],
         ['redirects', { longest: 1, folded: {} }],

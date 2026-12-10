@@ -44,12 +44,18 @@ export interface ResolverMap {
     /** The rows of the redirect list of the content store (issue 44): old paths and old folders. */
     readonly redirects?: RedirectMap
     /**
-     * The Markdown path of each page that is no note and has a Markdown form
-     * (issue 215): the home page and the pages of the lists, by the path of
-     * the page. The key is the key of the page, so a page reads one part of a
+     * The Markdown path of each page that is no note and has a Markdown form,
+     * by the path of the page: the home page only (issue 215, decision of the
+     * author). The key is the key of the page, so a page reads one part of a
      * map in parts (R94).
      */
     readonly forms?: Readonly<Record<string, string>>
+    /**
+     * The paths of the folder lists (issue 216): a page at a path that a note
+     * can have that is no note, and has no Markdown form. The key is the key
+     * of the page, so a page reads one part of a map in parts (R94).
+     */
+    readonly folderLists?: Readonly<Record<string, true>>
 }
 
 /**
@@ -165,14 +171,16 @@ function keyOf(text: string): string {
 /** What a requested path leads to. */
 export type Resolution =
     /**
-     * `note`: a page at a path that a note can have (not the home page, not
-     * under `/-/`): the page of a note, or the list of a folder. Its URL can
-     * have a Markdown form, which the `Accept` header chooses (URL-11). The
-     * resolver reads no other key for it: the handler looks for the Markdown
-     * only for a request that asks for it, so a page reads one part of the
-     * map (R94).
+     * `note`: the page of a note at its path (not the home page, not under
+     * `/-/`). Its URL has a Markdown form, which the `Accept` header chooses
+     * (URL-11). `folder`: the list of a folder at such a path, with one form
+     * (issue 216). `markdown`: the Markdown path of a page that is no note
+     * and has a Markdown form, the home page (issue 215). The resolver reads
+     * no other part for them: the marks of a page are under the key of the
+     * page, and the handler looks for the Markdown only for a request that
+     * asks for it, so a page reads one part of the map (R94).
      */
-    | { kind: 'page'; file: string; note?: true; markdown?: string }
+    | { kind: 'page'; file: string; note?: true; folder?: true; markdown?: string }
     | { kind: 'file'; file: string; type: SiteFileType }
     /** `image`: the file of the image of a variant (issue 87, R92), for a storage that lacks the variant. */
     | {
@@ -309,7 +317,9 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
                 ? { kind: 'page', file: page }
                 : { kind: 'page', file: page, markdown }
         }
-        return { kind: 'page', file: page, note: true }
+        return own(map.folderLists, path) === true
+            ? { kind: 'page', file: page, folder: true }
+            : { kind: 'page', file: page, note: true }
     }
     const file = own(map.files, path)
     if (file !== undefined) {

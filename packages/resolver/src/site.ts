@@ -6,7 +6,7 @@ import {
     type ResolverMap,
     type SiteFile
 } from './resolver.ts'
-import { canonicalPath, folderPath, markdownPath, pageMarkdownPath } from './url.ts'
+import { canonicalPath, folderPath, HOME_MARKDOWN_PATH, markdownPath } from './url.ts'
 
 // What the site has, from its published notes: the folders, the names, the
 // aliases, and the resolver map. The build uses it, so the resolver map and
@@ -78,14 +78,11 @@ export interface SiteFiles {
     markdown(path: string): string
     /** The file of the generated list of a folder without a folder note, from the vault path of the folder. */
     folder(path: string): string
-    /** The file of the Markdown form of that list (issue 215), from the vault path of the folder. */
-    folderMarkdown(path: string): string
     /**
-     * The file of the Markdown form of each page that is no note and has one
-     * (issue 215), by the path of the page: the home page and the pages of
-     * the lists. Each path is a page of the map.
+     * The file of the Markdown form of the home page (issue 215): the one
+     * generated page with a Markdown form (decision of the author).
      */
-    readonly forms?: Readonly<Record<string, string>>
+    readonly homeMarkdown?: string
     /** The file of the "not found" page that names several notes, from their vault paths. */
     choice(paths: readonly string[]): string
 }
@@ -370,33 +367,23 @@ export function resolverMapOf(
         }
         siteFiles[path] = file
     }
+    const folderLists: Record<string, true> = {}
     // A note and a folder with the same text: the note wins (URL-16).
     for (const folder of foldersOf(ordered)) {
         const target =
             folder.note === undefined ? folderPath(folder.path) : canonicalPath(folder.note)
         if (folder.note === undefined && !Object.hasOwn(pages, target)) {
             pages[target] = files.folder(folder.path)
-            // A page at a path that a note can have has its Markdown form at
-            // the Markdown path of that note (issue 215).
-            siteFiles[pageMarkdownPath(target)] = {
-                file: files.folderMarkdown(folder.path),
-                type: 'markdown'
-            }
+            // A folder list has no Markdown form: the mark is in the part of
+            // its path, so the handler tells it from a note (issue 216, R94).
+            folderLists[target] = true
         }
         fold(folder.path, target)
     }
     const forms: Record<string, string> = {}
-    for (const [path, file] of Object.entries(files.forms ?? {})) {
-        const markdown = pageMarkdownPath(path)
-        if (
-            !(path === '/' || path.startsWith(GENERATED)) ||
-            !Object.hasOwn(pages, path) ||
-            Object.hasOwn(siteFiles, markdown)
-        ) {
-            throw new Error(`"${path}" is not the path of a generated page with a Markdown form`)
-        }
-        siteFiles[markdown] = { file, type: 'markdown' }
-        forms[path] = markdown
+    if (files.homeMarkdown !== undefined) {
+        siteFiles[HOME_MARKDOWN_PATH] = { file: files.homeMarkdown, type: 'markdown' }
+        forms['/'] = HOME_MARKDOWN_PATH
     }
     const { names, aliases } = namesAndAliases(ordered)
     // The file name of a canvas leads to it when no note and no other canvas
@@ -421,7 +408,8 @@ export function resolverMapOf(
         notFound: files.notFound,
         gone: goneMapOf(removed, files.gone),
         former: formerMapOf([...ordered, ...boards], removed, folded),
-        ...(Object.keys(forms).length === 0 ? {} : { forms })
+        ...(Object.keys(forms).length === 0 ? {} : { forms }),
+        ...(Object.keys(folderLists).length === 0 ? {} : { folderLists })
     }
 }
 

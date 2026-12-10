@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { applyRedirectList, redirectListFrom } from './redirects.ts'
 import { resolve, type Resolution } from './resolver.ts'
 import { resolverMapOf, type SiteFiles } from './site.ts'
-import { canonicalPath, pageMarkdownPath } from './url.ts'
+import { canonicalPath, HOME_MARKDOWN_PATH } from './url.ts'
 
 // The URL table of the site (issue 43, section 10 of the spec), on the
 // resolver as a pure function. The test of the plain local server runs the
@@ -50,30 +50,19 @@ const FILES: SiteFiles = {
     page: (path) => `page:${path}`,
     markdown: (path) => `markdown:${path}`,
     folder: (path) => `folder:${path}`,
-    folderMarkdown: (path) => `folder-md:${path}`,
     // The name only: the expected file comes from the canonical paths of the table.
     choice: (paths) => `choice:${paths.map(canonicalPath).join('|')}`
 }
 
-// The generated pages that a row of the redirect list of the table leads
-// to, and the pages of a list that the table asks for as Markdown.
-const GENERATED: Record<string, string> = {
-    '/-/recent/added': '-/recent/added.html',
-    '/-/library': '-/library.html',
-    '/-/tags/type/note': '-/tags/type.note.html'
-}
-
-// The Markdown forms of the pages that are no note (issue 215).
-const FORMS: Record<string, string> = {
-    '/': 'form:home',
-    ...Object.fromEntries(Object.keys(GENERATED).map((path) => [path, `form:${path}`]))
-}
+// The generated pages that a row of the redirect list of the table leads to.
+const GENERATED = { '/-/recent/added': '-/recent/added.html' }
 
 // A canvas is read as the note of its address, `<path>.canvas.md` (D21).
 const map = applyRedirectList(
     resolverMapOf(
         table.notes,
-        { ...FILES, forms: FORMS },
+        // The Markdown form of the home page (issue 215).
+        { ...FILES, homeMarkdown: 'form:home' },
         {},
         GENERATED,
         table.removed,
@@ -115,28 +104,12 @@ function expected(entry: Case): Resolution {
         if (kind === 'markdown' && !entry.request.startsWith('/-/md/')) {
             return { kind: 'page', file: FILES.page(resolverPathOf(path)), note: true }
         }
-        // The Markdown form of a page that is no note (issue 215): a folder
-        // list, or a page that the map names with its form.
+        // The Markdown form of the home page (issue 215), the one generated
+        // page with one: at its Markdown path, or the home page, which names it.
         if (kind === 'form') {
-            const folder = FILES.folder(decodeURIComponent(path.slice(1).replaceAll('+', ' ')))
-            const form = FORMS[path]
-            if (entry.request.startsWith('/-/md/')) {
-                return form === undefined
-                    ? {
-                          kind: 'file',
-                          file: FILES.folderMarkdown(folder.slice('folder:'.length)),
-                          type: 'markdown'
-                      }
-                    : { kind: 'file', file: form, type: 'markdown' }
-            }
-            if (form === undefined) {
-                return { kind: 'page', file: folder, note: true }
-            }
-            return {
-                kind: 'page',
-                file: path === '/' ? FILES.home : (GENERATED[path] ?? ''),
-                markdown: pageMarkdownPath(path)
-            }
+            return entry.request.startsWith('/-/md/')
+                ? { kind: 'file', file: 'form:home', type: 'markdown' }
+                : { kind: 'page', file: FILES.home, markdown: HOME_MARKDOWN_PATH }
         }
         if (kind === 'icon') {
             return { kind: 'file', file: FILES.icon, type: 'icon' }
@@ -149,13 +122,14 @@ function expected(entry: Case): Resolution {
             : { kind: 'file', file: FILES.robots, type: 'text' }
     }
     const [kind = '', path = ''] = (entry.page ?? '').split(/:(.*)/su)
-    // A page at a path that a note can have: the page of a note or a folder list.
+    // The page of a note or of a canvas.
     if (kind === 'note' || kind === 'canvas') {
         return { kind: 'page', file: FILES.page(resolverPathOf(path)), note: true }
     }
+    // A folder list is marked as such: it has one form (issue 216).
     return kind === 'folder'
-        ? { kind: 'page', file: FILES.folder(path), note: true }
-        : { kind: 'page', file: FILES.home, markdown: pageMarkdownPath('/') }
+        ? { kind: 'page', file: FILES.folder(path), folder: true }
+        : { kind: 'page', file: FILES.home, markdown: HOME_MARKDOWN_PATH }
 }
 
 describe('URL table of the site', () => {

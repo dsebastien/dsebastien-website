@@ -25,7 +25,6 @@ const FILES: SiteFiles = {
     page: (path) => `-/note/${String(path.length)}.html`,
     markdown: (path) => `-/md/${String(path.length)}.md`,
     folder: (path) => `-/folder/${String(path.length)}.html`,
-    folderMarkdown: (path) => `-/folder-md/${String(path.length)}.md`,
     choice: (paths) => `-/choice/${String(paths.length)}.html`
 }
 

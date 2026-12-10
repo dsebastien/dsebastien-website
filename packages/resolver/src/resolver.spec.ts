@@ -110,7 +110,6 @@ describe('resolver of names of the language', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
-        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const map = JSON.parse(JSON.stringify(resolverMapOf(notes, files))) as ResolverMap
@@ -170,7 +169,6 @@ describe('resolver map with generated pages', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
-        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const notes = [{ path: 'Garden/Rain barrel.md', aliases: [] }]
@@ -269,56 +267,46 @@ describe('resolver map with generated pages', () => {
         }
     })
 
-    // Issue 215: the Markdown forms of the pages that are no note.
-    test('a page that is no note names its Markdown form, which is found at its Markdown path', () => {
+    // Issue 215: the home page is the one generated page with a Markdown form.
+    test('the home page names its Markdown form, which is found at its Markdown path', () => {
         const map = resolverMapOf(
             notes,
-            { ...files, forms: { '/': 'home.md', '/-/library': 'library.md' } },
+            { ...files, homeMarkdown: 'home.md' },
             {},
-            { '/-/library': 'library.html', '/-/search': 'search.html' }
+            { '/-/library': 'library.html' }
         )
         expect(resolve('/', map)).toEqual({
             kind: 'page',
             file: 'index.html',
             markdown: '/-/md/-/index.md'
         })
-        expect(resolve('/-/library', map)).toEqual({
-            kind: 'page',
-            file: 'library.html',
-            markdown: '/-/md/-/library.md'
-        })
-        expect(resolve('/-/search', map)).toEqual({ kind: 'page', file: 'search.html' })
         expect(resolve('/-/md/-/index.md', map)).toEqual({
             kind: 'file',
             file: 'home.md',
             type: 'markdown'
         })
-        expect(resolve('/-/md/-/library.md', map)).toEqual({
-            kind: 'file',
-            file: 'library.md',
-            type: 'markdown'
+        expect(resolve('/-/library', map)).toEqual({ kind: 'page', file: 'library.html' })
+        expect(resolve('/-/md/-/library.md', map).kind).toBe('not-found')
+        expect(resolve('/', resolverMapOf(notes, files))).toEqual({
+            kind: 'page',
+            file: 'index.html'
         })
     })
 
-    test('a folder list has its Markdown form at the Markdown path of a note of its path', () => {
+    // Issue 216: a folder list is told from a note by the key of its page.
+    test('a folder list is marked as such, and has no Markdown form', () => {
         const map = resolverMapOf(notes, files)
-        expect(resolve('/Garden', map)).toEqual({ kind: 'page', file: 'folder:Garden', note: true })
-        expect(resolve('/-/md/Garden.md', map)).toEqual({
-            kind: 'file',
-            file: 'folder-md:Garden',
-            type: 'markdown'
+        expect(resolve('/Garden', map)).toEqual({
+            kind: 'page',
+            file: 'folder:Garden',
+            folder: true
         })
-        // A folder with a published folder note has no list, and no form of its own.
+        expect(map.folderLists).toEqual({ '/Garden': true })
+        expect(resolve('/-/md/Garden.md', map).kind).toBe('not-found')
+        // A folder with a published folder note has no list.
         const withNote = resolverMapOf([...notes, { path: 'Garden/Garden.md', aliases: [] }], files)
-        expect(resolve('/-/md/Garden.md', withNote).kind).toBe('not-found')
-    })
-
-    test('a Markdown form of a note, of a page that the map lacks, or of a path outside the prefix is refused', () => {
-        for (const path of ['/Garden/Rain+barrel', '/-/graph', '/Garden']) {
-            expect(() => resolverMapOf(notes, { ...files, forms: { [path]: 'x.md' } })).toThrow(
-                'Markdown form'
-            )
-        }
+        expect(withNote.folderLists).toBeUndefined()
+        expect(resolve('/Garden', withNote).kind).toBe('redirect')
     })
 })
 
@@ -334,7 +322,6 @@ describe('resolver of unpublished notes', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
-        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const GONE: Resolution = { kind: 'gone', file: '410.html' }
@@ -389,13 +376,8 @@ describe('resolver of unpublished notes', () => {
             [{ path: 'Shed/Tools.md', aliases: [] }],
             [{ path: 'Shed.md', aliases: [] }]
         )
-        expect(resolve('/Shed', map)).toEqual({ kind: 'page', file: 'folder:Shed', note: true })
-        // The Markdown path is the Markdown form of the folder list (issue 215).
-        expect(resolve('/-/md/Shed.md', map)).toEqual({
-            kind: 'file',
-            file: 'folder-md:Shed',
-            type: 'markdown'
-        })
+        expect(resolve('/Shed', map)).toEqual({ kind: 'page', file: 'folder:Shed', folder: true })
+        expect(resolve('/-/md/Shed.md', map)).toEqual(GONE)
     })
 
     test('a name or an alias of two unpublished notes is gone', () => {
@@ -484,7 +466,6 @@ describe('resolver of former paths', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
-        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     type Note = { path: string; aliases: string[]; formerPaths?: FormerPath[] }
@@ -562,7 +543,7 @@ describe('resolver of former paths', () => {
 
     test('a folder that holds notes again wins over its old target', () => {
         const map = mapOf([NOTE, { path: 'Shed/Rake.md', aliases: [] }])
-        expect(resolve('/Shed', map)).toEqual({ kind: 'page', file: 'folder:Shed', note: true })
+        expect(resolve('/Shed', map)).toEqual({ kind: 'page', file: 'folder:Shed', folder: true })
     })
 
     test('a current path wins over a former path, and a former path over a name and an alias', () => {
@@ -732,7 +713,6 @@ describe('the address of a canvas', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
-        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const map = JSON.parse(
@@ -825,7 +805,6 @@ describe('a canvas and a note with one address', () => {
         page: (path) => `page:${path}`,
         markdown: (path) => `markdown:${path}`,
         folder: (path) => `folder:${path}`,
-        folderMarkdown: (path) => `folder-md:${path}`,
         choice: (paths) => `choice:${paths.join('|')}`
     }
     const mapOf = (

@@ -18,7 +18,6 @@ const FILES: SiteFiles = {
     page: (path) => `page:${path}`,
     markdown: (path) => `markdown:${path}`,
     folder: (path) => `folder:${path}`,
-    folderMarkdown: (path) => `folder-md:${path}`,
     choice: (paths) => `choice:${paths.join('|')}`
 }
 
@@ -288,7 +287,11 @@ describe('redirect list in the resolver map', () => {
         // comes after every exact address, so it only leads an old path that
         // nothing else has.
         expect(resolve('/Garden/Missing', map)).toEqual(REDIRECT('/-/recent/added'))
-        expect(resolve('/Garden', map)).toEqual({ kind: 'page', file: 'folder:Garden', note: true })
+        expect(resolve('/Garden', map)).toEqual({
+            kind: 'page',
+            file: 'folder:Garden',
+            folder: true
+        })
     })
 
     test('a row that hides a file name or an alias of a live note wins, and is counted', () => {

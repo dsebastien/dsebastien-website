@@ -53,7 +53,8 @@ const RECORDS = [
     'redirects.folded',
     'redirects.prefixes',
     'redirects.temporary',
-    'forms'
+    'forms',
+    'folderLists'
 ] as const
 
 /** The name of a record that the parts hold. */

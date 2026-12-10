@@ -29,7 +29,6 @@ const FILES: SiteFiles = {
     page: (path) => `-/note/${String(path.length)}.html`,
     markdown: (path) => `-/md/${String(path.length)}.md`,
     folder: (path) => `-/folder/${String(path.length)}.html`,
-    folderMarkdown: (path) => `-/folder-md/${String(path.length)}.md`,
     choice: (paths) => `-/choice/${String(paths.length)}.html`
 }
 
@@ -57,7 +56,7 @@ function fullMap(): ResolverMap {
     ]
     const base = resolverMapOf(
         notes,
-        { ...FILES, forms: { '/': '-/forms/home.md' } },
+        { ...FILES, homeMarkdown: '-/forms/home.md' },
         { [`/-/attachments/${KEY}/photo.png`]: KEY },
         { '/-/backlinks/abc': '-/backlinks/abc.html' },
         [{ path: '10 Garden/Rain barrel.md', aliases: ['Barrel'] }]
@@ -294,6 +293,18 @@ describe('the resolver of a map in parts', () => {
             file: '-/forms/home.md',
             type: 'markdown'
         })
+    })
+
+    // Issue 216: the mark of a folder list is in the part of its path.
+    test('a folder list reads one part, and is told from a note there', async () => {
+        const parts = stored(fullMap(), 200)
+        const lookup = partedResolver(parts.head, parts.load)
+        expect(await lookup('/10+Garden', '')).toEqual({
+            kind: 'page',
+            file: `-/folder/${String('10 Garden'.length)}.html`,
+            folder: true
+        })
+        expect(parts.reads).toEqual([partOfKey('/10+Garden', parts.head.parts)])
     })
 
     test('a part is read one time while it is kept', async () => {

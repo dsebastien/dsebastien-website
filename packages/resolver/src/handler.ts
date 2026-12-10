@@ -715,10 +715,10 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                       })
             }
             case 'page': {
-                // A page at a path that a note can have (a note, a canvas, a
-                // folder list) has its Markdown form at the Markdown path of
-                // that note; a page that is no note, when the map names one
-                // (issue 215).
+                // A note (or a canvas) has its Markdown form at its Markdown
+                // path; the home page at the path that the map names (issue
+                // 215). A folder list and the other generated pages have one
+                // form.
                 const form =
                     resolution.note === true ? pageMarkdownPath(pathname) : resolution.markdown
                 if (form === undefined) {
