@@ -2335,6 +2335,7 @@ fn correct_state(device: &Device, scan: &Scan, published: &BTreeSet<String>) -> 
         match write_state(device, path, &text, is_published) {
             Ok(StateWrite::Written) if is_published => correction.property_set.push(path.clone()),
             Ok(StateWrite::Written) => correction.property_removed.push(path.clone()),
+            Ok(StateWrite::Unchanged) => {}
             Ok(StateWrite::Left(warning)) => warn(warning),
             Err(error) => warn(format!(
                 "the {STATE_PROPERTY} property could not be corrected: {error}"
@@ -2348,6 +2349,8 @@ fn correct_state(device: &Device, scan: &Scan, published: &BTreeSet<String>) -> 
 enum StateWrite {
     /// The note was written.
     Written,
+    /// The note already has the wanted text, so it was not written.
+    Unchanged,
     /// The note was not written, with the warning that says why.
     Left(String),
 }
@@ -2372,6 +2375,11 @@ fn write_state(
     } else {
         remove_property(text, STATE_PROPERTY)
     };
+    // A note whose text would not change is not written (issue 239): a write
+    // of the same text is still a change for Obsidian and for its plugins.
+    if wanted == text {
+        return Ok(StateWrite::Unchanged);
+    }
     // The write must not change what the guard reads. In an odd form of the
     // properties, a line of the ignore property can belong to the state
     // property, or the new lines can close properties that were open. Such a
@@ -3801,7 +3809,7 @@ fn remove_state(device: &Device, paths: &[String]) -> (Vec<String>, Vec<Value>) 
             Ok(Some(StateWrite::Left(warning))) => {
                 warnings.push(json!({ "message": warning, "path": path }));
             }
-            Ok(None) => {}
+            Ok(Some(StateWrite::Unchanged) | None) => {}
             Err(error) => warnings.push(json!({
                 "message": format!("the {STATE_PROPERTY} property could not be removed: {error}"),
                 "path": path,
@@ -4593,5 +4601,48 @@ mod tests {
                 .is_some_and(|message| message.contains("has no configuration.json"))),
             "{warnings:?}"
         );
+    }
+
+    /// Issue 239: a note whose text is already the wanted text is never
+    /// written, so a write of the same text never reaches Obsidian. The note
+    /// is read only: a write would give a warning.
+    #[test]
+    fn a_note_whose_state_is_already_right_is_not_written() {
+        let root = std::env::temp_dir().join(format!(
+            "vault-publish-state-unchanged-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let vault = root.join("vault");
+        fs::create_dir_all(&vault).expect("the folder can be made");
+        let set = "---\r\ntags: a\npublic_note: true\n---\nA note\n";
+        let unset = "---\r\ntags: a\n---\nA note\n";
+        let device = Device {
+            vault: Vault::new(&vault),
+            store: ContentStore::new(&root.join("store")),
+            renames: crate::renames::RenameJournals::new(root.join("renames")),
+            note_types: StarterKit::new(Path::new("no-such-program"), &vault),
+            main_site: MainSite::network(),
+            seal: crate::seal::SealSource::new(&vault),
+        };
+        let mut outcomes = Vec::new();
+        for (name, text, is_published) in [("Set.md", set, true), ("Unset.md", unset, false)] {
+            let path = vault.join(name);
+            fs::write(&path, text).expect("the note is written");
+            let mut permissions = fs::metadata(&path).expect("the note exists").permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&path, permissions).expect("the note can be made read only");
+            outcomes.push(matches!(
+                write_state(&device, name, text, is_published),
+                Ok(StateWrite::Unchanged)
+            ));
+            assert_eq!(fs::read_to_string(&path).expect("the note stays"), text);
+            let mut permissions = fs::metadata(&path).expect("the note exists").permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).expect("the note can be written again");
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(outcomes, [true, true]);
     }
 }

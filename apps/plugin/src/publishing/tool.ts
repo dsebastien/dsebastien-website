@@ -1854,9 +1854,9 @@ async function correctState(
                 continue
             }
             const write = await writeState(device, path, text, isPublished)
-            if (write.written) {
+            if (write.outcome === 'written') {
                 ;(isPublished ? propertySet : propertyRemoved).push(path)
-            } else {
+            } else if (write.outcome === 'left') {
                 warnings.push({ path, message: write.warning })
             }
         } catch (error) {
@@ -1869,8 +1869,14 @@ async function correctState(
     return { propertyRemoved, propertySet, warnings }
 }
 
-/** What `writeState` did with a note: written, or left with the warning that says why. */
-type StateWrite = { readonly written: true } | { readonly written: false; readonly warning: string }
+/**
+ * What `writeState` did with a note: written, unchanged (its text is already
+ * the wanted text, so it is not written), or left with the warning that says why.
+ */
+type StateWrite =
+    | { readonly outcome: 'written' }
+    | { readonly outcome: 'unchanged' }
+    | { readonly outcome: 'left'; readonly warning: string }
 
 /** Sets the state property of a note to true, or removes it. It throws when the write fails. */
 async function writeState(
@@ -1883,27 +1889,32 @@ async function writeState(
     // valid YAML. The note stays as the author wrote it.
     if (hasFlowProperties(text)) {
         return {
-            written: false,
+            outcome: 'left',
             warning: `the properties of the note are in the flow form of YAML ({ } or [ ]), and the tool does not write into that form: correct the ${STATE_PROPERTY} property by hand`
         }
     }
     const wanted = isPublished
         ? setProperty(text, STATE_PROPERTY, 'true')
         : removeProperty(text, STATE_PROPERTY)
+    // A note whose text would not change is not written (issue 239): a write
+    // of the same text is still a change for Obsidian and for its plugins.
+    if (wanted === text) {
+        return { outcome: 'unchanged' }
+    }
     // The write must not change what the guard reads. In an odd form of the
     // properties, a line of the ignore property can belong to the state
     // property, or the new lines can close properties that were open. Such a
     // note is never written.
     if (namesInProperties(wanted, IGNORE_PROPERTY) !== namesInProperties(text, IGNORE_PROPERTY)) {
         return {
-            written: false,
+            outcome: 'left',
             warning: `the ${STATE_PROPERTY} property cannot be corrected with no change to what the ignore property says: correct it by hand`
         }
     }
     if (!(await device.vault.write(path, wanted, text))) {
-        return { written: false, warning: CHANGED_DURING_RUN }
+        return { outcome: 'left', warning: CHANGED_DURING_RUN }
     }
-    return { written: true }
+    return { outcome: 'written' }
 }
 
 /**
@@ -3250,9 +3261,9 @@ async function removeState(
                 continue
             }
             const write = await writeState(device, path, text, false)
-            if (write.written) {
+            if (write.outcome === 'written') {
                 propertyRemoved.push(path)
-            } else {
+            } else if (write.outcome === 'left') {
                 warnings.push({ path, message: write.warning })
             }
         } catch (error) {

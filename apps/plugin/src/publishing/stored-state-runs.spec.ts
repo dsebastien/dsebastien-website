@@ -753,4 +753,57 @@ describe('the stored state of a check (issue 151, R121)', () => {
         expect(listed.notes?.stored).toBe(0)
         expect(listed.text).toBe((await check(world.none)).text)
     }, 120_000)
+
+    // Issue 239: the correction after a push writes a note only when its text
+    // changes, also when a file record says that the property is not set.
+    test('the correction after a push does not write a published note whose text it would not change', async () => {
+        await using stores = await makeTestStores()
+        const world = await worldOf(stores)
+        const note = '10 Garden/Frost dates explained.md'
+        const other = '10 Garden/Compost basics.md'
+        await pastTheMargin()
+        await check(world.stored)
+        const first = await plan(world.stored, { include: [note] })
+        await publish(world.stored, first.id, RUN)
+        await setTimes(world.vault, BASE)
+        await pastTheMargin()
+        await check(world.stored)
+        // The record of the published note says that its property is not set.
+        const local = world.stored.local
+        const files = JSON.parse((await local.loadCheckState?.('files')) ?? '') as {
+            notes: unknown[][]
+        }
+        const row = files.notes.find((one) => one[0] === note)
+        const facts = row?.[5] as { stateIsSet: boolean } | undefined
+        expect(facts?.stateIsSet).toBe(true)
+        if (facts !== undefined) {
+            facts.stateIsSet = false
+        }
+        const filesText = JSON.stringify(files)
+        const header = JSON.parse((await local.loadCheckState?.('state')) ?? '') as {
+            parts: { files: string }
+        }
+        header.parts.files = new Bun.CryptoHasher('sha256').update(filesText).digest('hex')
+        await local.saveCheckState?.('files', filesText)
+        await local.saveCheckState?.('state', JSON.stringify(header))
+        const text = await readFile(join(world.vault, note), 'utf8')
+        const writes: string[] = []
+        const written = (vault: Vault): Vault => ({
+            ...vault,
+            write: (path, wanted, before) => {
+                writes.push(path)
+                return vault.write(path, wanted, before)
+            },
+            forRun: () => written(vault.forRun())
+        })
+        const device: Device = { ...world.stored, vault: written(world.stored.vault) }
+
+        const planned = await plan(device, { include: [other] })
+        const report = await publish(device, planned.id, RUN)
+
+        expect(report.published).toEqual([other])
+        expect(report.propertySet).toEqual([other])
+        expect(writes).toEqual([other])
+        expect(await readFile(join(world.vault, note), 'utf8')).toBe(text)
+    }, 120_000)
 })
