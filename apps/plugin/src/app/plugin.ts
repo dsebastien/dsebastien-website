@@ -27,7 +27,14 @@ import {
     vaultSealSource
 } from '../publishing/node/device.ts'
 import { JOURNAL_FOLDER } from '../publishing/renames.ts'
-import { addressOf, folderMenuTitle, PublicationCenter } from './center.ts'
+import {
+    addressOf,
+    DEPLOY_FAILED,
+    deployNotSetText,
+    deployText,
+    folderMenuTitle,
+    PublicationCenter
+} from './center.ts'
 import type { FileStat, PropertyWrite } from './center.ts'
 import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
 import { isolateNames, lockState } from './messages.ts'
@@ -861,17 +868,15 @@ function gitOf(settings: DeviceSettings): string {
     return settings.git.trim() === '' ? 'git' : settings.git.trim()
 }
 
-/** The text of the notice at the end of a deploy (PUB-42): live, not live yet, failed, or nothing deployed. */
+/**
+ * The text of the notice at the end of a deploy (PUB-42): live, not live
+ * yet, failed, or nothing deployed, in plain words (rule 23, issue 224).
+ */
 function deployNotice(report: DeployReport): string {
-    if (succeeded(report)) {
-        return report.live
-            ? `the site is live at ${report.url ?? 'its host'}`
-            : 'the site is deployed, but it does not show the new version yet'
+    if (succeeded(report) && report.live) {
+        return `the site is live at ${report.url ?? 'its host'}`
     }
-    if (report.deploy === 'skipped' && report.build === 'skipped') {
-        return report.error ?? 'nothing was deployed'
-    }
-    return `the publication is done, but the deploy failed: ${report.error ?? 'read its output in the publication center'}`
+    return deployText(report) ?? deployNotSetText(report) ?? DEPLOY_FAILED
 }
 
 /** The settings of this device (decision R67): kept in the local storage of Obsidian. */

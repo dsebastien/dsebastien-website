@@ -57,7 +57,6 @@ import {
     DEFAULT_TIMEOUT_MINUTES,
     lastText,
     reportOfRun,
-    TAKEDOWN_WAITS,
     reportOfStartError,
     RESULT_PREFIX,
     startedText,
@@ -876,30 +875,85 @@ export function deployNotSetText(report: DeployReport): string | undefined {
 }
 
 /**
- * The warnings of a deploy that the center shows (rule 23, issue 224): a
- * removal that waits for its deploy says nothing, the next deploy removes
- * its pages again by itself. The report keeps them for an agent and the
- * console.
+ * The warnings of a deploy that the center shows (rule 23, issue 224): only
+ * the plain lines for the author, today a page that the build left out
+ * because its properties cannot be read. Every other warning is technical
+ * (a protection, a removal that waits for its deploy, the search engines):
+ * it goes to the console, and the report keeps it for an agent.
  */
 export function shownWarnings(warnings: readonly string[]): string[] {
-    return warnings.filter(
-        (warning) =>
-            warning !== TAKEDOWN_WAITS &&
-            !/takedown\(s\) came after the content of this release/u.test(warning)
-    )
+    return warnings.filter((warning) => BROKEN_NOTE_LINE.test(warning))
 }
 
-/** The line of the run log at the end of a deploy. */
-function deployLine(report: DeployReport): string {
+/** The line of the deploy report for a page that the build left out (`brokenNoteWarning()` of the site). */
+const BROKEN_NOTE_LINE =
+    /^The page of ".+" is offline: its properties cannot be read\. Fix the note, then publish it again\.$/u
+
+/** The one line of a deploy that did not put the notes online (rule 23, issue 224). */
+export const DEPLOY_FAILED =
+    'The site was not updated. Your notes are saved: click "Deploy again" to try now, or the next publication puts them online.'
+
+/** The one line of a deploy that its time limit stopped (rule 23, issue 224). */
+export const DEPLOY_TOO_LONG =
+    'The deploy took too long and was stopped. Your notes are saved: click "Deploy again" to try now, or the next publication puts them online.'
+
+/** Who stopped a deploy that did not end by itself (`reportOfStop()` of the logic), or `undefined`. */
+function stopOf(report: DeployReport): 'time' | 'author' | undefined {
+    const error = report.error ?? ''
+    if (error.startsWith('the deploy was stopped by the author')) {
+        return 'author'
+    }
+    return error.startsWith('the deploy was stopped after its time limit') ? 'time' : undefined
+}
+
+/** The one line of a deploy that is done while the site does not show it yet. */
+const NOT_LIVE_YET = 'the site does not show the new version yet.'
+
+/**
+ * The one plain line of a deploy for the author (rule 23, issue 224), in the
+ * center and in the notice: never the error of the deploy, which names
+ * programs, flags, commits and folders of the machine (the console and the
+ * output of the deploy keep it). `undefined` for a deploy that is live, and
+ * for a device with no deployment (`deployNotSetText()` says what to set).
+ */
+export function deployText(report: DeployReport): string | undefined {
+    if (succeeded(report)) {
+        return report.live ? undefined : `The deploy is done, but ${NOT_LIVE_YET}`
+    }
+    if (deployNotSetText(report) !== undefined) {
+        return undefined
+    }
+    if (stopOf(report) === 'author') {
+        return STOPPED
+    }
+    return stopOf(report) === 'time' ? DEPLOY_TOO_LONG : DEPLOY_FAILED
+}
+
+/** The line of the run log at the end of a deploy: plain words, as every line of the center (rule 23). */
+export function deployLogLine(report: DeployReport): string {
     if (succeeded(report)) {
         return report.live
             ? `Deploy done: live at ${report.url ?? 'the host'}`
-            : `Deploy done, not live yet: ${shownWarnings(report.warnings).join('; ') || 'the site does not show the new version yet'}`
+            : `Deploy done: ${NOT_LIVE_YET}`
     }
-    if (report.deploy === 'skipped' && report.build === 'skipped') {
-        return `Nothing deployed: ${report.error ?? 'no reason'}`
+    if (deployNotSetText(report) !== undefined) {
+        return 'Nothing deployed: no deployment is set on this device'
     }
-    return `Deploy failed (build ${report.build}, deploy ${report.deploy}): ${report.error ?? 'no reason'}`
+    if (stopOf(report) === 'author') {
+        return `Deploy stopped: ${STOPPED}`
+    }
+    return `Deploy failed: ${deployText(report) ?? DEPLOY_FAILED}`
+}
+
+/** The technical text of a deploy, for the console only (rule 23). `undefined` when it has none. */
+function deployDetail(report: DeployReport): string | undefined {
+    const lines = [
+        ...(succeeded(report)
+            ? []
+            : [`build ${report.build}, deploy ${report.deploy}: ${report.error ?? 'no reason'}`]),
+        ...report.warnings
+    ]
+    return lines.length === 0 ? undefined : lines.join('\n')
 }
 
 /** The counts of a publication, for the log. */
@@ -2567,7 +2621,11 @@ export class PublicationCenter {
         } else if (!succeeded(report) && report.deploy !== 'skipped') {
             this.#set({ attention: true })
         }
-        this.#log(deployLine(report))
+        const detail = deployDetail(report)
+        if (detail !== undefined) {
+            console.warn(`Vault Publish: the deploy ended:\n${detail}`)
+        }
+        this.#log(deployLogLine(report))
         await this.refreshTakedowns()
     }
 

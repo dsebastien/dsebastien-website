@@ -33,6 +33,7 @@ import {
     addressOf,
     configurationChangeText,
     deployNotSetText,
+    deployText,
     listsAfterRunText,
     onlyDeployProgressChanged,
     onlyProgressChanged,
@@ -50,6 +51,7 @@ import type {
     Report
 } from './center.ts'
 import { ROW_LABELS, SLOW, stepLine, WORKING } from '../publishing/progress-view.ts'
+import { succeeded } from '../publishing/deploy.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
@@ -1856,8 +1858,14 @@ export class PublicationCenterView extends ItemView {
                     : 'Live: no, the release before stays'
             )
         }
-        if (report.error !== undefined) {
-            panel.createDiv({ cls: 'vault-publish-error', text: isolateNames(report.error) })
+        // One plain line, never the error of the deploy (rule 23): the
+        // console and the output of the deploy keep it.
+        const problem = deployText(report)
+        if (problem !== undefined) {
+            panel.createDiv({
+                cls: succeeded(report) ? 'vault-publish-info' : 'vault-publish-error',
+                text: problem
+            })
         }
         this.#renderWarnings(panel, shownWarnings(report.warnings))
         if (output !== '') {

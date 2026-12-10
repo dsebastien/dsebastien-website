@@ -82,6 +82,10 @@ import {
     onlyDeployProgressChanged,
     onlyProgressChanged,
     refreshingText,
+    deployLogLine,
+    deployText,
+    DEPLOY_FAILED,
+    DEPLOY_TOO_LONG,
     shownWarnings,
     NOT_READY_RETRY,
     PublicationCenter,
@@ -3697,9 +3701,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
             'failed'
         )
         // The deploy starts at the push, so its line can come before the end of the check.
-        expect(state.log.map((line) => line.text)).toContain(
-            'Deploy failed (build failed, deploy failed): the deploy gave no result line (exit code 1): read the output of the deploy'
-        )
+        expect(state.log.map((line) => line.text)).toContain(`Deploy failed: ${DEPLOY_FAILED}`)
     }, 60_000)
 
     test('a missing setting deploys nothing and says which one, after the push', async () => {
@@ -3717,7 +3719,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         expect(center.state.error).toBeUndefined()
         expect(center.state.queue?.unchanged).toEqual([NOTE])
         expect(center.state.log.map((line) => line.text)).toContain(
-            'Nothing deployed: nothing was deployed: the folder of the site code is not set'
+            `Deploy failed: ${DEPLOY_FAILED}`
         )
     }, 60_000)
 
@@ -3811,9 +3813,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         await deployEnd(center)
 
         expect(stopped).toBe(true)
-        expect(center.state.log.map((line) => line.text)).toContain(
-            'Deploy failed (build failed, deploy failed): the deploy was stopped by the author, with the programs that it started: read the output of the deploy'
-        )
+        expect(center.state.log.map((line) => line.text)).toContain(`Deploy stopped: ${STOPPED}`)
         await Bun.sleep(50)
         // The next deploy removes the note again (rule 16).
         expect(runs).toEqual([{ push: 'ok', takedown: false }])
@@ -5201,19 +5201,71 @@ describe('the refresh of the frozen lists after a run in the publication center 
 })
 
 describe('rule 23: no internal term in the deploy lines of the center (issue 224)', () => {
-    test('the warnings of a removal that waits for its deploy are not shown, the others are', () => {
+    const INTERNAL =
+        /takedown|--|marker|commit|manifest|public_note|revision|bun |code 1|origin\/|[A-Z]:\\|\/tmp\//iu
+
+    test('only the plain lines of a deploy for the author are shown, every other warning goes to the console', () => {
         const report = reportOfStartError('the deploy could not start', {
             push: 'ok',
             takedown: true
         })
-        const other = 'a page of the release is larger than usual'
+        const broken =
+            'The page of "Garden/Idea.md" is offline: its properties cannot be read. Fix the note, then publish it again.'
         const warnings = shownWarnings([
             ...report.warnings,
             '1 takedown(s) came after the content of this release and wait for their deploy: the next deploy runs with --takedown',
-            other
+            'a file can still be public: the attachment storage kept files of a takedown, of a forced removal or under a guard',
+            'the live robots.txt cannot be read (fetch failed)',
+            broken
         ])
-        expect(warnings).toEqual([other])
+        expect(warnings).toEqual([broken])
     })
+
+    test('a deploy that did not put the notes online gives one plain line, never its raw text', () => {
+        const kind: DeployKind = { push: 'ok', takedown: true }
+        const failures: DeployReport[] = [
+            reportOfStartError('bun run build:site ended with the code 1', kind),
+            reportOfRun(1, '', kind),
+            reportOfNothing(
+                'the copy of the content store is at 0123abc, not at origin/main (4567def)',
+                kind
+            ),
+            reportOfNothing('nothing was deployed: C:\\wks\\site is not a folder', kind)
+        ]
+        for (const report of failures) {
+            expect(deployText(report)).toBe(DEPLOY_FAILED)
+            expect(deployLogLine(report)).toBe(`Deploy failed: ${DEPLOY_FAILED}`)
+        }
+        expect(deployText(reportOfStop('time', 30, kind))).toBe(DEPLOY_TOO_LONG)
+        expect(deployText(reportOfStop('author', 30, kind))).toBe(STOPPED)
+        expect(deployText(live(kind))).toBeUndefined()
+        for (const text of [DEPLOY_FAILED, DEPLOY_TOO_LONG, STOPPED]) {
+            expect(text).not.toMatch(INTERNAL)
+        }
+    })
+
+    test('the log of the center gets the plain line of a failed deploy, and the console its detail', async () => {
+        await using stores = await makeTestStores()
+        const raw = 'bun run build:site ended with the code 1'
+        const fake = fakeDeploy((kind) => reportOfStartError(raw, kind))
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const console = spyOn(globalThis.console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.publish()
+            await deployEnd(center)
+            expect(
+                console.mock.calls.some((call) => call.some((one) => String(one).includes(raw)))
+            ).toBe(true)
+        } finally {
+            console.mockRestore()
+        }
+
+        const lines = center.state.log.map((line) => line.text)
+        expect(lines).toContain(`Deploy failed: ${DEPLOY_FAILED}`)
+        expect(lines.join('\n')).not.toContain(raw)
+    }, 60_000)
 
     test('the messages of a push with no known result name no internal term', () => {
         const internal = /takedown|--|marker|commit|manifest|public_note|revision/iu
