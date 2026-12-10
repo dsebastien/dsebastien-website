@@ -105,7 +105,8 @@ const trail = noteTrail({ name: header.heading, path: note.path }, hub)
 // The parts of the shared script (issue 232), each on the pages that need it,
 // as the inline scripts were: the panel and the bar of the current section,
 // an old hash, the controls of the title band (the reader mode and the sheets
-// of a phone), the ad clicks, and the player of the video cards (CARD-09).
+// of a phone), the ad clicks, the player of the video cards (CARD-09), and
+// the copy of a section link (issue 221).
 const parts: PagePart[] = [
     ...(properties.length > 0 ? (['properties'] as const) : []),
     ...(body.outline !== undefined ? (['section-bar'] as const) : []),
@@ -113,7 +114,8 @@ const parts: PagePart[] = [
     'reader',
     'note-sheets',
     ...(ad.length > 0 ? (['cta'] as const) : []),
-    ...(body.videos === true ? (['video-player'] as const) : [])
+    ...(body.videos === true ? (['video-player'] as const) : []),
+    ...(body.sectionLinks === true ? (['section-links'] as const) : [])
 ]
 ---
 
@@ -440,6 +442,9 @@ const parts: PagePart[] = [
             )}
         </div>
     </div>
+    {/* The line that says that a section link was copied (issue 221): a live region, */}
+    {/* empty until a copy, outside the text, whose paint is contained. */}
+    {body.sectionLinks === true && <p class='copied' role='status' data-copied />}
     {(music.diagrams || music.tabs) && <Music properties={musicProperties(data)} />}
     {/* The newsletter bar, on note pages only (NEWS-01). */}
     <NewsletterBar />

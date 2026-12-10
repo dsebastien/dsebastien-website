@@ -956,3 +956,85 @@ describe('the newsletter bar in a browser', () => {
         await context.close()
     }, 20_000)
 })
+
+// Issue 221: each heading of a note ends with a plain link to its section; a
+// click also copies the address of the section, with no query, and says so.
+describe('the section links of a note page in a browser', () => {
+    test('a click goes to the section and copies its address with no query', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN })
+        const page = await context.newPage()
+        const path = pathOf(BUDGET_SAMPLE.long)
+        await page.goto(`${ORIGIN}${path}?from=a-list`)
+        const heading = page.locator('[data-note-body] > h2[id]').nth(2)
+        const id = await heading.getAttribute('id')
+        const link = heading.locator('a.section-link')
+        expect(await link.getAttribute('href')).toBe(`#${encodeURIComponent(id ?? '')}`)
+        // With a mouse, the icon shows under the pointer only.
+        expect(await link.evaluate((element) => getComputedStyle(element).opacity)).toBe('0')
+        await heading.hover()
+        expect(await link.evaluate((element) => getComputedStyle(element).opacity)).toBe('1')
+        await link.click()
+        await page.locator('[data-copied]').getByText('Link copied').waitFor({ timeout: 5_000 })
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+            `${ORIGIN}${path}#${id ?? ''}`
+        )
+        expect(new URL(page.url()).hash).toBe(`#${id ?? ''}`)
+        // The heading comes under the header (a smooth scroll for a reader who accepts motion).
+        await page.waitForFunction(
+            (target) => {
+                const top = document.getElementById(target)?.getBoundingClientRect().top ?? -1
+                return top >= 0 && top < 200
+            },
+            id ?? '',
+            { timeout: 5_000 }
+        )
+        // The line empties after two seconds.
+        await page.waitForFunction(
+            () => document.querySelector('[data-copied]')?.textContent === '',
+            undefined,
+            { timeout: 5_000 }
+        )
+        expect(traffic.violations).toEqual([])
+        expect(traffic.refused).toEqual([])
+        await context.close()
+    }, 30_000)
+
+    test('with no script, on a phone, each heading of the note has its link, which leads to it', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true, scripts: false })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(BUDGET_SAMPLE.long)}`)
+        const headings = await page.evaluate(() =>
+            [
+                ...document.querySelectorAll('[data-note-body] > :is(h1, h2, h3, h4, h5, h6)[id]')
+            ].map((heading) => {
+                const link = heading.querySelector('a.section-link')
+                const box = link?.getBoundingClientRect()
+                return {
+                    id: heading.id,
+                    href: link?.getAttribute('href'),
+                    last: [
+                        heading.lastElementChild,
+                        heading.lastElementChild?.lastElementChild
+                    ].includes(link),
+                    opacity: link === null ? '' : getComputedStyle(link).opacity,
+                    size: box === undefined ? 0 : Math.min(box.width, box.height)
+                }
+            })
+        )
+
+        expect(headings.length).toBeGreaterThan(20)
+        for (const heading of headings) {
+            expect(heading.href).toBe(`#${encodeURIComponent(heading.id)}`)
+            expect(heading.last).toBe(true)
+            expect(heading.opacity).toBe('1')
+            expect(heading.size).toBeGreaterThanOrEqual(44)
+        }
+        const last = headings.at(-1)
+        await page.locator(`[id="${last?.id ?? ''}"] a.section-link`).tap()
+        expect(new URL(page.url()).hash).toBe(`#${last?.id ?? ''}`)
+        await context.close()
+    }, 30_000)
+})

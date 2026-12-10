@@ -318,6 +318,10 @@ The folding block of a note page that shows the properties of the note.
 **Outline**:
 The list of the headings of a note on its page, each one a link to its heading.
 
+**Section link**:
+The small link icon at the end of a heading of a note on its page: a link to that heading, whose address a click also copies.
+_Avoid_: anchor, permalink
+
 **Type hub**:
 The generated page that lists all published notes of one note type.
 

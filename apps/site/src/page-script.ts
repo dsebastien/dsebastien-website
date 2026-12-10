@@ -12,6 +12,7 @@ import { noteSheetsScript } from './note-sheets.ts'
 import { propertiesScript } from './properties-panel.ts'
 import { readerScript } from './reader.ts'
 import { oldAnchorScript } from './rendering/anchors.ts'
+import { sectionLinkScript } from './rendering/section-links.ts'
 import { sectionBarScript } from './section-bar.ts'
 
 // The shared script of the pages (issue 232): the scripts that need not run
@@ -41,6 +42,7 @@ export const PAGE_PARTS = [
     'note-sheets',
     'cta',
     'video-player',
+    'section-links',
     'list-view',
     'mode-switch'
 ] as const
@@ -59,6 +61,7 @@ export const PART_SCRIPTS: Readonly<Record<PagePart, string>> = {
     'note-sheets': noteSheetsScript,
     'cta': ctaScript,
     'video-player': videoPlayerScript,
+    'section-links': sectionLinkScript,
     'list-view': listViewScript,
     'mode-switch': modeSwitchScript
 }

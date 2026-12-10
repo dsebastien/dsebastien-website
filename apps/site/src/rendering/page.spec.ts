@@ -998,6 +998,12 @@ describe('page of a note', () => {
     }
     const pageOf = (markup: string, ...others: SiteNote[]): ReturnType<SitePages['page']> =>
         new SitePages([note('Self.md', markup, LINKS, FILES), ...others]).page('Self.md')
+    /** The section link of a heading (issue 221). */
+    const LINK = (href: string, text: string): string =>
+        `<a class="section-link" href="#${href}" aria-label="Link to the section ${text}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></a>`
+    /** The last word of a heading with its section link. */
+    const linked = (href: string, word: string, text = word): string =>
+        `<span class="section-link-end">${word}${LINK(href, text)}</span>`
     const image = (name: string): string =>
         `<note-link data-link="${name}" data-embed="">${name}</note-link>`
 
@@ -1010,9 +1016,46 @@ describe('page of a note', () => {
 
     test('keeps an H1 that is not at the top, and a first heading of another level', () => {
         expect(pageOf('<p>Intro.</p>\n<h1 id="later">Later</h1>')).toEqual({
-            html: '<p>Intro.</p>\n<h1 id="later">Later</h1>'
+            html: `<p>Intro.</p>\n<h1 id="later">${linked('later', 'Later')}</h1>`,
+            sectionLinks: true
         })
-        expect(pageOf('<h2 id="part">Part</h2>')).toEqual({ html: '<h2 id="part">Part</h2>' })
+        expect(pageOf('<h2 id="part">Part</h2>')).toEqual({
+            html: `<h2 id="part">${linked('part', 'Part')}</h2>`,
+            sectionLinks: true
+        })
+    })
+
+    // Issue 221: each heading of the note itself ends with a plain link to its
+    // id, glued to its last word, and adds no text to the heading.
+    test('ends each heading of the note with a link to its section, glued to its last word', () => {
+        const page = pageOf(
+            '<h1 id="self">Self</h1><h2 id="soil-and-water">Soil and water</h2><h3 id="clay">Clay <em>beds</em></h3><h4 id="sur-lîle">Sur l’île </h4><h5 id="empty"></h5>'
+        )
+
+        expect(page.sectionLinks).toBe(true)
+        expect(page.html).toBe(
+            `<h2 id="soil-and-water">Soil and ${linked('soil-and-water', 'water', 'Soil and water')}</h2>` +
+                `<h3 id="clay">Clay <em>beds</em>${LINK('clay', 'Clay beds')}</h3>` +
+                `<h4 id="sur-lîle">Sur ${linked('sur-l%C3%AEle', 'l’île', 'Sur l’île')}</h4>` +
+                `<h5 id="empty">${LINK('empty', '')}</h5>`
+        )
+        const outlined = pageOf('<h2 id="a">A</h2><h2 id="b">B</h2><h3 id="c">C c</h3>')
+        expect(outlined.outline).toEqual([
+            { depth: 0, text: 'A', id: 'a' },
+            { depth: 0, text: 'B', id: 'b' },
+            { depth: 1, text: 'C c', id: 'c' }
+        ])
+    })
+
+    test('gives no link to a heading of an embed, of a quote or of a callout, or with no id', () => {
+        const guide = note('Guide.md', '<h1 id="guide">Guide</h1><h2 id="spring">Spring</h2>')
+        const page = pageOf(
+            '<p><note-link data-link="Guide" data-embed="">Guide</note-link></p><blockquote><h2 id="quoted">Quoted</h2></blockquote><h2>No id</h2>',
+            guide
+        )
+
+        expect(page.html).not.toContain('section-link')
+        expect(page.sectionLinks).toBeUndefined()
     })
 
     // The embeds hold no H1 (R58): the headings of an embed go one level down

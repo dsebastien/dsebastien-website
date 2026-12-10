@@ -10,6 +10,7 @@ import { headingFor, type Heading } from './anchors.ts'
 import { linkContextsOf, type LinkContext } from './backlinks.ts'
 import { decode, MARK } from './mark.ts'
 import { CANVAS_EMBED, isOutsideText, textPartOf } from './outside-text.ts'
+import { addSectionLinks } from './section-links.ts'
 
 // The page step (BUILD-04, BUILD-05, REN-01, REN-04 of the spec): the markup
 // of a note, which Astro keeps between two builds, with each mark resolved in
@@ -208,6 +209,8 @@ export interface NotePage {
     outline?: OutlineItem[]
     /** True when the body has a video card with a player: the page then has the script of the player. */
     videos?: true
+    /** True when a heading of the body has its section link (issue 221): the page then has the script of the copy. */
+    sectionLinks?: true
 }
 
 /** What a note card shows of its note (CARD-03). */
@@ -660,7 +663,8 @@ export class SitePages {
      * The body of the page of a published note (issue 47). The H1 at the top
      * of the note leaves the body: the title band shows it, with its id (R58).
      * The first image of the page loads at once with a high priority, and the
-     * others stay lazy (PERF-25).
+     * others stay lazy (PERF-25). Each heading of the note itself ends with its
+     * section link (issue 221, `section-links.ts`), after the outline read it.
      */
     page(vaultPath: string): NotePage {
         const tree = this.#tree(vaultPath)
@@ -677,10 +681,12 @@ export class SitePages {
             image.properties['fetchPriority'] = 'high'
         }
         const outline = outlineOf(tree.children)
+        const sectionLinks = addSectionLinks(tree.children, headingText)
         return {
             ...(heading === undefined ? {} : { heading }),
             html: toHtml(tree),
             ...(outline === undefined ? {} : { outline }),
+            ...(sectionLinks ? { sectionLinks: true as const } : {}),
             ...(holdsVideo(tree.children) ? { videos: true as const } : {})
         }
     }

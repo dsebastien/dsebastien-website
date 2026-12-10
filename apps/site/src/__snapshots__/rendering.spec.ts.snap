@@ -43,7 +43,7 @@ exports[`rendering of the Markdown forms on the site wikilink-duplicate-name: A 
 exports[`rendering of the Markdown forms on the site wikilink-own-heading: A wikilink to a heading of the note itself leads to that heading on the page. 1`] = `
 "
 <p>Jump to <a href="#harvest">Harvest</a>.</p>
-<h2 id="harvest">Harvest</h2>
+<h2 id="harvest"><span class="section-link-end">Harvest<a class="section-link" href="#harvest" aria-label="Link to the section Harvest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></a></span></h2>
 <p>Pick the beans when they snap.</p>"
 `;
 
@@ -346,11 +346,11 @@ exports[`rendering of the Markdown forms on the site properties: The properties 
 exports[`rendering of the Markdown forms on the site headings-same-text: Two headings with the same text get distinct, stable ids; a link to the second one names its parent heading (\`#Autumn#Tasks\`) and reaches that heading, the form that the current site reads (URL-14, OPEN-15). 1`] = `
 "
 <p>Jump to the <a href="#autumn-tasks">Autumn > Tasks</a>.</p>
-<h2 id="spring">Spring</h2>
-<h3 id="tasks">Tasks</h3>
+<h2 id="spring"><span class="section-link-end">Spring<a class="section-link" href="#spring" aria-label="Link to the section Spring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></a></span></h2>
+<h3 id="tasks"><span class="section-link-end">Tasks<a class="section-link" href="#tasks" aria-label="Link to the section Tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></a></span></h3>
 <p>Sow the peas.</p>
-<h2 id="autumn">Autumn</h2>
-<h3 id="autumn-tasks">Tasks</h3>
+<h2 id="autumn"><span class="section-link-end">Autumn<a class="section-link" href="#autumn" aria-label="Link to the section Autumn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></a></span></h2>
+<h3 id="autumn-tasks"><span class="section-link-end">Tasks<a class="section-link" href="#autumn-tasks" aria-label="Link to the section Tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></a></span></h3>
 <p>Plant the garlic.</p>"
 `;
 

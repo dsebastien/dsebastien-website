@@ -550,6 +550,48 @@
         @apply mt-8 text-xl font-semibold lg:scroll-mt-24;
     }
 
+    /* The section link at the end of a heading of the note (issue 221): a
+       quiet icon that sticks to the last word. With a mouse it shows under
+       the pointer and with the focus; on a touch screen it always shows, with
+       a target of 44 px whose negative margins keep the height of the line. */
+    .note-text .section-link-end {
+        @apply whitespace-nowrap;
+    }
+
+    .note-text a.section-link {
+        @apply ml-1.5 inline-flex h-[1em] w-[1em] items-center justify-center rounded-control align-middle text-muted no-underline transition-colors any-pointer-coarse:-my-3 any-pointer-coarse:ml-0 any-pointer-coarse:h-11 any-pointer-coarse:w-11;
+    }
+
+    .note-text a.section-link svg {
+        @apply h-[0.65em] w-[0.65em];
+    }
+
+    .note-text a.section-link:hover {
+        @apply text-link;
+    }
+
+    @media (hover: hover) and (not (any-pointer: coarse)) {
+        .note-text a.section-link {
+            @apply opacity-0;
+        }
+
+        .note-text :is(h1, h2, h3, h4, h5, h6):hover a.section-link,
+        .note-text a.section-link:focus-visible {
+            @apply opacity-100;
+        }
+    }
+
+    /* The line that says that a section link was copied (issue 221), above
+       the newsletter bar, for two seconds. Empty, it shows nothing, and stays
+       a live region for a screen reader. */
+    .copied {
+        @apply pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-pill border border-border-strong bg-surface-elevated px-4 py-2 text-sm font-semibold text-primary shadow-card;
+    }
+
+    .copied:empty {
+        @apply opacity-0;
+    }
+
     .note-text ul {
         @apply list-disc space-y-2 pl-6 marker:text-secondary-text;
     }
