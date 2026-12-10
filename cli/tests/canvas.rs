@@ -529,15 +529,22 @@ fn an_unpublish_removes_the_cleaned_canvas_and_keeps_the_entry_as_unpublished() 
 }
 
 #[test]
-fn a_takedown_removes_the_cleaned_canvas_and_its_entry() {
+fn a_takedown_removes_the_cleaned_canvas_and_leaves_a_gone_entry() {
     let setup = set_up();
     setup.apply(&setup.plan(&[BOARD]), TIME);
+    let published = setup.entry_of(BOARD).expect("the entry");
 
     let report = setup.takedown(BOARD);
 
     assert_eq!(strings(&report["takenDown"]), [BOARD]);
     assert!(!setup.copy.join("canvases").join(BOARD).exists());
-    assert!(setup.entry_of(BOARD).is_none());
+    // Its paths only (issue 224): the address of the canvas answers 410.
+    let gone = setup.entry_of(BOARD).expect("the gone entry");
+    assert_eq!(gone["state"], "unpublished");
+    assert_ne!(gone["id"], published["id"]);
+    assert!(gone.get("aliases").is_none());
+    assert_eq!(gone["links"], serde_json::json!([]));
+    assert_eq!(gone["attachments"], serde_json::json!([]));
 }
 
 #[test]

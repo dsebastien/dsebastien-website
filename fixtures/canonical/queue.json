@@ -1978,7 +1978,7 @@
                 },
                 {
                     "do": "publish",
-                    "why": "the forced removal deletes the manifest entries, so the addresses of the three notes answer 404, as after a takedown (URL-28)",
+                    "why": "the forced removal deletes the manifest entries, so the addresses of the three notes answer 404 (URL-28); a takedown leaves a gone entry instead (issue 224)",
                     "selection": {
                         "hold": [],
                         "include": [],
@@ -5845,13 +5845,14 @@
                 },
                 {
                     "do": "expect",
-                    "why": "the note is gone from the content store with its entry; the shared file stays; the other note is as it was published",
+                    "why": "the note is gone from the content store; its gone entry under a new id holds its paths only, so its addresses answer 410 (issue 224); the shared file stays; the other note is as it was published",
                     "vault": {
                         "Notes/Plan.md": "# Plan\n\nThe [list](../Files/only.txt) and the [shared list](../Files/shared.txt).\n"
                     },
                     "store": {
                         "notes/Notes/Plan.md": null,
                         "manifest/1e82c8e2a992d3fb.json": null,
+                        "manifest/8d878950e4169946.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:289bb04a224328b1d89636950266968fee9d709054e3519bb1acd23e33ad1f79\",\n  \"cleaningVersion\": 5,\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [],\n  \"id\": \"8d878950e4169946\",\n  \"lastPublished\": \"2031-06-01T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Notes/Plan.md\",\n  \"sourceHash\": \"sha256:289bb04a224328b1d89636950266968fee9d709054e3519bb1acd23e33ad1f79\",\n  \"state\": \"unpublished\"\n}\n",
                         "notes/Notes/Shed.md": "# Shed\n\nThe [shared list](../Files/shared.txt).\n"
                     },
                     "attachmentStorage": {
@@ -5891,6 +5892,7 @@
                         "technicalUpdates": [],
                         "toRemove": [],
                         "unchanged": [],
+                        "unpublished": ["Notes/Plan.md"],
                         "unpublishedUnderGuard": [],
                         "pairings": [],
                         "renamed": [],
@@ -5900,8 +5902,8 @@
                 },
                 {
                     "do": "takedown",
-                    "why": "a note with no manifest entry cannot be taken down: a mistake in a path must not look like a takedown that worked",
-                    "paths": ["Notes/Plan.md"],
+                    "why": "a path with no manifest entry cannot be taken down: a mistake in a path must not look like a takedown that worked (a note taken down keeps its gone entry, issue 224)",
+                    "paths": ["Notes/Never.md"],
                     "time": "2031-06-02T08:00:00Z",
                     "refused": true,
                     "says": "is the path of no manifest entry"
@@ -6296,7 +6298,7 @@
                 },
                 {
                     "do": "takedown",
-                    "why": "the unpublished note and the note under a guard leave the manifest; the note in the folder of the deny list is never written",
+                    "why": "the unpublished note and the note under a guard leave the manifest, each with a gone entry in its place (issue 224); the note in the folder of the deny list is never written",
                     "paths": ["Notes/Old.md", "Drafts/Idea.md", "Notes/Old.md"],
                     "time": "2031-06-03T08:00:00Z",
                     "report": {
@@ -6323,7 +6325,7 @@
                 },
                 {
                     "do": "status",
-                    "why": "the note under the guard has no entry any more: it is in no list",
+                    "why": "the note under the guard has a gone entry only: it waits for its forced removal, as any unpublished note under a guard",
                     "queue": {
                         "behind": 0,
                         "changed": ["Notes/Kept.md"],
@@ -6338,7 +6340,8 @@
                         "technicalUpdates": [],
                         "toRemove": [],
                         "unchanged": [],
-                        "unpublishedUnderGuard": [],
+                        "unpublished": ["Drafts/Idea.md", "Notes/Old.md"],
+                        "unpublishedUnderGuard": ["Drafts/Idea.md"],
                         "pairings": [],
                         "renamed": [],
                         "movedEdited": [],
@@ -6517,7 +6520,7 @@
                 },
                 {
                     "do": "status",
-                    "why": "the note has no entry",
+                    "why": "the note has a gone entry only (issue 224)",
                     "queue": {
                         "behind": 0,
                         "changed": [],
@@ -6532,6 +6535,7 @@
                         "technicalUpdates": [],
                         "toRemove": [],
                         "unchanged": [],
+                        "unpublished": ["Notes/Plan.md"],
                         "unpublishedUnderGuard": [],
                         "pairings": [],
                         "renamed": [],
@@ -6554,24 +6558,31 @@
                 },
                 {
                     "do": "takedown",
-                    "why": "the author runs the takedown again: it cleans the attachment storage first, then says that the note has no entry any more",
+                    "why": "the author runs the takedown again: it cleans the attachment storage first, then writes the gone entry of the note again (issue 224) and removes the property",
                     "paths": ["Notes/Plan.md"],
                     "time": "2031-06-05T08:00:00Z",
-                    "refused": true,
-                    "says": "is the path of no manifest entry"
+                    "report": {
+                        "attachmentsDeleted": [
+                            "3956f6fe324e4dcddddb0c09d36f37c8b50acfc2dda4d1bf9b41c49be83e69eb"
+                        ],
+                        "propertyRemoved": ["Notes/Plan.md"],
+                        "storageWarnings": [],
+                        "takenDown": ["Notes/Plan.md"],
+                        "warnings": []
+                    }
                 },
                 {
                     "do": "expect",
-                    "why": "the file that no published note uses left the storage, also when the takedown stopped on the path",
+                    "why": "the file that no published note uses left the storage, and the property left the note",
                     "vault": {
-                        "Notes/Plan.md": "---\npublic_note: true\n---\n# Plan\n\nThe [list](../Files/only.txt).\n"
+                        "Notes/Plan.md": "# Plan\n\nThe [list](../Files/only.txt).\n"
                     },
                     "store": {},
                     "attachmentStorage": {}
                 },
                 {
                     "do": "publish",
-                    "why": "the next publication corrects the property",
+                    "why": "the next publication owes the correction of the property, which the takedown made already",
                     "selection": {
                         "hold": [],
                         "include": [],
@@ -6583,7 +6594,7 @@
                         "attachmentsUploaded": [],
                         "failed": [],
                         "forcedRemoved": [],
-                        "propertyRemoved": ["Notes/Plan.md"],
+                        "propertyRemoved": [],
                         "propertySet": [],
                         "published": [],
                         "removed": [],
@@ -14069,6 +14080,7 @@
                         "technicalUpdates": [],
                         "toRemove": [],
                         "unchanged": [],
+                        "unpublished": ["Note.md"],
                         "unpublishedUnderGuard": []
                     }
                 }
@@ -14557,7 +14569,7 @@
                 },
                 {
                     "do": "status",
-                    "why": "no held update is left, and the note that was taken down is a candidate",
+                    "why": "no held update is left, and the note that was taken down is a candidate, with its gone entry (issue 224)",
                     "queue": {
                         "changed": [],
                         "missing": [],
@@ -14566,6 +14578,7 @@
                         "toRemove": [],
                         "unchanged": ["A2.md", "C2.md"],
                         "behind": 0,
+                        "unpublished": ["B2.md"],
                         "unpublishedUnderGuard": [],
                         "pairings": [],
                         "renamed": [],

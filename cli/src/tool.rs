@@ -3480,9 +3480,11 @@ fn take_down_locked(
         &content_file_of,
         &|file, _| taken_down.contains(file),
     )?;
-    let rewritten = rewrite_files(&rewrites)?;
+    let mut rewritten = rewrite_files(&rewrites)?;
+    rewritten.extend(gone_files(named, &manifest, run.time)?);
     paths.extend(rewritten.iter().map(|file| file.path.clone()));
     sort_by_code_point(&mut paths);
+    paths.dedup();
     // The id names the takedown in the journal and in the message of its
     // commit, so a recovery finds the commit. It is outside the parity rule.
     let id = sha256_hex(&canonical(
@@ -3550,6 +3552,52 @@ fn take_down_locked(
         .store
         .save_journal(&journal_text(&RunJournal::Correct)?)?;
     after_push(device, storage, manifest, named, owed, early)
+}
+
+/// The entry that a takedown leaves for a note (issue 224, R65): its paths
+/// only, so that its addresses answer the gone page, with no alias, no link,
+/// no attachment, no note type, no original and no fingerprint. It has a new
+/// id, from its path and the time of the takedown, so that the deploy sees
+/// the entry of the note leave and deletes its files at once.
+fn gone_entry(entry: &ManifestEntry, time: &str) -> ManifestEntry {
+    ManifestEntry {
+        aliases: entry.aliases.as_ref().map(|_| Vec::new()),
+        attachments: Vec::new(),
+        cleaned_hash: entry.cleaned_hash.clone(),
+        cleaning_version: entry.cleaning_version,
+        fingerprints: None,
+        first_published: entry.first_published.clone(),
+        former_paths: entry.former_paths.clone(),
+        id: note_id(&entry.path, time),
+        last_published: entry.last_published.clone(),
+        links: Vec::new(),
+        note_type: None,
+        original: None,
+        path: entry.path.clone(),
+        source_hash: entry.source_hash.clone(),
+        state: State::Unpublished,
+        update_held: false,
+    }
+}
+
+/// The gone entry of each named note (issue 224, R65): its addresses answer
+/// the gone page, and nothing else of it stays.
+fn gone_files(
+    named: &[String],
+    manifest: &BTreeMap<String, ManifestEntry>,
+    time: &str,
+) -> Result<Vec<StoreFile>, String> {
+    let mut files = Vec::new();
+    for path in named {
+        if let Some(entry) = manifest.get(path) {
+            let gone = gone_entry(entry, time);
+            files.push(StoreFile {
+                path: manifest_file(&gone.id),
+                text: Some(canonical(&to_value(&gone)?)?),
+            });
+        }
+    }
+    Ok(files)
 }
 
 /// Removes the files of a takedown from the copy, and commits and pushes the

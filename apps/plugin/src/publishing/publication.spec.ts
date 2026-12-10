@@ -14,6 +14,7 @@ import {
     type TestStores
 } from '@dsebastien-website/testing'
 import { nodeDevice } from './node/device.ts'
+import { noteId } from './manifest.ts'
 import { plan, publish, status, takedown, unlock } from './tool.ts'
 import type { Device, Vault } from './ports.ts'
 
@@ -862,6 +863,7 @@ describe('a push whose answer was lost', () => {
 // nothing taken down when the copy is behind or the push is refused.
 describe('takedown', () => {
     const LATER = { ...RUN, time: '2031-04-02T08:00:00Z' }
+    const GONE_ID = noteId(NOTE, LATER.time)
 
     test('removes the note and its entry in one commit, which names the takedown', async () => {
         await using stores = await makeTestStores()
@@ -885,11 +887,39 @@ describe('takedown', () => {
                 .replace(/^Plan: [0-9a-f]{16}$/mu, 'Plan: <id>')
                 .replace(/^Seal: [0-9a-f]{64}$/mu, 'Seal: <seal>')
         ).toBe(
-            `Takedown: 1 note\n\nDevice: garden-shed\nFace: plugin\nPlan: <id>\nSeal: <seal>\n\n\nD\tmanifest/${NOTE_ID}.json\nD\tnotes/${NOTE}`
+            `Takedown: 1 note\n\nDevice: garden-shed\nFace: plugin\nPlan: <id>\nSeal: <seal>\n\n\nD\tmanifest/${NOTE_ID}.json\nA\tmanifest/${GONE_ID}.json\nD\tnotes/${NOTE}`
         )
         expect(await git(...remote, 'ls-tree', '-r', '--name-only', 'main')).toBe(
-            'configuration.json\nedits.json'
+            `configuration.json\nedits.json\nmanifest/${GONE_ID}.json`
         )
+        // The entry that stays gives the gone page to the addresses of the
+        // note (issue 224): its paths only, no title, no property, no text.
+        const gone = JSON.parse(
+            await git(...remote, 'show', `main:manifest/${GONE_ID}.json`)
+        ) as Record<string, unknown>
+        expect(gone).toMatchObject({
+            aliases: [],
+            attachments: [],
+            formerPaths: [],
+            id: GONE_ID,
+            links: [],
+            path: NOTE,
+            state: 'unpublished'
+        })
+        expect(Object.keys(gone).sort()).toEqual([
+            'aliases',
+            'attachments',
+            'cleanedHash',
+            'cleaningVersion',
+            'firstPublished',
+            'formerPaths',
+            'id',
+            'lastPublished',
+            'links',
+            'path',
+            'sourceHash',
+            'state'
+        ])
         expect(await exists(join(setup.copy, '.git', 'vault-publish', 'journal.json'))).toBe(false)
         expect(await exists(join(setup.copy, '.git', 'vault-publish', 'lock'))).toBe(false)
     })

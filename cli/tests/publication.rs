@@ -1698,14 +1698,56 @@ fn a_takedown_removes_the_note_and_its_entry_in_one_commit_which_names_the_taked
     );
     let id = lines[4].strip_prefix("Plan: ").expect("the line Plan:");
     assert!(id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    // The entry that stays gives the gone page to the addresses of the note
+    // (issue 224): a new id, its paths only, no title, no property, no text.
+    let gone_file = files
+        .lines()
+        .find_map(|line| line.strip_prefix("A\t"))
+        .expect("the gone entry is added")
+        .to_owned();
     assert_eq!(
         files,
-        format!("D\tmanifest/{NOTE_ID}.json\nD\tnotes/{NOTE}")
+        format!("D\tmanifest/{NOTE_ID}.json\nA\t{gone_file}\nD\tnotes/{NOTE}")
     );
     assert_eq!(
         git(&["--git-dir", remote, "ls-tree", "-r", "--name-only", "main"]),
-        "configuration.json\nedits.json"
+        format!("configuration.json\nedits.json\n{gone_file}")
     );
+    let gone: serde_json::Value = serde_json::from_str(&git(&[
+        "--git-dir",
+        remote,
+        "show",
+        &format!("main:{gone_file}"),
+    ]))
+    .expect("the gone entry is JSON");
+    assert_eq!(
+        gone_file,
+        format!("manifest/{}.json", gone["id"].as_str().unwrap_or(""))
+    );
+    assert_ne!(gone["id"], serde_json::json!(NOTE_ID));
+    let keys: Vec<&String> = gone.as_object().expect("an object").keys().collect();
+    assert_eq!(
+        keys,
+        [
+            "aliases",
+            "attachments",
+            "cleanedHash",
+            "cleaningVersion",
+            "firstPublished",
+            "formerPaths",
+            "id",
+            "lastPublished",
+            "links",
+            "path",
+            "sourceHash",
+            "state"
+        ]
+    );
+    for key in ["aliases", "attachments", "formerPaths", "links"] {
+        assert_eq!(gone[key], serde_json::json!([]), "{key}");
+    }
+    assert_eq!(gone["path"], serde_json::json!(NOTE));
+    assert_eq!(gone["state"], serde_json::json!("unpublished"));
     let local = setup.copy.join(".git").join("vault-publish");
     assert!(!local.join("journal.json").exists());
     assert!(!local.join("lock").exists());

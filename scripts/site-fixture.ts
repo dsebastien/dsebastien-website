@@ -57,7 +57,7 @@ try {
     })
     console.error(`The site of the fixture vault is on ${site.url} (Ctrl+C stops it).`)
     console.error(`  the gone page (410): ${site.url}${canonicalPath(GONE_NOTE)}`)
-    console.error(`  a note taken down (404): ${site.url}${canonicalPath(TAKEN_DOWN_NOTE)}`)
+    console.error(`  a note taken down (410): ${site.url}${canonicalPath(TAKEN_DOWN_NOTE)}`)
     console.error(
         `  the old address of a note that moved (301): ${site.url}${canonicalPath(MOVED_NOTE.from)}`
     )

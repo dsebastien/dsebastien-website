@@ -30,7 +30,7 @@ import { writeReleaseVariants } from '../apps/site/worker/image-variants.ts'
 // publication moves one more invented note into another folder, as the
 // rename journal of the plugin records it, so that its old address answers
 // 301 to its new one. One more invented note is taken down, with the sound
-// file that only it uses, so that its address answers 404.
+// file that only it uses: its address answers 410 too (issue 224).
 
 const SITE = fileURLToPath(new URL('../apps/site', import.meta.url))
 

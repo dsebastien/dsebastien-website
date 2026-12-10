@@ -116,11 +116,11 @@ _Avoid_: scan (the part of a check that reads the notes), refresh (the button th
 To remove a published note from the site through a normal publication.
 
 **Takedown**:
-The immediate and complete removal of a published or unpublished note and of everything derived from it, with no plan. Its addresses answer 404. Its push removes the note from the content store; the deploy with `--takedown` that follows completes it on the site and in the object storage. Until a release that holds it is live, a marker keeps the takedown waiting, and every deploy runs with `--takedown`. In the publication center, the author ticks it on the row of a published note ("Remove from the site"), and the click on Publish does it in the same run as the additions and the updates (a removal, ADR 0014).
-_Avoid_: unpublish (which leaves an answer 410)
+The immediate and complete removal of a published or unpublished note and of everything derived from it, with no plan. Its addresses (its path and its former paths) answer 410: the content store keeps a gone entry of the note, its paths only (issue 224). Its push removes the rest of the note from the content store; the deploy with `--takedown` that follows completes it on the site and in the object storage. Until a release that holds it is live, a marker keeps the takedown waiting, and every deploy runs with `--takedown`. In the publication center, the author ticks it on the row of a published note ("Remove from the site"), and the click on Publish does it in the same run as the additions and the updates (a removal, ADR 0014).
+_Avoid_: unpublish (which keeps the published version for a later publication)
 
 **Forced removal**:
-The removal of a published note that came under a guard. Every publication does it, whatever the author selects, and it removes everything as a takedown does.
+The removal of a published note that came under a guard. Every publication does it, whatever the author selects, and it removes everything, its entry too, so its addresses answer 404.
 
 **Content store**:
 The private snapshot of everything that is published: cleaned notes, attachments and the manifest, and the redirect list. The site is built from it.
@@ -227,8 +227,8 @@ _Avoid_: blog, Ghost site
 The function that turns a requested path into a canonical URL, a redirect, "gone", or "not found".
 
 **Gone page**:
-The page of the answer 410. Every address of a note that the author unpublished leads to it, unless a published note has the address. It shows nothing of the note.
-_Avoid_: 404 for an unpublished note (a takedown gives a 404)
+The page of the answer 410. Every address of a note that the author unpublished or removed leads to it, unless a published note has the address. It shows nothing of the note.
+_Avoid_: 404 for an unpublished or removed note (only a forced removal gives a 404)
 
 **Server error page**:
 The page of the answer 500. One file with no script, which shows also when another file of the release is missing.

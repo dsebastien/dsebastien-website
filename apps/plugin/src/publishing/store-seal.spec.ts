@@ -467,7 +467,8 @@ describe('the seal of the content store', () => {
         expect(refused).toStartWith(
             'the deploy builds only a state of the content store that the tool sealed'
         )
-        expect(refused).toContain(`"${OTHER}" (none to published)`)
+        // The takedown left a gone entry, which the revert made published again (issue 224).
+        expect(refused).toContain(`"${OTHER}" (unpublished to published)`)
     }, 60_000)
 })
 

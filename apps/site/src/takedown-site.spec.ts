@@ -247,20 +247,57 @@ describe('a takedown on the built site', () => {
         }
     })
 
-    test('answers 404 at every address of a note that was taken down, also of an unpublished one', async () => {
+    // A takedown leaves a gone entry (decision of the author of 2026-12-10,
+    // issue 224): the path and the former paths answer 410, as an unpublished
+    // note; its aliases are gone with the rest of the note, so they answer 404.
+    test('answers 410 at the addresses of a note that was taken down, also of an unpublished one', async () => {
         for (const path of [
             canonicalPath(COMPOST),
-            markdownPath(COMPOST),
-            '/Composting',
             canonicalPath(SOUND),
             canonicalPath(BARREL),
-            markdownPath(BARREL),
-            '/Water+butt',
             '/Rain+barrel'
         ]) {
+            expect((await get(after, path)).status, path).toBe(410)
+        }
+        for (const path of [markdownPath(COMPOST), markdownPath(BARREL)]) {
+            expect((await get(after, path)).status, path).not.toBe(200)
+        }
+        for (const path of ['/Composting', '/Water+butt']) {
             expect((await get(after, path)).status, path).toBe(404)
         }
     })
+
+    test('keeps of a note that was taken down its paths only in the content store', async () => {
+        const gone: Record<string, unknown>[] = []
+        for (const name of await readdir(join(contentStore, 'manifest'))) {
+            const text = await readFile(join(contentStore, 'manifest', name), 'utf8')
+            const entry = JSON.parse(text) as Record<string, unknown>
+            if ([COMPOST, SOUND, BARREL].includes(String(entry['path']))) {
+                gone.push(entry)
+                // No alias, no property, no title other than the path.
+                for (const word of ['Composting', 'Water butt', 'map-of-content', 'noteType']) {
+                    expect(text.includes(word), `${name}: ${word}`).toBe(false)
+                }
+            }
+        }
+        expect(gone.map((entry) => entry['path']).sort()).toEqual([COMPOST, SOUND, BARREL].sort())
+        for (const entry of gone) {
+            expect(entry).toMatchObject({
+                aliases: [],
+                attachments: [],
+                links: [],
+                state: 'unpublished'
+            })
+        }
+        // No file of the output names a gone entry, by its id or its vault path.
+        const files = await textFiles(ready(after).dir)
+        for (const [file, text] of files) {
+            for (const entry of gone) {
+                expect(text.includes(String(entry['id'])), file).toBe(false)
+                expect(text.includes(String(entry['path'])), file).toBe(false)
+            }
+        }
+    }, 60_000)
 
     // Another note has the file name of the note as its alias: a published note wins (R64).
     test('gives an address that another published note has to that note', async () => {

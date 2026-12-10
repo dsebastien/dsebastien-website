@@ -1087,7 +1087,7 @@
                     sub: 'What the author ticked, at the paths of the notes now',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'Starts the activity "publishing". The notes ticked for a removal leave first, as a takedown, in the same run; the deploy of their push waits for the push of the publication, so one deploy carries both. Until the push, Cancel stops the run before its commit and puts the copy back; after it, Cancel is the Stop of the deploy. A tick made during the run goes out in a publication that starts by itself at its end. What the author ticked comes from the lists and the ticks in memory, with the ticks that renames moved to the new paths. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
+                    what: 'Starts the activity "publishing". The notes ticked for a removal leave first, as a takedown, in the same run: each leaves a gone entry with its paths only, so its addresses answer 410; the deploy of their push waits for the push of the publication, so one deploy carries both. Until the push, Cancel stops the run before its commit and puts the copy back; after it, Cancel is the Stop of the deploy. A row changed during the run goes out alone, if still ticked, in a publication that starts by itself at its end. What the author ticked comes from the lists and the ticks in memory, with the ticks that renames moved to the new paths. A publication from the last known lists is refused. While Obsidian indexes the notes, the whole try waits 30 s and starts again, up to 10 minutes.',
                     why: 'R140 (issue 223): what the author ticks is published, as it is at the click. Rule 23 (issue 219).',
                     code: [
                         'apps/plugin/src/app/view.ts, line 1394',
@@ -1808,7 +1808,7 @@
                     sub: 'DEPLOY-RESULT, then the takedowns are refreshed',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'The plugin reads the last line of the output, shows the deploy report (apart from the publication report) and refreshes the state of the takedowns. A failed deploy never undoes the publication.',
+                    what: 'The plugin reads the last line of the output, shows the deploy report in plain words, the raw error and warnings in the console only (apart from the publication report) and refreshes the state of the takedowns. A failed deploy never undoes the publication.',
                     why: 'PUB-42: the publication is done at the push.',
                     code: [
                         'apps/plugin/src/app/center.ts, #startDeploy (lines 1667-1693)',

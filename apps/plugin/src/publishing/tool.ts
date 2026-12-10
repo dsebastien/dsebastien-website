@@ -1949,6 +1949,30 @@ function filesOfNote(path: string, id: string): readonly [string, string] {
 }
 
 /**
+ * The entry that a takedown leaves for a note (issue 224, R65): its paths
+ * only, so that its addresses answer the gone page, with no alias, no link,
+ * no attachment, no note type, no original and no fingerprint. It has a new
+ * id, from its path and the time of the takedown, so that the deploy sees
+ * the entry of the note leave and deletes its files at once.
+ */
+function goneEntry(entry: ManifestEntry, time: string): ManifestEntry {
+    return {
+        ...(entry.aliases === undefined ? {} : { aliases: [] }),
+        attachments: [],
+        cleanedHash: entry.cleanedHash,
+        cleaningVersion: entry.cleaningVersion,
+        firstPublished: entry.firstPublished,
+        formerPaths: entry.formerPaths,
+        id: noteId(entry.path, time),
+        lastPublished: entry.lastPublished,
+        links: [],
+        path: entry.path,
+        sourceHash: entry.sourceHash,
+        state: 'unpublished'
+    }
+}
+
+/**
  * The keys of the attachments of the published entries of a manifest, with
  * no guard check: a takedown reads no file of the vault.
  */
@@ -3012,11 +3036,17 @@ async function takeDownLocked(
     const rewrites = await canvasRewrites(device, manifest, takenDown, contentFileOf, (file) =>
         Promise.resolve(takenDown.has(file))
     )
+    // Each note leaves a gone entry (issue 224, R65): its addresses answer
+    // the gone page, and nothing else of it stays.
+    const gone = entries.map((entry) => goneEntry(entry, run.time))
     const paths = sortByCodePoint([
-        ...entries.flatMap((entry) => filesOfNote(entry.path, entry.id)),
-        ...rewrites.flatMap((rewrite) => [
-            contentFileOf(rewrite.path),
-            manifestFile(rewrite.entry.id)
+        ...new Set([
+            ...entries.flatMap((entry) => filesOfNote(entry.path, entry.id)),
+            ...gone.map((entry) => manifestFile(entry.id)),
+            ...rewrites.flatMap((rewrite) => [
+                contentFileOf(rewrite.path),
+                manifestFile(rewrite.entry.id)
+            ])
         ])
     ])
     const head = await device.store.head()
@@ -3028,6 +3058,9 @@ async function takeDownLocked(
     try {
         const written: string[] = []
         const rewritten = new Map<string, string>()
+        for (const entry of gone) {
+            rewritten.set(manifestFile(entry.id), toCanonicalJson(entry))
+        }
         for (const rewrite of rewrites) {
             rewritten.set(contentFileOf(rewrite.path), rewrite.cleaned)
             rewritten.set(manifestFile(rewrite.entry.id), toCanonicalJson(rewrite.entry))

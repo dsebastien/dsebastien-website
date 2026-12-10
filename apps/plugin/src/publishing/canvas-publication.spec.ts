@@ -369,16 +369,21 @@ describe('the removal of a canvas', () => {
         expect((await entryOf(copy, BOARD))?.['state']).toBe('unpublished')
     })
 
-    test('a takedown removes the cleaned canvas and its entry', async () => {
+    test('a takedown removes the cleaned canvas and leaves a gone entry with its paths only', async () => {
         await using stores = await makeTestStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
+        const published = await entryOf(copy, BOARD)
 
         const report = await takedown(device, [BOARD], LATER)
 
         expect(report.takenDown).toEqual([BOARD])
         expect((await filesOf(copy)).has(`canvases/${BOARD}`)).toBe(false)
-        expect(await entryOf(copy, BOARD)).toBeUndefined()
+        // Its address answers 410 (issue 224): no alias key, no link, no attachment.
+        const gone = await entryOf(copy, BOARD)
+        expect(gone).toMatchObject({ state: 'unpublished', links: [], attachments: [] })
+        expect(gone?.['id']).not.toBe(published?.['id'])
+        expect(gone !== undefined && 'aliases' in gone).toBe(false)
     })
 
     test('a canvas moved into a folder of the deny list is a forced removal', async () => {
