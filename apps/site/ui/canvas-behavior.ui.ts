@@ -514,6 +514,59 @@ test.describe('the board on a touch screen (issue 167)', () => {
         expect(await kept(page, 'touchmove')).toBe('false')
     })
 
+    // Issue 189, decision of the author: after a drag of one finger, which scrolls the page,
+    // a hint over the board says how to move it, then hides; nothing of the page moves.
+    test('one finger shows a hint over the board, which hides; two fingers hide it at once', async ({
+        page
+    }, info) => {
+        await openBoard(page, info)
+        await live(page)
+        const hint = page.locator('[data-cv-hint]')
+        await expect(hint).toHaveAttribute('aria-live', 'polite')
+        await expect(hint).toHaveText('')
+        const box = await page.locator(PICTURE).boundingBox()
+        const bar = await page.locator('[data-cv-controls]').boundingBox()
+        if (box === null || bar === null) throw new Error('no picture')
+        const x = box.x + box.width / 2
+        const y = box.y + box.height / 2
+        const sent = await fingers(page, [[[x, y]], [[x, y - 20]], [[x, y - 40]]])
+        test.skip(!sent, 'this engine makes no touch event in a page')
+        await expect(hint).toHaveText(
+            'Use two fingers to move the canvas, or open it in full screen'
+        )
+        // Over the picture, inside the screen, and nothing moved: no shift of the layout.
+        const shown = await hint.boundingBox()
+        const after = await page.locator(PICTURE).boundingBox()
+        const barAfter = await page.locator('[data-cv-controls]').boundingBox()
+        expect(shown).not.toBeNull()
+        expect(after?.y).toBeCloseTo(box.y, 0)
+        expect(barAfter?.y).toBeCloseTo(bar.y, 0)
+        expect(shown?.y ?? 0).toBeGreaterThanOrEqual(after?.y ?? 0)
+        expect((shown?.y ?? 0) + (shown?.height ?? 0)).toBeLessThanOrEqual(
+            (after?.y ?? 0) + (after?.height ?? 0)
+        )
+        expect(shown?.x ?? -1).toBeGreaterThanOrEqual(0)
+        expect((shown?.x ?? 0) + (shown?.width ?? 0)).toBeLessThanOrEqual(
+            page.viewportSize()?.width ?? 0
+        )
+        // It hides after a few seconds.
+        await expect(hint).toHaveText('', { timeout: 5_000 })
+        // Two fingers take it away at once.
+        const top = await page.locator(PICTURE).boundingBox()
+        if (top === null) throw new Error('no picture')
+        const mx = top.x + top.width / 2
+        const my = top.y + top.height / 2
+        await fingers(page, [[[mx, my]], [[mx, my - 30]]])
+        await expect(hint).not.toHaveText('')
+        await fingers(page, [
+            [
+                [mx - 20, my],
+                [mx + 20, my]
+            ]
+        ])
+        await expect(hint).toHaveText('')
+    })
+
     test('a tap on a link of a card opens it', async ({ page }, info) => {
         await openBoard(page, info)
         await nearCard(page, info)

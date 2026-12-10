@@ -515,7 +515,7 @@ function board(
     // A canvas of 400 cards is 400 stops of the keys: a link past the board, to its bar, shows on
     // focus. It shows and hides with the board (`cv-board`), outside it: Firefox starts a
     // selection of text on the board in a positioned link of the figure.
-    return `<a class="cv-board skip-link" href="#cv-bar">Skip the board</a><figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture data-cv-frame="${boxOfFrame(nodesFrame)}">${parts.join('')}</svg>${controls()}${pictures()}</div></figure>`
+    return `<a class="cv-board skip-link" href="#cv-bar">Skip the board</a><figure class="cv-board mt-6" data-cv-board data-pagefind-ignore><div class="local-graph-view" data-cv-full><svg viewBox="${box}" width="100%" class="block w-full flex-1 overflow-hidden text-muted" role="group" aria-label="${escaped(`The board of ${title}`)}" data-cv-picture data-cv-frame="${boxOfFrame(nodesFrame)}">${parts.join('')}</svg>${controls()}${pictures()}<p class="cv-hint" aria-live="polite" data-cv-hint></p></div></figure>`
 }
 
 /** A button of the bar of a board, with its icon (the icons of the graphs). */

@@ -39,6 +39,17 @@ const LARGEST = 4
 /** How far a pointer moves before its press is a drag (D28): a click on a link stays a click. */
 export const DRAG_START = 5
 
+/**
+ * How long the hint of one finger shows, in milliseconds (issue 189, a
+ * decision of the author): after a drag of one finger out of the full
+ * screen, which scrolls the page, a line over the board says to use two
+ * fingers or the full screen, as maps do.
+ */
+export const HINT_MS = 3000
+
+/** The text of the hint of one finger (issue 189). */
+export const HINT = 'Use two fingers to move the canvas, or open it in full screen'
+
 /** The view that shows the whole canvas in the middle of the box: the static board. */
 export function fitOf(frame: CanvasFrame, box: Box): Transform {
     const scale = Math.min(box.width / frame.width, box.height / frame.height)

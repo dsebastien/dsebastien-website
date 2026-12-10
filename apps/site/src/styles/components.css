@@ -1491,3 +1491,24 @@
         @apply shrink-0 justify-end;
     }
 }
+
+/* The hint of one finger on a board (issue 189): a line over the top of the
+   picture, out of the flow, so it moves nothing; it shows only with a text,
+   and a finger goes through it. */
+[data-cv-full] {
+    position: relative;
+}
+
+.cv-hint {
+    position: absolute;
+    top: 0.75rem;
+    left: 50%;
+    max-width: calc(100% - 1.5rem);
+    transform: translateX(-50%);
+    pointer-events: none;
+    text-align: center;
+}
+
+.cv-hint:not(:empty) {
+    @apply rounded-control bg-surface-elevated px-3 py-2 text-sm text-primary shadow-raised;
+}

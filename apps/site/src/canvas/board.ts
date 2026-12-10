@@ -15,6 +15,8 @@ import {
     fingersMove,
     fitOf,
     flownTo,
+    HINT,
+    HINT_MS,
     keptOf,
     limitsOf,
     movedBy,
@@ -267,17 +269,44 @@ export function startBoard(figure: HTMLElement): LiveBoard | undefined {
     // Fingers: two move and zoom the board, one scrolls the page (in the full screen, the board).
     let fingers = new Map<number, Point>()
     let travelled = 0
+    // After a drag of one finger that scrolls the page, a line over the board says how to
+    // move it, then empties (issue 189); two fingers empty it at once.
+    const hint = figure.querySelector('[data-cv-hint]')
+    let hintTimer = 0
+    /** Where the finger of the gesture touched the screen. */
+    let from: Point | undefined
+    const say = (text: string): void => {
+        if (hint === null || hint.textContent === text) return
+        hint.textContent = text
+        window.clearTimeout(hintTimer)
+        if (text !== '') hintTimer = window.setTimeout(say, HINT_MS, '')
+    }
     const placesOf = (event: TouchEvent): Map<number, Point> =>
         new Map([...event.touches].map((touch) => [touch.identifier, pointOf(touch)]))
     const onTouchStart = (event: TouchEvent): void => {
         fingers = placesOf(event)
         travelled = 0
+        const first = event.touches[0]
+        from = first === undefined ? undefined : { x: first.clientX, y: first.clientY }
         // One finger in the full screen keeps its tap: only its move is for the board.
-        if (fingers.size >= 2 && event.cancelable) event.preventDefault()
+        if (fingers.size >= 2) {
+            say('')
+            if (event.cancelable) event.preventDefault()
+        }
     }
     const onTouchMove = (event: TouchEvent): void => {
         const now = placesOf(event)
         if (fingersMove(now.size, screen.active) === 'page') {
+            // On the screen, not on the picture, which the scroll moves with the finger.
+            const finger = event.touches[0]
+            if (
+                now.size === 1 &&
+                from !== undefined &&
+                finger !== undefined &&
+                Math.hypot(finger.clientX - from.x, finger.clientY - from.y) >= DRAG_START
+            ) {
+                say(HINT)
+            }
             fingers = now
             return
         }

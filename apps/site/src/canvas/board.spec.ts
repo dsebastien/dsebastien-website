@@ -3,6 +3,7 @@ import { Window } from 'happy-dom'
 import { startBoard, type LiveBoard } from './board.ts'
 import type { Canvas } from './cleaned.ts'
 import { renderCanvas } from './render.ts'
+import { HINT_MS } from './view.ts'
 
 // The zoom and the pan of a board (issue 167, D28), at the seam of the
 // module: the board of `renderCanvas()` in a DOM, with the size of a screen
@@ -314,6 +315,66 @@ describe('the fingers', () => {
         expect(touch(picture, 'touchstart', [[300, 200]])).toBe(true)
         expect(touch(picture, 'touchmove', [[300, 100]])).toBe(false)
         expect(viewBox(picture)[1]).toBeGreaterThan(before[1] ?? 0)
+    })
+})
+
+// Issue 189, decision of the author: one finger scrolls the page, and after a
+// drag of one finger a short hint over the board says how to move it.
+describe('the hint of one finger', () => {
+    const HINT = 'Use two fingers to move the canvas, or open it in full screen'
+    const hintOf = (): HTMLElement => {
+        const hint = document.querySelector<HTMLElement>('[data-cv-hint]')
+        if (hint === null) throw new Error('no hint')
+        return hint
+    }
+
+    test('is a polite live line over the board, empty at first', () => {
+        started()
+        const hint = hintOf()
+        expect(hint.getAttribute('aria-live')).toBe('polite')
+        expect(hint.textContent).toBe('')
+        expect(hint.parentElement?.hasAttribute('data-cv-full')).toBe(true)
+    })
+
+    test('shows after a drag of one finger, and hides after a few seconds', async () => {
+        const { picture } = started()
+        touch(picture, 'touchstart', [[300, 200]])
+        // A move shorter than a drag is no drag.
+        touch(picture, 'touchmove', [[300, 198]])
+        expect(hintOf().textContent).toBe('')
+        touch(picture, 'touchmove', [[300, 150]])
+        expect(hintOf().textContent).toBe(HINT)
+        touch(picture, 'touchend', [])
+        expect(HINT_MS).toBeGreaterThanOrEqual(2000)
+        expect(HINT_MS).toBeLessThanOrEqual(4000)
+        const start = Date.now()
+        // The timers of the page: the line empties after HINT_MS.
+        await window.happyDOM.waitUntilComplete()
+        expect(Date.now() - start).toBeGreaterThanOrEqual(HINT_MS - 100)
+        expect(hintOf().textContent).toBe('')
+    })
+
+    test('hides at once when two fingers take the board', () => {
+        const { picture } = started()
+        touch(picture, 'touchstart', [[300, 200]])
+        touch(picture, 'touchmove', [[300, 100]])
+        expect(hintOf().textContent).toBe(HINT)
+        touch(picture, 'touchstart', [
+            [300, 100],
+            [500, 100]
+        ])
+        expect(hintOf().textContent).toBe('')
+    })
+
+    test('does not show in the full screen, where one finger moves the board', () => {
+        const { board, picture } = started()
+        Object.defineProperty(document.querySelector('[data-cv-full]'), 'requestFullscreen', {
+            value: undefined
+        })
+        board.act('full')
+        touch(picture, 'touchstart', [[300, 200]])
+        touch(picture, 'touchmove', [[300, 100]])
+        expect(hintOf().textContent).toBe('')
     })
 })
 
