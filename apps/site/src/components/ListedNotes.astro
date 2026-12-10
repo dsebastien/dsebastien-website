@@ -1,0 +1,77 @@
+---
+import type { ListedNote } from '../generated-pages.ts'
+import ListViewSwitch from './ListViewSwitch.astro'
+import { CANVAS_LABEL } from '../canvas/canvas-pages.ts'
+import { typeFamilyOf } from '../type-labels.ts'
+
+// The notes of a list with the switch of its view right above them (issue
+// 227, `ListViewSwitch.astro`): a card per note, or a row per note in the list
+// view. A page of a list (`NoteList.astro`) and the canvases under the text
+// of a folder note (issue 241) show them. The meta line of a card (type,
+// badge, date) sits at its bottom, so the cards of a row keep it aligned
+// whatever the length of the title (issue 226). Its page names the part
+// `list-view` of the shared script.
+interface Props {
+    notes: readonly ListedNote[]
+    /** True to show the meta line of a note: its type, the badge of a canvas, its date. */
+    meta?: boolean
+    /** The word before the date of the meta line. */
+    when?: string
+    /**
+     * An ordered list (a recent list): the number of its first note, and the
+     * count of the whole list. A later page goes on with the numbers of the
+     * page before it.
+     */
+    order?: { readonly start: number; readonly count: number } | undefined
+}
+
+const { notes, meta = false, when = '', order } = Astro.props
+const List = order === undefined ? 'ul' : 'ol'
+---
+
+<ListViewSwitch />
+<List
+    class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3'
+    start={order?.start}
+    role={order === undefined ? undefined : 'list'}
+    data-list
+>
+    {notes.map((note, index) => (
+        <li
+            class='min-w-0'
+            aria-posinset={order === undefined ? undefined : order.start + index}
+            aria-setsize={order?.count}
+        >
+            <a
+                class='card-link flex h-full flex-col justify-between gap-2'
+                href={note.path}
+                data-listed-note
+            >
+                <span class='font-semibold break-words'>{note.title}</span>
+                {meta && (note.type !== undefined || note.date !== undefined || note.canvas) && (
+                    <span class='flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>
+                        {note.type !== undefined && (
+                            <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
+                                {note.type.one}
+                            </span>
+                        )}
+                        {/* A canvas has no note type: the badge of the site with no family (issue 173). */}
+                        {note.canvas && (
+                            <span class='badge' data-canvas-badge>
+                                {CANVAS_LABEL}
+                            </span>
+                        )}
+                        {note.date !== undefined && (
+                            <span data-listed-when>
+                                {when}{' '}
+                                <time datetime={note.date.datetime} data-listed-date>
+                                    {note.date.shown}
+                                </time>
+                            </span>
+                        )}
+                    </span>
+                )}
+            </a>
+        </li>
+    ))}
+</List>

@@ -1,0 +1,1 @@
+{"nodes":[{"id":"r1","type":"text","text":"Thyme row by the path","x":0,"y":0,"width":260,"height":80},{"id":"r2","type":"text","text":"Mint in a sunk pot","x":320,"y":0,"width":260,"height":80}],"edges":[{"id":"e1","fromNode":"r1","toNode":"r2"}]}

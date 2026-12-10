@@ -9,6 +9,7 @@ import {
     BUDGET_SAMPLE,
     BUDGET_SAMPLE_CANVAS,
     FIXTURE_CANVASES,
+    FOLDER_NOTE_CANVASES,
     BUDGET_SAMPLE_BACKLINKS,
     copyFixtureVault,
     makeContentStoreCopy,
@@ -186,9 +187,15 @@ beforeAll(async () => {
         ].join('\n')
     )
     const queue = await status(device)
-    // The canvases by their paths: the queue lists no canvas (issue 164).
+    // The canvases by their paths: the queue lists no canvas (issue 164). A
+    // canvas of the folder of a folder note: its page lists it (issue 241).
     const planned = await plan(device, {
-        include: [...queue.new, ...FIXTURE_CANVASES, BUDGET_SAMPLE_CANVAS]
+        include: [
+            ...queue.new,
+            ...FIXTURE_CANVASES,
+            BUDGET_SAMPLE_CANVAS,
+            FOLDER_NOTE_CANVASES.inFolder
+        ]
     })
     await publish(device, planned.id, {
         time: '2031-05-01T00:00:00Z',
@@ -266,7 +273,7 @@ describe('budgets of the page of a canvas (issue 165)', () => {
             )
         }
 
-        expect(canvasChecks.size).toBe(2)
+        expect(canvasChecks.size).toBe(3)
         expect(sample?.measure.html).toBeGreaterThan(5_000)
         expect(
             Object.fromEntries([...canvasChecks].map(([name, check]) => [name, check.failures]))
@@ -403,6 +410,23 @@ describe('budgets of the note page', () => {
 
         expect(checks.size).toBeGreaterThan(500)
         expect(failures).toEqual({})
+    })
+
+    // Issue 241: the canvases of its folder, with the switch of the view,
+    // under the text of a folder note.
+    test('the page of a folder note with the canvases of its folder is measured, and passes', () => {
+        const file = sampleFiles[FOLDER_NOTE_CANVASES.folderNote] ?? ''
+        const check = checks.get(file)
+        const page = pages.get(join('-', 'note', file))
+        const sections = [...elementsOf(page ?? { type: 'root', children: [] })]
+            .map(({ element }) => element)
+            .filter((element) => element.properties['dataFolderCanvases'] !== undefined)
+        console.warn(
+            `the folder note with its canvases: HTML ${String(check?.measure.html)} B, ${String(check?.measure.requests.length)} requests before the page shows (with Brotli)`
+        )
+
+        expect(sections).toHaveLength(1)
+        expect(check?.failures).toEqual([])
     })
 
     // Issue 232, R141: the scripts that need not run before the first paint

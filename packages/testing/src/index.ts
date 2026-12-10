@@ -6,6 +6,7 @@ export {
     FIXTURE_NOTE_TYPES,
     FIXTURE_STORE_CATALOG,
     FIXTURE_VAULT,
+    FOLDER_NOTE_CANVASES,
     listFixtureVaultFiles,
     readFixtureCatalog,
     type FixtureCatalogEntry

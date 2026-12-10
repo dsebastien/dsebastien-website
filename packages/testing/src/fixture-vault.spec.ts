@@ -5,6 +5,7 @@ import {
     FIXTURE_NOTE_TYPES,
     FIXTURE_CONFIGURATION,
     FIXTURE_VAULT,
+    FOLDER_NOTE_CANVASES,
     listFixtureVaultFiles,
     readFixtureCatalog
 } from './fixture-vault.ts'
@@ -629,6 +630,24 @@ describe('first set of notes (spec 18.4)', () => {
                 const bytes = await Bun.file(join(FIXTURE_VAULT, wide?.file ?? '')).bytes()
                 expect(new DataView(bytes.buffer).getUint32(16)).toBeGreaterThanOrEqual(2400)
             }
+        },
+        'folder-note-canvases': (notes) => {
+            // A folder note, with one canvas of each kind of issue 241: two in
+            // its folder, one in a folder inside it.
+            const { folderNote, inFolder, inSubfolder, notSelected } = FOLDER_NOTE_CANVASES
+            expect(notes.map((note) => note.path).sort()).toEqual(
+                [folderNote, inFolder, inSubfolder, notSelected].sort()
+            )
+            const note = notes.find((one) => one.path === folderNote)
+            expect(note?.isNote).toBe(true)
+            expect(note?.folder.split('/').at(-1)).toBe(note?.name)
+            for (const canvas of [inFolder, notSelected]) {
+                expect(notes.find((one) => one.path === canvas)?.folder).toBe(note?.folder)
+            }
+            expect(notes.find((one) => one.path === inSubfolder)?.folder).toBe(
+                `${note?.folder ?? ''}/Cuttings`
+            )
+            expect(notes.every((one) => !one.denied)).toBe(true)
         },
         'root-note': (notes) => {
             expect(notes.map((note) => note.folder)).toEqual([''])

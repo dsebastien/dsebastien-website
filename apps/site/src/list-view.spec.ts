@@ -81,7 +81,7 @@ describe('the script of the head', () => {
 })
 
 describe('the switch of a list page', () => {
-    // The markup of `NoteList.astro`: the switch, then the list.
+    // The markup of `ListedNotes.astro`: the switch, then the list.
     const SWITCH = `
         <div role="group" aria-label="View" data-list-view-switch>
             <button type="button" aria-pressed="true" data-list-view-choice="cards">Cards</button>

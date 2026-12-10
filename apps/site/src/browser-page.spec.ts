@@ -8,6 +8,7 @@ import {
     BUDGET_SAMPLE,
     FIXTURE_NOTE_TYPES,
     FIXTURE_STORE_CATALOG,
+    FOLDER_NOTE_CANVASES,
     PINNED_ANALYTICS_SCRIPT,
     TEST_ANALYTICS,
     copyFixtureVault,
@@ -19,7 +20,7 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
-import { recentPath, TYPES_PATH } from '@dsebastien-website/resolver'
+import { canonicalPath, recentPath, TYPES_PATH } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
 import { pageViewScript } from './analytics/analytics.ts'
 import { LIST_VIEW_KEY } from './list-view.ts'
@@ -39,7 +40,9 @@ const SITE = fileURLToPath(new URL('..', import.meta.url))
 const ORIGIN = 'https://notes.example'
 const MEMBERS = 'https://www.dsebastien.net/members/api/'
 
-const NOTES = ['10 Garden/Drip irrigation.md', BUDGET_SAMPLE.long]
+/** A folder note, with a canvas of its folder that its page lists (issue 241). */
+const FOLDER_NOTE = FOLDER_NOTE_CANVASES.folderNote
+const NOTES = ['10 Garden/Drip irrigation.md', BUDGET_SAMPLE.long, FOLDER_NOTE]
 
 let stores: TestStores | undefined
 let outDir: string | undefined
@@ -62,7 +65,8 @@ beforeAll(async () => {
         contentStore,
         attachmentStorage: stores.attachmentStorage
     })
-    const planned = await plan(device, { include: NOTES })
+    // The canvas by its path: the queue lists no canvas (issue 164).
+    const planned = await plan(device, { include: [...NOTES, FOLDER_NOTE_CANVASES.inFolder] })
     await publish(device, planned.id, {
         time: '2031-04-01T08:00:00Z',
         device: 'garden-shed',
@@ -91,7 +95,13 @@ beforeAll(async () => {
         const canonical = /<link rel="canonical" href="https:\/\/[^/]+([^"]+)"/u.exec(html)?.[1]
         const vaultPath = /data-cta-page="([^"]+)"/u.exec(html)?.[1]
         if (canonical === undefined) continue
-        paths.set(vaultPath ?? BUDGET_SAMPLE.long, canonical)
+        // A page with no ad names no vault path: the canonical path of a note of the list tells.
+        paths.set(
+            vaultPath ??
+                NOTES.find((note) => canonicalPath(note) === canonical) ??
+                BUDGET_SAMPLE.long,
+            canonical
+        )
     }
     gonePage = await Bun.file(join(dist, '410.html')).text()
     server = await startServer({ dist, port: 0 })
@@ -447,12 +457,19 @@ describe('the built site in a browser', () => {
 
 // Issue 227: the view of a list page, Cards or List. The head shows the
 // stored view before the first paint, so nothing moves at the load; the
-// choice holds on every list page, and on the type index (issue 236); a page
-// with no script shows the cards and no switch.
+// choice holds on every list page, on the type index (issue 236) and on the
+// canvases of a folder note (issue 241); a page with no script shows the
+// cards and no switch.
 describe('the view of a list page in a browser (issue 227)', () => {
     const RECENT = recentPath('added', 1)
     /** The pages with the switch: a list page, and the type index (issue 236). */
     const PAGES = [RECENT, TYPES_PATH]
+    /**
+     * The pages with the switch and the view of a list, and the page of a
+     * folder note, whose canvases have them too (issue 241): their rows have
+     * no meta line.
+     */
+    const VIEWS = [...PAGES, canonicalPath(FOLDER_NOTE)]
 
     /** The path of the type hub of a note: another list page. */
     async function hubOf(page: Page): Promise<string> {
@@ -522,6 +539,15 @@ describe('the view of a list page in a browser (issue 227)', () => {
             display: 'block',
             switchShows: true
         })
+        // The canvases of a folder note (issue 241).
+        await page.goto(`${ORIGIN}${canonicalPath(FOLDER_NOTE)}`)
+        expect(await shown(page)).toEqual({
+            view: 'list',
+            pressed: ['false', 'true'],
+            display: 'block',
+            switchShows: true
+        })
+        await page.goBack()
         await page.getByRole('button', { name: 'Cards' }).click()
         await page.goBack()
         expect(await shown(page)).toMatchObject({ view: 'cards', display: 'grid' })
@@ -575,7 +601,7 @@ describe('the view of a list page in a browser (issue 227)', () => {
 
     // CLS (R57): with either stored view, on a desktop and on a phone, the
     // load moves nothing.
-    for (const path of PAGES) {
+    for (const path of VIEWS) {
         for (const view of ['cards', 'list'] as const) {
             for (const mobile of [false, true]) {
                 test(`the load of ${path} with the stored ${view} moves nothing${mobile ? ' on a phone' : ''}`, async () => {
@@ -625,7 +651,7 @@ describe('the view of a list page in a browser (issue 227)', () => {
         }
     }
 
-    for (const path of PAGES) {
+    for (const path of VIEWS) {
         test(`a page with no script shows the cards and no switch: ${path}`, async () => {
             const context = await contextOf(noTraffic(), { scripts: false })
             const page = await context.newPage()

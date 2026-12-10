@@ -13,6 +13,7 @@ import { noteTrail } from '../../../breadcrumb.ts'
 import Ad from '../../../components/Ad.astro'
 import Backlinks from '../../../components/Backlinks.astro'
 import Breadcrumb from '../../../components/Breadcrumb.astro'
+import ListedNotes from '../../../components/ListedNotes.astro'
 import LocalGraph from '../../../components/LocalGraph.astro'
 import Music from '../../../components/Music.astro'
 import NewsletterBar from '../../../components/NewsletterBar.astro'
@@ -78,6 +79,9 @@ const shown = backlinks.slice(0, BACKLINKS_ON_PAGE)
 const related = site.relatedOf(note.vaultPath)
 // The neighbors of the local graph (PAGE-06, issue 52): published notes only.
 const neighbors = site.neighborsOf(note.vaultPath)
+// The published canvases of the folder of a folder note, under its text
+// (issue 241): none for any other note.
+const canvases = site.folderCanvasesOf(note.vaultPath)
 // The ad at the end of the note, from the store catalog (AD-01).
 const ad = site.adOf(note.vaultPath)
 // A note that also exists on the main site names the post there as its
@@ -105,8 +109,9 @@ const trail = noteTrail({ name: header.heading, path: note.path }, hub)
 // The parts of the shared script (issue 232), each on the pages that need it,
 // as the inline scripts were: the panel and the bar of the current section,
 // an old hash, the controls of the title band (the reader mode and the sheets
-// of a phone), the ad clicks, the player of the video cards (CARD-09), and
-// the copy of a section link (issue 221).
+// of a phone), the ad clicks, the player of the video cards (CARD-09), the
+// copy of a section link (issue 221), and the switch of the view of the
+// canvases of a folder note (issue 241).
 const parts: PagePart[] = [
     ...(properties.length > 0 ? (['properties'] as const) : []),
     ...(body.outline !== undefined ? (['section-bar'] as const) : []),
@@ -115,7 +120,8 @@ const parts: PagePart[] = [
     'note-sheets',
     ...(ad.length > 0 ? (['cta'] as const) : []),
     ...(body.videos === true ? (['video-player'] as const) : []),
-    ...(body.sectionLinks === true ? (['section-links'] as const) : [])
+    ...(body.sectionLinks === true ? (['section-links'] as const) : []),
+    ...(canvases.length > 0 ? (['list-view'] as const) : [])
 ]
 ---
 
@@ -413,6 +419,18 @@ const parts: PagePart[] = [
                 data-pagefind-body
                 set:html={body.html}
             />
+            {/* The canvases of the folder of a folder note (issue 241): the build */}
+            {/* takes them from the published canvases, as the list of a folder does, */}
+            {/* so a canvas that is not published is never there. With the switch of */}
+            {/* the view of the list pages (issue 227). Like the related notes, it */}
+            {/* leaves in the reader mode. It has no id: an id of the frame would take */}
+            {/* the id of a heading of a note. */}
+            {canvases.length > 0 && (
+                <section class='mt-12 max-w-[72ch]' aria-label='Canvases' data-folder-canvases>
+                    <h2 class='section-title'>Canvases</h2>
+                    <ListedNotes notes={canvases} />
+                </section>
+            )}
             {/* The one quiet line of the reader mode at the end of the text (R109): */}
             {/* hidden out of that mode, in place of the ad and the newsletter bar. */}
             <p class='reader-end' data-reader-end>

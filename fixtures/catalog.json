@@ -228,6 +228,16 @@
             "files": ["50 Field guide/Video wall.canvas"]
         },
         {
+            "id": "folder-note-canvases",
+            "covers": "Issue 241: an invented folder note whose folder holds a canvas that a test publishes, a canvas that no test selects, and a folder inside it with a canvas that a test publishes. The page of the folder note lists the first canvas only.",
+            "files": [
+                "10 Garden/Herb bed/Herb bed.md",
+                "10 Garden/Herb bed/Herb rows.canvas",
+                "10 Garden/Herb bed/Herb sketch.canvas",
+                "10 Garden/Herb bed/Cuttings/Cutting trays.canvas"
+            ]
+        },
+        {
             "id": "markdown-forms",
             "covers": "The corpus of the Markdown forms of issue 12 (issue 26): one note per form, the notes and the files that they link to or embed. fixtures/markdown-forms.json gives the checks of each form.",
             "files": [

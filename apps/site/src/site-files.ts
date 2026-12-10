@@ -278,6 +278,44 @@ export function listedFoldersOf(notes: readonly PublishedNote[]): SiteFolder[] {
     return foldersOf(siteNotesOf(notes)).filter((folder) => folder.note === undefined)
 }
 
+/**
+ * The published canvases of each folder, by the vault path of the folder:
+ * the canvases whose file sits directly in it, not in a folder inside it, in
+ * their order. The list of a folder (issue 173) and the page of a folder note
+ * (issue 241) read it. The root is `''`.
+ */
+export function canvasesByFolder<T extends { readonly vaultPath: string }>(
+    canvases: readonly T[]
+): Map<string, T[]> {
+    const byFolder = new Map<string, T[]>()
+    for (const canvas of canvases) {
+        const folder = canvas.vaultPath.slice(0, Math.max(0, canvas.vaultPath.lastIndexOf('/')))
+        byFolder.set(folder, [...(byFolder.get(folder) ?? []), canvas])
+    }
+    return byFolder
+}
+
+/**
+ * The published canvases that the page of each published folder note lists
+ * under its text (issue 241), by the vault path of the folder note: the
+ * canvases of its folder (`canvasesByFolder()`). A folder note whose folder
+ * holds no published canvas is not in the map.
+ */
+export function folderNoteCanvasesOf<T extends { readonly vaultPath: string }>(
+    notes: readonly PublishedNote[],
+    canvases: readonly T[]
+): Map<string, T[]> {
+    const byFolder = canvasesByFolder(canvases)
+    const shown = new Map<string, T[]>()
+    for (const folder of foldersOf(siteNotesOf(notes))) {
+        const inside = byFolder.get(folder.path)
+        if (folder.note !== undefined && inside !== undefined) {
+            shown.set(folder.note, inside)
+        }
+    }
+    return shown
+}
+
 /** The lists of several notes that one file name or one alias names. */
 export function choiceListsOf(notes: readonly PublishedNote[]): string[][] {
     return choicesOf(siteNotesOf(notes))

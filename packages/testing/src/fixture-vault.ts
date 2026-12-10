@@ -19,6 +19,19 @@ export const FIXTURE_VAULT = join(FIXTURES, 'vault')
  */
 export const FIXTURE_CANVASES: readonly string[] = ['50 Field guide/Garden board.canvas']
 
+/**
+ * A folder note of the fixture vault whose folder holds canvases (issue 241):
+ * a canvas in its folder and a canvas in a folder inside it, which a test
+ * selects by their paths, and a canvas in its folder that no test selects.
+ * The page of the folder note lists the first one only.
+ */
+export const FOLDER_NOTE_CANVASES = {
+    folderNote: '10 Garden/Herb bed/Herb bed.md',
+    inFolder: '10 Garden/Herb bed/Herb rows.canvas',
+    inSubfolder: '10 Garden/Herb bed/Cuttings/Cutting trays.canvas',
+    notSelected: '10 Garden/Herb bed/Herb sketch.canvas'
+} as const
+
 /** The invented configuration of the publishing tool for the fixture vault. */
 export const FIXTURE_CONFIGURATION = join(FIXTURES, 'configuration.json')
 

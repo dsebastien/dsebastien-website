@@ -1182,7 +1182,7 @@
    markup (`max-w-[72ch]` of the text). In the reader mode, the site header,
    the title, the dates, the text with its images and the outline stay
    (R109): the footer, the type badge, the properties, the backlinks, the
-   related notes, the ad and the newsletter bar leave, and the line at the end of the text shows. */
+   related notes, the canvases of a folder note, the ad and the newsletter bar leave, and the line at the end of the text shows. */
 :root[data-reader] {
     --reader-size: 1.125rem;
     --reader-leading: 1.75;
@@ -1196,6 +1196,7 @@
         .note-properties,
         [data-backlinks],
         [data-related],
+        [data-folder-canvases],
         [data-ad],
         [data-newsletter]
     ) {

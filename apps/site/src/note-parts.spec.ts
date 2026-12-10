@@ -510,6 +510,19 @@ describe('related notes of a note page (PAGE-10, R116)', () => {
     })
 })
 
+// Issue 241: this build publishes no canvas, so no page lists one, also the
+// page of a folder note (`canvas/folder-canvases-site.spec.ts` lists them).
+describe('canvases of a folder note (issue 241)', () => {
+    test('a folder note whose folder holds no published canvas has no section and no switch', () => {
+        const folderNote = sources.get('10 Garden/Herb bed/Herb bed.md') ?? ''
+        expect(folderNote).toContain('data-note-body')
+        for (const [path, html] of sources) {
+            expect(html.includes('data-folder-canvases'), path).toBe(false)
+            expect(html.includes('data-list-view-switch'), path).toBe(false)
+        }
+    })
+})
+
 describe('outline of a note page (PAGE-04)', () => {
     const itemsOf = (outline: Element | undefined): [string, unknown][] =>
         selectAll('a', outline).map((link) => [textOf(link), link.properties['href']])

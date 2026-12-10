@@ -2,10 +2,8 @@
 import type { ListPage, NoteList } from '../generated-pages.ts'
 import { pageTrail } from '../breadcrumb.ts'
 import Breadcrumb from './Breadcrumb.astro'
-import ListViewSwitch from './ListViewSwitch.astro'
-import { CANVAS_LABEL } from '../canvas/canvas-pages.ts'
+import ListedNotes from './ListedNotes.astro'
 import { listParentOf } from '../list-indexes.ts'
-import { typeFamilyOf } from '../type-labels.ts'
 
 // One page of a list: a type hub, a tag page, the notes with no type
 // (NAV-03, NAV-04, decision R61) or a recent list (NAV-05, R62). Its notes
@@ -16,10 +14,8 @@ import { typeFamilyOf } from '../type-labels.ts'
 // page (NAV-07). Above them, the breadcrumb (NAV-08): Home, the parent of the
 // list (the type index, the tag index or the recent page, issue 236), then
 // the page; Home, then the page, for the notes with no type.
-// The meta line of a card (type, date) sits at its bottom, so the cards of a
-// row keep it aligned whatever the length of the title (issue 226).
-// Right above the notes, the switch of the view (issue 227,
-// `ListViewSwitch.astro`). Its page names the part `list-view` of the shared
+// The notes and the switch of their view right above them (issue 227) are
+// `ListedNotes.astro`. Its page names the part `list-view` of the shared
 // script.
 interface Props {
     list: NoteList
@@ -46,8 +42,7 @@ const summary = `${cut ?? `${notes}, ${order}`}${pages > 1 ? `, page ${String(pa
 // The filter of a recent list: its first link is `All`, the others are the types.
 const types = list.filters.length - 1
 // A recent list is ordered, and each page goes on with the numbers of the page
-// before it: note 101 is number 101, not 1.
-const List = list.kind === 'recent' ? 'ol' : 'ul'
+// before it: note 101 is number 101, not 1 (`order` of `ListedNotes.astro`).
 const when = list.key.startsWith('added') ? 'Added' : 'Changed'
 ---
 
@@ -104,53 +99,12 @@ const when = list.key.startsWith('added') ? 'Added' : 'Changed'
         </nav>
     </details>
 )}
-<ListViewSwitch />
-<List
-    class='mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3'
-    start={List === 'ol' ? page.start : undefined}
-    role={List === 'ol' ? 'list' : undefined}
-    data-list
->
-    {page.notes.map((note, index) => (
-        <li
-            class='min-w-0'
-            aria-posinset={List === 'ol' ? page.start + index : undefined}
-            aria-setsize={List === 'ol' ? list.count : undefined}
-        >
-            <a
-                class='card-link flex h-full flex-col justify-between gap-2'
-                href={note.path}
-                data-listed-note
-            >
-                <span class='font-semibold break-words'>{note.title}</span>
-                {(list.kind === 'tag' || list.kind === 'recent') &&
-                    (note.type !== undefined || note.date !== undefined || note.canvas) && (
-                        <span class='flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted'>
-                            {note.type !== undefined && (
-                                <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
-                                    {note.type.one}
-                                </span>
-                            )}
-                            {/* A canvas has no note type: the badge of the site with no family (issue 173). */}
-                            {note.canvas && (
-                                <span class='badge' data-canvas-badge>
-                                    {CANVAS_LABEL}
-                                </span>
-                            )}
-                            {note.date !== undefined && (
-                                <span data-listed-when>
-                                    {when}{' '}
-                                    <time datetime={note.date.datetime} data-listed-date>
-                                        {note.date.shown}
-                                    </time>
-                                </span>
-                            )}
-                        </span>
-                    )}
-            </a>
-        </li>
-    ))}
-</List>
+<ListedNotes
+    notes={page.notes}
+    meta={list.kind === 'tag' || list.kind === 'recent'}
+    when={when}
+    order={list.kind === 'recent' ? { start: page.start, count: list.count } : undefined}
+/>
 {pages > 1 && (
     <nav class='mt-10 flex flex-wrap gap-2' aria-label='Pages' data-list-pages>
         {list.pages.map((other) =>

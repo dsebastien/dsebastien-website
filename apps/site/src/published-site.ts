@@ -72,7 +72,7 @@ import {
 import { markdownProcessor } from './rendering/markup.ts'
 import { SitePages, type NoteCard, type SiteNote, type SitePagesOptions } from './rendering/page.ts'
 import { hrefOfAddress } from './site-checks.ts'
-import { resolverMapFor } from './site-files.ts'
+import { folderNoteCanvasesOf, resolverMapFor } from './site-files.ts'
 import { titleIndexOf, type TitleIndex } from './search/titles.ts'
 import { folderFilesOf, folderTreeOf, type FolderFiles } from './folders/folder-tree.ts'
 import { graphDataOf, graphDataText } from './graph/graph-data.ts'
@@ -165,6 +165,13 @@ export interface PublishedSite {
     readonly recentLists: readonly NoteList[]
     /** The hub of the canvases with a page (issue 236), when the site has one: a type hub at `/-/types/canvas`. */
     readonly canvasHub: NoteList | undefined
+    /**
+     * The published canvases that the page of a published folder note lists
+     * under its text (issue 241): the canvases whose file sits directly in its
+     * folder, in the order of their paths, as the list of a folder picks them
+     * (`canvasesByFolder()`). None for any other note.
+     */
+    folderCanvasesOf(vaultPath: string): readonly ListedNote[]
     /** The parents of the lists (issue 236): the type index, the tag index and the recent page. */
     readonly typeIndex: TypeIndex
     readonly tagIndex: TagIndex
@@ -684,6 +691,15 @@ async function read(): Promise<PublishedSite> {
         })
     // The day of the build, for the names of the files of the canvases (issue 189).
     const buildDate = new Date().toISOString().slice(0, 'YYYY-MM-DD'.length)
+    const folderCanvases = folderNoteCanvasesOf(
+        notes,
+        canvases.map((canvas): ListedNote => ({
+            vaultPath: canvas.vaultPath,
+            path: canvas.path,
+            title: canvas.title,
+            canvas: true
+        }))
+    )
     const formsOf = (vaultPath: string): CanvasForms => {
         const forms = canvasForms.get(vaultPath)
         if (forms === undefined) {
@@ -722,6 +738,10 @@ async function read(): Promise<PublishedSite> {
         otherNotes: lists.otherNotes,
         recentLists: lists.recentLists,
         canvasHub: lists.canvasHub,
+        folderCanvasesOf: (vaultPath) => {
+            noteOf(vaultPath)
+            return folderCanvases.get(vaultPath) ?? []
+        },
         typeIndex,
         tagIndex,
         recentIndex,
