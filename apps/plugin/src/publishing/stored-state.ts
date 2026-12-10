@@ -29,9 +29,10 @@ import type { Turns } from './turns.ts'
  * bytes (a new fact, a fact that is gone, another reading of a fact).
  * `stored-state.spec.ts` fails when the derived records of the notes of the
  * fixture vault change and the version does not. 2: the post of a note
- * reads `public_ghost_blog_news_ignore` (issue 191).
+ * reads `public_ghost_blog_news_ignore` (issue 191). 3: a note whose line
+ * ends mix has the state property set when its line is right (issue 239).
  */
-export const SCAN_RULES_VERSION = 2
+export const SCAN_RULES_VERSION = 3
 
 /**
  * The version of the form of the files of the stored state. 3: the stored

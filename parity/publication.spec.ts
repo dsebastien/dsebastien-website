@@ -71,6 +71,9 @@ const CRAFTED: Record<string, string> = {
     'Crafted/Mark and no properties.md': `${MARK}Text\n`,
     'Crafted/No properties.md': 'Text\n\n---\n\nMore text\n',
     'Crafted/Windows and no properties.md': 'Text\r\nMore\r\n',
+    // Issue 239: a carriage return on the first line only, as another plugin
+    // leaves a note when it writes its properties again.
+    'Crafted/First line return.md': '---\r\ntags: a\n---\nText\n',
     'Crafted/Odd state.md':
         '---\npublic_note : true\ntags: a\n"public_note": false\npublic_note:\n  - x\n  - y\nlast: b\n---\nText\n',
     'Crafted/Never closed.md': '---\ntags: a\nText\n',
@@ -333,6 +336,9 @@ describe('parity of a first publication', () => {
         )
         expect(vault['Crafted/Windows and no properties.md']).toBe(
             '---\r\npublic_note: true\r\n---\r\nText\r\nMore\r\n'
+        )
+        expect(vault['Crafted/First line return.md']).toBe(
+            '---\r\ntags: a\npublic_note: true\n---\nText\n'
         )
         expect(vault['Crafted/Empty.md']).toBe('---\npublic_note: true\n---\n')
         expect(store['notes/Crafted/Lone return.md']).toBe('One\rTwo\n')

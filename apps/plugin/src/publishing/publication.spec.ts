@@ -1113,6 +1113,72 @@ describe('publication of a note with Windows line ends', () => {
     })
 })
 
+// Issue 239: a note whose line ends mix, as another plugin of Obsidian leaves
+// it when it writes the properties again (a carriage return on the first line
+// only). The correction after a push writes a note only when its text changes,
+// so a published note that already holds the property is never written again.
+describe('a published note whose line ends mix', () => {
+    const STATE_LINE = 'updated: 2031-03-07T07:02\npublic_note: true\n'
+    /** The note with a carriage return on its first line only. */
+    const FIRST_LINE = NOTE_TEXT.replace('---\n', '---\r\n')
+    const FIRST_LINE_SET = FIRST_LINE.replace('updated: 2031-03-07T07:02\n', STATE_LINE)
+    const WINDOWS_SET = NOTE_TEXT.replace('updated: 2031-03-07T07:02\n', STATE_LINE).replaceAll(
+        '\n',
+        '\r\n'
+    )
+
+    /** The device with a vault that records the path of each write. */
+    function writesOf(device: Device, writes: string[]): Device {
+        const spied = (vault: Vault): Vault => ({
+            ...vault,
+            write: (path, text, before) => {
+                writes.push(path)
+                return vault.write(path, text, before)
+            },
+            forRun: () => spied(vault.forRun())
+        })
+        return { ...device, vault: spied(device.vault) }
+    }
+
+    test('a note whose property is missing gets it, and its line ends stay', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        await writeFile(join(setup.vault, NOTE), FIRST_LINE)
+
+        const planned = await plan(setup.device, { include: [NOTE] })
+        const report = await publish(setup.device, planned.id, RUN)
+
+        expect(report.propertySet).toEqual([NOTE])
+        expect(await Bun.file(join(setup.vault, NOTE)).text()).toBe(FIRST_LINE_SET)
+    })
+
+    test.each([
+        ['a carriage return on the first line only', FIRST_LINE_SET],
+        ['Windows line ends', WINDOWS_SET]
+    ])(
+        'a published note with %s is not written by the publication of another note',
+        async (_name, text) => {
+            await using stores = await makeTestStores()
+            const setup = await setUp(stores)
+            const first = await plan(setup.device, { include: [NOTE] })
+            await publish(setup.device, first.id, RUN)
+            // Another plugin writes the properties again, with the property kept.
+            await writeFile(join(setup.vault, NOTE), text)
+
+            const writes: string[] = []
+            const device = writesOf(setup.device, writes)
+            const planned = await plan(device, { include: [SECOND] })
+            const report = await publish(device, planned.id, RUN)
+
+            expect(report.published).toEqual([SECOND])
+            expect(report.propertySet).toEqual([SECOND])
+            expect(writes).toEqual([SECOND])
+            expect(await Bun.file(join(setup.vault, NOTE)).text()).toBe(text)
+        },
+        60_000
+    )
+})
+
 // The attachments (issue 35): only the files that published notes use go to
 // the attachment storage, by their content hash, never a file of a deny list
 // folder, and a failed run leaves no file there that the manifest does not

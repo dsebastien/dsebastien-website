@@ -379,28 +379,39 @@ pub fn without_property_in_case(text: &str, key: &str, any_case: bool) -> String
 /// property. A note without closed properties gets a block with this one
 /// property, after its byte order mark.
 ///
+/// The line takes the line end of the first line that it replaces, else of
+/// the line before its place, so that a note whose line ends mix (a carriage
+/// return on its first line only, issue 239) is the same text when it is
+/// already right. The lines of a new block take the line end of the first
+/// line.
+///
 /// The result is the same text when the note is already right.
 pub fn set_property(text: &str, key: &str, value: &str) -> String {
     let mut note = read(text);
-    let end = if note.lines.first().is_some_and(|line| line.end == "\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let line = Line {
-        text: format!("{key}: {value}"),
-        end,
-    };
+    let text = format!("{key}: {value}");
     let Some(close) = note.close else {
+        let end = if note.lines.first().is_some_and(|line| line.end == "\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let fence = || Line {
             text: "---".to_owned(),
             end,
         };
-        note.lines.splice(0..0, [fence(), line, fence()]);
+        note.lines
+            .splice(0..0, [fence(), Line { text, end }, fence()]);
         return write(&note);
     };
+    let replaced = note.lines[1..close]
+        .iter()
+        .find(|line| value_of(&line.text, key, false, false).is_some())
+        .map(|line| line.end);
     let at = remove(&mut note, key).unwrap_or(close);
-    note.lines.insert(at, line);
+    let end = replaced
+        .or_else(|| at.checked_sub(1).map(|before| note.lines[before].end))
+        .unwrap_or("\n");
+    note.lines.insert(at, Line { text, end });
     write(&note)
 }
 

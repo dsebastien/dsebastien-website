@@ -275,18 +275,27 @@ export function withoutProperty(text: string, key: string, anyCase = false): str
  * property. A note without closed properties gets a block with this one
  * property, after its byte order mark.
  *
+ * The line takes the line end of the first line that it replaces, else of the
+ * line before its place, so that a note whose line ends mix (a carriage return
+ * on its first line only, issue 239) is the same text when it is already
+ * right. The lines of a new block take the line end of the first line.
+ *
  * The result is the same text when the note is already right.
  */
 export function setProperty(text: string, key: string, value: string): string {
     const note = read(text)
-    const end = note.lines[0]?.end === '\r\n' ? '\r\n' : '\n'
-    const line = { text: `${key}: ${value}`, end }
     if (note.close === undefined) {
+        const end = note.lines[0]?.end === '\r\n' ? '\r\n' : '\n'
+        const line = { text: `${key}: ${value}`, end }
         const block = [{ text: '---', end }, line, { text: '---', end }]
         return write({ ...note, lines: [...block, ...note.lines] })
     }
-    const first = remove(note, key)
-    note.lines.splice(first ?? note.close, 0, line)
+    const replaced = note.lines
+        .slice(1, note.close)
+        .find((line) => valueOf(line.text, key, false, false) !== undefined)
+    const at = remove(note, key) ?? note.close
+    const end = replaced?.end ?? note.lines[at - 1]?.end ?? '\n'
+    note.lines.splice(at, 0, { text: `${key}: ${value}`, end })
     return write(note)
 }
 

@@ -1057,6 +1057,43 @@ fn a_note_with_windows_line_ends_keeps_them_in_the_vault_and_loses_them_in_the_s
     );
 }
 
+/// Issue 239: a note whose line ends mix, as another plugin of Obsidian
+/// leaves it (a carriage return on the first line only, or Windows line ends),
+/// gets the property with its line ends kept, and a later publication of
+/// another note never writes it again.
+#[test]
+fn a_published_note_whose_line_ends_mix_is_not_written_by_the_publication_of_another_note() {
+    let state_line = "updated: 2031-03-07T07:02\npublic_note: true\n";
+    let first_line = NOTE_TEXT.replacen("---\n", "---\r\n", 1);
+    let first_line_set = first_line.replace("updated: 2031-03-07T07:02\n", state_line);
+    let windows_set = NOTE_TEXT
+        .replace("updated: 2031-03-07T07:02\n", state_line)
+        .replace('\n', "\r\n");
+    for text in [&first_line_set, &windows_set] {
+        let setup = set_up();
+        fs::write(setup.vault.join(NOTE), &first_line).expect("the note can be written");
+
+        setup.publish(NOTE);
+
+        assert_eq!(read(&setup.vault.join(NOTE)), first_line_set);
+        // Another plugin writes the properties again, with the property kept.
+        fs::write(setup.vault.join(NOTE), text).expect("the note can be written");
+        let before = picture(&setup.vault);
+
+        setup.publish(SECOND);
+
+        let after = picture(&setup.vault);
+        let changed: Vec<&str> = after
+            .iter()
+            .zip(&before)
+            .filter(|(now, then)| now != then)
+            .map(|(now, _)| now.0.as_str())
+            .collect();
+        assert!(changed.iter().all(|path| *path != NOTE), "{changed:?}");
+        assert_eq!(read(&setup.vault.join(NOTE)), *text);
+    }
+}
+
 /// A name that starts with a hyphen is a note like another one.
 #[test]
 fn a_note_whose_name_starts_with_a_hyphen_can_be_included() {

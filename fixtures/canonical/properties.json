@@ -376,6 +376,31 @@
             "result": "---\r\ntags: a\r\npublic_note: true\r\n---\r\nText\r\n"
         },
         {
+            "name": "a carriage return on the first line only, and the property already right",
+            "note": "---\r\ntags: a\npublic_note: true\n---\nText\n",
+            "result": "---\r\ntags: a\npublic_note: true\n---\nText\n"
+        },
+        {
+            "name": "a carriage return on the first line only: the new line takes the line end of the line before it",
+            "note": "---\r\ntags: a\n---\nText\n",
+            "result": "---\r\ntags: a\npublic_note: true\n---\nText\n"
+        },
+        {
+            "name": "empty properties with a carriage return on the first line only",
+            "note": "---\r\n---\nText\n",
+            "result": "---\r\npublic_note: true\r\n---\nText\n"
+        },
+        {
+            "name": "a carriage return on the closing line only",
+            "note": "---\ntags: a\n---\r\nText\n",
+            "result": "---\ntags: a\npublic_note: true\n---\r\nText\n"
+        },
+        {
+            "name": "the new line takes the line end of the line that it replaces",
+            "note": "---\r\npublic_note: false\ntags: a\r\n---\r\n",
+            "result": "---\r\npublic_note: true\ntags: a\r\n---\r\n"
+        },
+        {
             "name": "a note without properties gets them",
             "note": "Text\n",
             "result": "---\npublic_note: true\n---\nText\n"
