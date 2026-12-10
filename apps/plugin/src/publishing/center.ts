@@ -724,6 +724,105 @@ export function reconcile(queue: QueueLists, choices: Choices): Choices {
     }
 }
 
+/**
+ * The rows whose choice the author changed between two choices (issue 224),
+ * added to the ones of `earlier`, and whether the line of the technical
+ * updates changed: a path that entered or left a list of the choices, and
+ * both notes of a pairing that came or went.
+ */
+export interface ChangedTicks {
+    readonly paths: ReadonlySet<string>
+    readonly technical: boolean
+}
+
+/** No choice changed. */
+export const NO_CHANGED_TICKS: ChangedTicks = { paths: new Set(), technical: false }
+
+/** The paths that are in one list and not in the other. */
+function differing(one: readonly string[], two: readonly string[]): string[] {
+    const first = new Set(one)
+    const second = new Set(two)
+    return [...first, ...second].filter((path) => first.has(path) !== second.has(path))
+}
+
+/** The rows whose choice changed from `before` to `after`, with the ones of `earlier` (issue 224). */
+export function changedTicks(
+    before: Choices,
+    after: Choices,
+    earlier: ChangedTicks = NO_CHANGED_TICKS
+): ChangedTicks {
+    const pairings = (choices: Choices): string[] =>
+        choices.pair.map((pairing) => JSON.stringify([pairing.from, pairing.to]))
+    const pairs = differing(pairings(before), pairings(after)).flatMap(
+        (pairing) => JSON.parse(pairing) as string[]
+    )
+    return {
+        paths: new Set([
+            ...earlier.paths,
+            ...differing(before.include, after.include),
+            ...differing(before.hold, after.hold),
+            ...differing(before.unpublish, after.unpublish),
+            ...differing(before.takeDown ?? [], after.takeDown ?? []),
+            ...pairs
+        ]),
+        technical: earlier.technical || before.holdTechnical !== after.holdTechnical
+    }
+}
+
+/**
+ * The choices of the publication that follows a run by itself (issue 224,
+ * decision of the author): only the rows that the author changed during the
+ * run, when they are still ticked. Every other changed note is held, the
+ * line of the technical updates too unless it changed, and no other tick,
+ * mark, removal or pairing goes. The choices of the lists stay as they are.
+ */
+export function onlyChangedTicks(
+    queue: QueueLists,
+    choices: Choices,
+    changed: ChangedTicks
+): Choices {
+    const keep = (paths: readonly string[]): string[] =>
+        paths.filter((path) => changed.paths.has(path))
+    return {
+        ...choices,
+        include: keep(choices.include),
+        hold: [
+            ...new Set([
+                ...choices.hold,
+                ...editedOf(queue).filter((path) => !changed.paths.has(path))
+            ])
+        ],
+        holdTechnical: choices.holdTechnical || !changed.technical,
+        unpublish: keep(choices.unpublish),
+        pair: choices.pair.filter(
+            (pairing) => changed.paths.has(pairing.from) || changed.paths.has(pairing.to)
+        ),
+        ...(choices.takeDown === undefined ? {} : { takeDown: keep(choices.takeDown) })
+    }
+}
+
+/**
+ * True when the choices of `onlyChangedTicks()` still tick a row that the
+ * author changed during the run (issue 224): an untick alone starts no
+ * publication. The forced removals and the moves that every plan holds do
+ * not count.
+ */
+export function followsUp(queue: QueueLists, only: Choices, changed: ChangedTicks): boolean {
+    const selection = selectionOf(queue, only)
+    const held = new Set(selection.hold)
+    const ticked = [
+        ...removalsOf(queue, only),
+        ...selection.include,
+        ...selection.remove,
+        ...selection.pair.flatMap((pairing) => [pairing.from, pairing.to]),
+        ...editedOf(queue).filter((path) => !held.has(path))
+    ]
+    return (
+        ticked.some((path) => changed.paths.has(path)) ||
+        (changed.technical && queue.technicalUpdates.some((path) => !held.has(path)))
+    )
+}
+
 /** The filters of the view (TOOL-21): a text and a folder, together. */
 export interface Filter {
     /** Words that the path must hold, in any letter case. */

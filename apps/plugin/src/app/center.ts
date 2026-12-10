@@ -18,9 +18,13 @@ import {
 import type { ProgressView, PublicationRow } from '../publishing/progress-view.ts'
 import { toCanonicalJson } from '../publishing/canonical.ts'
 import {
+    changedTicks,
     describePlan,
+    followsUp,
     isEmptyPlan,
+    NO_CHANGED_TICKS,
     NO_CHOICES,
+    onlyChangedTicks,
     planOfChoices,
     labelOf,
     reconcile,
@@ -30,7 +34,7 @@ import {
     skippedReasons,
     stateOfNote
 } from '../publishing/center.ts'
-import type { Choices, NoteState, RowsInProgress } from '../publishing/center.ts'
+import type { ChangedTicks, Choices, NoteState, RowsInProgress } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
 import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
 import { IGNORE_PROPERTY } from '../publishing/guards.ts'
@@ -53,11 +57,11 @@ import {
     DEFAULT_TIMEOUT_MINUTES,
     lastText,
     reportOfRun,
+    TAKEDOWN_WAITS,
     reportOfStartError,
     RESULT_PREFIX,
     startedText,
     succeeded,
-    TAKEDOWN_WAITS,
     takedownWaits,
     takedownWaitsText
 } from '../publishing/deploy.ts'
@@ -1293,8 +1297,12 @@ export class PublicationCenter {
     #cancelAsked = false
     /** True once a push of the publication that runs happened: Cancel then stops its deploy. */
     #clickPushed = false
-    /** True when the author changed a tick while a publication ran: a publication follows it (issue 224). */
-    #ticksDuringRun = false
+    /**
+     * The rows that the author changed while a publication ran: a
+     * publication of only those follows it, when one is still ticked (issue
+     * 224).
+     */
+    #runTicks: ChangedTicks = NO_CHANGED_TICKS
     /** True while the removals of a click run: the deploy of their push waits (issue 224). */
     #holdingDeploys = false
     /** The deploy that the removals of a click held, for the push of its publication. */
@@ -1336,16 +1344,19 @@ export class PublicationCenter {
     /** Changes the choices of the author. Before the first check, nothing can be chosen. */
     choose(change: (queue: PublicationQueue, choices: Choices) => Choices): void {
         const { queue } = this.#state
-        // The lists never lock (issue 224): a tick during a publication goes
-        // out in the publication that follows it by itself.
-        if (this.#state.activity === 'publishing') {
-            this.#ticksDuringRun = true
-        }
         if (queue !== undefined) {
+            const before = this.#state.choices
+            const after = change(queue, before)
+            // The lists never lock (issue 224): a row changed during a
+            // publication goes out in the publication that follows it by
+            // itself, alone.
+            if (this.#state.activity === 'publishing') {
+                this.#runTicks = changedTicks(before, after, this.#runTicks)
+            }
             // A new choice makes the plan of the last dry run old.
             const { dryRun: _old, ...rest } = this.#state
             this.#state = rest
-            this.#set({ choices: change(queue, this.#state.choices) })
+            this.#set({ choices: after })
         }
     }
 
@@ -3292,15 +3303,17 @@ export class PublicationCenter {
     /**
      * Publishes the plan of the label (PUB-34). The plan is made again from
      * the vault first: when it is not the plan that the label states, nothing
-     * is published, and the view shows the new plan.
+     * is published, and the view shows the new plan. `only` is the publication
+     * that follows a run (issue 224): it takes only the rows that the author
+     * changed during that run, and the other ticks stay in the lists.
      */
-    async publish(clickedAt?: number): Promise<void> {
+    async publish(clickedAt?: number, only?: ChangedTicks): Promise<void> {
         // Set by the work of the run: the push succeeded.
         const done = { pushed: false }
         const removed = { pushed: false }
         this.#cancelAsked = false
         this.#clickPushed = false
-        this.#ticksDuringRun = false
+        this.#runTicks = NO_CHANGED_TICKS
         const result = await this.#run(
             'publishing',
             'Publication',
@@ -3310,10 +3323,14 @@ export class PublicationCenter {
                 // published, and one deploy carries both.
                 // The ticks of the click: a tick given while the removals run
                 // waits for the next publication.
-                const clicked = this.#state.choices
-                const publishes = this.#publicationTicked()
-                const ticked =
-                    this.#state.queue === undefined ? [] : removalsOf(this.#state.queue, clicked)
+                const { queue } = this.#state
+                const clicked =
+                    only === undefined || queue === undefined
+                        ? this.#state.choices
+                        : onlyChangedTicks(queue, this.#state.choices, only)
+                const publishes =
+                    only === undefined ? this.#publicationTicked() : this.#ticksPublish(clicked)
+                const ticked = queue === undefined ? [] : removalsOf(queue, clicked)
                 const removals =
                     ticked.length === 0 ? undefined : await this.#removeTicked(ticked, removed)
                 if (removals !== undefined && !publishes) {
@@ -3330,7 +3347,7 @@ export class PublicationCenter {
                             await this.#publishOnce(
                                 done,
                                 clickedAt,
-                                removals === undefined ? undefined : clicked
+                                removals === undefined && only === undefined ? undefined : clicked
                             )
                             break
                         } catch (error) {
@@ -3356,26 +3373,29 @@ export class PublicationCenter {
         }
         const { cancelled, follow } = this.#endOfClick()
         // The ticks made during the run go out by themselves, with no second
-        // click (issue 224), when the run ended well and they change something.
+        // click (issue 224), when the run ended well and one of the rows that
+        // the author changed during it is still ticked. Only those go: every
+        // other row keeps its tick for later (decision of the author).
+        const { queue } = this.#state
         if (
-            follow &&
             !cancelled &&
             result.refused === undefined &&
             result.failure === undefined &&
             this.#state.activity === 'idle' &&
-            this.label() !== 'Nothing to publish'
+            queue !== undefined &&
+            followsUp(queue, onlyChangedTicks(queue, this.#state.choices, follow), follow)
         ) {
             this.#log('The ticks made during the publication go out now')
-            await this.publish()
+            await this.publish(undefined, follow)
         }
     }
 
-    /** What the end of a click owes (issue 224): whether it was cancelled, and whether ticks came during it. */
-    #endOfClick(): { cancelled: boolean; follow: boolean } {
-        const ended = { cancelled: this.#cancelAsked, follow: this.#ticksDuringRun }
+    /** What the end of a click owes (issue 224): whether it was cancelled, and the rows changed during it. */
+    #endOfClick(): { cancelled: boolean; follow: ChangedTicks } {
+        const ended = { cancelled: this.#cancelAsked, follow: this.#runTicks }
         this.#cancelAsked = false
         this.#clickPushed = false
-        this.#ticksDuringRun = false
+        this.#runTicks = NO_CHANGED_TICKS
         return ended
     }
 
@@ -3400,6 +3420,17 @@ export class PublicationCenter {
     #publicationTicked(): boolean {
         const counted = this.plan()
         return counted !== undefined && !isEmptyPlan(counted)
+    }
+
+    /** True when the plan of these choices, from the last queue, is not empty. */
+    #ticksPublish(choices: Choices): boolean {
+        const { queue, edits, guardedEntries, openHashes } = this.#state
+        return (
+            queue !== undefined &&
+            !isEmptyPlan(
+                planOfChoices(queue, choices, edits ?? [], guardedEntries ?? [], openHashes)
+            )
+        )
     }
 
     /**

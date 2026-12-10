@@ -28,7 +28,10 @@ import {
     removalsOf,
     REMOVAL_FAILED,
     toggleRemoval,
-    withProgress
+    withProgress,
+    changedTicks,
+    onlyChangedTicks,
+    followsUp
 } from './center.ts'
 import type { Choices, Row } from './center.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
@@ -1110,5 +1113,61 @@ describe('the rows of an action in progress (issue 224)', () => {
             problem: REMOVAL_FAILED
         })
         expect(REMOVAL_FAILED).toBe('Could not remove this note. Click Publish to try again.')
+    })
+})
+
+describe('the publication that follows a run takes only the ticks made during it (issue 224)', () => {
+    test('the rows whose choice changed, and the line of the technical updates', () => {
+        const before = toggleRow(QUEUE, NO_CHOICES, 'Drafts/Idea.md')
+        let after = toggleRow(QUEUE, before, 'Garden/Edited.md')
+        after = toggleRemoval(QUEUE, after, 'Garden/Stable.md')
+        after = togglePairing(after, { from: 'Garden/Gone.md', to: 'Garden/Renamed outside.md' })
+        const changed = changedTicks(before, after)
+        expect([...changed.paths].sort()).toEqual([
+            'Garden/Edited.md',
+            'Garden/Gone.md',
+            'Garden/Renamed outside.md',
+            'Garden/Stable.md'
+        ])
+        expect(changed.technical).toBe(false)
+        const more = changedTicks(after, toggleTechnical(after), changed)
+        expect(more.technical).toBe(true)
+        expect(more.paths.size).toBe(4)
+    })
+
+    test('the follow-up holds every other row, and keeps the ticks of the rows changed during the run', () => {
+        const before = toggleRow(QUEUE, NO_CHOICES, 'Drafts/Idea.md')
+        const after = toggleRow(
+            QUEUE,
+            toggleRemoval(QUEUE, before, 'Garden/Stable.md'),
+            'Garden/Renamed outside.md'
+        )
+        const only = onlyChangedTicks(QUEUE, after, changedTicks(before, after))
+        expect(selectionOf(QUEUE, only)).toEqual({
+            accept: [],
+            include: ['Garden/Renamed outside.md'],
+            hold: ['Garden/Edited.md', 'Garden/Linked.md'],
+            remove: [],
+            pair: []
+        })
+        expect(removalsOf(QUEUE, only)).toEqual(['Garden/Stable.md'])
+        expect(followsUp(QUEUE, only, changedTicks(before, after))).toBe(true)
+        // The choices of the lists stay as they are.
+        expect(after.include).toContain('Drafts/Idea.md')
+    })
+
+    test('an untick during the run starts no follow-up, a tick of the technical line does', () => {
+        const before = NO_CHOICES
+        const unticked = toggleRow(QUEUE, before, 'Garden/Edited.md')
+        const changed = changedTicks(before, unticked)
+        expect(followsUp(QUEUE, onlyChangedTicks(QUEUE, unticked, changed), changed)).toBe(false)
+
+        const held = toggleTechnical(NO_CHOICES)
+        const ticked = toggleTechnical(held)
+        const line = changedTicks(held, ticked)
+        const only = onlyChangedTicks(QUEUE, ticked, line)
+        expect(planOfChoices(QUEUE, only, [], [])).toMatchObject({ update: ['Garden/Linked.md'] })
+        expect(followsUp(QUEUE, only, line)).toBe(true)
+        expect(followsUp(QUEUE, onlyChangedTicks(QUEUE, held, line), line)).toBe(false)
     })
 })

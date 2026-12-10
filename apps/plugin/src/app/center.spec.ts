@@ -6975,6 +6975,154 @@ describe('the lists never lock (issue 224)', () => {
     }, 60_000)
 })
 
+describe('the publication that follows a run takes only the ticks made during it (issue 224)', () => {
+    const RAIN = '10 Garden/Rain barrel.md'
+    const BEANS = '10 Garden/Bean trellis.md'
+    const EDITED = [SECOND, RAIN, BEANS]
+
+    /** A center whose push first runs what the test gives, once: what the author does during the run. */
+    async function duringRun(stores: TestStores): Promise<
+        Setup & {
+            during: { act?: (() => Promise<void>) | undefined; fails?: boolean }
+        }
+    > {
+        const during: { act?: (() => Promise<void>) | undefined; fails?: boolean } = {}
+        const setup = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                commitAndPush: async (...args) => {
+                    const act = during.act
+                    during.act = undefined
+                    await act?.()
+                    if (during.fails === true) {
+                        throw new Error('fatal: unable to access the remote: connection refused')
+                    }
+                    await device.store.commitAndPush(...args)
+                }
+            }
+        }))
+        await writeFile(join(setup.vault, NEW_BED), '# A new bed\n', 'utf8')
+        await setup.center.check()
+        setup.center.choose((queue, choices) => setTicks(queue, choices, EDITED, true))
+        await setup.center.publish()
+        setup.started.length = 0
+        return { ...setup, during }
+    }
+
+    async function edit(vault: string, center: PublicationCenter): Promise<void> {
+        for (const path of EDITED) {
+            await appendFile(join(vault, path), 'A paragraph written during the run.\n')
+            center.noteChanged(path, await statOf(vault, path))
+        }
+    }
+
+    async function settled(center: PublicationCenter): Promise<void> {
+        await Bun.sleep(50)
+        while (center.state.activity !== 'idle') {
+            await Bun.sleep(10)
+        }
+    }
+
+    test('a tick during the run publishes only that note; the changed notes stay ticked for later', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center, started, during } = await duringRun(stores)
+        during.act = async () => {
+            await edit(vault, center)
+            center.choose((queue, choices) => toggleRow(queue, choices, NEW_BED))
+        }
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        for (let wait = 0; wait < 400 && started.length < 2; wait += 1) {
+            await Bun.sleep(10)
+        }
+        await settled(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(started).toEqual(['Publish: 1 new', 'Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NEW_BED)).exists()).toBe(true)
+        for (const path of EDITED) {
+            expect(await readFile(join(copy, 'notes', path), 'utf8')).not.toContain(
+                'during the run'
+            )
+        }
+        expect(center.plan()?.update).toEqual(expect.arrayContaining(EDITED) as string[])
+    }, 60_000)
+
+    test('an untick during the run starts no publication', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center, started, during } = await duringRun(stores)
+        during.act = async () => {
+            await edit(vault, center)
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        }
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await settled(center)
+
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(center.plan()?.update).toEqual(expect.arrayContaining(EDITED) as string[])
+    }, 60_000)
+
+    test('a failed run starts no publication for the ticks made during it', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center, started, during } = await duringRun(stores)
+        during.fails = true
+        during.act = () => {
+            center.choose((queue, choices) => toggleRow(queue, choices, NEW_BED))
+            return Promise.resolve()
+        }
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await settled(center)
+
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NEW_BED)).exists()).toBe(false)
+    }, 60_000)
+
+    test('a cancelled run starts no publication for the ticks made during it', async () => {
+        await using stores = await makeTestStores()
+        const holder: { center?: PublicationCenter; armed: boolean } = { armed: false }
+        const { vault, copy, center, started } = await setUp(
+            stores,
+            true,
+            undefined,
+            undefined,
+            (device) => ({
+                ...device,
+                local: {
+                    ...device.local,
+                    save: async (id: string, record: string) => {
+                        await device.local.save(id, record)
+                        if (holder.armed) {
+                            holder.armed = false
+                            holder.center?.choose((queue, choices) =>
+                                toggleRow(queue, choices, NEW_BED)
+                            )
+                            holder.center?.cancel()
+                        }
+                    }
+                }
+            })
+        )
+        holder.center = center
+        await writeFile(join(vault, NEW_BED), '# A new bed\n', 'utf8')
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        holder.armed = true
+
+        await center.publish()
+        await settled(center)
+
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NEW_BED)).exists()).toBe(false)
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+})
+
 describe('the rows show each action at once (issue 224)', () => {
     test('a ticked removal shows among the new notes while it runs, and the check confirms it', async () => {
         await using stores = await makeTestStores()
