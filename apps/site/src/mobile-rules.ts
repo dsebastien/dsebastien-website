@@ -111,17 +111,21 @@ export function MOBILE_RULES(screen: number): MobileFinding[] {
     for (const control of controls) {
         if (!shown(control) || control.matches(':disabled') || inText(control)) continue
         // A link that covers its row with a pseudo-element (a result of the
-        // search) has the size of the row.
+        // search) has the size of the row. A control that grows its own target
+        // with one (a link of the breadcrumb, issue 236) has the size of both.
         const after = getComputedStyle(control, '::after')
-        const cover =
-            after.content !== 'none' && after.position === 'absolute'
-                ? (control as HTMLElement).offsetParent
-                : null
+        const pseudo = after.content !== 'none' && after.position === 'absolute'
+        const own = pseudo && getComputedStyle(control).position !== 'static'
+        const cover = pseudo && !own ? (control as HTMLElement).offsetParent : null
         const box = (cover ?? control).getBoundingClientRect()
-        if (box.width < TARGET - 0.5 || box.height < TARGET - 0.5) {
+        const size = (value: number, grown: string): number =>
+            own ? Math.max(value, parseFloat(grown) || 0) : value
+        const wide = size(box.width, after.width)
+        const high = size(box.height, after.height)
+        if (wide < TARGET - 0.5 || high < TARGET - 0.5) {
             findings.push({
                 rule: 'target',
-                detail: `${name(control)} is ${String(Math.round(box.width))} by ${String(Math.round(box.height))} px`
+                detail: `${name(control)} is ${String(Math.round(wide))} by ${String(Math.round(high))} px`
             })
         }
     }

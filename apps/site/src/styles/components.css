@@ -207,6 +207,18 @@
         --badge-hover: var(--color-badge-others-hover);
     }
 
+    /* A link of the breadcrumb (NAV-08): as wide as its text, so the "/" after
+       it sits at the same distance after every item, a short one as a long one
+       (issue 236). Its target is 44 px wide at least through a box of its own,
+       centered on the text, and 44 px high on a touch screen (R95). */
+    .crumb-link {
+        @apply relative flex items-center hover:underline any-pointer-coarse:min-h-11;
+    }
+
+    .crumb-link::after {
+        @apply absolute inset-y-0 left-1/2 w-full min-w-11 -translate-x-1/2 content-[''];
+    }
+
     /* On a touch screen a chip, a button and a badge that is a link are 44 px at least (issue 91, R95). */
     .chip {
         @apply inline-flex items-center justify-center gap-1 rounded-pill bg-well px-3 py-1 max-w-full text-sm text-primary wrap-anywhere any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11;

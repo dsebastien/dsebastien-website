@@ -539,6 +539,36 @@ describe('the mobile rules (issue 91)', () => {
         })
     })
 
+    // Issue 236: a link of the breadcrumb is as wide as its text and grows its
+    // target to 44 px with a pseudo-element of its own. The rule measures both.
+    test('a control that grows its target with its own pseudo-element has the size of both', async () => {
+        if (browser === undefined) throw new Error('Chrome did not start')
+        const found: Record<string, string[]> = {}
+        const context = await browser.newContext({ viewport: { width: 390, height: 700 } })
+        try {
+            const page = await context.newPage()
+            for (const size of [44, 40]) {
+                await page.setContent(
+                    `<style>a { position: relative; display: flex; width: 20px; height: 44px; }
+                    a::after { content: ''; position: absolute; inset-block: 0; left: 50%;
+                    translate: -50% 0; width: max(100%, ${String(size)}px); }</style>
+                    <p><a href="#x">Go</a></p>`
+                )
+                found[`${String(size)} px`] = describeFindings(
+                    (await page.evaluate(MOBILE_RULES, 390)).filter(
+                        (finding) => finding.rule === 'target'
+                    )
+                )
+            }
+        } finally {
+            await context.close()
+        }
+        expect(found).toEqual({
+            '44 px': [],
+            '40 px': ['target: <a> "Go" is 40 by 44 px']
+        })
+    })
+
     // Issue 153 (R127): with the motion, the title of a note page is as wide
     // as its text; a title of one long word must still break in the column.
     // The title of a built note page takes such a word in the page.

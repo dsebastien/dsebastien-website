@@ -647,6 +647,69 @@ describe('the view of a list page in a browser (issue 227)', () => {
     }
 })
 
+// Issue 236: the "/" of the breadcrumb sits at the same distance after every
+// crumb, a short one ("Home") as a long one, and each link stays a target of
+// 44 px wide, and 44 px high on a touch screen (R95): a tap 21 px from the
+// middle of its text, on each side, lands on it.
+describe('the breadcrumb in a browser (issue 236)', () => {
+    for (const mobile of [false, true]) {
+        test(`the "/" sits at the same distance after a short and a long crumb, each a target of 44 px${mobile ? ' on a phone' : ''}`, async () => {
+            const context = await contextOf(noTraffic(), { mobile })
+            const page = await context.newPage()
+            await page.goto(`${ORIGIN}${pathOf('10 Garden/Drip irrigation.md')}`)
+            const crumbs = await page.evaluate((tall) => {
+                const boxOf = (node: Node): DOMRect => {
+                    const range = document.createRange()
+                    range.selectNodeContents(node)
+                    return range.getBoundingClientRect()
+                }
+                const items = document.querySelectorAll(
+                    'nav[aria-label="Breadcrumb"] li:not([aria-current])'
+                )
+                return [...items].map((item) => {
+                    const link = item.querySelector('a')
+                    const slash = item.querySelector('[aria-hidden="true"]')
+                    if (link === null || slash === null) throw new Error('no link or no "/"')
+                    const text = boxOf(link)
+                    const x = text.left + text.width / 2
+                    const y = text.top + text.height / 2
+                    const taps = [
+                        [-21, 0],
+                        [21, 0],
+                        ...(tall
+                            ? [
+                                  [0, -21],
+                                  [0, 21]
+                              ]
+                            : [])
+                    ]
+                    return {
+                        name: link.textContent.trim(),
+                        width: text.width,
+                        gap: boxOf(slash).left - text.right,
+                        taps: taps.map(
+                            ([dx = 0, dy = 0]) =>
+                                document.elementFromPoint(x + dx, y + dy)?.closest('a') === link
+                        )
+                    }
+                })
+            }, mobile)
+            // A crumb narrower than 44 px and one wider: the case to check.
+            const widths = crumbs.map((crumb) => crumb.width)
+            expect(Math.min(...widths)).toBeLessThan(44)
+            expect(Math.max(...widths)).toBeGreaterThan(44)
+            for (const crumb of crumbs) {
+                expect(
+                    Math.abs(crumb.gap - (crumbs[0]?.gap ?? -1)),
+                    crumb.name
+                ).toBeLessThanOrEqual(0.5)
+                expect(crumb.taps.every(Boolean), crumb.name).toBe(true)
+            }
+            await context.close()
+        })
+    }
+})
+
 // Issue 109 (R118): the service worker in the browser, on the plain local
 // server (a local address is a secure context), with no route: the reader
 // opens a note, then loses the network.

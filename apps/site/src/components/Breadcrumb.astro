@@ -7,9 +7,10 @@ import { breadcrumbData, type Crumb } from '../breadcrumb.ts'
 // with a "/" that a screen reader does not say, links that show their line
 // under the pointer, and the current page last, in the normal text color, not a
 // link. The earlier items keep their width; on a narrow screen the current
-// page is cut with an ellipsis. A link is 44 px wide at least, and 44 px
-// high on a touch screen (R95), with classes that the style sheet already
-// has. It needs no script. Its `BreadcrumbList` data
+// page is cut with an ellipsis. A link (`crumb-link`) is as wide as its text,
+// so the "/" sits at the same distance after every item (issue 236); its
+// target is 44 px wide at least through a box of its own centered on the
+// text, and 44 px high on a touch screen (R95). It needs no script. Its `BreadcrumbList` data
 // has the same items, with absolute links; a page with no address of its own
 // has none. The data comes first: the trail stays right above the H1.
 interface Props {
@@ -27,10 +28,7 @@ const data = breadcrumbData(trail, Astro.site?.href ?? SITE_ORIGIN)
     <ol class='flex items-center gap-1.5 text-sm'>
         {earlier.map((crumb) => (
             <li class='flex shrink-0 items-center gap-1.5 text-muted'>
-                <a
-                    class='flex min-w-11 items-center hover:underline any-pointer-coarse:min-h-11'
-                    href={crumb.path}
-                >
+                <a class='crumb-link' href={crumb.path}>
                     {crumb.name}
                 </a>
                 <span aria-hidden='true'>/</span>

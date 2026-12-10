@@ -458,14 +458,10 @@ describe('the breadcrumb of a note page (NAV-08)', () => {
                 'gap-1.5',
                 'text-muted'
             ])
-            // A target of 44 px on a touch screen (R95).
-            expect(classes(select('a', item))).toEqual([
-                'flex',
-                'min-w-11',
-                'items-center',
-                'hover:underline',
-                'any-pointer-coarse:min-h-11'
-            ])
+            // A target of 44 px on a touch screen (R95), wider than its text
+            // only by its own area, so the "/" sits at the same distance after
+            // every item (issue 236): `crumb-link`.
+            expect(classes(select('a', item))).toEqual(['crumb-link'])
         }
         expect(classes(items.at(-1))).toEqual(['min-w-0', 'truncate'])
     })
