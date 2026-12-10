@@ -3526,14 +3526,23 @@ export class PublicationCenter {
         }
     }
 
-    /** The actions of the author whose work runs, for the rows of the view (issue 224). */
+    /**
+     * The actions of the author whose work runs, for the rows of the view
+     * (issue 224). A saved note waits for its deploy; with no deploy on this
+     * device (none in the host, or none set in the settings), its work ends
+     * at the save, and its row loses the mark.
+     */
     rowsInProgress(): RowsInProgress {
         const rows = this.#state.publication?.rows ?? []
+        const { deployment } = this.#state
+        const deploys =
+            this.host.deploy !== undefined &&
+            !(deployment?.running === false && deployNotSetText(deployment.report) !== undefined)
         return {
             removing: new Set(this.#state.removing ?? []),
             publishing: new Set(
                 rows
-                    .filter((row) => row.state === 'waiting' || row.state === 'saved')
+                    .filter((row) => row.state === 'waiting' || (row.state === 'saved' && deploys))
                     .map((row) => row.path)
             ),
             failed: new Set(this.#state.failedRemovals ?? [])

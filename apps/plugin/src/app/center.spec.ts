@@ -7203,6 +7203,44 @@ describe('the rows show each action at once (issue 224)', () => {
         expect(center.state.queue?.new).toContain(NOTE)
     }, 60_000)
 
+    test('with no deployment set, the in-progress mark of the published rows goes when the run ends', async () => {
+        await using stores = await makeTestStores()
+        const command = deployCommandOf(
+            {
+                siteCode: '',
+                target: '',
+                envFile: '',
+                bun: '',
+                contentStore: '/stores/copy',
+                attachments: '/stores/attachments'
+            },
+            false,
+            false
+        )
+        const notSet = 'error' in command ? command.error : 'set'
+        const fake = fakeDeploy((kind) => reportOfNothing(notSet, kind))
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await deployEnd(center)
+
+        expect(fake.runs.length).toBe(1)
+        expect([...center.rowsInProgress().publishing]).toEqual([])
+    }, 60_000)
+
+    test('with no deploy at all, the in-progress mark of the published rows goes when the run ends', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+
+        expect([...center.rowsInProgress().publishing]).toEqual([])
+    }, 60_000)
+
     test('a removal that fails goes back to its row with one plain line, and its tick stays', async () => {
         await using stores = await makeTestStores()
         const fails = { armed: false }
