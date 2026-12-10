@@ -116,7 +116,9 @@ async function pointOn(
         const box = picture.getBoundingClientRect()
         for (let y = box.top + 8; y < box.bottom - 8; y += 4) {
             for (let x = box.left + 8; x < box.right - 8; x += 4) {
-                if (!inView(x, y)) continue
+                // The drag of the test (40 px left, 20 px up) stays in the window: out
+                // of it, a browser gives no move to a board whose module still loads.
+                if (!inView(x, y) || !inView(x - 40, y - 20)) continue
                 const hit = document.elementFromPoint(x, y)
                 if (hit === null || !picture.contains(hit)) continue
                 if (hit.closest('[data-cv-card]') === null && hit.closest('text') === null) {
