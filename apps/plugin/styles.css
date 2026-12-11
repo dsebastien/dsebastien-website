@@ -101,6 +101,16 @@
 }
 
 /*
+ * The column of the check boxes keeps its width on a narrow pane (issue 235):
+ * on a phone the paths of a list start at one place, with or without a box.
+ */
+.vault-publish-row > input[type='checkbox'],
+.vault-publish-box,
+.vault-publish-fold {
+    flex-shrink: 0;
+}
+
+/*
  * The tree of folders of the lists (issue 235): a small indent per level,
  * smaller on a phone, so a deep folder keeps room for its name.
  */

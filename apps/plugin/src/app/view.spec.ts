@@ -1093,4 +1093,18 @@ describe('the tree of folders of the lists (issue 235)', () => {
         listTab('New').click()
         expect(document.querySelector('.vault-publish-folder')).toBeNull()
     })
+
+    test('the check box column keeps its width on a narrow pane (a phone)', async () => {
+        const plugin = document.createElement('style')
+        plugin.textContent = await readFile(STYLES, 'utf8')
+        document.head.append(plugin)
+        await openView({ queue: TREE_QUEUE })
+        listTab('Unchanged').click()
+        for (const selector of ['.vault-publish-box', '.vault-publish-fold']) {
+            expect(window.getComputedStyle(one(selector) as never).flexShrink).toBe('0')
+        }
+        listTab('New').click()
+        const box = one('.vault-publish-row[data-path="Garden/Alpha.md"] input')
+        expect(window.getComputedStyle(box as never).flexShrink).toBe('0')
+    })
 })
