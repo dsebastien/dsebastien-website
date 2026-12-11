@@ -289,7 +289,7 @@ Markdown on request (issue 101): the canonical URL of a note gives its cleaned n
 
 The renames (issue 37): the plugin records each rename of Obsidian in the rename journal of its device, every publication applies the new lines (the note keeps its identity and its old path becomes a former path), a rename that the plugin did not see shows as a pairing to confirm, and every former path answers 301 to its note (410 for an unpublished note).
 
-The publication center (issue 39): a view of the plugin with the four lists, their counts, the filters and the ticks, the moves and the pairings, a publish button that states the plan, a dry run, the publication, the unpublish and the takedown in the background, a pull of the copy, the run log and the report; the state of the open note in the status bar; the settings of the device; the measures of the budgets by hand.
+The publication center (issue 39): a view of the plugin with the four lists, their counts, the filters and the ticks, the moves and the pairings, a publish button that states the plan (no Dry run button since issue 232: the plan stays for the command line program and the agents), the publication, the unpublish and the takedown in the background, a pull of the copy, the run log and the report; the state of the open note in the status bar; the settings of the device; the measures of the budgets by hand.
 
 The hosting (issue 21): the choice of the spec is confirmed by a prototype at full size (`documentation/research/2026-11-24-hosting-prototype.md`, R75). The URL contract over HTTP is one handler that knows no host, the plain local server and the Worker of the host are its adapters, and `bun run urls` runs the URL table on a host by its address. A reader gets an attachment through the Worker.
 

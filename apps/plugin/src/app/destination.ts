@@ -8,7 +8,7 @@ import type { DeviceSettings } from './settings.ts'
 // Where a publication goes (issue 154): the content store that receives it
 // (the folder of its copy on this device and the origin of that copy) and
 // what follows it (a deployment to the host of the target file, or none).
-// The view shows it beside the publish button and in a dry run, so a click
+// The view shows it beside the publish button and in the report, so a click
 // is never a guess. It never shows a secret: the user name, the password, a
 // token, the query and the fragment of the origin are taken away, and of the
 // target file only its host is read.
@@ -175,8 +175,8 @@ export async function destinationOf(
 }
 
 /**
- * The line that says where a publication goes, for the publish button and a
- * dry run. The names are between double quotes, so the view isolates them.
+ * The line that says where a publication goes, for the publish button and the
+ * report. The names are between double quotes, so the view isolates them.
  */
 export function destinationText(destination: Destination): string {
     const origin =

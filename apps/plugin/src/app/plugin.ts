@@ -701,7 +701,7 @@ export class VaultPublishPlugin extends Plugin {
             this.app,
             'Remove the lock of this device?',
             isolateNames(
-                `${holder} Remove the lock only when no publication runs on this device: not in Obsidian, and not in the command line program. A run that stopped halfway (a crash, Obsidian closed during a run) left it. The next dry run, publication or takedown then puts the copy of the content store back.${error === undefined ? '' : ` The last message: ${error}`}`
+                `${holder} Remove the lock only when no publication runs on this device: not in Obsidian, and not in the command line program. A run that stopped halfway (a crash, Obsidian closed during a run) left it. The next publication or takedown then puts the copy of the content store back.${error === undefined ? '' : ` The last message: ${error}`}`
             ),
             'Remove the lock',
             () => {

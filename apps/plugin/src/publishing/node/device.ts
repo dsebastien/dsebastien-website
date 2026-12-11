@@ -2175,7 +2175,7 @@ export async function pullContentStore(options: {
         }
         if (journal !== undefined && step !== 'correct') {
             throw new Error(
-                `a publication stopped halfway on this device: make a dry run first, it puts the copy back (${options.contentStore})`
+                `a publication stopped halfway on this device: the next publication puts the copy back first (${options.contentStore})`
             )
         }
         const program = options.git ?? 'git'

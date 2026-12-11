@@ -3,7 +3,6 @@ import type { App, ViewStateResult, WorkspaceLeaf } from 'obsidian'
 import {
     bulkScope,
     bulkText,
-    describePlan,
     filterRows,
     pairByHand,
     rowsOf,
@@ -22,7 +21,6 @@ import {
 } from '../publishing/center.ts'
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
-import type { PublicationPlan } from '../publishing/plan.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
@@ -1567,14 +1565,6 @@ export class PublicationCenterView extends ItemView {
         const { state } = center
         const counted = center.plan()
         const busy = state.activity !== 'idle'
-        const dry = this.#footer.createEl('button', {
-            text: 'Dry run',
-            attr: { 'data-focus': 'dry run' }
-        })
-        dry.disabled = busy || counted === undefined
-        dry.addEventListener('click', () => {
-            void center.dryRun()
-        })
         const label = center.label()
         const publish = this.#footer.createEl('button', {
             cls: 'mod-cta',
@@ -1613,53 +1603,6 @@ export class PublicationCenterView extends ItemView {
                 cls: 'vault-publish-busy',
                 text: 'It runs in the background: you can close this tab and write.'
             })
-        }
-    }
-
-    #renderPlan(parent: HTMLElement, plan: PublicationPlan): void {
-        const parts: [string, readonly string[]][] = [
-            ['New', plan.publish],
-            ['Updates', plan.update],
-            ['Removals', plan.remove],
-            ['Forced removals', plan.forcedRemove],
-            ['Moves', plan.move.map((move) => `${move.from} → ${move.to}`)]
-        ]
-        if (plan.guardedAttachments.length > 0) {
-            const part = parent.createEl('details', { attr: { open: '' } })
-            part.createEl('summary', {
-                text: `Notes that lose a file under a guard: ${plan.guardedAttachments.length.toLocaleString()} (the publication deletes the file, and the note shows it as missing)`
-            })
-            for (const path of plan.guardedAttachments.slice(0, 500)) {
-                part.createDiv({ cls: 'vault-publish-name', text: path, attr: { dir: 'auto' } })
-            }
-            if (plan.guardedAttachments.length > 500) {
-                part.createDiv({ text: `and ${String(plan.guardedAttachments.length - 500)} more` })
-            }
-        }
-        if (plan.edits.length > 0) {
-            const part = parent.createEl('details')
-            part.createEl('summary', {
-                text: `Edits of the guards: ${plan.edits.length.toLocaleString()}`
-            })
-            for (const event of plan.edits.slice(0, 500)) {
-                eventLine(part.createDiv({ cls: 'vault-publish-event' }), event)
-            }
-            if (plan.edits.length > 500) {
-                part.createDiv({ text: `and ${String(plan.edits.length - 500)} more` })
-            }
-        }
-        for (const [title, paths] of parts) {
-            if (paths.length === 0) {
-                continue
-            }
-            const part = parent.createEl('details')
-            part.createEl('summary', { text: `${title}: ${paths.length.toLocaleString()}` })
-            for (const path of paths.slice(0, 500)) {
-                part.createDiv({ text: path })
-            }
-            if (paths.length > 500) {
-                part.createDiv({ text: `and ${String(paths.length - 500)} more` })
-            }
         }
     }
 
@@ -1746,70 +1689,17 @@ export class PublicationCenterView extends ItemView {
 
     #renderPanels(): void {
         const { center } = this.host
-        const { dryRun, report, deployment, refreshing, destination } = center.state
-        const stopped = center.state.error?.startsWith('The plan changed') === true
+        const { report, deployment, refreshing, destination } = center.state
         // The panels change only when what they show changes (issue 196): a
         // check after a run renders the view again, and the author can be
         // selecting the text of the report then.
-        const shown = [dryRun, report, deployment, refreshing, destination, stopped]
+        const shown = [report, deployment, refreshing, destination]
         const before = this.#panelsOf
         if (before !== undefined && shown.every((one, index) => one === before[index])) {
             return
         }
         this.#panelsOf = shown
         this.#panels.empty()
-        if (dryRun !== undefined) {
-            const panel = this.#panels.createDiv({
-                cls: 'vault-publish-panel vault-publish-dry-run vault-publish-copyable'
-            })
-            const head = panel.createDiv({ cls: 'vault-publish-section-title' })
-            head.createSpan({
-                text: `${stopped ? 'The plan of the vault now' : 'Dry run'}: ${describePlan(dryRun.plan)}. Nothing was published.${dryRun.offline ? ' No network: the plan uses the last fetch.' : ''}`
-            })
-            // The whole text of the plan, as it shows (issue 196).
-            addCopyButton(head, { what: 'the plan', text: () => plainText(panel) }, panel)
-            // A dry run says where the publication would go (issue 154).
-            if (center.state.destination !== undefined) {
-                panel.createDiv({
-                    cls: 'vault-publish-destination',
-                    text: isolateNames(destinationText(center.state.destination))
-                })
-            }
-            this.#renderPlan(panel, dryRun.plan)
-            this.#renderCanvases(panel, dryRun.withheldCards, dryRun.heldCanvases)
-            // The frozen lists of the plan (R71, REN-14).
-            const reasons = new Map(dryRun.refreshProblems.map((one) => [one.path, one.message]))
-            const lists: [string, readonly string[]][] = [
-                // Information only: the cleanup stays automatic (issue 135, R88).
-                [
-                    'Attachments that leave the site (no published note uses them any more)',
-                    dryRun.attachmentsRemoved.map((one) => one.path)
-                ],
-                [
-                    'Lists not refreshed (published as they are in the note now)',
-                    dryRun.listsNotRefreshed.map(
-                        (path) =>
-                            `${path}: ${reasons.get(path) ?? 'the Dataview Serializer did not refresh it'}`
-                    )
-                ],
-                ['Live query blocks (not on the page)', dryRun.liveQueries],
-                // The rows that the refresh added can come from any note (ADR 0011).
-                [
-                    'Lists refreshed by the Dataview Serializer (check their rows)',
-                    dryRun.listsRefreshed
-                ]
-            ]
-            for (const [title, items] of lists) {
-                if (items.length === 0) {
-                    continue
-                }
-                const part = panel.createEl('details', { attr: { open: '' } })
-                part.createEl('summary', { text: `${title}: ${items.length.toLocaleString()}` })
-                for (const item of items.slice(0, 500)) {
-                    part.createDiv({ text: item })
-                }
-            }
-        }
         if (report !== undefined) {
             this.#renderReport(report)
         }

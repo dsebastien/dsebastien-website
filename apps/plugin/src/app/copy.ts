@@ -1,5 +1,5 @@
 // The copy of a text of the publication center as plain text (issue 196):
-// the report of a run, the plan of a dry run, the measures. A "Copy" button
+// the report of a run, the run log, the measures. A "Copy" button
 // copies the text that the view shows, nothing more of the vault (rule 3),
 // and a line beside it says that it is copied, or why not, in plain words
 // (rule 23). Plain DOM only, so any part of the view can use it.

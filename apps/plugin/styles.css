@@ -220,7 +220,7 @@
 }
 
 /*
- * The report of a run, the plan of a dry run and the measures (issue 196):
+ * The report of a run and the measures (issue 196):
  * Obsidian makes the text of its interface unselectable (its body has
  * `user-select: none`), so these texts take it back, for the mouse and for
  * Ctrl+C. Their buttons stay out of a selection.
@@ -333,7 +333,7 @@
     }
 }
 
-/* Where a publication goes (issue 154): beside the publish button and in a dry run. */
+/* Where a publication goes (issue 154): beside the publish button and in the report. */
 .vault-publish-destination {
     flex-basis: 100%;
     color: var(--text-muted);

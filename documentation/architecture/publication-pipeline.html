@@ -1063,22 +1063,6 @@
                         'A settings change, which changes the bytes of no note, runs 2 or more full scans, a fetch, a commit and a push, then a full check: about 4 scans of the vault for one line of configuration.',
                     rust: 'Business rule 17: the files that an edit of the guards writes (configuration.json, edits.json, the ignore property) have parity; see cli/src/edits.rs and cli/src/configuration.rs.'
                 },
-                {
-                    id: 'dry-run',
-                    phase: 'center',
-                    lane: 'plugin',
-                    title: 'Dry run',
-                    sub: 'The plan of the ticks, written nowhere',
-                    t: { kind: 'unknown' },
-                    flags: ['repeat', 'rust'],
-                    what: 'Makes one plan of the ticks of the lists from the vault and shows it. Unlike the click, it leaves no refused note out and holds no note: a refused tick fails the dry run. It writes only the frozen lists that its refresh updates.',
-                    why: 'PUB-33, R71.',
-                    code: ['apps/plugin/src/app/center.ts, dryRun (lines 2242-2261)'],
-                    reads: 'As the plan of a publication.',
-                    writes: 'The frozen lists.',
-                    scratch: 'One to three full scans, as the plan of a publication.',
-                    rust: 'cli/src/tool.rs, plan (line 1045).'
-                },
                 // 3. Publish
                 {
                     id: 'click',

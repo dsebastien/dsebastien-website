@@ -9,7 +9,7 @@ import { NOT_COPIED } from './copy.ts'
 import { Measures } from './measures.ts'
 import type { PublicationCenterView as View } from './view.ts'
 
-// The text of the report of a run and of the plan of a dry run (issue 196):
+// The text of the report of a run (issue 196):
 // a Copy button copies the text that the view shows, as plain text, and a
 // line says that it is copied or why not; the text can be selected with the
 // mouse and copied with Ctrl+C. The view runs in a DOM of happy-dom, with a
@@ -392,14 +392,12 @@ describe('the copy of the report of a run (issue 196)', () => {
         const plugin = document.createElement('style')
         plugin.textContent = await readFile(STYLES, 'utf8')
         document.head.append(obsidian, plugin)
-        await openView({ report: REPORT, dryRun: DRY_RUN })
-        for (const selector of ['.vault-publish-report', '.vault-publish-dry-run']) {
-            const panel = one(selector)
-            expect(window.getComputedStyle(panel as never).userSelect).toBe('text')
-            for (const element of Array.from(panel.querySelectorAll('*'))) {
-                if (element.tagName !== 'BUTTON') {
-                    expect(window.getComputedStyle(element as never).userSelect).not.toBe('none')
-                }
+        await openView({ report: REPORT })
+        const panel = one('.vault-publish-report')
+        expect(window.getComputedStyle(panel as never).userSelect).toBe('text')
+        for (const element of Array.from(panel.querySelectorAll('*'))) {
+            if (element.tagName !== 'BUTTON') {
+                expect(window.getComputedStyle(element as never).userSelect).not.toBe('none')
             }
         }
     })
@@ -425,26 +423,21 @@ describe('the copy of the report of a run (issue 196)', () => {
     })
 })
 
-describe('the copy of the plan of a dry run (issue 196)', () => {
-    test('the Copy button copies the whole plan, its closed parts included', async () => {
-        await openView({ dryRun: DRY_RUN })
-        one('.vault-publish-dry-run button.vault-publish-copy').click()
-        await settled()
-        expect(clipboard.written).toEqual([
-            [
-                'Dry run: Publish: 1 new, 1 update. Nothing was published.',
-                'New: 1',
-                'Garden/Alpha.md',
-                'Updates: 1',
-                'Garden/Gamma.md'
-            ].join('\n')
-        ])
-        expect(one('.vault-publish-dry-run .vault-publish-copied').textContent).toBe(
-            'Copied the plan as text.'
+describe('the Dry run button leaves the center (issue 232, item 4b)', () => {
+    test('the footer has the Publish button and no Dry run button', async () => {
+        await openView({})
+        const texts = Array.from(document.querySelectorAll('button')).map(
+            (button) => button.textContent
         )
-        expect(
-            one('.vault-publish-dry-run button.vault-publish-copy').getAttribute('aria-label')
-        ).toBe('Copy the plan as text')
+        expect(texts).toContain('Nothing to publish')
+        expect(texts.filter((text) => /dry run/iu.test(text))).toEqual([])
+        expect(document.querySelector('[data-focus="dry run"]')).toBeNull()
+    })
+
+    test('a plan in the state of the controller shows no panel of its own', async () => {
+        await openView({ dryRun: DRY_RUN })
+        expect(document.querySelector('.vault-publish-dry-run')).toBeNull()
+        expect(document.body.textContent).not.toContain('Nothing was published')
     })
 })
 
