@@ -1184,9 +1184,13 @@
    content (the canvases of a folder note, the related notes and the backlinks)
    stay (R109, decision of the author of 2026-12-11): the footer, the type
    badge, the properties, the ad and the newsletter bar leave, and the line at
-   the end of the text shows. The related content follows the width setting. */
+   the end of the text shows. The related content takes the width of the text (in
+   the font of the site: a serif text can be a little wider or narrower). */
 :root[data-reader] {
     --reader-size: 1.125rem;
+    /* The text size over 1rem: a character of the text is as many times as wide
+       as one at 1rem, so the related content can take the width of the text. */
+    --reader-scale: 1.125;
     --reader-leading: 1.75;
     --reader-width: 72ch;
 }
@@ -1197,7 +1201,7 @@
 }
 
 :root[data-reader] :is([data-folder-canvases], [data-related], [data-backlinks]) {
-    max-width: var(--reader-width);
+    max-width: calc(var(--reader-width) * var(--reader-scale));
 }
 
 /* The button of the settings has its place only in the reader mode, and the
@@ -1216,7 +1220,8 @@
 
 :root[data-reader] .reader-end {
     display: block;
-    max-width: var(--reader-width);
+    /* The width of the text, for a line in the small size (0.875rem). */
+    max-width: calc(var(--reader-width) * var(--reader-scale) / 0.875);
 }
 
 /* No right rail: the text keeps its place, and its column can grow. */
@@ -1260,18 +1265,22 @@
 /* One rule for each step of `READER_STEPS`; the default of each is above. */
 :root[data-reader][data-reader-size='16'] {
     --reader-size: 1rem;
+    --reader-scale: 1;
 }
 
 :root[data-reader][data-reader-size='20'] {
     --reader-size: 1.25rem;
+    --reader-scale: 1.25;
 }
 
 :root[data-reader][data-reader-size='22'] {
     --reader-size: 1.375rem;
+    --reader-scale: 1.375;
 }
 
 :root[data-reader][data-reader-size='24'] {
     --reader-size: 1.5rem;
+    --reader-scale: 1.5;
 }
 
 :root[data-reader][data-reader-leading='1.5'] {

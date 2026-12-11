@@ -358,6 +358,15 @@ test.describe('the reader mode', () => {
         // reader who reads in the reader mode still wants the notes around this one.
         await expect(page.locator('[data-related]')).toBeVisible()
         await expect(page.locator('[data-backlinks]')).toBeVisible()
+        // They and the end line take the width of the text.
+        const right = (selector: string) =>
+            page
+                .locator(selector)
+                .evaluate((node) => Math.round(node.getBoundingClientRect().right))
+        const text = await right('.note-text')
+        for (const selector of ['[data-reader-end]', '[data-related]', '[data-backlinks]']) {
+            expect(Math.abs((await right(selector)) - text), selector).toBeLessThanOrEqual(1)
+        }
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
