@@ -433,9 +433,13 @@ const parts: PagePart[] = [
             )}
             {/* The one quiet line of the reader mode at the end of the text (R109): */}
             {/* hidden out of that mode, in place of the ad and the newsletter bar. */}
+            {/* Its text is in a block of its own: the line takes the size of the text, */}
+            {/* so that a width in characters is the width of the text in every browser. */}
             <p class='reader-end' data-reader-end>
-                Thanks for reading. <a href={newsletterLink}>Get the newsletter</a> or{' '}
-                <a href={storeLink}>visit the store</a>.
+                <span class='block text-sm'>
+                    Thanks for reading. <a href={newsletterLink}>Get the newsletter</a> or{' '}
+                    <a href={storeLink}>visit the store</a>.
+                </span>
             </p>
             {related.length > 0 && <RelatedNotes notes={related} />}
             {ad.length > 0 && <Ad products={ad} page={note.vaultPath} />}

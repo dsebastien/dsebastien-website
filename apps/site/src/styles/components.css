@@ -1220,8 +1220,10 @@
 
 :root[data-reader] .reader-end {
     display: block;
-    /* The width of the text, for a line in the small size (0.875rem). */
-    max-width: calc(var(--reader-width) * var(--reader-scale) / 0.875);
+    /* The size of the text, so that its width in characters is the width of
+       the text: a scale of another size rounds otherwise in some browsers. */
+    font-size: var(--reader-size);
+    max-width: var(--reader-width);
 }
 
 /* No right rail: the text keeps its place, and its column can grow. */
