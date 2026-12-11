@@ -1,6 +1,14 @@
+import { isCanvasFile } from '../publishing/canvas.ts'
 import { isNoteType, readNoteTypes } from '../publishing/note-types.ts'
 import type { NoteType } from '../publishing/note-types.ts'
-import type { Device, FileStat, LocalStore, NoteTypes, Vault } from '../publishing/ports.ts'
+import type {
+    Device,
+    FileStat,
+    LocalStore,
+    NoteTypes,
+    Vault,
+    VaultEntry
+} from '../publishing/ports.ts'
 import {
     CheckRecords,
     isFileFacts,
@@ -12,19 +20,21 @@ import {
 import type { FileRecord, NoteFacts, StoredFileFacts } from '../publishing/stored-state.ts'
 
 // The index of facts of the plugin (issue 232, item 4b): for each note of the
-// vault, its size, its time and what the scan derives from its text (the
-// hash of the text, the state property, the ignore property, the link names
-// and the other facts of `noteFactsOf`), with its note type; for each other
-// file that a check looked at, its size, its time and the facts of its
-// bytes. A check fills it, and the events of Obsidian keep it up to date
-// (an edit, a new note, a rename, a delete). The device keeps it with the
-// copy of the content store (`.git/vault-publish/check-index.json`), never
-// in the vault. It is outside the parity rule, as the stored state of a check:
-// the click on Publish takes the facts of the notes that it does not read
-// from it, and reads only the ticked notes (R140).
+// vault, its file record (size, times, file number) and what the scan derives
+// from its text (the hash of the text, the state property, the ignore
+// property, the link names and the other facts of `noteFactsOf`), with its
+// note type; for each canvas, its bytes; for each other file that a check
+// looked at, its file record and the facts of its bytes. A check fills it,
+// and the events of Obsidian keep it up to date (an edit, a new note, a
+// rename, a delete). The device keeps it with the copy of the content store
+// (`.git/vault-publish/check-index.json`), never in the vault. It is outside
+// the parity rule, as the stored state of a check: the click on Publish reads
+// only the ticked notes (R140), and takes the facts of every other note from
+// it (decision of the author of 2026-12-11: an event that Obsidian drops
+// delays a guard until the next check, business rule 4).
 
 /** The form of the file of the index. Another form, or another build of the plugin, is dropped. */
-const INDEX_FORM = 1
+const INDEX_FORM = 2
 
 /**
  * The version that the stored index holds: its form, and the version of the
@@ -33,60 +43,108 @@ const INDEX_FORM = 1
  */
 export const FACT_INDEX_VERSION = `${String(INDEX_FORM)}.${STORED_STATE_VERSION}`
 
-/** The size and the time of a file, as Obsidian and the file system give them. */
+/**
+ * What the file system or the file tree of Obsidian says of a file: its
+ * size and its time of change of content, and when the source gives them,
+ * its time of change of any kind and its file number (R121).
+ */
 export interface IndexStat {
     readonly size: number
     /** The time of the last change of the content, in milliseconds since 1970. */
     readonly mtime: number
+    readonly ctime?: number
+    readonly file?: string
 }
 
-/** What the index knows of a note. */
+/** What the index knows of a note or of a canvas. */
 // A type alias: the index is data.
 export type IndexedNote = IndexStat & {
-    /** The facts of its text, when the index has them for this size and time. */
+    /** The facts of its text, for a note. */
     readonly facts?: NoteFacts
     /** Its note type (`null`: none), when the Starter Kit gave it for this text. */
     readonly noteType?: NoteType | null
+    /** Its bytes in base 64, for a canvas. */
+    readonly bytes?: string
 }
 
 /** What the index knows of a file that is not a note. */
 export type IndexedFile = IndexStat & { readonly facts?: StoredFileFacts }
 
 /**
- * True when both say the same size and time, to the millisecond: Obsidian,
- * Node and the file records can round the same time of the file system to
- * two numbers less than a millisecond apart.
+ * The file tree of Obsidian (issue 232, item 4b): the files and the folders
+ * of the vault as Obsidian keeps them, with no read of the disk. `undefined`
+ * for a path or a folder that it does not hold as this vault path: the disk
+ * gives it then.
  */
-export function sameStat(one: IndexStat, two: IndexStat): boolean {
-    return one.size === two.size && Math.abs(one.mtime - two.mtime) < 1
+export interface FileTree {
+    stat(path: string): IndexStat | undefined
+    list(folder: string): VaultEntry[] | undefined
 }
 
 /**
- * The stat of a file of the click, as the file records of the click hold it:
- * its size and its time only (the file tree of Obsidian gives no file
- * number), so a record is taken when both are the ones of the index.
+ * True when both say the same of the file, as a file record of R121: the
+ * same size, the same times and the same file number, each time to the
+ * millisecond (Obsidian, Node and the records round the same time of the
+ * file system to numbers less than a millisecond apart). A time of change of
+ * any kind or a file number that one of them does not give is not compared.
  */
-function clickStat(stat: IndexStat): FileStat {
-    return { size: stat.size, mtime: Math.floor(stat.mtime), ctime: 1, file: 'index' }
+export function sameStat(one: IndexStat, two: IndexStat): boolean {
+    return (
+        one.size === two.size &&
+        Math.abs(one.mtime - two.mtime) < 1 &&
+        (one.ctime === undefined ||
+            two.ctime === undefined ||
+            Math.abs(one.ctime - two.ctime) < 1) &&
+        (one.file === undefined || two.file === undefined || one.file === two.file)
+    )
+}
+
+/** The stat of a file record: a time or a number that is not known takes no stored record (R121). */
+function fileStatOf(stat: IndexStat): FileStat {
+    return { size: stat.size, mtime: stat.mtime, ctime: stat.ctime ?? 0, file: stat.file ?? '' }
+}
+
+/** The stat of a file record, as the index keeps it. */
+function indexStatOf(stat: IndexStat): IndexStat {
+    return {
+        size: stat.size,
+        mtime: stat.mtime,
+        ...(stat.ctime === undefined ? {} : { ctime: stat.ctime }),
+        ...(stat.file === undefined || stat.file === '' ? {} : { file: stat.file })
+    }
 }
 
 function sameList(one: readonly string[], two: readonly string[]): boolean {
     return one.length === two.length && one.every((item, at) => item === two[at])
 }
 
+function bytesOf(base64: string): Uint8Array {
+    return new Uint8Array(Buffer.from(base64, 'base64'))
+}
+
+function base64Of(bytes: Uint8Array): string {
+    return Buffer.from(bytes).toString('base64')
+}
+
 /**
  * What a click on Publish takes from the index (issue 232, item 4b): the
- * device whose vault reads each note once per click and gives the size and
- * the time of each file from the file tree of Obsidian, whose Starter Kit
- * answers from the index for the notes whose size and time did not change;
- * and the file records of the notes that the click does not read.
+ * device whose vault lists the folders from the file tree of Obsidian, reads
+ * each note once per click, and gives a canvas from the index while it did
+ * not change, whose Starter Kit answers from the index; and the file records
+ * of the notes that the click does not read.
  */
 export interface Click {
     readonly device: Device
-    /** The file records of the click, for `prepare` of `tool.ts`: `undefined` when the index is of another content store or another list of the fingerprint. */
+    /**
+     * The file records of the click, for `prepare` of `tool.ts`: `undefined`
+     * when the index is of another content store or another list of the
+     * fingerprint. The notes and the files of `fresh` are read too: their
+     * records were not their bytes (R121).
+     */
     readonly records: (
         origin: string,
-        fingerprintIgnored: readonly string[]
+        fingerprintIgnored: readonly string[],
+        fresh: ReadonlySet<string>
     ) => Promise<CheckRecords | undefined>
     /** Takes into the index what the click read: the facts of the notes that it read, and their note types. */
     readonly learn: () => void
@@ -100,14 +158,30 @@ function isTexts(value: unknown): value is string[] {
     return Array.isArray(value) && value.every((item) => typeof item === 'string')
 }
 
-function isStat(size: unknown, mtime: unknown): boolean {
-    return (
-        typeof size === 'number' &&
-        Number.isSafeInteger(size) &&
-        size >= 0 &&
-        typeof mtime === 'number' &&
-        Number.isFinite(mtime)
-    )
+/** The stat of a row of the stored index, or `undefined` when it is not one. */
+function statOfRow(
+    size: unknown,
+    mtime: unknown,
+    ctime: unknown,
+    file: unknown
+): IndexStat | undefined {
+    if (
+        typeof size !== 'number' ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        typeof mtime !== 'number' ||
+        !Number.isFinite(mtime) ||
+        (ctime !== null && (typeof ctime !== 'number' || !Number.isFinite(ctime))) ||
+        (file !== null && typeof file !== 'string')
+    ) {
+        return undefined
+    }
+    return {
+        size,
+        mtime,
+        ...(ctime === null ? {} : { ctime }),
+        ...(file === null ? {} : { file })
+    }
 }
 
 /** The data of an index: the place that it belongs to and its entries. */
@@ -141,43 +215,42 @@ function dataOf(text: string | undefined, version: string, vault: string): Index
     }
     const notes = new Map<string, IndexedNote>()
     for (const row of value['notes'] as unknown[]) {
-        if (!Array.isArray(row) || row.length !== 5) {
+        if (!Array.isArray(row) || row.length !== 8) {
             return undefined
         }
-        const [path, size, mtime, facts, noteType] = row as unknown[]
+        const [path, size, mtime, ctime, file, facts, noteType, bytes] = row as unknown[]
+        const stat = statOfRow(size, mtime, ctime, file)
         if (
             typeof path !== 'string' ||
-            !isStat(size, mtime) ||
+            stat === undefined ||
             (facts !== null && !isNoteFacts(facts)) ||
-            (noteType !== false && noteType !== null && !isNoteType(noteType))
+            (noteType !== false && noteType !== null && !isNoteType(noteType)) ||
+            (bytes !== null && typeof bytes !== 'string')
         ) {
             return undefined
         }
         notes.set(path, {
-            size: size as number,
-            mtime: mtime as number,
-            ...(facts === null ? {} : { facts: facts }),
-            ...(noteType === false ? {} : { noteType: noteType })
+            ...stat,
+            ...(facts === null ? {} : { facts }),
+            ...(noteType === false ? {} : { noteType }),
+            ...(bytes === null ? {} : { bytes })
         })
     }
     const files = new Map<string, IndexedFile>()
     for (const row of value['files'] as unknown[]) {
-        if (!Array.isArray(row) || row.length !== 4) {
+        if (!Array.isArray(row) || row.length !== 6) {
             return undefined
         }
-        const [path, size, mtime, facts] = row as unknown[]
+        const [path, size, mtime, ctime, file, facts] = row as unknown[]
+        const stat = statOfRow(size, mtime, ctime, file)
         if (
             typeof path !== 'string' ||
-            !isStat(size, mtime) ||
+            stat === undefined ||
             (facts !== null && !isFileFacts(facts))
         ) {
             return undefined
         }
-        files.set(path, {
-            size: size as number,
-            mtime: mtime as number,
-            ...(facts === null ? {} : { facts: facts })
-        })
+        files.set(path, { ...stat, ...(facts === null ? {} : { facts }) })
     }
     return {
         origin: value['origin'],
@@ -187,11 +260,23 @@ function dataOf(text: string | undefined, version: string, vault: string): Index
     }
 }
 
+/** A port of the note types with the `ready` of the port that it wraps, and another question. */
+function withQuestion(
+    port: NoteTypes,
+    recognize: (paths: readonly string[]) => Promise<unknown>
+): NoteTypes {
+    return port.ready === undefined
+        ? { recognize }
+        : { recognize, ready: () => port.ready?.() ?? Promise.resolve() }
+}
+
 /** The index of facts of one vault on this device (issue 232, item 4b). */
 export class FactIndex {
     #data: IndexData | undefined
     /** The note types that the Starter Kit gave since the last fill, by path: the next fill takes them. */
     readonly #types = new Map<string, NoteType | null>()
+    /** The canvases that the check read whole, with the stat of their read: the next fill takes them. */
+    readonly #canvases = new Map<string, { stat: IndexStat; bytes: string }>()
     /** True when the index changed since its last save. */
     #dirty = false
 
@@ -228,16 +313,7 @@ export class FactIndex {
         return this.#data?.notes.size ?? 0
     }
 
-    /** The content store and the list of the fingerprint that the facts belong to, when the index has any. */
-    get place():
-        { readonly origin: string; readonly fingerprintIgnored: readonly string[] } | undefined {
-        const data = this.#data
-        return data === undefined
-            ? undefined
-            : { origin: data.origin, fingerprintIgnored: data.fingerprintIgnored }
-    }
-
-    /** What the index knows of a note. */
+    /** What the index knows of a note or of a canvas. */
     note(path: string): IndexedNote | undefined {
         return this.#data?.notes.get(path)
     }
@@ -253,11 +329,43 @@ export class FactIndex {
     }
 
     /**
+     * The note type of a note with this stat: the one that the Starter Kit
+     * gave since the last fill, else the one of its entry of before while
+     * the stat is the same, else none known.
+     */
+    #typeOf(
+        path: string,
+        stat: IndexStat,
+        old: IndexedNote | undefined
+    ): NoteType | null | undefined {
+        if (this.#types.has(path)) {
+            return this.#types.get(path)
+        }
+        return old !== undefined && sameStat(old, stat) ? old.noteType : undefined
+    }
+
+    /** The entry of a note with this stat and these facts, with its note type. */
+    #noteEntry(
+        path: string,
+        stat: IndexStat,
+        facts: NoteFacts | undefined,
+        old: IndexedNote | undefined
+    ): IndexedNote {
+        const noteType = this.#typeOf(path, stat, old)
+        return {
+            ...indexStatOf(stat),
+            ...(facts === undefined ? {} : { facts }),
+            ...(noteType === undefined ? {} : { noteType })
+        }
+    }
+
+    /**
      * Fills the index from the file records of the last check of the device
      * (R121): the notes and the files that it looked at, but the ones whose
-     * time was racy against its start, which the next read gives. A note
-     * keeps the note type that the Starter Kit gave in the meantime, or its
-     * type of before while its size and time are the same.
+     * time was racy against its start, which the next read gives, and the
+     * canvases that it read whole. A note keeps the note type that the
+     * Starter Kit gave in the meantime, or its type of before while its file
+     * record is the same.
      */
     async fill(): Promise<void> {
         const stored = await storedFileRecords(this.local, this.vault)
@@ -267,28 +375,23 @@ export class FactIndex {
         const before = this.#data
         const notes = new Map<string, IndexedNote>()
         for (const [path, record] of stored.notes) {
-            const entry = { size: record.stat.size, mtime: record.stat.mtime }
-            const old = before?.notes.get(path)
-            const noteType = this.#types.has(path)
-                ? this.#types.get(path)
-                : old !== undefined && sameStat(old, entry)
-                  ? old.noteType
-                  : undefined
-            notes.set(path, {
-                ...entry,
-                ...(record.facts === undefined ? {} : { facts: record.facts }),
-                ...(noteType === undefined ? {} : { noteType })
-            })
+            notes.set(
+                path,
+                this.#noteEntry(path, record.stat, record.facts, before?.notes.get(path))
+            )
+        }
+        for (const [path, canvas] of this.#canvases) {
+            notes.set(path, { ...indexStatOf(canvas.stat), bytes: canvas.bytes })
         }
         const files = new Map<string, IndexedFile>()
         for (const [path, record] of stored.files) {
             files.set(path, {
-                size: record.stat.size,
-                mtime: record.stat.mtime,
+                ...indexStatOf(record.stat),
                 ...(record.facts === undefined ? {} : { facts: record.facts })
             })
         }
         this.#types.clear()
+        this.#canvases.clear()
         this.#data = {
             origin: stored.origin,
             fingerprintIgnored: stored.fingerprintIgnored,
@@ -299,9 +402,10 @@ export class FactIndex {
     }
 
     /**
-     * An event of Obsidian: the note was edited or made, and has this text
-     * now, with this size and time. Its entry gets the facts of the text, and
-     * loses its note type: the Starter Kit is asked again.
+     * An event of Obsidian: the note or the canvas was edited or made, and
+     * has this text now, with this stat. Its entry gets the facts of the
+     * text (a canvas: its bytes), and loses its note type: the Starter Kit is
+     * asked again.
      */
     changed(path: string, stat: IndexStat, text: string): void {
         const data = this.#data
@@ -309,11 +413,12 @@ export class FactIndex {
             return
         }
         this.#types.delete(path)
-        data.notes.set(path, {
-            size: stat.size,
-            mtime: stat.mtime,
-            facts: noteFactsOf(text, data.fingerprintIgnored)
-        })
+        data.notes.set(
+            path,
+            isCanvasFile(path)
+                ? { ...indexStatOf(stat), bytes: base64Of(new TextEncoder().encode(text)) }
+                : { ...indexStatOf(stat), facts: noteFactsOf(text, data.fingerprintIgnored) }
+        )
         this.#dirty = true
     }
 
@@ -344,19 +449,49 @@ export class FactIndex {
     }
 
     /**
-     * The port of the note types that records each answer of the Starter
-     * Kit: the next fill keeps the type of each note that it names.
+     * The device of a check that fills the index: its Starter Kit records each
+     * answer, and its vault records each canvas that it reads whole, with
+     * its stat when the read did not race with a write. The next fill takes
+     * them.
      */
-    recording(port: NoteTypes): NoteTypes {
+    recording(device: Device): Device {
+        const port = device.noteTypes
         return {
-            ...(port.ready === undefined
-                ? {}
-                : { ready: () => port.ready?.() ?? Promise.resolve() }),
-            recognize: async (paths) => {
+            ...device,
+            noteTypes: withQuestion(port, async (paths) => {
                 const answer = await port.recognize(paths)
                 this.#record(paths, answer)
                 return answer
-            }
+            }),
+            vault: this.#recordingVault(device.vault)
+        }
+    }
+
+    #recordingVault(vault: Vault): Vault {
+        const stat = vault.stat?.bind(vault)
+        return {
+            ...vault,
+            list: (folder) => vault.list(folder),
+            listNames: (folder) => vault.listNames(folder),
+            read: (path) => vault.read(path),
+            size: (path) => vault.size(path),
+            hasFolder: (path) => vault.hasFolder(path),
+            write: (path, text, before) => vault.write(path, text, before),
+            readBytes: async (path) => {
+                const before = isCanvasFile(path) ? await stat?.(path) : undefined
+                const bytes = await vault.readBytes(path)
+                const after = before === undefined ? undefined : await stat?.(path)
+                if (
+                    bytes !== undefined &&
+                    before !== undefined &&
+                    after !== undefined &&
+                    sameStat(before, after)
+                ) {
+                    this.#canvases.set(path, { stat: before, bytes: base64Of(bytes) })
+                }
+                return bytes
+            },
+            forRun: () => this.#recordingVault(vault.forRun())
         }
     }
 
@@ -374,41 +509,25 @@ export class FactIndex {
     }
 
     /**
-     * What a click on Publish takes from the index (issue 232, item 4b).
-     * `tree` gives the size and the time of a file from the file tree of
-     * Obsidian, with no read of the disk; without it, or for a file that it
-     * does not know, the vault of the device gives them. The notes of `fresh`
-     * (the ticked notes) are always read: their facts come from their text
-     * at the click (R140), never from the index.
+     * What a click on Publish takes from the index (issue 232, item 4b). The
+     * notes of `fresh` (the ticked notes) are always read: their facts come
+     * from their text at the click (R140), never from the index. Every other
+     * note with facts in the index is taken from it, with no stat (decision
+     * of the author of 2026-12-11): the events of Obsidian keep it. A canvas
+     * is read only when it is ticked, or when the file tree says that it
+     * changed; a file that is not a note is taken when the file tree, or the
+     * disk, says the same of it as its file record.
      */
-    click(
-        given: Device,
-        tree: ((path: string) => IndexStat | undefined) | undefined,
-        fresh: Iterable<string>
-    ): Click {
-        const seen = new Map<string, FileStat>()
-        const vault = clickVault(
-            given.vault,
-            tree,
-            seen,
-            (path) => this.note(path) ?? this.file(path)
-        )
+    click(given: Device, tree: FileTree | undefined, fresh: Iterable<string>): Click {
         const always = new Set(fresh)
+        const vault = clickVault(given.vault, tree, (path) => this.#clickEntry(path, always))
         let last: CheckRecords | undefined
-        /** The note type of the index for a note whose size and time are the ones of the index at this click. */
-        const usable = (path: string): NoteType | null | undefined => {
-            const entry = this.note(path)
-            const now = seen.get(path)
-            return entry === undefined ||
-                now === undefined ||
-                always.has(path) ||
-                !sameStat(entry, now)
-                ? undefined
-                : entry.noteType
-        }
+        /** The note type that the index takes for a note of the click. */
+        const usable = (path: string): NoteType | null | undefined =>
+            always.has(path) ? undefined : this.note(path)?.noteType
         return {
             device: { ...given, vault, noteTypes: this.#answering(given.noteTypes, usable) },
-            records: async (origin, fingerprintIgnored) => {
+            records: async (origin, fingerprintIgnored, also) => {
                 const data = this.#data
                 if (
                     data === undefined ||
@@ -423,16 +542,19 @@ export class FactIndex {
                 } catch {
                     return undefined
                 }
+                for (const path of also) {
+                    always.add(path)
+                }
                 const notes = new Map<string, FileRecord<NoteFacts>>()
                 for (const [path, entry] of data.notes) {
                     if (entry.facts !== undefined) {
-                        notes.set(path, { stat: clickStat(entry), facts: entry.facts })
+                        notes.set(path, { stat: fileStatOf(entry), facts: entry.facts })
                     }
                 }
                 const files = new Map<string, FileRecord<StoredFileFacts>>()
                 for (const [path, entry] of data.files) {
                     files.set(path, {
-                        stat: clickStat(entry),
+                        stat: fileStatOf(entry),
                         ...(entry.facts === undefined ? {} : { facts: entry.facts })
                     })
                 }
@@ -456,7 +578,20 @@ export class FactIndex {
         }
     }
 
-    /** Takes the records of a click into the index: the facts of each note and file that it looked at, with the size and the time that it saw. */
+    /** What the vault of a click takes from the index for a path: a note taken with no stat, or an entry to compare. */
+    #clickEntry(
+        path: string,
+        always: ReadonlySet<string>
+    ): { readonly trusted: boolean; readonly entry: IndexedNote | IndexedFile } | undefined {
+        const note = this.note(path)
+        if (note !== undefined) {
+            return { trusted: note.facts !== undefined && !always.has(path), entry: note }
+        }
+        const file = this.file(path)
+        return file === undefined ? undefined : { trusted: false, entry: file }
+    }
+
+    /** Takes the records of a click into the index: the facts of each note and file that it looked at, with the stat that it saw. */
     #learn(records: CheckRecords): void {
         const data = this.#data
         if (data === undefined || data.origin !== records.place.origin) {
@@ -465,35 +600,25 @@ export class FactIndex {
         const kept = records.kept()
         for (const [path, record] of kept.notes) {
             const old = data.notes.get(path)
-            const entry = { size: record.stat.size, mtime: record.stat.mtime }
-            const noteType = this.#types.has(path)
-                ? this.#types.get(path)
-                : old !== undefined && sameStat(old, entry)
-                  ? old.noteType
-                  : undefined
+            const entry = this.#noteEntry(path, record.stat, record.facts, old)
             if (
                 old !== undefined &&
                 sameStat(old, entry) &&
-                old.facts === record.facts &&
-                old.noteType === noteType
+                old.facts === entry.facts &&
+                old.noteType === entry.noteType
             ) {
                 continue
             }
-            data.notes.set(path, {
-                ...entry,
-                ...(record.facts === undefined ? {} : { facts: record.facts }),
-                ...(noteType === undefined ? {} : { noteType })
-            })
+            data.notes.set(path, entry)
             this.#dirty = true
         }
         for (const [path, record] of kept.files) {
             const old = data.files.get(path)
-            const entry = { size: record.stat.size, mtime: record.stat.mtime }
-            if (old !== undefined && sameStat(old, entry) && old.facts === record.facts) {
+            if (old !== undefined && sameStat(old, record.stat) && old.facts === record.facts) {
                 continue
             }
             data.files.set(path, {
-                ...entry,
+                ...indexStatOf(record.stat),
                 ...(record.facts === undefined ? {} : { facts: record.facts })
             })
             this.#dirty = true
@@ -503,64 +628,58 @@ export class FactIndex {
 
     /**
      * The port of the note types of a click: the index answers for each note
-     * of a question whose type it knows for its size and time of now; the
-     * Starter Kit is asked for the others, in one question, and its answers
-     * are recorded. The answer is one document for the whole question, as the
-     * Starter Kit gives it.
+     * of a question whose type it knows; the Starter Kit is asked for the
+     * others, in one question, and its answers are recorded. The answer is
+     * one document for the whole question, as the Starter Kit gives it.
      */
     #answering(port: NoteTypes, usable: (path: string) => NoteType | null | undefined): NoteTypes {
-        return {
-            ...(port.ready === undefined
-                ? {}
-                : { ready: () => port.ready?.() ?? Promise.resolve() }),
-            recognize: async (question) => {
-                const known = new Map<string, NoteType | null>()
-                const ask: string[] = []
-                for (const path of question) {
-                    const noteType = usable(path)
-                    if (noteType === undefined) {
-                        ask.push(path)
-                    } else {
-                        known.set(path, noteType)
-                    }
-                }
-                if (known.size === 0) {
-                    const answer = await port.recognize(question)
-                    this.#record(question, answer)
-                    return answer
-                }
-                let asked = new Map<string, NoteType>()
-                if (ask.length > 0) {
-                    const answer = await port.recognize(ask)
-                    // An answer that cannot be read is given as it is: the logic refuses it.
-                    try {
-                        asked = readNoteTypes(ask, answer)
-                    } catch {
-                        return answer
-                    }
-                    this.#record(ask, answer)
-                }
-                // The types of the answer of now win over the ones that the index keeps.
-                const definitions = new Map<string, NoteType>()
-                for (const noteType of [...known.values(), ...asked.values()]) {
-                    if (noteType !== null) {
-                        definitions.set(noteType.name, noteType)
-                    }
-                }
-                return {
-                    noteTypes: [...definitions.values()].map((noteType) => ({
-                        name: noteType.name,
-                        displayName: noteType.displayName,
-                        prefix: noteType.prefix ?? '',
-                        suffix: noteType.suffix ?? ''
-                    })),
-                    notes: question.map((path) => ({
-                        path,
-                        noteType: (asked.get(path) ?? known.get(path) ?? null)?.name ?? null
-                    }))
+        return withQuestion(port, async (question) => {
+            const known = new Map<string, NoteType | null>()
+            const ask: string[] = []
+            for (const path of question) {
+                const noteType = usable(path)
+                if (noteType === undefined) {
+                    ask.push(path)
+                } else {
+                    known.set(path, noteType)
                 }
             }
-        }
+            if (known.size === 0) {
+                const answer = await port.recognize(question)
+                this.#record(question, answer)
+                return answer
+            }
+            let asked = new Map<string, NoteType>()
+            if (ask.length > 0) {
+                const answer = await port.recognize(ask)
+                // An answer that cannot be read is given as it is: the logic refuses it.
+                try {
+                    asked = readNoteTypes(ask, answer)
+                } catch {
+                    return answer
+                }
+                this.#record(ask, answer)
+            }
+            // The types of the answer of now win over the ones that the index keeps.
+            const definitions = new Map<string, NoteType>()
+            for (const noteType of [...known.values(), ...asked.values()]) {
+                if (noteType !== null) {
+                    definitions.set(noteType.name, noteType)
+                }
+            }
+            return {
+                noteTypes: [...definitions.values()].map((noteType) => ({
+                    name: noteType.name,
+                    displayName: noteType.displayName,
+                    prefix: noteType.prefix ?? '',
+                    suffix: noteType.suffix ?? ''
+                })),
+                notes: question.map((path) => ({
+                    path,
+                    noteType: (asked.get(path) ?? known.get(path) ?? null)?.name ?? null
+                }))
+            }
+        })
     }
 
     /**
@@ -572,6 +691,12 @@ export class FactIndex {
         if (data === undefined || !this.#dirty) {
             return
         }
+        const row = (entry: IndexStat): unknown[] => [
+            entry.size,
+            entry.mtime,
+            entry.ctime ?? null,
+            entry.file ?? null
+        ]
         const text = JSON.stringify({
             version: this.version,
             vault: this.vault,
@@ -579,15 +704,14 @@ export class FactIndex {
             fingerprintIgnored: data.fingerprintIgnored,
             notes: [...data.notes].map(([path, entry]) => [
                 path,
-                entry.size,
-                entry.mtime,
+                ...row(entry),
                 entry.facts ?? null,
-                entry.noteType === undefined ? false : entry.noteType
+                entry.noteType === undefined ? false : entry.noteType,
+                entry.bytes ?? null
             ]),
             files: [...data.files].map(([path, entry]) => [
                 path,
-                entry.size,
-                entry.mtime,
+                ...row(entry),
                 entry.facts ?? null
             ])
         })
@@ -601,17 +725,21 @@ export class FactIndex {
 }
 
 /**
- * The vault of one click (issue 232, item 4b): each note is read once while
- * its size and time stay the same, so the check of the properties of the
- * ticked notes, the facts of the scan and the read of the plan take one read;
- * the size and the time of a file come from the file tree of Obsidian when it
- * knows the file. Every stat that it gives is kept in `seen`.
+ * The vault of one click (issue 232, item 4b). It lists a folder from the
+ * file tree of Obsidian when the tree holds it. A note that the index takes
+ * with no stat gets the stat of its file record; any other file gets the
+ * stat of the file tree, else of the disk, and the stat of its file record
+ * when both say the same. A canvas comes from the index while it did not
+ * change. Each note is read once while its stat stays the same, so the check
+ * of the properties of the ticked notes, the facts of the scan and the read
+ * of the plan take one read.
  */
 function clickVault(
     given: Vault,
-    tree: ((path: string) => IndexStat | undefined) | undefined,
-    seen: Map<string, FileStat>,
-    known: (path: string) => IndexStat | undefined
+    tree: FileTree | undefined,
+    known: (
+        path: string
+    ) => { readonly trusted: boolean; readonly entry: IndexedNote | IndexedFile } | undefined
 ): Vault {
     const run = given.forRun()
     const runStat = run.stat?.bind(run)
@@ -619,34 +747,41 @@ function clickVault(
         string,
         { stat: FileStat | undefined; text: Promise<string | undefined> }
     >()
+    /** The stat of now of a file, from the file tree, else from the disk. */
+    const currentStat = async (path: string): Promise<IndexStat | undefined> =>
+        tree?.stat(path) ?? (await runStat?.(path))
     const statOf = async (path: string): Promise<FileStat | undefined> => {
-        const found = tree?.(path) ?? (await runStat?.(path))
+        const index = known(path)
+        if (index?.trusted === true) {
+            return fileStatOf(index.entry)
+        }
+        const found = await currentStat(path)
         if (found === undefined) {
-            seen.delete(path)
             return undefined
         }
-        // The size and the time of the index when they are the same: the
-        // file record of the index is then taken.
-        const entry = known(path)
-        const stat = clickStat(entry !== undefined && sameStat(entry, found) ? entry : found)
-        seen.set(path, stat)
-        return stat
+        return fileStatOf(index !== undefined && sameStat(index.entry, found) ? index.entry : found)
     }
     const vault: Vault = {
-        list: (folder) => run.list(folder),
-        listNames: (folder) => run.listNames(folder),
-        readBytes: (path) => run.readBytes(path),
+        list: async (folder) => tree?.list(folder) ?? (await run.list(folder)),
+        listNames: async (folder) => tree?.list(folder) ?? (await run.listNames(folder)),
+        readBytes: async (path) => {
+            const index = known(path)
+            const bytes =
+                index !== undefined && 'bytes' in index.entry ? index.entry.bytes : undefined
+            if (bytes !== undefined && index !== undefined && isCanvasFile(path)) {
+                const now = await currentStat(path)
+                if (now !== undefined && sameStat(index.entry, now)) {
+                    return bytesOf(bytes)
+                }
+            }
+            return await run.readBytes(path)
+        },
         size: (path) => run.size(path),
         hasFolder: (path) => run.hasFolder(path),
         async read(path) {
             const now = runStat === undefined ? undefined : await statOf(path)
             const kept = texts.get(path)
-            if (
-                kept?.stat !== undefined &&
-                now !== undefined &&
-                kept.stat.size === now.size &&
-                kept.stat.mtime === now.mtime
-            ) {
+            if (kept?.stat !== undefined && now !== undefined && sameStat(kept.stat, now)) {
                 return await kept.text
             }
             const text = run.read(path)

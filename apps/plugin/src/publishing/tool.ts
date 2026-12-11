@@ -1241,14 +1241,13 @@ async function recordFor(
  * selection names or that it takes away, has other bytes than the scan took
  * for it: the scan took them from a file record that is not the file of now.
  */
-async function recordsDiffer(device: Device, computed: Computed, holds = true): Promise<boolean> {
+async function recordsDiffer(device: Device, computed: Computed): Promise<boolean> {
     const { scan, selection, plan } = computed
     // The notes that the selection names and the notes that the plan takes
-    // away: their decisions come from their bytes too. A click leaves its
-    // holds out (issue 232): it writes nothing of a held note.
+    // away: their decisions come from their bytes too.
     const named = new Set([
         ...selection.include,
-        ...(holds ? selection.hold : []),
+        ...selection.hold,
         ...selection.remove,
         ...selection.pair.flatMap((pairing) => [pairing.from, pairing.to]),
         ...plan.remove,
@@ -1568,8 +1567,79 @@ export interface Prepared {
 
 /** The options of a click on Publish (issue 232, item 4b). */
 export interface ClickOptions {
-    /** The file records of the notes that the click does not read: from the index of facts of the plugin. */
-    readonly records?: StateOptions['records']
+    /**
+     * The file records of the notes that the click does not read: from the
+     * index of facts of the plugin. The notes and the files of `fresh` are
+     * read: their records were found wrong.
+     */
+    readonly records?: (
+        origin: string,
+        fingerprintIgnored: readonly string[],
+        fresh: ReadonlySet<string>
+    ) => Promise<CheckRecords | undefined>
+}
+
+/** The most preparations of a click that read again the notes whose records were wrong, before it reads every note. */
+const CLICK_ROUNDS = 2
+
+/**
+ * The notes and the files of a plan of a click whose bytes are not the ones
+ * that the scan took from their records (R121): a note that the plan writes
+ * or takes away, a note that the selection names but a hold (the click
+ * writes nothing of it), and a file of a planned note.
+ */
+async function staleRecords(device: Device, computed: Computed): Promise<Set<string>> {
+    const { scan, selection, plan } = computed
+    const stale = new Set<string>()
+    const named = new Set([
+        ...selection.include,
+        ...selection.remove,
+        ...selection.pair.flatMap((pairing) => [pairing.from, pairing.to]),
+        ...plan.remove,
+        ...plan.forcedRemove
+    ])
+    for (const path of named) {
+        const scanned = scan.notes.get(path)
+        if (scanned === undefined || computed.texts.has(path)) {
+            continue
+        }
+        const text = await device.vault.read(path).catch(() => undefined)
+        if (text === undefined || contentHash(text) !== scanned.textHash) {
+            stale.add(path)
+        }
+    }
+    for (const [path, texts] of computed.texts) {
+        if (scan.notes.get(path)?.textHash !== texts.textHash) {
+            stale.add(path)
+        }
+        for (const attachment of texts.attachments) {
+            const facts = await scan.files.facts(attachment.path).catch(() => undefined)
+            if (facts?.hash !== attachment.hash) {
+                stale.add(attachment.path)
+            }
+        }
+    }
+    return stale
+}
+
+/**
+ * After a push that the content store refused because it moved (issue 232,
+ * item 4b): fetches the content store and makes sure that the state that
+ * another device pushed is sealed (R104, rule 21), before the click moves the
+ * copy there with a pull. It throws `SealDiffers` when it is not: the copy
+ * stays where it was, and the author decides.
+ */
+export async function checkFetchedState(given: Device): Promise<void> {
+    const device = forRun(given)
+    await device.store.verify('must')
+    const fetched = device.store.fetchedSealed
+    if (fetched === undefined) {
+        return
+    }
+    const checked = await checkSeal(fetched, await sealKey(device))
+    if (checked.status === 'differs') {
+        throw new SealDiffers(checked.difference)
+    }
 }
 
 /**
@@ -1593,22 +1663,41 @@ export async function prepare(
     await recoverBeforePlan(device, run)
     const normal = normalSelection(selection)
     let head: string | undefined
+    // The notes and the files whose record the click found wrong: read again.
+    const stale = new Set<string>()
+    const { records } = options
     const compute = async (again: boolean): Promise<Computed> => {
         // After a refresh that wrote a note, the vault of a new run reads it again.
         const runDevice = again ? forRun(given) : device
-        const state = await readState(
-            runDevice,
-            'none',
-            options.records === undefined ? {} : { records: options.records }
-        )
-        const computed = await recordOf(runDevice, () => normal, state)
-        if (options.records !== undefined && (await recordsDiffer(runDevice, computed, false))) {
-            const full = await readState(runDevice, 'none', { stored: 'none' })
-            head = full.head
-            return await recordOf(runDevice, () => normal, full)
+        for (let round = 0; ; round += 1) {
+            const state = await readState(
+                runDevice,
+                'none',
+                records === undefined
+                    ? {}
+                    : { records: (origin, ignored) => records(origin, ignored, stale) }
+            )
+            const computed = await recordOf(runDevice, () => normal, state)
+            head = state.head
+            const wrong =
+                records === undefined
+                    ? []
+                    : [...(await staleRecords(runDevice, computed))].filter(
+                          (path) => !stale.has(path)
+                      )
+            if (wrong.length === 0) {
+                return computed
+            }
+            // A note or a file that changed again after its read: every note is read.
+            if (round === CLICK_ROUNDS) {
+                const full = await readState(runDevice, 'none', { stored: 'none' })
+                head = full.head
+                return await recordOf(runDevice, () => normal, full)
+            }
+            for (const path of wrong) {
+                stale.add(path)
+            }
         }
-        head = state.head
-        return computed
     }
     const { stored, computed } = await refreshedPlan(device, compute)
     return { stored, head, computed }

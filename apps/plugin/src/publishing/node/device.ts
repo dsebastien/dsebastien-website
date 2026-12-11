@@ -1285,6 +1285,11 @@ function gitContentStore(
                 .sort(compareCodePoints)
         },
         sealed,
+        fetchedSealed: gitSealedHistory(
+            folder,
+            { program, environment: gitEnvironment() },
+            'refs/remotes/origin/main'
+        ),
         async commitAndPush(message, paths, seal) {
             // A copy with no commit has no commit to go back to.
             let before: string | undefined

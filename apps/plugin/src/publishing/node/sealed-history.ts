@@ -26,8 +26,12 @@ export interface GitProgram {
     readonly environment: NodeJS.ProcessEnv
 }
 
-/** The history of the copy in this folder. */
-export function gitSealedHistory(copy: string, git: GitProgram): SealedHistory {
+/**
+ * The history of the copy in this folder, from its `HEAD`, or from another
+ * reference: the fetched head of the content store, whose seal a click
+ * checks before it moves the copy there (issue 232).
+ */
+export function gitSealedHistory(copy: string, git: GitProgram, reference = 'HEAD'): SealedHistory {
     const bytes = async (args: readonly string[], input = ''): Promise<Buffer> => {
         const running = run(git.program, ['-c', 'core.autocrlf=false', ...args], {
             cwd: copy,
@@ -44,7 +48,7 @@ export function gitSealedHistory(copy: string, git: GitProgram): SealedHistory {
     const text = async (...args: string[]): Promise<string> => (await bytes(args)).toString('utf8')
     return {
         async commits(limit) {
-            const head = await text('rev-parse', '--verify', '--quiet', 'HEAD').then(
+            const head = await text('rev-parse', '--verify', '--quiet', reference).then(
                 (id) => id.trim(),
                 () => ''
             )
@@ -59,7 +63,7 @@ export function gitSealedHistory(copy: string, git: GitProgram): SealedHistory {
                     '-z',
                     `--max-count=${String(limit)}`,
                     '--format=%H%x00%P%x00%B',
-                    'HEAD'
+                    reference
                 )
             ).split('\0')
             const commits: Commit[] = []

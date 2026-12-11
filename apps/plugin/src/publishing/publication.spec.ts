@@ -7,6 +7,7 @@ import {
     gitEnvironment,
     makeContentStoreCopy,
     makeTestStores,
+    anotherDevicePushesFirst,
     refusePushes,
     rejectionOf,
     sealHead,
@@ -700,26 +701,9 @@ describe('commit of a publication', () => {
     test('a push that another device made first is refused, and after a pull the next run publishes with no forced push', async () => {
         await using stores = await makeTestStores()
         const setup = await setUp(stores)
-        const other = join(stores.root, 'other-device')
-        await git('clone', '--quiet', stores.contentStore, other)
-        await git('-C', other, 'config', 'user.name', 'Test')
-        await git('-C', other, 'config', 'user.email', 'test@example.invalid')
-        await git('-C', other, 'config', 'commit.gpgsign', 'false')
-        await mkdir(join(other, 'notes'))
-        await writeFile(join(other, 'notes', 'Elsewhere.md'), 'A note of another device\n')
-        await git('-C', other, 'add', '--', 'notes/Elsewhere.md')
-        await git('-C', other, 'commit', '--quiet', '--message', 'A publication of another device')
-        // Sealed, as the tool of another device seals its commits (R104).
-        await sealHead(other)
-        const theirs = await git('-C', other, 'rev-parse', 'HEAD')
-        // The other device pushes when this one is about to push.
+        // Another device pushes when this one is about to push.
+        const theirs = await anotherDevicePushesFirst(stores, setup.copy)
         const hook = join(setup.copy, '.git', 'hooks', 'pre-push')
-        await mkdir(join(setup.copy, '.git', 'hooks'), { recursive: true })
-        await writeFile(
-            hook,
-            `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
-        )
-        await chmod(hook, 0o755)
         const planned = await plan(setup.device, { include: [NOTE] })
         const before = {
             vault: await picture(setup.vault),
@@ -756,23 +740,7 @@ describe('commit of a publication', () => {
     test('a push that another device made first is refused as a content store that moved, and nothing stays', async () => {
         await using stores = await makeTestStores()
         const setup = await setUp(stores)
-        const other = join(stores.root, 'other-device')
-        await git('clone', '--quiet', stores.contentStore, other)
-        await git('-C', other, 'config', 'user.name', 'Test')
-        await git('-C', other, 'config', 'user.email', 'test@example.invalid')
-        await git('-C', other, 'config', 'commit.gpgsign', 'false')
-        await mkdir(join(other, 'notes'))
-        await writeFile(join(other, 'notes', 'Elsewhere.md'), 'A note of another device\n')
-        await git('-C', other, 'add', '--', 'notes/Elsewhere.md')
-        await git('-C', other, 'commit', '--quiet', '--message', 'A publication of another device')
-        await sealHead(other)
-        const hook = join(setup.copy, '.git', 'hooks', 'pre-push')
-        await mkdir(join(setup.copy, '.git', 'hooks'), { recursive: true })
-        await writeFile(
-            hook,
-            `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
-        )
-        await chmod(hook, 0o755)
+        await anotherDevicePushesFirst(stores, setup.copy)
         const prepared = await prepare(setup.device, { include: [NOTE] }, RUN)
         const head = await git('-C', setup.copy, 'rev-parse', 'HEAD')
 

@@ -13,6 +13,8 @@ export {
 } from './fixture-vault.ts'
 export { gitEnvironment, makeTestStores, rejectionOf, type TestStores } from './test-stores.ts'
 export {
+    ageVault,
+    anotherDevicePushesFirst,
     copyFixtureVault,
     makeContentStoreCopy,
     refusePushes,

@@ -170,7 +170,7 @@ One entry of the stored state of a check: the size, the times of change and the 
 _Avoid_: fingerprint
 
 **Index of facts**:
-What the plugin keeps of each note of the vault between two checks, outside the vault and outside the content of the store: its size, its time of change, the facts of its text (the hash of its text, the state property, the ignore property, the names of its links) and its note type, and the same facts for the files that a check looked at. A check fills it, and the events of Obsidian (an edit, a new note, a rename, a delete) keep it up to date. A new build of the plugin starts with none. The click on Publish reads only the ticked notes, and takes the facts of every other note from it while its size and time are the ones of the file tree of Obsidian (issue 232).
+What the plugin keeps of each note of the vault between two checks, outside the vault and outside the content of the store: its file record (its size, its times of change and its file number), the facts of its text (the hash of its text, the state property, the ignore property, the names of its links) and its note type; the bytes of each canvas; and the file records of the files that a check looked at. A check fills it, and the events of Obsidian (an edit, a new note, a rename, a delete) keep it up to date. A new build of the plugin starts with none. The click on Publish reads only the ticked notes, and takes the facts and the guards of every other note from it, with no read of the disk: an event that Obsidian drops delays a forced removal until the next check (business rule 4). It reads a canvas only when it is ticked or the file tree of Obsidian says that it changed (issue 232).
 _Avoid_: cache, stored state (the file records of one check)
 
 **Last known lists**:

@@ -1091,20 +1091,20 @@
                     sub: 'Only the ticked notes are read; no fetch; a refused tick is left out',
                     t: { kind: 'unknown' },
                     flags: ['rust'],
-                    what: 'Issue 232, item 4b (S2): reads the run journal (a publication that stopped halfway is put back), then the plan of the ticks from the copy as it is, with no fetch. The facts of every note that is not ticked (the guards, the link names, the hashes, the note type) come from the index of facts while its size and time are the ones of the file tree of Obsidian; each ticked note is read once, at the click (the check of its properties, the scan and the read of the plan share the read). A note that the plan writes or takes away with other bytes than its record makes the plan again from a read of every note (R121). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, the plan is made again. A ticked path that the vault no longer allows (a guard now, no note of the vault any more, a name that the site or Obsidian cannot take) is left out with one plain line, and the plan is made again. A changed note that the plan adds and that the author did not tick is held for the next publication, and the plan is made again (at most 8 such preparations per click, CLICK_PLANS). A ticked note deleted before the click is left out with one plain line.',
+                    what: 'Issue 232, item 4b (S2): reads the run journal (a publication that stopped halfway is put back), then the plan of the ticks from the copy as it is, with no fetch. The folders are listed from the file tree of Obsidian. The facts of every note that is not ticked (the guards, the link names, the hashes, the note type) come from the index of facts, with no stat of the disk: a dropped event of Obsidian delays a forced removal until the next check (decision of the author of 2026-12-11, rule 4). A canvas comes from the index while the file tree says that it did not change. Each ticked note is read once, at the click (the check of its properties, the scan and the read of the plan share the read). A note or a file that the plan writes or takes away with other bytes than its record is read again alone, and the plan is made again (R121). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, the plan is made again. A ticked path that the vault no longer allows (a guard now, no note of the vault any more, a name that the site or Obsidian cannot take) is left out with one plain line, and the plan is made again. A changed note that the plan adds and that the author did not tick is held for the next publication, and the plan is made again (at most 8 such preparations per click, CLICK_PLANS). A ticked note deleted before the click is left out with one plain line.',
                     why: 'R140 (issue 223): the ticks decide, with the text of the click. Issue 232, item 4b: no scan of the vault and no fetch before the write. Rule 19: nothing leaves the site for a deleted ticked note. Rule 4: the forced removals. Rule 23: plain words. Rule 17: the plan is a parity output.',
                     code: [
                         'apps/plugin/src/app/center.ts, #publishOnce, #click, #planAtClick, leaveOut, #gone, CLICK_PLANS',
                         'apps/plugin/src/app/fact-index.ts, click, clickVault',
-                        'apps/plugin/src/publishing/tool.ts, prepare, refreshedPlan, recordOf, recordsDiffer, readNotes',
+                        'apps/plugin/src/publishing/center.ts, clickReads',
+                        'apps/plugin/src/publishing/tool.ts, prepare, staleRecords, refreshedPlan, recordOf, readNotes',
                         'apps/plugin/src/publishing/plan.ts, SelectionRefusal and SelectionError, computePlan, planWithSizes',
                         'apps/plugin/src/publishing/clean.ts, cleanNote',
                         'apps/plugin/src/app/view.ts, "Not published" in the report'
                     ],
-                    reads: 'The run journal, the copy, the ticked notes and their attachments in full, the index of facts, the file tree of Obsidian (the listing of the folders still comes from the disk).',
+                    reads: 'The run journal, the copy, the ticked notes and their attachments in full, the index of facts, the file tree of Obsidian.',
                     writes: 'The stored plan (a sha256 of the record) in the copy.',
-                    scratch:
-                        'The listing of the folders of the vault. Each tick left out and each note held makes one more plan.',
+                    scratch: 'Each tick left out and each note held makes one more plan.',
                     rust: 'cli/src/tool.rs, plan (line 1045), record_for (line 544); cli/src/plan.rs, compute_plan (line 230); cli/src/clean.rs, clean_note (line 54), fingerprint_of (line 46). The CLI leaves nothing out by itself: a refused path stops its plan, and it scans the vault.'
                 },
                 {
@@ -1212,11 +1212,12 @@
                         note: 'Inside the 466 s between the end of the write and the start of the deploy; its own share is not measured.'
                     },
                     flags: ['rust'],
-                    what: 'git push origin <commit>:refs/heads/main. If GitHub refuses or the time runs out, the commit is undone, the attachments are taken back, and nothing is published. Issue 232, item 4b (S3): when GitHub refuses because another device moved the content store (StoreMoved), the click pulls the copy (fetch and fast-forward), prepares the same ticks again on the state of now (its seal is checked), and pushes again, with no message; after 3 such tries again, one plain line ("Another publication changed the site at the same time. Your ticks are kept: click Publish again.") and the ticks stay.',
+                    what: 'git push origin <commit>:refs/heads/main. If GitHub refuses or the time runs out, the commit is undone, the attachments are taken back, and nothing is published. Issue 232, item 4b (S3): when GitHub refuses because another device moved the content store (StoreMoved), the click fetches, makes sure that the fetched state is sealed (else the copy stays where it was and the author decides, rule 21), then pulls the copy (fast-forward) and prepares the same ticks again, and pushes again, with no message; after 3 such tries again, one plain line ("Another publication changed the site at the same time. Your ticks are kept: click Publish again.") and the ticks stay.',
                     why: 'The content store is the input of every build (ADR 0002, ADR 0006). The push is the conditional write of a publication: no fetch is needed before it. Rule 21: the state of the other device is used only when a commit of the tool sealed it. Rule 23: a passing state is solved with no message. Decision of the author of 2026-12-11.',
                     code: [
                         'apps/plugin/src/publishing/node/device.ts, push, commitAndPush (StoreMoved), PUSH_LIMIT',
                         'apps/plugin/src/publishing/tool.ts, applyCurrent (failure path)',
+                        'apps/plugin/src/publishing/tool.ts, checkFetchedState',
                         'apps/plugin/src/app/center.ts, #publishOnce (MOVED_RETRIES, STORE_MOVED)'
                     ],
                     reads: 'The new commit.',

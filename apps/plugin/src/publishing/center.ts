@@ -268,6 +268,33 @@ export function selectionOf(queue: QueueLists, choices: Choices): NormalSelectio
 }
 
 /**
+ * The notes that a click on Publish reads at its start (issue 232, item 4b):
+ * the notes that the ticks publish or update, the ticked notes, both notes
+ * of each pairing, the notes to unpublish and the notes that a rename moved
+ * a tick to. Every other note comes from the index of facts.
+ */
+export function clickReads(
+    queue: QueueLists,
+    choices: Choices,
+    edits: readonly EditEvent[],
+    guardedEntries: readonly GuardedEntry[],
+    openHashes: ReadonlyMap<string, ReadonlySet<string>>,
+    moved: Iterable<string>
+): string[] {
+    const plan = planOfChoices(queue, choices, edits, guardedEntries, openHashes)
+    return sortByCodePoint([
+        ...new Set([
+            ...plan.publish,
+            ...plan.update,
+            ...choices.include,
+            ...choices.pair.flatMap((pairing) => [pairing.from, pairing.to]),
+            ...choices.unpublish,
+            ...moved
+        ])
+    ])
+}
+
+/**
  * The plan of the choices, from the queue, the events of the edits of the
  * guards since the last publication (R69), the published entries that list a
  * file under a guard (`guardedEntries` of the scan) and the hashes that each

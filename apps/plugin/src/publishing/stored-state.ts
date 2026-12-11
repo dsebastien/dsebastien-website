@@ -217,7 +217,9 @@ export class CheckRecords {
     /**
      * Takes no stored facts for this note: a scan of an edit of the guards
      * reads it in another form (the note with or without the ignore
-     * property), so its facts come from that text (issue 207).
+     * property), so its facts come from that text (issue 207). A click takes
+     * none for a ticked note, nor for a note or a file whose record it found
+     * wrong (issue 232).
      */
     readFromText(path: string): this {
         this.#unrecorded.add(path)
@@ -244,6 +246,10 @@ export class CheckRecords {
 
     /** The stored facts of a file with this stat, or `undefined`: the file is read. */
     file(path: string, stat: FileStat): StoredFileFacts | undefined {
+        // A file whose record a click found wrong is read (issue 232).
+        if (this.#unrecorded.has(path)) {
+            return undefined
+        }
         return this.#usable(this.#files.get(path), stat)
     }
 

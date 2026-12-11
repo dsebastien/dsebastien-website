@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { appendFile, readdir, stat, utimes } from 'node:fs/promises'
+import { appendFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    ageVault,
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     makeContentStoreCopy,
@@ -12,7 +13,7 @@ import { contentHash } from '../publishing/hash.ts'
 import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
-import { statusWithEdits } from '../publishing/tool.ts'
+import { plan, prepare, publish, statusWithEdits } from '../publishing/tool.ts'
 import { FACT_INDEX_VERSION, FactIndex } from './fact-index.ts'
 
 // The index of facts (issue 232, item 4b, slice S1): per note of the vault,
@@ -23,24 +24,17 @@ import { FACT_INDEX_VERSION, FactIndex } from './fact-index.ts'
 const NOTE = '10 Garden/Frost dates explained.md'
 const SECOND = '10 Garden/Compost basics.md'
 const MOVED = '10 Garden/Frost dates, explained again.md'
-
-/** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
-async function ageVault(vault: string): Promise<void> {
-    const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
-    for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
-        if (entry.isFile()) {
-            await utimes(join(entry.parentPath, entry.name), day, day)
-        }
-    }
-}
+const PLAN = '10 Garden/Garden plan.md'
+const RAIN = '10 Garden/Rain barrel.md'
+const RUN = { time: '2031-04-01T08:00:00Z', device: 'garden-shed', face: 'plugin' } as const
 
 /** A device on a copy of the fixture vault, checked once: the index is filled from that check. */
-async function checked(stores: TestStores): Promise<{ vault: string; device: () => Device }> {
+async function checked(
+    stores: TestStores,
+    before: (device: Device) => Promise<void> = async () => {}
+): Promise<{ vault: string; device: () => Device }> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
-    await ageVault(vault)
-    // Past the margin of a racy time: the files get records (R121).
-    await Bun.sleep(RACY_MARGIN + 200)
     const device = (): Device =>
         nodeDevice({
             vault,
@@ -48,6 +42,10 @@ async function checked(stores: TestStores): Promise<{ vault: string; device: () 
             attachmentStorage: stores.attachmentStorage,
             noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
         })
+    await before(device())
+    await ageVault(vault)
+    // Past the margin of a racy time: the files get records (R121).
+    await Bun.sleep(RACY_MARGIN + 200)
     await statusWithEdits(device(), { fetch: 'try' })
     return { vault, device }
 }
@@ -115,8 +113,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
         await using stores = await makeTestStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
-        const port = index.recording(fileNoteTypes(FIXTURE_NOTE_TYPES))
-        await port.recognize([NOTE, SECOND])
+        await index.recording(device()).noteTypes.recognize([NOTE, SECOND])
 
         await index.fill()
 
@@ -164,4 +161,45 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(otherBuild.notes).toBe(0)
         expect(otherVault.notes).toBe(0)
     }, 60_000)
+
+    test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await checked(stores, async (first) => {
+            const published = await plan(first, { include: [NOTE, SECOND, PLAN] })
+            await publish(first, published.id, RUN)
+        })
+        const index = await FactIndex.load(device().local, vault)
+        await index.fill()
+        // Two edits with their events: a published note changed and not
+        // ticked (held), and a published note that gets the ignore property
+        // (a forced removal).
+        const recorded = async (path: string): Promise<void> => {
+            const now = await device().vault.stat?.(path)
+            if (now === undefined) {
+                throw new Error(`no stat of ${path}`)
+            }
+            index.changed(path, now, await Bun.file(join(vault, path)).text())
+        }
+        await appendFile(join(vault, NOTE), 'A line written after the check.\n')
+        await recorded(NOTE)
+        const ignored = await Bun.file(join(vault, SECOND)).text()
+        await writeFile(
+            join(vault, SECOND),
+            ignored.replace('---\n', '---\npublish_ignore: true\n')
+        )
+        await recorded(SECOND)
+        await Bun.sleep(RACY_MARGIN + 200)
+        const selection = { include: [RAIN], hold: [NOTE] }
+        const click = index.click(device(), undefined, [RAIN])
+
+        const prepared = await prepare(click.device, selection, RUN, { records: click.records })
+        const planned = await plan(device(), selection)
+
+        expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
+        expect(prepared.stored.plan.publish).toEqual([RAIN])
+        expect(prepared.stored.id).toBe(planned.id)
+        expect(await device().local.load(prepared.stored.id)).toBe(
+            await device().local.load(planned.id)
+        )
+    }, 120_000)
 })

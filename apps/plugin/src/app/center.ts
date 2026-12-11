@@ -25,6 +25,7 @@ import {
     NO_CHANGED_TICKS,
     NO_CHOICES,
     onlyChangedTicks,
+    clickReads,
     planOfChoices,
     labelOf,
     reconcile,
@@ -97,6 +98,7 @@ import {
     reviewStoreSetting,
     edit,
     guards,
+    checkFetchedState,
     plan,
     prepare,
     publish,
@@ -139,7 +141,7 @@ import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
 import { FactIndex } from './fact-index.ts'
-import type { Click, IndexStat } from './fact-index.ts'
+import type { Click, FileTree } from './fact-index.ts'
 import type { RefreshOwed } from './settings.ts'
 import type { Destination } from './destination.ts'
 
@@ -226,13 +228,12 @@ export interface CenterHost {
      */
     later?(ms: number, run: () => void): () => void
     /**
-     * The size and the time of a file of the vault from the file tree of
-     * Obsidian, with no read of the disk, or `undefined` when Obsidian does
-     * not know it as this vault path (issue 232, item 4b): the click on
-     * Publish compares them with the index of facts. Without it, the vault
-     * of the device gives them.
+     * The file tree of Obsidian (issue 232, item 4b): the click on Publish
+     * lists the folders from it, and compares the size and the time of a
+     * canvas and of a file with the index of facts, with no read of the disk.
+     * Without it, the vault of the device gives them.
      */
-    files?(path: string): IndexStat | undefined
+    readonly files?: FileTree
     /** True while the publication center is open. Without it, it counts as open. */
     viewOpen?(): boolean
     /** The time limit of the deploy in the settings, in minutes: the slow warning of a step with no history waits for it. */
@@ -1537,13 +1538,16 @@ export class PublicationCenter {
         // The box of a note whose properties were fixed comes back at once (issue 224).
         void this.#recheckProperties(path)
         // The index of facts reads the note again (issue 232).
+        // Its file record comes from the disk, as a check records it (R121);
+        // an event with no stat (a rename) is read the same way.
         this.#indexEvent(async (index) => {
             const vault = this.host.device().vault
-            const text = stat === undefined ? undefined : await vault.read(path)
-            if (stat === undefined || text === undefined) {
+            const recorded = (await vault.stat?.(path)) ?? stat
+            const text = recorded === undefined ? undefined : await vault.read(path)
+            if (recorded === undefined || text === undefined) {
                 index.deleted(path)
             } else {
-                index.changed(path, stat, text)
+                index.changed(path, recorded, text)
             }
         })
         // While the lists are refreshed, the events wait: after the refresh,
@@ -3346,20 +3350,15 @@ export class PublicationCenter {
             // A push of an earlier run whose result was not known is settled
             // first (issue 224): the check reads the copy as it is after it.
             await this.#settleUnknown(device)
-            status = await statusWithEdits(
-                index === undefined
-                    ? device
-                    : { ...device, noteTypes: index.recording(device.noteTypes) },
-                {
-                    fetch: 'try',
-                    full,
-                    progress,
-                    settings: (settings) => {
-                        read.settings = true
-                        this.#set({ settings })
-                    }
+            status = await statusWithEdits(index === undefined ? device : index.recording(device), {
+                fetch: 'try',
+                full,
+                progress,
+                settings: (settings) => {
+                    read.settings = true
+                    this.#set({ settings })
                 }
-            )
+            })
         } catch (error) {
             // A check that stopped before it read the configuration (a run
             // that stopped halfway, a rename journal that is not valid)
@@ -3886,13 +3885,14 @@ export class PublicationCenter {
                 if (done.pushed || !isStoreMoved(error)) {
                     throw error
                 }
-                console.warn(
-                    `Vault Publish: ${error instanceof Error ? error.message : String(error)}`
-                )
+                console.warn(`Vault Publish: ${messageOf(error)}`)
                 if (refused === MOVED_RETRIES) {
                     throw new Error(STORE_MOVED, { cause: error })
                 }
                 refused += 1
+                // The state of the other device is used only when the tool
+                // sealed it (rule 21): the copy moves after that check only.
+                await checkFetchedState(device)
                 await this.host.pull()
                 continue
             }
@@ -4715,19 +4715,18 @@ export class PublicationCenter {
         }
         await this.#indexEvents
         const { queue, edits, guardedEntries, openHashes } = this.#state
-        const ticks =
+        const fresh =
             queue === undefined
-                ? undefined
-                : planOfChoices(queue, choices, edits ?? [], guardedEntries ?? [], openHashes)
-        const fresh = [
-            ...(ticks?.publish ?? []),
-            ...(ticks?.update ?? []),
-            ...choices.include,
-            ...choices.pair.flatMap((pairing) => [pairing.from, pairing.to]),
-            ...choices.unpublish,
-            ...moved.keys()
-        ]
-        return index.click(this.#device(), this.host.files?.bind(this.host), fresh)
+                ? [...moved.keys()]
+                : clickReads(
+                      queue,
+                      choices,
+                      edits ?? [],
+                      guardedEntries ?? [],
+                      openHashes ?? new Map(),
+                      moved.keys()
+                  )
+        return index.click(this.#device(), this.host.files, fresh)
     }
 
     /**

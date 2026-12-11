@@ -19,6 +19,7 @@ import { STATE_PROPERTY } from '../publishing/clean.ts'
 import type { NoteStateKind } from '../publishing/center.ts'
 import { runDeploy, succeeded } from '../publishing/deploy.ts'
 import type { DeployReport } from '../publishing/deploy.ts'
+import type { VaultEntry } from '../publishing/ports.ts'
 import {
     lockHolderOf,
     processRuns,
@@ -193,12 +194,19 @@ export class VaultPublishPlugin extends Plugin {
             // The size and the time of a note, read the same way for an
             // event and for a write of a run (issue 106).
             stat: (path) => this.#statOf(path),
-            // The size and the time of a file from the file tree of Obsidian,
-            // with no read of the disk: the click compares them with the index
-            // of facts (issue 232). None for a twin or a path that Obsidian changes.
-            files: (path) => {
-                const file = this.#fileOf(path)
-                return file === null ? undefined : { size: file.stat.size, mtime: file.stat.mtime }
+            // The file tree of Obsidian, with no read of the disk (issue 232):
+            // the click lists the folders and compares the canvases and the
+            // files with the index of facts from it.
+            files: {
+                // The size and the time only: the time of creation of
+                // Obsidian is not the time of change of the file records.
+                stat: (path) => {
+                    const file = this.#fileOf(path)
+                    return file === null
+                        ? undefined
+                        : { size: file.stat.size, mtime: file.stat.mtime }
+                },
+                list: (folder) => this.#treeList(folder)
             },
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
@@ -717,6 +725,32 @@ export class VaultPublishPlugin extends Plugin {
         } catch {
             return undefined
         }
+    }
+
+    /**
+     * The names of a folder of the vault from the file tree of Obsidian, or
+     * `undefined` when Obsidian does not hold it as this vault path: a folder
+     * that holds a name that Obsidian changes or a twin is listed from the
+     * disk (issue 114).
+     */
+    #treeList(folder: string): VaultEntry[] | undefined {
+        const names = this.center.state.obsidianNames
+        const node =
+            folder === '' ? this.app.vault.getRoot() : this.app.vault.getFolderByPath(folder)
+        if (node === null || (folder !== '' && vaultPathOf(folder, names) !== folder)) {
+            return undefined
+        }
+        const entries: VaultEntry[] = []
+        for (const child of node.children) {
+            if (
+                vaultPathOf(child.path, names) !== child.path ||
+                noteTarget(child.path, names).kind !== 'open'
+            ) {
+                return undefined
+            }
+            entries.push({ name: child.name, kind: child instanceof TFolder ? 'folder' : 'file' })
+        }
+        return entries
     }
 
     /** A note changed in the vault: a mark for the status bar, with no render of the view. */

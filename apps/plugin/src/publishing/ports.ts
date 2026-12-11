@@ -214,6 +214,13 @@ export interface ContentStore {
     commitAndPush(message: string, paths: readonly string[], seal?: Sealer): Promise<void>
     /** The history of the copy as the check of the seal reads it, with the mark of the copy (R104). */
     readonly sealed: SealedHistory
+    /**
+     * The history of the content store as the last fetch brought it, with
+     * the mark of the copy: a click checks its seal before it moves the copy
+     * there (issue 232, R104). Without it, the pull moves the copy, and the
+     * next run checks the seal.
+     */
+    readonly fetchedSealed?: SealedHistory
 }
 
 /**

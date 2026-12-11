@@ -1,7 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import {
     appendFile,
-    chmod,
     mkdir,
     readdir,
     readFile,
@@ -14,6 +13,8 @@ import {
 } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    ageVault,
+    anotherDevicePushesFirst,
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     gitEnvironment,
@@ -120,12 +121,13 @@ import {
     UNPUBLISH_NOT_KNOWN
 } from './messages.ts'
 import { FactIndex } from './fact-index.ts'
+import type { FileTree, IndexStat } from './fact-index.ts'
 import { compareCodePoints } from '../publishing/order.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import { STOP_ASKED, STOPPED } from '../publishing/progress-view.ts'
 import type { RetryClock } from './starter-kit.ts'
 import { StoreMoved } from '../publishing/ports.ts'
-import type { Device, Vault } from '../publishing/ports.ts'
+import type { Device, Vault, VaultEntry } from '../publishing/ports.ts'
 
 // The controller of the publication center (issue 39, R67): what the view
 // starts, one activity at a time, with the run log and the report. It runs
@@ -1795,6 +1797,7 @@ describe('the publication center', () => {
         expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
             NOTE
         ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
         expect(started).toEqual(['Publish: 1 new'])
         // No scan again before the write (issue 232, item 4b): the text of the click goes.
         expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain(
@@ -5309,16 +5312,6 @@ describe('the line of a change of the configuration (R117)', () => {
     })
 })
 
-/** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
-async function ageVault(vault: string): Promise<void> {
-    const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
-    for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
-        if (entry.isFile()) {
-            await utimes(join(entry.parentPath, entry.name), day, day)
-        }
-    }
-}
-
 describe('the stored state of a check in the publication center (issue 151, R121)', () => {
     /** A second center on the same folders: the plugin after a restart of Obsidian. */
     function restarted(stores: TestStores, vault: string, copy: string): PublicationCenter {
@@ -7507,22 +7500,16 @@ describe('the rows show each action at once (issue 224)', () => {
 })
 
 describe('the index of facts in the publication center (issue 232, item 4b)', () => {
-    /** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
-    async function ageVault(vault: string): Promise<void> {
-        const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
-        for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
-            if (entry.isFile()) {
-                await utimes(join(entry.parentPath, entry.name), day, day)
-            }
-        }
+    /** Ages the files of the vault past the margin of a racy time: they get file records (R121). */
+    async function aged(vault: string): Promise<void> {
+        await ageVault(vault)
+        await Bun.sleep(RACY_MARGIN + 200)
     }
 
     test('a check fills the index of facts of the device, which a restart reads', async () => {
         await using stores = await makeTestStores()
         const { vault, copy, center } = await setUp(stores)
-        await ageVault(vault)
-        // Past the margin of a racy time: the files get records (R121).
-        await Bun.sleep(RACY_MARGIN + 200)
+        await aged(vault)
 
         await center.check()
 
@@ -7537,64 +7524,158 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
             contentHash(await Bun.file(join(vault, NOTE)).text())
         )
     }, 60_000)
-    /** A vault that records the path of each read of a note. */
-    function countingVault(vault: Vault, reads: string[]): Vault {
+
+    /** What the vault of a device gave before the first push of a click. */
+    interface Seen {
+        /** The notes read. */
+        readonly reads: string[]
+        /** The folders listed. */
+        readonly lists: string[]
+        /** The canvases read. */
+        readonly canvases: string[]
+        /** The fetches of the copy. */
+        readonly fetches: string[]
+        /** All of it, as it was at the first push. */
+        readonly beforePush: {
+            reads?: string[]
+            lists?: string[]
+            canvases?: string[]
+            fetches?: string[]
+        }
+    }
+
+    /** A vault that records each read of a note, each listing of a folder and each read of a canvas. */
+    function countingVault(vault: Vault, seen: Seen): Vault {
         return {
             ...vault,
             read: async (path) => {
-                reads.push(path)
+                seen.reads.push(path)
                 return await vault.read(path)
             },
-            forRun: () => countingVault(vault.forRun(), reads)
+            list: async (folder) => {
+                seen.lists.push(folder)
+                return await vault.list(folder)
+            },
+            listNames: async (folder) => {
+                seen.lists.push(folder)
+                return await vault.listNames(folder)
+            },
+            readBytes: async (path) => {
+                if (path.endsWith('.canvas')) {
+                    seen.canvases.push(path)
+                }
+                return await vault.readBytes(path)
+            },
+            forRun: () => countingVault(vault.forRun(), seen)
         }
     }
 
     /**
-     * A center whose device records the notes read and the fetches of the
-     * copy until the first push: what a click reads before its write.
+     * A center whose device records what its vault gives and the fetches of
+     * the copy until the first push: what a click reads before its write.
+     * Its files are aged: they get file records (R121).
      */
-    async function counted(stores: TestStores): Promise<
-        Setup & {
-            readonly reads: string[]
-            readonly fetches: string[]
-            readonly beforePush: { reads?: string[]; fetches?: string[] }
+    async function counted(
+        stores: TestStores,
+        more: Partial<CenterHost> = {}
+    ): Promise<Setup & Seen & { readonly clear: () => void }> {
+        const seen: Seen = { reads: [], lists: [], canvases: [], fetches: [], beforePush: {} }
+        const setup = await setUp(
+            stores,
+            true,
+            undefined,
+            undefined,
+            (device) => ({
+                ...device,
+                vault: countingVault(device.vault, seen),
+                store: {
+                    ...device.store,
+                    verify: async (fetch) => {
+                        seen.fetches.push(fetch)
+                        return await device.store.verify(fetch)
+                    },
+                    commitAndPush: async (...args) => {
+                        seen.beforePush.reads ??= [...seen.reads]
+                        seen.beforePush.lists ??= [...seen.lists]
+                        seen.beforePush.canvases ??= [...seen.canvases]
+                        seen.beforePush.fetches ??= [...seen.fetches]
+                        await device.store.commitAndPush(...args)
+                    }
+                }
+            }),
+            more
+        )
+        await aged(setup.vault)
+        return {
+            ...setup,
+            ...seen,
+            clear: () => {
+                for (const list of [seen.reads, seen.lists, seen.canvases, seen.fetches]) {
+                    list.length = 0
+                }
+                const { beforePush } = seen
+                delete beforePush.reads
+                delete beforePush.lists
+                delete beforePush.canvases
+                delete beforePush.fetches
+            }
         }
-    > {
-        const reads: string[] = []
-        const fetches: string[] = []
-        const beforePush: { reads?: string[]; fetches?: string[] } = {}
-        const setup = await setUp(stores, true, undefined, undefined, (device) => ({
-            ...device,
-            vault: countingVault(device.vault, reads),
-            store: {
-                ...device.store,
-                verify: async (fetch) => {
-                    fetches.push(fetch)
-                    return await device.store.verify(fetch)
-                },
-                commitAndPush: async (...args) => {
-                    beforePush.reads ??= [...reads]
-                    beforePush.fetches ??= [...fetches]
-                    await device.store.commitAndPush(...args)
+    }
+
+    /** The file tree of Obsidian for a test: the files and the folders of the vault as they are now, but the hidden ones. */
+    async function treeOf(vault: string): Promise<FileTree> {
+        const files = new Map<string, IndexStat>()
+        const folders = new Map<string, VaultEntry[]>()
+        const walk = async (folder: string): Promise<void> => {
+            const entries: VaultEntry[] = []
+            for (const entry of await readdir(join(vault, folder), { withFileTypes: true })) {
+                if (entry.name.startsWith('.')) {
+                    continue
+                }
+                const path = folder === '' ? entry.name : `${folder}/${entry.name}`
+                if (entry.isDirectory()) {
+                    entries.push({ name: entry.name, kind: 'folder' })
+                    await walk(path)
+                } else {
+                    const facts = await stat(join(vault, path))
+                    entries.push({ name: entry.name, kind: 'file' })
+                    files.set(path, { size: facts.size, mtime: facts.mtimeMs })
                 }
             }
-        }))
-        await ageVault(setup.vault)
-        // Past the margin of a racy time: the files get records (R121).
-        await Bun.sleep(RACY_MARGIN + 200)
-        return { ...setup, reads, fetches, beforePush }
+            folders.set(folder, entries)
+        }
+        await walk('')
+        return { stat: (path) => files.get(path), list: (folder) => folders.get(folder) }
+    }
+
+    /** A center with SECOND published, and its file record in the index once the check after the run aged. */
+    async function withSecondPublished(
+        stores: TestStores
+    ): Promise<Setup & Seen & { readonly clear: () => void }> {
+        const setup = await counted(stores)
+        await setup.center.check()
+        setup.center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await setup.center.publish()
+        await aged(setup.vault)
+        await setup.center.check()
+        return setup
+    }
+
+    /** The text of a note with the ignore property. */
+    async function withIgnore(vault: string, path: string): Promise<string> {
+        const text = await Bun.file(join(vault, path)).text()
+        return text.replace('---\n', '---\npublish_ignore: true\n')
     }
 
     test('a click with 3 ticks reads the 3 ticked notes and no other note, and fetches nothing, before its push (S2)', async () => {
         await using stores = await makeTestStores()
-        const { center, reads, fetches, beforePush } = await counted(stores)
+        const { center, beforePush, clear } = await counted(stores)
         await center.check()
         const ticked = [NOTE, SECOND, RAIN]
         for (const path of ticked) {
             center.choose((queue, choices) => toggleRow(queue, choices, path))
         }
-        reads.length = 0
-        fetches.length = 0
+        clear()
 
         await center.publish()
 
@@ -7607,22 +7688,106 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(beforePush.fetches?.filter((fetch) => fetch !== 'none')).toEqual([])
     }, 60_000)
 
-    test('a note edited after the check with its event is not read again at the click, and its new text is known (S2)', async () => {
+    test('with the file tree of Obsidian, a click with 3 ticks lists no folder and reads no canvas from the disk', async () => {
         await using stores = await makeTestStores()
-        const { vault, center, reads, beforePush } = await counted(stores)
+        const tree: { now?: FileTree } = {}
+        const { vault, center, beforePush, clear } = await counted(stores, {
+            files: {
+                stat: (path) => tree.now?.stat(path),
+                list: (folder) => tree.now?.list(folder)
+            }
+        })
+        await center.check()
+        tree.now = await treeOf(vault)
+        for (const path of [NOTE, SECOND, RAIN]) {
+            center.choose((queue, choices) => toggleRow(queue, choices, path))
+        }
+        clear()
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(beforePush.lists).toEqual([])
+        expect(beforePush.canvases).toEqual([])
+        expect(beforePush.reads).toHaveLength(3)
+    }, 60_000)
+
+    test('a note edited after the check with its event is not read again at the click (S2)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center, beforePush, clear } = await counted(stores)
         await center.check()
         await appendFile(join(vault, PLAN), 'A line written after the check.\n')
         center.noteChanged(PLAN, await statOf(vault, PLAN))
         // Past the margin of a racy time: the edit is settled.
         await Bun.sleep(RACY_MARGIN + 200)
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        reads.length = 0
+        clear()
 
         await center.publish()
 
         expect(center.state.error).toBeUndefined()
         expect(beforePush.reads).toEqual([NOTE])
     }, 60_000)
+
+    test('a rename with its events keeps the entry of the note: the click does not read it', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center, beforePush, clear } = await counted(stores)
+        await center.check()
+        const moved = '10 Garden/Worm farm.md'
+        await renameNote(vault, center, '10 Garden/Wormery.md', moved)
+        await Bun.sleep(RACY_MARGIN + 200)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        clear()
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(beforePush.reads).toEqual([NOTE])
+    }, 60_000)
+
+    test('a note that gets the ignore property with no event stays on the site at the click, and leaves at the publication after the next check (rule 4, decision of 2026-12-11)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await withSecondPublished(stores)
+        // Obsidian drops the event of the edit.
+        await writeFile(join(vault, SECOND), await withIgnore(vault, SECOND))
+        center.choose((queue, choices) => toggleRow(queue, choices, RAIN))
+
+        await center.publish()
+
+        const first = center.state.report
+        expect(first?.kind === 'publication' ? first.report.forcedRemoved : []).toEqual([])
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
+
+        // The check after the run read the note: the next publication removes it.
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+
+        const second = center.state.report
+        expect(second?.kind === 'publication' ? second.report.forcedRemoved : []).toEqual([SECOND])
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
+    }, 120_000)
+
+    test('a record that is not the note any more reads that note only, and the plan follows its bytes', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center, beforePush, clear } = await withSecondPublished(stores)
+        // The index learns the ignore property from an event, then the edit
+        // that takes it back gives no event: the record is wrong.
+        const text = await Bun.file(join(vault, SECOND)).text()
+        await writeFile(join(vault, SECOND), await withIgnore(vault, SECOND))
+        center.noteChanged(SECOND, await statOf(vault, SECOND))
+        await Bun.sleep(RACY_MARGIN + 200)
+        await writeFile(join(vault, SECOND), text)
+        center.choose((queue, choices) => toggleRow(queue, choices, RAIN))
+        clear()
+
+        await center.publish()
+
+        const { report } = center.state
+        expect(center.state.error).toBeUndefined()
+        expect(report?.kind === 'publication' ? report.report.forcedRemoved : []).toEqual([])
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
+        expect([...new Set(beforePush.reads)].sort()).toEqual([RAIN, SECOND].sort())
+    }, 120_000)
 })
 
 describe('the push is the conditional write of a click (issue 232, item 4b)', () => {
@@ -7631,26 +7796,7 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         const { copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        // Another device publishes while this one is about to push.
-        const other = join(stores.root, 'other-device')
-        await git('clone', '--quiet', stores.contentStore, other)
-        await git('-C', other, 'config', 'user.name', 'Test')
-        await git('-C', other, 'config', 'user.email', 'test@example.invalid')
-        await git('-C', other, 'config', 'commit.gpgsign', 'false')
-        await mkdir(join(other, 'notes'))
-        await writeFile(join(other, 'notes', 'Elsewhere.md'), 'A note of another device\n')
-        await git('-C', other, 'add', '--', 'notes/Elsewhere.md')
-        await git('-C', other, 'commit', '--quiet', '--message', 'A publication of another device')
-        // Sealed, as the tool of another device seals its commits (R104).
-        await sealHead(other)
-        const theirs = await git('-C', other, 'rev-parse', 'HEAD')
-        const hook = join(copy, '.git', 'hooks', 'pre-push')
-        await mkdir(join(copy, '.git', 'hooks'), { recursive: true })
-        await writeFile(
-            hook,
-            `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
-        )
-        await chmod(hook, 0o755)
+        const theirs = await anotherDevicePushesFirst(stores, copy)
         const lines = center.state.log.length
 
         await center.publish()
@@ -7666,6 +7812,31 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         // No line says it (rule 23).
         const said = center.state.log.slice(lines).map((line) => line.text)
         expect(said.filter((text) => /refused|another|again/iu.test(text))).toEqual([])
+    }, 120_000)
+
+    test('a refused push whose content store holds a state that the tool did not seal leaves the copy where it was, and asks the author (rule 21)', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const theirs = await anotherDevicePushesFirst(stores, copy, false)
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+
+        const warnings: string[] = []
+        const warned = spyOn(console, 'warn').mockImplementation((text: unknown) => {
+            warnings.push(String(text))
+        })
+        try {
+            await center.publish()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(theirs)
+        expect(center.state.error).toBeDefined()
+        expect(center.state.report).toBeUndefined()
+        expect(warnings.some((text) => text.includes(`confirm-state --head ${theirs}`))).toBe(true)
     }, 120_000)
 
     test('four refused pushes in a row give one plain line, and the ticks stay (S3)', async () => {

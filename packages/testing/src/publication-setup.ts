@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readdir, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
     parseTreeListing,
@@ -209,4 +209,52 @@ export async function setNetwork(
         'remote.origin.pushurl',
         `ext::bun ${slash(program)} ${network.push} ${slash(stores.contentStore)} ${cut}`
     )
+}
+
+/**
+ * Sets the time of every file of the vault one day back: files that the
+ * author edited a while ago, which get file records (R121) once the margin
+ * of a racy time passed after the call.
+ */
+export async function ageVault(vault: string): Promise<void> {
+    const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
+    for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
+        if (entry.isFile()) {
+            await utimes(join(entry.parentPath, entry.name), day, day)
+        }
+    }
+}
+
+/**
+ * Another device publishes while the copy is about to push (issue 36, issue
+ * 232): a clone of the content store with one more commit, which a hook of
+ * the copy pushes before each push of the copy. Its commit is sealed as the
+ * tool of another device seals it (R104), unless `sealed` is false. The
+ * result is the commit of the other device.
+ */
+export async function anotherDevicePushesFirst(
+    stores: TestStores,
+    copy: string,
+    sealed = true
+): Promise<string> {
+    const other = join(stores.root, 'other-device')
+    await git(stores.root, 'clone', '--quiet', stores.contentStore, other)
+    await git(other, 'config', 'user.name', 'Test')
+    await git(other, 'config', 'user.email', 'test@example.invalid')
+    await git(other, 'config', 'commit.gpgsign', 'false')
+    await mkdir(join(other, 'notes'), { recursive: true })
+    await writeFile(join(other, 'notes', 'Elsewhere.md'), 'A note of another device\n')
+    await git(other, 'add', '--', 'notes/Elsewhere.md')
+    await git(other, 'commit', '--quiet', '--message', 'A publication of another device')
+    if (sealed) {
+        await sealHead(other)
+    }
+    const hook = join(copy, '.git', 'hooks', 'pre-push')
+    await mkdir(join(copy, '.git', 'hooks'), { recursive: true })
+    await writeFile(
+        hook,
+        `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
+    )
+    await chmod(hook, 0o755)
+    return (await gitOutput(other, ['rev-parse', 'HEAD'])).trim()
 }
