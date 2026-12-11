@@ -251,9 +251,11 @@ export interface AttachmentStorage {
 /**
  * The files of the stored state of a check (issue 151, R121): the records of
  * the files of the vault, the manifest of a commit of the copy, and the
- * lists of the last check that succeeded.
+ * lists of the last check that succeeded. `index` is the index of facts of
+ * the plugin (issue 232): the facts of the check, kept up to date by the
+ * events of Obsidian.
  */
-export type CheckStateFile = 'state' | 'files' | 'manifest' | 'lists'
+export type CheckStateFile = 'state' | 'files' | 'manifest' | 'lists' | 'index'
 
 /**
  * Who holds the lock of the device: a publication, a takedown or an edit of

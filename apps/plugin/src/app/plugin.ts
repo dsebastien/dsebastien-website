@@ -289,6 +289,8 @@ export class VaultPublishPlugin extends Plugin {
             this.app.vault.on('delete', (file) => {
                 if (isNote(file)) {
                     this.center.forgetObsidianPath(file.path)
+                    // The index of facts forgets the note (issue 232).
+                    this.center.noteDeleted(this.#eventPath(file.path))
                 }
             })
         )

@@ -1867,7 +1867,7 @@ function folderLocalStore(contentStore: string): LocalStore {
         loadCheckState: (name) => textOrNothing(checkStateFile(name)),
         saveCheckState: (name, text) => writeWhole(checkStateFile(name), text),
         async clearCheckState() {
-            for (const name of ['state', 'files', 'manifest', 'lists'] as const) {
+            for (const name of ['state', 'files', 'manifest', 'lists', 'index'] as const) {
                 await rm(checkStateFile(name), { force: true })
             }
         },

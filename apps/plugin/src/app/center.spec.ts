@@ -71,7 +71,7 @@ import type {
     TakedownEntry,
     TakedownMarker
 } from '../publishing/deploy.ts'
-import { sha256Hex } from '../publishing/hash.ts'
+import { contentHash, sha256Hex } from '../publishing/hash.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
@@ -117,6 +117,7 @@ import {
     TAKEDOWN_NOT_KNOWN,
     UNPUBLISH_NOT_KNOWN
 } from './messages.ts'
+import { FactIndex } from './fact-index.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import { STOP_ASKED, STOPPED } from '../publishing/progress-view.ts'
 import type { RetryClock } from './starter-kit.ts'
@@ -7512,5 +7513,38 @@ describe('the rows show each action at once (issue 224)', () => {
         expect(center.state.error).toBe(REMOVAL_FAILED)
         expect([...center.rowsInProgress().failed]).toEqual([NOTE])
         expect(center.label()).toBe('Remove 1')
+    }, 60_000)
+})
+
+describe('the index of facts in the publication center (issue 232, item 4b)', () => {
+    /** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
+    async function ageVault(vault: string): Promise<void> {
+        const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
+        for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
+            if (entry.isFile()) {
+                await utimes(join(entry.parentPath, entry.name), day, day)
+            }
+        }
+    }
+
+    test('a check fills the index of facts of the device, which a restart reads', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await ageVault(vault)
+        // Past the margin of a racy time: the files get records (R121).
+        await Bun.sleep(RACY_MARGIN + 200)
+
+        await center.check()
+
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+        const index = await FactIndex.load(device.local, device.vaultLocation ?? vault)
+        expect(index.notes).toBeGreaterThan(10)
+        expect(index.note(NOTE)?.facts?.textHash).toBe(
+            contentHash(await Bun.file(join(vault, NOTE)).text())
+        )
     }, 60_000)
 })

@@ -117,7 +117,7 @@ export function noteFactsOf(text: string, fingerprintIgnored: readonly string[])
 export type StoredFileFacts = Omit<FileFacts, 'path' | 'size'>
 
 /** The record of one file: what the file system said of it, and the facts of its bytes when a check derived them. */
-interface FileRecord<Facts> {
+export interface FileRecord<Facts> {
     readonly stat: FileStat
     readonly facts?: Facts
 }
@@ -279,6 +279,20 @@ export class CheckRecords {
     }
 
     /**
+     * The records of this check that the next one can take: the notes and
+     * the files that it looked at, but the ones whose time is racy against
+     * its start (the index of facts learns them, issue 232).
+     */
+    kept(): {
+        readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
+        readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
+    } {
+        const keepable = <Facts>(records: ReadonlyMap<string, FileRecord<Facts>>) =>
+            new Map([...records].filter(([, one]) => this.#keepable(one.stat)))
+        return { notes: keepable(this.#nextNotes), files: keepable(this.#nextFiles) }
+    }
+
+    /**
      * The text of the file records for the next check. No record of a file
      * whose time is racy against the start of this check. The usable stored
      * records of the files of `others` that this check did not look at stay:
@@ -378,7 +392,7 @@ const NOTE_FACT_KEYS = [
     'textHash'
 ]
 
-function isNoteFacts(value: unknown): value is NoteFacts {
+export function isNoteFacts(value: unknown): value is NoteFacts {
     return (
         isRecord(value) &&
         Object.keys(value).length === NOTE_FACT_KEYS.length &&
@@ -395,7 +409,7 @@ function isNoteFacts(value: unknown): value is NoteFacts {
     )
 }
 
-function isFileFacts(value: unknown): value is StoredFileFacts {
+export function isFileFacts(value: unknown): value is StoredFileFacts {
     if (!isRecord(value) || !isHash(value['hash'])) {
         return false
     }
@@ -817,6 +831,45 @@ export async function lastLists(device: {
         const set = await setOf(local, header, ['lists'])
         const text = set?.lists
         return text === undefined ? undefined : { lists: parsed(text), written: header.start }
+    } catch {
+        return undefined
+    }
+}
+
+/**
+ * The file records of the last check that succeeded on this device, with
+ * the content store and the list of the fingerprint that they belong to:
+ * what the index of facts takes from a check (issue 232). `undefined` when
+ * there are none, or they are not of the set of the header, of this vault or
+ * of this version.
+ */
+export async function storedFileRecords(
+    local: LocalStore,
+    vault: string
+): Promise<
+    | {
+          readonly origin: string
+          readonly fingerprintIgnored: readonly string[]
+          readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
+          readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
+      }
+    | undefined
+> {
+    try {
+        const header = headerOf(await local.loadCheckState?.('state'))
+        if (header === undefined || header.vault !== vault) {
+            return undefined
+        }
+        const text = (await setOf(local, header, ['files']))?.files
+        const value = text === undefined ? undefined : parsed(text)
+        if (!isRecord(value) || !isTexts(value['fingerprintIgnored'])) {
+            return undefined
+        }
+        const fingerprintIgnored = value['fingerprintIgnored']
+        const records = recordsOf(text ?? '', fingerprintIgnored)
+        return records === undefined
+            ? undefined
+            : { origin: header.origin, fingerprintIgnored, ...records }
     } catch {
         return undefined
     }

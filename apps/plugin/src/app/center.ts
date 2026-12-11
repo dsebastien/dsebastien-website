@@ -134,6 +134,7 @@ import { starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
+import { FactIndex } from './fact-index.ts'
 import type { RefreshOwed } from './settings.ts'
 import type { Destination } from './destination.ts'
 
@@ -1415,6 +1416,15 @@ export class PublicationCenter {
           }
         | undefined
 
+    /**
+     * The index of facts of the vault (issue 232, item 4b), once a check
+     * filled it or a click read it from the device. The events of Obsidian
+     * keep it up to date, one at a time.
+     */
+    #index: Promise<FactIndex | undefined> | undefined
+    /** The last change of the index from an event: the next one waits for it. */
+    #indexEvents: Promise<void> = Promise.resolve()
+
     constructor(private readonly host: CenterHost) {}
 
     get state(): CenterState {
@@ -1497,6 +1507,16 @@ export class PublicationCenter {
     noteChanged(path: string, stat?: FileStat): void {
         // The box of a note whose properties were fixed comes back at once (issue 224).
         void this.#recheckProperties(path)
+        // The index of facts reads the note again (issue 232).
+        this.#indexEvent(async (index) => {
+            const vault = this.host.device().vault
+            const text = stat === undefined ? undefined : await vault.read(path)
+            if (stat === undefined || text === undefined) {
+                index.deleted(path)
+            } else {
+                index.changed(path, stat, text)
+            }
+        })
         // While the lists are refreshed, the events wait: after the refresh,
         // one event of each write that it reports is that write.
         if (this.#duringRefresh !== undefined) {
@@ -1541,6 +1561,9 @@ export class PublicationCenter {
         if (from === to) {
             return
         }
+        this.#indexEvent((index) => {
+            index.renamed(from, to)
+        })
         const before = this.#moved.get(from)
         this.#moved.delete(from)
         const { choices } = this.#state
@@ -1570,6 +1593,55 @@ export class PublicationCenter {
                 pair: choices.pair.filter((one) => one.to !== from)
             }
         })
+    }
+
+    /** Obsidian deleted the note at this vault path: the index of facts forgets it (issue 232). */
+    noteDeleted(path: string): void {
+        this.#indexEvent((index) => {
+            index.deleted(path)
+        })
+    }
+
+    /**
+     * Applies an event of Obsidian to the index of facts, after the events
+     * before it, when the device keeps one. An event that fails changes
+     * nothing more: the click reads a note whose size or time is not the
+     * one of the index.
+     */
+    #indexEvent(change: (index: FactIndex) => void | Promise<void>): void {
+        this.#indexEvents = this.#indexEvents.then(async () => {
+            try {
+                const index = await this.#loadedIndex()
+                if (index !== undefined) {
+                    await change(index)
+                }
+            } catch (error) {
+                console.warn(
+                    `Vault Publish: the index of the notes was not updated: ${messageOf(error)}`
+                )
+            }
+        })
+    }
+
+    /** The index of facts of the device, read once from the copy (issue 232), or `undefined` when the device keeps none. */
+    #loadedIndex(): Promise<FactIndex | undefined> {
+        this.#index ??= (async () => {
+            try {
+                const device = this.host.device()
+                return device.vaultLocation === undefined
+                    ? undefined
+                    : await FactIndex.load(device.local, device.vaultLocation)
+            } catch {
+                return undefined
+            }
+        })()
+        // A device with no settings yet gets its index at the next call.
+        void this.#index.then((index) => {
+            if (index === undefined) {
+                this.#index = undefined
+            }
+        })
+        return this.#index
     }
 
     /**
@@ -3190,6 +3262,14 @@ export class PublicationCenter {
         this.#retry?.()
         this.#retry = undefined
         this.#wake?.()
+        // The edits of the events since the last save, for the next start (issue 232).
+        void this.#saveIndex()
+    }
+
+    /** Writes the index of facts for the next start, after the events that wait. */
+    async #saveIndex(): Promise<void> {
+        await this.#indexEvents
+        await (await this.#index)?.save()
     }
 
     /**
@@ -3232,19 +3312,27 @@ export class PublicationCenter {
         // from the configuration that the check reads (R114).
         const read = { settings: false }
         let status: Awaited<ReturnType<typeof statusWithEdits>>
+        // The check fills the index of facts (issue 232): the facts of its
+        // file records, and the note types that the Starter Kit gives.
+        const index = await this.#loadedIndex()
         try {
             // A push of an earlier run whose result was not known is settled
             // first (issue 224): the check reads the copy as it is after it.
             await this.#settleUnknown(device)
-            status = await statusWithEdits(device, {
-                fetch: 'try',
-                full,
-                progress,
-                settings: (settings) => {
-                    read.settings = true
-                    this.#set({ settings })
+            status = await statusWithEdits(
+                index === undefined
+                    ? device
+                    : { ...device, noteTypes: index.recording(device.noteTypes) },
+                {
+                    fetch: 'try',
+                    full,
+                    progress,
+                    settings: (settings) => {
+                        read.settings = true
+                        this.#set({ settings })
+                    }
                 }
-            })
+            )
         } catch (error) {
             // A check that stopped before it read the configuration (a run
             // that stopped halfway, a rename journal that is not valid)
@@ -3253,6 +3341,10 @@ export class PublicationCenter {
                 await this.#readSettings(device)
             }
             throw error
+        }
+        if (index !== undefined) {
+            await index.fill()
+            await this.#saveIndex()
         }
         const {
             queue,

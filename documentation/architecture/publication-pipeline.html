@@ -936,11 +936,13 @@
                     sub: 'Facts per file, manifest texts, the lists',
                     t: { kind: 'unknown' },
                     flags: [],
-                    what: 'Under the lock, writes the records of each file (stat and facts), the manifest texts with their commit, and the lists. Parts that did not change are not written again.',
-                    why: 'R121: the next check reads only what changed.',
+                    what: 'Under the lock, writes the records of each file (stat and facts), the manifest texts with their commit, and the lists. Parts that did not change are not written again. Then the center fills the index of facts from these file records and from the note types that the Starter Kit gave during the check, and writes it (check-index.json). The events of Obsidian keep the index up to date between two checks: an edit or a new note is read again at its event, a rename moves its entry, a delete removes it.',
+                    why: 'R121: the next check reads only what changed. Issue 232, item 4b: the click on Publish takes the facts of the notes that it does not read from the index.',
                     code: [
-                        'apps/plugin/src/publishing/stored-state.ts, save (lines 657-698)',
-                        'apps/plugin/src/publishing/tool.ts, saveStored (lines 734-748)'
+                        'apps/plugin/src/publishing/stored-state.ts, save, storedFileRecords',
+                        'apps/plugin/src/publishing/tool.ts, saveStored',
+                        'apps/plugin/src/app/fact-index.ts, FactIndex (fill, changed, renamed, deleted, recording, save)',
+                        'apps/plugin/src/app/center.ts, #checkWith (the fill), noteChanged, noteRenamed, noteDeleted'
                     ],
                     reads: 'The results of the check.',
                     writes: '.git/vault-publish/check-*.json in the content store copy.',
