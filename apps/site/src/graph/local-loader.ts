@@ -6,6 +6,7 @@
 // one dynamic import, so the script of the note page stays within its budget
 // (R57). The key `l` opens and closes the block, as `p` does the properties.
 
+import { phoneSheets } from '../sheet-mode.ts'
 import { LOCAL_GRAPH_SHORTCUT } from './shortcut.ts'
 
 export { LOCAL_GRAPH_SHORTCUT }
@@ -61,7 +62,7 @@ export function startLocalGraph(
  */
 export function toggleLocalGraph(document: Document): void {
     const sheet = document.querySelector<HTMLElement>('[data-sheet-button="graph"]')
-    if (sheet !== null && sheet.offsetWidth > 0) {
+    if (sheet !== null && phoneSheets(document)) {
         sheet.click()
         return
     }

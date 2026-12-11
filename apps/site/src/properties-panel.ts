@@ -30,7 +30,7 @@ export const propertiesScript = `{
         const field = event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
         if (field) return
         const sheet = document.querySelector('[data-sheet-button="properties"]')
-        if (sheet && sheet.offsetWidth > 0) {
+        if (sheet && document.querySelector('[data-more]').offsetWidth > 0) {
             sheet.click()
             return
         }

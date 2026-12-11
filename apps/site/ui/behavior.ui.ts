@@ -324,7 +324,7 @@ test.describe('the properties panel', () => {
         })
         const panel = page.locator('[data-properties]')
         if (isDesktop(info.project.name)) await panel.locator('> summary').click()
-        else await page.getByRole('button', { name: 'Properties', exact: true }).click()
+        else await chooseInMore(page, 'Properties')
         await expect(panel).toHaveAttribute('open', '')
         await page.reload()
         await expect(panel).not.toHaveAttribute('open')
@@ -753,7 +753,7 @@ test.describe('the graph', () => {
             await page.locator('[data-note-title]').click()
             await page.keyboard.press('l')
         } else {
-            await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+            await chooseInMore(page, 'Local graph')
             expect(await block.evaluate((element) => getComputedStyle(element).position)).toBe(
                 'fixed'
             )
@@ -813,7 +813,7 @@ test.describe('the graph', () => {
         await openPage(page, 'short', 'dark')
         const block = page.locator('[data-local-graph]')
         if (isDesktop(info.project.name)) await block.locator('> summary').click()
-        else await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+        else await chooseInMore(page, 'Local graph')
         await page.locator('[data-local-graph][data-graph-ready]').waitFor()
         const canvas = block.locator('[data-graph-canvas]')
         const zoom = async (): Promise<number> =>
@@ -891,7 +891,7 @@ test.describe('the graph', () => {
         await openPage(page, 'short', 'dark')
         const block = page.locator('[data-local-graph]')
         if (isDesktop(info.project.name)) await block.locator('> summary').click()
-        else await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+        else await chooseInMore(page, 'Local graph')
         await page.locator('[data-local-graph][data-graph-ready]').waitFor()
         const canvas = block.locator('[data-graph-canvas]')
         const card = block.locator('[data-graph-card]')
@@ -959,7 +959,7 @@ test.describe('the graph', () => {
         await openPage(page, 'short', 'dark')
         const block = page.locator('[data-local-graph]')
         if (isDesktop(info.project.name)) await block.locator('> summary').click()
-        else await page.getByRole('button', { name: 'Local graph', exact: true }).click()
+        else await chooseInMore(page, 'Local graph')
         await page.locator('[data-local-graph][data-graph-ready]').waitFor()
         const local = block.getByRole('button', { name: 'Full screen' })
         await local.click()
@@ -1008,7 +1008,7 @@ test.describe('the motion of the site', () => {
             if (isDesktop(info.project.name)) {
                 await page.locator('[data-properties] > summary').click()
             } else {
-                await page.getByRole('button', { name: 'Properties', exact: true }).click()
+                await chooseInMore(page, 'Properties')
             }
             await expect(page.locator('[data-properties]')).toHaveAttribute('open', '')
             await still(page)

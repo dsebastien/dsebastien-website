@@ -44,7 +44,8 @@ export function shareTargets(url: string, title: string): ShareTarget[] {
  * (`popovertarget`), which says `aria-expanded`; the browser closes it with
  * Escape and gives the focus back to the button. A click on a link of a menu
  * closes it; an item with `data-proxy` also clicks the control that its
- * selector names (the More sheet of a phone). `data-copy` copies its address
+ * selector names (the More sheet of a phone), after this click, so a panel that closes on a
+ * click outside (the reader settings) does not close at once. `data-copy` copies its address
  * and says so in its label. The place of a menu is CSS (`components.css`). No
  * comment goes inside the string: the shared file is not minified, and its
  * bytes count in its budget (R141).
@@ -59,7 +60,7 @@ export const shareScript = `{
             const item = event.target.closest('[data-proxy], [data-sheet-button], a[href]')
             if (!item) return
             menu.hidePopover()
-            if (item.dataset.proxy) document.querySelector(item.dataset.proxy)?.click()
+            if (item.dataset.proxy) setTimeout(() => document.querySelector(item.dataset.proxy)?.click())
         })
     }
     const share = document.querySelector('[data-share]')

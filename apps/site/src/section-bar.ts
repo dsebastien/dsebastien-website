@@ -41,7 +41,7 @@ export const sectionBarScript = `{
     addEventListener('resize', queue)
     const sheet = document.querySelector('[data-sheet-button="outline"]')
     bar.addEventListener('click', () => {
-        if (sheet && sheet.offsetWidth > 0) {
+        if (sheet && document.querySelector('[data-more]').offsetWidth > 0) {
             sheet.click()
             return
         }

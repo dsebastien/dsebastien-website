@@ -14,6 +14,7 @@ import { elementOf, type PaletteHandle } from './loader.ts'
 import { install, installOffer } from '../pwa/install.ts'
 import { randomNote } from './random.ts'
 import { FULL_TEXT, SEARCH_PAGE, TITLES } from './site-paths.ts'
+import { phoneSheets } from '../sheet-mode.ts'
 import { typeFamilyOfLabel } from '../type-labels.ts'
 
 // The command palette (SRCH-05 to SRCH-09, issue 122): one native dialog,
@@ -178,7 +179,7 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
             // On a phone the panel is a sheet that its button opens (issue 141): it
             // opens after the palette closed, which gives the focus back to the page.
             const sheet = document.querySelector<HTMLElement>('[data-sheet-button="properties"]')
-            if (sheet !== null && sheet.offsetWidth > 0) {
+            if (sheet !== null && phoneSheets(document)) {
                 setTimeout(() => {
                     sheet.click()
                 })
