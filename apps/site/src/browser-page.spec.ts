@@ -1280,7 +1280,7 @@ describe('the note header of a note page in a browser', () => {
         const viewport = page.viewportSize()
         expect(box?.x).toBe(0)
         expect(box?.width).toBe(viewport?.width)
-        expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(viewport?.height)
+        expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(viewport?.height ?? -1)
         const items = await sheetBox
             .locator(':scope > :is(a, button):visible')
             .evaluateAll((all) => all.map((item) => item.textContent.trim()))
