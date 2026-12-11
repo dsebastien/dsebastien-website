@@ -52,9 +52,13 @@ export type IndexedNote = IndexStat & {
 /** What the index knows of a file that is not a note. */
 export type IndexedFile = IndexStat & { readonly facts?: StoredFileFacts }
 
-/** True when both say the same size and time, to the millisecond. */
+/**
+ * True when both say the same size and time, to the millisecond: Obsidian,
+ * Node and the file records can round the same time of the file system to
+ * two numbers less than a millisecond apart.
+ */
 export function sameStat(one: IndexStat, two: IndexStat): boolean {
-    return one.size === two.size && Math.floor(one.mtime) === Math.floor(two.mtime)
+    return one.size === two.size && Math.abs(one.mtime - two.mtime) < 1
 }
 
 /**
@@ -383,7 +387,12 @@ export class FactIndex {
         fresh: Iterable<string>
     ): Click {
         const seen = new Map<string, FileStat>()
-        const vault = clickVault(given.vault, tree, seen)
+        const vault = clickVault(
+            given.vault,
+            tree,
+            seen,
+            (path) => this.note(path) ?? this.file(path)
+        )
         const always = new Set(fresh)
         let last: CheckRecords | undefined
         /** The note type of the index for a note whose size and time are the ones of the index at this click. */
@@ -393,7 +402,7 @@ export class FactIndex {
             return entry === undefined ||
                 now === undefined ||
                 always.has(path) ||
-                !sameStat(clickStat(entry), now)
+                !sameStat(entry, now)
                 ? undefined
                 : entry.noteType
         }
@@ -601,7 +610,8 @@ export class FactIndex {
 function clickVault(
     given: Vault,
     tree: ((path: string) => IndexStat | undefined) | undefined,
-    seen: Map<string, FileStat>
+    seen: Map<string, FileStat>,
+    known: (path: string) => IndexStat | undefined
 ): Vault {
     const run = given.forRun()
     const runStat = run.stat?.bind(run)
@@ -615,7 +625,10 @@ function clickVault(
             seen.delete(path)
             return undefined
         }
-        const stat = clickStat(found)
+        // The size and the time of the index when they are the same: the
+        // file record of the index is then taken.
+        const entry = known(path)
+        const stat = clickStat(entry !== undefined && sameStat(entry, found) ? entry : found)
         seen.set(path, stat)
         return stat
     }

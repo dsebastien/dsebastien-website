@@ -70,7 +70,8 @@ describe('the index of facts (issue 232, item 4b)', () => {
         const text = await Bun.file(join(vault, NOTE)).text()
         const now = await statOf(vault, NOTE)
         expect(entry?.size).toBe(now.size)
-        expect(Math.floor(entry?.mtime ?? 0)).toBe(Math.floor(now.mtime))
+        // To the millisecond: Node rounds the same time in two ways.
+        expect(Math.abs((entry?.mtime ?? 0) - now.mtime)).toBeLessThan(1)
         expect(entry?.facts?.textHash).toBe(contentHash(text))
         expect(entry?.facts?.stateIsSet).toBe(false)
         expect(entry?.facts?.ignoreProperty).toBe(false)
