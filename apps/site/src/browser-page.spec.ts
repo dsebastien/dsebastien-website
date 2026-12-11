@@ -1071,3 +1071,313 @@ describe('the section links of a note page in a browser', () => {
         await context.close()
     }, 30_000)
 })
+
+// Issue 187: the note header. A phone shows only Share and More on the line of
+// the breadcrumb, and More opens a sheet with every action; a desktop shows
+// the dates after the breadcrumb and the actions at the right of the title.
+// Share is one button with a menu, or the share sheet of the system.
+describe('the note header of a note page in a browser', () => {
+    /** The short note of the build, with no outline. */
+    const SHORT = NOTES[0] ?? ''
+    /** The long note of the build: an outline and a properties panel. */
+    const LONG = BUDGET_SAMPLE.long
+
+    /** A script that gives the page a share sheet that records what it gets, or takes it away. */
+    const sheet = (present: boolean): string =>
+        present
+            ? 'Navigator.prototype.share = function (data) { window.__shared = data; return Promise.resolve() }'
+            : 'delete Navigator.prototype.share'
+
+    /** The name of each control of the row of the actions that shows. */
+    async function shown(page: Page): Promise<string[]> {
+        return await page.evaluate(() =>
+            [...document.querySelectorAll('[data-note-actions] > :is(a, button)')]
+                .filter((control) => control.getClientRects().length > 0)
+                .filter((control) => getComputedStyle(control).visibility !== 'hidden')
+                .map((control) => control.getAttribute('aria-label') ?? '')
+        )
+    }
+
+    /** What the focus is on. */
+    async function focused(page: Page): Promise<string> {
+        return await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')
+    }
+
+    test('on a desktop, the dates follow the breadcrumb and the icons are at the right of the title', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        await context.addInitScript(sheet(false))
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+        const boxes = await page.evaluate(() => {
+            const box = (selector: string): DOMRect | undefined =>
+                document.querySelector(selector)?.getBoundingClientRect()
+            const crumbs = box('.nh-crumbs nav')
+            const dates = box('[data-note-dates]')
+            const title = box('[data-note-title]')
+            const actions = box('[data-note-actions]')
+            return { crumbs, dates, title, actions }
+        })
+
+        expect(await shown(page)).toEqual(['Reader mode', 'Download as Markdown', 'Share'])
+        const { crumbs, dates, title, actions } = boxes
+        // The dates are on the line of the breadcrumb, after it.
+        expect(dates?.left ?? 0).toBeGreaterThan(crumbs?.right ?? 0)
+        expect(Math.abs((dates?.top ?? 0) - (crumbs?.top ?? 1000))).toBeLessThan(
+            crumbs?.height ?? 0
+        )
+        // The icons are on the line of the title, at its right.
+        expect(actions?.left ?? 0).toBeGreaterThan(title?.left ?? 0)
+        expect(actions?.top ?? 0).toBeLessThan(title?.bottom ?? 0)
+        expect(actions?.top ?? 0).toBeGreaterThan(crumbs?.bottom ?? 0)
+        // Plain icons: no frame, and no share row anywhere.
+        expect(
+            await page.locator('[data-note-actions] > a').evaluate((link) => {
+                const style = getComputedStyle(link)
+                return [style.borderTopWidth, style.borderTopColor]
+            })
+        ).toEqual(['1px', 'rgba(0, 0, 0, 0)'])
+        expect(await page.locator('[data-share]').count()).toBe(1)
+        expect(
+            await page.locator('[data-note-body] ~ * [data-share], footer [data-share]').count()
+        ).toBe(0)
+        expect(traffic.violations).toEqual([])
+        await context.close()
+    }, 30_000)
+
+    test('the Share menu lists the networks and Copy link, and Escape gives the focus back', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN })
+        await context.addInitScript(sheet(false))
+        const page = await context.newPage()
+        const path = pathOf(SHORT)
+        await page.goto(`${ORIGIN}${path}`)
+        const button = page.getByRole('button', { name: 'Share', exact: true })
+        const menu = page.locator('#share-menu')
+
+        await button.focus()
+        expect(await button.getAttribute('aria-expanded')).toBe('false')
+        await page.keyboard.press('Enter')
+        await menu.waitFor({ state: 'visible' })
+        expect(await button.getAttribute('aria-expanded')).toBe('true')
+        const links = await menu
+            .locator('a')
+            .evaluateAll((all) =>
+                all.map((link) => [
+                    link.textContent.trim(),
+                    new URL((link as HTMLAnchorElement).href).host
+                ])
+            )
+        expect(links).toEqual([
+            ['X', 'x.com'],
+            ['LinkedIn', 'www.linkedin.com'],
+            ['Bluesky', 'bsky.app'],
+            ['Facebook', 'www.facebook.com']
+        ])
+        const first = menu.locator('a').first()
+        expect(await first.getAttribute('target')).toBe('_blank')
+        expect(await first.getAttribute('rel')).toBe('noopener noreferrer')
+        // The address of the page at the canonical host, with no query.
+        const href = (await first.getAttribute('href')) ?? ''
+        expect(new URL(href).searchParams.get('url')).toBe(`https://notes.dsebastien.net${path}`)
+        // The menu sits under its button, at its right edge.
+        const place = await page.evaluate(() => {
+            const open = document.querySelector('#share-menu')?.getBoundingClientRect()
+            const owner = document.querySelector('[data-share]')?.getBoundingClientRect()
+            return {
+                menuTop: open?.top ?? 0,
+                bottom: owner?.bottom ?? 0,
+                right: open?.right ?? 0,
+                edge: owner?.right ?? 0
+            }
+        })
+        expect(place.menuTop).toBeGreaterThanOrEqual(place.bottom)
+        expect(Math.abs(place.right - place.edge)).toBeLessThan(12)
+
+        await page.keyboard.press('Escape')
+        await menu.waitFor({ state: 'hidden' })
+        expect(await button.getAttribute('aria-expanded')).toBe('false')
+        expect(await focused(page)).toBe('Share')
+
+        // Copy link: the address of the page, said in the live label.
+        await button.click()
+        await menu.getByRole('button', { name: /Copy link/u }).click()
+        await menu.getByText('Link copied').waitFor()
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+            `https://notes.dsebastien.net${path}`
+        )
+        await menu.waitFor({ state: 'hidden' })
+        expect(traffic.violations).toEqual([])
+        expect(traffic.refused).toEqual([])
+        await context.close()
+    }, 30_000)
+
+    test('with a share sheet, Share opens the sheet of the system and no menu', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        await context.addInitScript(sheet(true))
+        const page = await context.newPage()
+        const path = pathOf(SHORT)
+        await page.goto(`${ORIGIN}${path}`)
+        await page.getByRole('button', { name: 'Share', exact: true }).click()
+        await page.waitForFunction(() => '__shared' in window)
+
+        expect(
+            await page.evaluate(() => (window as unknown as { __shared: unknown }).__shared)
+        ).toEqual({
+            title: await page.locator('[data-note-title]').innerText(),
+            url: `https://notes.dsebastien.net${path}`
+        })
+        expect(await page.locator('#share-menu').isVisible()).toBe(false)
+        await context.close()
+    }, 30_000)
+
+    test('on a phone, the line of the breadcrumb holds Share and More, and the dates are under the title', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        await context.addInitScript(sheet(false))
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+        const boxes = await page.evaluate(() => {
+            const box = (selector: string): DOMRect | undefined =>
+                document.querySelector(selector)?.getBoundingClientRect()
+            return {
+                crumbs: box('.nh-crumbs nav'),
+                title: box('[data-note-title]'),
+                dates: box('[data-note-dates]'),
+                share: box('[data-share]'),
+                more: box('[data-more]')
+            }
+        })
+
+        expect(await shown(page)).toEqual(['Share', 'More actions'])
+        const { crumbs, title, dates, share, more } = boxes
+        expect(share?.top ?? 0).toBeLessThan(title?.top ?? 0)
+        expect(Math.abs((more?.top ?? 0) - (share?.top ?? 100))).toBeLessThan(2)
+        expect((crumbs?.top ?? 0) < (title?.top ?? 0)).toBe(true)
+        expect(dates?.top ?? 0).toBeGreaterThan(title?.bottom ?? 1000)
+        // A target of 44 px on a touch screen.
+        for (const box of [share, more]) {
+            expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+            expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+        }
+        await context.close()
+    }, 30_000)
+
+    test('on a phone, More opens a sheet at the bottom with every action, and Escape closes it', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        await context.addInitScript(sheet(false))
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+        const more = page.getByRole('button', { name: 'More actions' })
+        const sheetBox = page.locator('#more-sheet')
+
+        await more.tap()
+        await sheetBox.waitFor({ state: 'visible' })
+        const box = await sheetBox.boundingBox()
+        const viewport = page.viewportSize()
+        expect(box?.x).toBe(0)
+        expect(box?.width).toBe(viewport?.width)
+        expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(viewport?.height)
+        const items = await sheetBox
+            .locator(':scope > :is(a, button):visible')
+            .evaluateAll((all) => all.map((item) => item.textContent.trim()))
+        expect(items).toEqual(['On this page', 'Properties', 'Reader mode', 'Download as Markdown'])
+        expect(await more.getAttribute('aria-expanded')).toBe('true')
+        for (const item of await sheetBox.locator(':scope > :is(a, button):visible').all()) {
+            expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+        }
+        await page.keyboard.press('Escape')
+        await sheetBox.waitFor({ state: 'hidden' })
+        expect(await more.getAttribute('aria-expanded')).toBe('false')
+        expect(await focused(page)).toBe('More actions')
+        await context.close()
+    }, 30_000)
+
+    test('on a phone, an item of the sheet opens its sheet of the page and the focus comes back to More', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+
+        await page.getByRole('button', { name: 'More actions' }).tap()
+        await page.locator('#more-sheet').getByRole('button', { name: 'Properties' }).tap()
+        await page.locator('#more-sheet').waitFor({ state: 'hidden' })
+        await page.locator('#properties-sheet[data-sheet-open]').waitFor()
+        await page.keyboard.press('Escape')
+        await page.locator('#properties-sheet[data-sheet-open]').waitFor({ state: 'detached' })
+        expect(await focused(page)).toBe('More actions')
+        await context.close()
+    }, 30_000)
+
+    test('on a phone, the reader mode item turns the mode on, and Download is a link of the note', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+        await page.getByRole('button', { name: 'More actions' }).tap()
+        const link = page.locator('#more-sheet a[download]')
+        expect(await link.getAttribute('href')).toContain('/-/md/')
+        await page.locator('#more-sheet').getByRole('button', { name: 'Reader mode' }).tap()
+        await page.waitForFunction(() => document.documentElement.dataset['reader'] !== undefined)
+        await page.getByRole('button', { name: 'More actions' }).tap()
+
+        // In the reader mode the sheet has the settings of the reader too.
+        expect(
+            await page
+                .locator('#more-sheet > :is(a, button):visible')
+                .evaluateAll((all) => all.map((item) => item.textContent.trim()))
+        ).toEqual(['On this page', 'Reader mode', 'Reader settings', 'Download as Markdown'])
+        await context.close()
+    }, 30_000)
+
+    test('on a desktop, the reader mode works from the row, and its settings button shows', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+
+        await page.locator('[data-note-actions] [data-reader-toggle]').click()
+        await page.waitForFunction(() => document.documentElement.dataset['reader'] !== undefined)
+        expect(await shown(page)).toEqual([
+            'Reader settings',
+            'Reader mode',
+            'Download as Markdown',
+            'Share'
+        ])
+        await page.locator('[data-note-actions] [data-reader-settings]').click()
+        expect(await page.locator('[data-reader-panel]').isVisible()).toBe(true)
+        await context.close()
+    }, 30_000)
+
+    test('moves nothing when its script runs, on a phone and on a desktop', async () => {
+        for (const mobile of [false, true]) {
+            const traffic = noTraffic()
+            const frames: unknown[] = []
+            for (const scripts of [false, true]) {
+                const context = await contextOf(traffic, { mobile, scripts })
+                const page = await context.newPage()
+                await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+                await page.waitForLoadState('load')
+                await Bun.sleep(300)
+                frames.push(
+                    await page.evaluate(() =>
+                        [
+                            '.title-band',
+                            '[data-note-title]',
+                            '[data-note-dates]',
+                            '[data-share]'
+                        ].map((selector) => {
+                            const box = document.querySelector(selector)?.getBoundingClientRect()
+                            return [selector, box?.x, box?.y, box?.width, box?.height]
+                        })
+                    )
+                )
+                await context.close()
+            }
+            expect(frames[1], mobile ? 'phone' : 'desktop').toEqual(frames[0])
+        }
+    }, 60_000)
+})

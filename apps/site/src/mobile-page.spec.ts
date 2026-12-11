@@ -295,6 +295,12 @@ function describeFindings(findings: readonly MobileFinding[]): string[] {
 }
 
 /** Opens every folding block and every sheet of a phone (issue 141), so that what it holds is checked too. */
+/** Opens a sheet of a note page on a phone from the More sheet of its header (issue 187). */
+async function openSheet(page: Page, name: 'outline' | 'properties' | 'graph'): Promise<void> {
+    await page.getByRole('button', { name: 'More actions' }).tap()
+    await page.locator(`[data-sheet-button="${name}"]`).tap()
+}
+
 async function openFolds(page: Page): Promise<void> {
     await page.evaluate(() => {
         for (const fold of document.querySelectorAll('details')) fold.open = true
@@ -672,7 +678,7 @@ describe('the mobile rules (issue 91)', () => {
                 path: () => canonicalPath(GRAPH_NOTE),
                 titles: '[data-graph-neighbors] a',
                 open: async (page) => {
-                    await page.locator('[data-sheet-button="graph"]').tap()
+                    await openSheet(page, 'graph')
                     await page.locator('[data-local-graph][data-graph-ready]').waitFor()
                 }
             },
@@ -872,9 +878,9 @@ describe('the mobile rules (issue 91)', () => {
                 ).toBe(true)
                 // A link of the outline leads to a heading that neither the
                 // header nor the bar hides.
-                // On a phone the outline is a sheet that a button of the title band opens (issue 141).
+                // On a phone the outline is a sheet that an item of the More sheet opens (issues 141 and 187).
                 const fold = page.locator('[data-outline="fold"]')
-                if (width < 640) await page.locator('[data-sheet-button="outline"]').tap()
+                if (width < 640) await openSheet(page, 'outline')
                 else await fold.locator('summary').tap()
                 const link = fold.locator('a[href^="#"]').nth(3)
                 const text = (await link.textContent())?.trim() ?? ''
@@ -1354,8 +1360,7 @@ describe('the mobile rules (issue 91)', () => {
             try {
                 const page = await context.newPage()
                 await visit(page, canonicalPath(GRAPH_NOTE))
-                const button = page.locator('[data-sheet-button="graph"]')
-                await button.tap()
+                await openSheet(page, 'graph')
                 const sheet = page.locator('[data-local-graph]')
                 await page.locator('[data-local-graph][data-graph-ready]').waitFor()
                 expect(await sheet.evaluate((element) => getComputedStyle(element).position)).toBe(

@@ -44,6 +44,12 @@ export const OUTLINE_SHEET_ID = 'outline-sheet'
 
 /** The id of the title of the related notes of a note page (R116), which names the section. */
 export const RELATED_NOTES_ID = 'related-notes'
+/** The id of the Share menu of the note header (issue 187), which its button controls. */
+export const SHARE_MENU_ID = 'share-menu'
+
+/** The id of the More sheet of the note header of a phone (issue 187), which its button controls. */
+export const MORE_SHEET_ID = 'more-sheet'
+
 /** The id of the local graph of a note page, a sheet on a phone (issue 52), which its button controls. */
 export const GRAPH_SHEET_ID = 'graph-sheet'
 
@@ -60,7 +66,9 @@ export const FRAME_IDS: ReadonlySet<string> = new Set([
     PROPERTIES_SHEET_ID,
     OUTLINE_SHEET_ID,
     RELATED_NOTES_ID,
-    GRAPH_SHEET_ID
+    GRAPH_SHEET_ID,
+    SHARE_MENU_ID,
+    MORE_SHEET_ID
 ])
 
 /** A heading of a note: its level, its text and its id. */

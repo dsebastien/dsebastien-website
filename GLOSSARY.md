@@ -322,6 +322,18 @@ The list of the headings of a note on its page, each one a link to its heading.
 The small link icon at the end of a heading of a note on its page: a link to that heading, whose address a click also copies.
 _Avoid_: anchor, permalink
 
+**Note header**:
+The band at the top of a note page: the breadcrumb, the title, the dates and the action icons. On a phone its first line holds only Share and More.
+_Avoid_: title band (the name of the style, not of the part)
+
+**Share menu**:
+The small menu that the Share button of the note header opens: X, LinkedIn, Bluesky, Facebook and Copy link. On a device with a share sheet, the button opens that sheet of the system instead.
+_Avoid_: social buttons, share widget, share links
+
+**More sheet**:
+The sheet at the bottom of a phone screen that the More button of the note header opens, with every action of the note and its label.
+_Avoid_: overflow menu
+
 **Type hub**:
 The generated page that lists all published notes of one note type.
 

@@ -1,0 +1,110 @@
+---
+import {
+    GRAPH_SHEET_ID,
+    MORE_SHEET_ID,
+    OUTLINE_SHEET_ID,
+    PROPERTIES_SHEET_ID,
+    READER_PANEL_ID
+} from '../rendering/anchors.ts'
+import { LOCAL_GRAPH_SHORTCUT } from '../graph/local-loader.ts'
+import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
+import NoteIcon from './NoteIcon.astro'
+
+// The More button of the note header and its sheet (issue 187). On a phone the
+// header keeps only Share and More; the sheet is a popover at the bottom of
+// the screen with every action of the note, each with its label. The items
+// that open a sheet of the page (the outline, the properties, the local graph)
+// are the buttons of `note-sheets.ts`; the reader mode and its settings click
+// the controls of the title band (`data-proxy`, the part `share` of the shared
+// script). The style sheet hides the items that need a script when there is
+// none, and the sheet itself above a phone.
+interface Props {
+    outline: boolean
+    properties: boolean
+    graph: boolean
+    /** The link that saves the note as Markdown. */
+    download: { href: string; name: string }
+}
+
+const { outline, properties, graph, download } = Astro.props
+---
+
+<button
+    type='button'
+    class='note-action note-more-button'
+    aria-label='More actions'
+    title='More actions'
+    aria-expanded='false'
+    popovertarget={MORE_SHEET_ID}
+    data-more
+>
+    <NoteIcon name='more' />
+</button>
+<div id={MORE_SHEET_ID} class='note-menu note-more' popover aria-label='More actions' data-menu>
+    <p class='note-menu-title'>This note</p>
+    {outline && (
+        <button
+            type='button'
+            class='note-menu-item sheet-button'
+            aria-expanded='false'
+            aria-controls={OUTLINE_SHEET_ID}
+            data-sheet-button='outline'
+        >
+            <NoteIcon name='outline' size='h-5 w-5' />
+            On this page
+        </button>
+    )}
+    {properties && (
+        <button
+            type='button'
+            class='note-menu-item sheet-button'
+            aria-expanded='false'
+            aria-controls={PROPERTIES_SHEET_ID}
+            aria-keyshortcuts={PROPERTIES_SHORTCUT}
+            data-sheet-button='properties'
+        >
+            <NoteIcon name='properties' size='h-5 w-5' />
+            Properties
+        </button>
+    )}
+    {graph && (
+        <button
+            type='button'
+            class='note-menu-item sheet-button'
+            aria-expanded='false'
+            aria-controls={GRAPH_SHEET_ID}
+            aria-keyshortcuts={LOCAL_GRAPH_SHORTCUT}
+            data-sheet-button='graph'
+        >
+            <NoteIcon name='graph' size='h-5 w-5' />
+            Local graph
+        </button>
+    )}
+    <button
+        type='button'
+        class='note-menu-item note-menu-script'
+        data-proxy="[data-reader-toggle='band']"
+    >
+        <NoteIcon name='reader' size='h-5 w-5' />
+        Reader mode
+    </button>
+    <button
+        type='button'
+        class='note-menu-item note-menu-script note-menu-reader'
+        aria-controls={READER_PANEL_ID}
+        data-proxy='[data-reader-settings]'
+    >
+        <NoteIcon name='settings' size='h-5 w-5' />
+        Reader settings
+    </button>
+    <a
+        class='note-menu-item'
+        href={download.href}
+        download={download.name}
+        type='text/markdown'
+        data-more-download
+    >
+        <NoteIcon name='download' size='h-5 w-5' />
+        Download as Markdown
+    </a>
+</div>

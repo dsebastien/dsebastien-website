@@ -25,10 +25,12 @@ test.describe('screenshots', () => {
             test(`${type} in the ${mode} mode`, async ({ page }) => {
                 await openPage(page, type, mode)
                 if (type === 'person') {
-                    // On a phone the properties are a sheet that a button opens (issue 141).
-                    const sheet = page.locator('[data-sheet-button="properties"]')
-                    if (await sheet.isVisible()) await sheet.click()
-                    else await page.locator('[data-properties] > summary').click()
+                    // On a phone the properties are a sheet that an item of the More sheet opens (issues 141 and 187).
+                    const more = page.getByRole('button', { name: 'More actions' })
+                    if (await more.isVisible()) {
+                        await more.click()
+                        await page.locator('[data-sheet-button="properties"]').click()
+                    } else await page.locator('[data-properties] > summary').click()
                     await expect(page.locator('[data-properties]')).toHaveAttribute('open', '')
                     await page.mouse.move(0, 0)
                 }
@@ -43,9 +45,11 @@ test.describe('screenshots', () => {
         // and a folding block elsewhere, with its picture and its list.
         test(`the local graph in the ${mode} mode`, async ({ page }) => {
             await openPage(page, 'short', mode)
-            const sheet = page.locator('[data-sheet-button="graph"]')
-            if (await sheet.isVisible()) await sheet.click()
-            else await page.locator('[data-local-graph] > summary').click()
+            const more = page.getByRole('button', { name: 'More actions' })
+            if (await more.isVisible()) {
+                await more.click()
+                await page.locator('[data-sheet-button="graph"]').click()
+            } else await page.locator('[data-local-graph] > summary').click()
             await page.locator('[data-local-graph][data-graph-ready]').waitFor()
             await page.mouse.move(0, 0)
             await page.locator('[data-local-graph]').scrollIntoViewIfNeeded()

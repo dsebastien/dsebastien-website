@@ -55,9 +55,10 @@ function run(share: ((data: unknown) => Promise<void>) | undefined): {
     }
     runInNewContext(shareScript, {
         navigator: share === undefined ? {} : { share },
-        innerWidth: 1280,
+
         addEventListener: () => {},
         document: {
+            documentElement: { clientWidth: 1280 },
             querySelector: (selector: string) => (selector === '[data-share]' ? button : null),
             querySelectorAll: () => []
         }

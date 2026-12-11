@@ -18,6 +18,9 @@ import LocalGraph from '../../../components/LocalGraph.astro'
 import Music from '../../../components/Music.astro'
 import NewsletterBar from '../../../components/NewsletterBar.astro'
 import Outline from '../../../components/Outline.astro'
+import NoteMore from '../../../components/NoteMore.astro'
+import NoteShare from '../../../components/NoteShare.astro'
+import NoteIcon from '../../../components/NoteIcon.astro'
 import Properties from '../../../components/Properties.astro'
 import ReaderPanel from '../../../components/ReaderPanel.astro'
 import ReaderToggle from '../../../components/ReaderToggle.astro'
@@ -32,13 +35,10 @@ import { languageOf } from '../../../rendering/language.ts'
 import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
 import { readerHeadScript } from '../../../reader.ts'
 import {
-    GRAPH_SHEET_ID,
     OUTLINE_SHEET_ID,
     PROPERTIES_SHEET_ID,
     READER_PANEL_ID
 } from '../../../rendering/anchors.ts'
-import { LOCAL_GRAPH_SHORTCUT } from '../../../graph/local-loader.ts'
-import { PROPERTIES_SHORTCUT } from '../../../properties-panel.ts'
 import { STORE_CATALOG_URL } from '../../../site.ts'
 import { typeFamilyOf } from '../../../type-labels.ts'
 
@@ -106,6 +106,8 @@ const hub =
               path: typeHubPath(header.type.name, 1)
           }
 const trail = noteTrail({ name: header.heading, path: note.path }, hub)
+// The address that the Share button gives (issue 187): the page itself, at the canonical host.
+const pageUrl = new URL(note.path, Astro.site).href
 // The parts of the shared script (issue 232), each on the pages that need it,
 // as the inline scripts were: the panel and the bar of the current section,
 // an old hash, the controls of the title band (the reader mode and the sheets
@@ -121,7 +123,8 @@ const parts: PagePart[] = [
     ...(ad.length > 0 ? (['cta'] as const) : []),
     ...(body.videos === true ? (['video-player'] as const) : []),
     ...(body.sectionLinks === true ? (['section-links'] as const) : []),
-    ...(canvases.length > 0 ? (['list-view'] as const) : [])
+    ...(canvases.length > 0 ? (['list-view'] as const) : []),
+    'share'
 ]
 ---
 
@@ -145,19 +148,25 @@ const parts: PagePart[] = [
     {/* The stored reader mode and its settings, before the first paint (issue 4, R109). */}
     <script slot='head' is:inline set:html={readerHeadScript} />
     <div class='title-band'>
-        <div class='relative mx-auto max-w-7xl px-4 py-6 sm:px-6'>
-            <Breadcrumb trail={trail} />
+        {/* The note header (issue 187): four parts of one grid, placed by the style sheet. */}
+        {/* A phone: the breadcrumb line holds only Share and More, the title, then the */}
+        {/* dates. From 640 px: the dates after the breadcrumb, the actions at the right */}
+        {/* of the title. The order of the parts is the reading order. */}
+        <div class='note-header relative mx-auto max-w-7xl px-4 sm:px-6'>
+            <div class='nh-crumbs'>
+                <Breadcrumb trail={trail} />
+            </div>
             <h1
                 id={body.heading?.id}
                 data-note-title
                 data-heading={body.heading?.text}
                 data-pagefind-body
                 data-pagefind-meta={`title:${header.title}`}
-                class='display mt-2 max-w-4xl text-3xl break-words sm:text-5xl'
+                class='nh-title display max-w-4xl text-3xl break-words sm:text-4xl'
             >
                 {header.heading}
             </h1>
-            <p class='mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted'>
+            <p class='nh-meta'>
                 {header.type !== undefined && (
                     <a
                         class='badge-link'
@@ -176,7 +185,7 @@ const parts: PagePart[] = [
                 <span class='flex items-center gap-x-3 whitespace-nowrap' data-note-dates>
                     <span class='inline-flex items-center gap-1.5' title='Created'>
                         <svg
-                            class='h-4 w-4 shrink-0'
+                            class='h-3.5 w-3.5 shrink-0'
                             viewBox='0 0 24 24'
                             fill='none'
                             stroke='currentColor'
@@ -193,7 +202,7 @@ const parts: PagePart[] = [
                     </span>
                     <span class='inline-flex items-center gap-1.5' title='Updated'>
                         <svg
-                            class='h-4 w-4 shrink-0'
+                            class='h-3.5 w-3.5 shrink-0'
                             viewBox='0 0 24 24'
                             fill='none'
                             stroke='currentColor'
@@ -209,147 +218,52 @@ const parts: PagePart[] = [
                         <time datetime={header.updated.datetime}>{header.updated.shown}</time>
                     </span>
                 </span>
-                {/* The actions of the page, at the end of the row on every screen. A plain */}
-                {/* link saves the Markdown form of the note, named after its title, with no */}
-                {/* script (issue 137); the answer names the same file. Before it, the toggle */}
-                {/* of the reader mode and, in that mode, the button of its settings (issue 4, */}
-                {/* R109). Both hold their place from the first paint, invisible until their */}
-                {/* script runs, so nothing moves when it shows them (R57); the style sheet */}
-                {/* gives the button of the settings its place only in the reader mode, which */}
-                {/* the head sets before the first paint. */}
-                {/* On a phone, the outline and the properties panel open as sheets from */}
-                {/* the first two buttons (issue 141, R111). The style sheet shows them only */}
-                {/* there and only with scripts, from the first paint (`note-sheets.ts`). */}
-                <span class='-my-2 ml-auto flex items-center gap-2'>
-                    {body.outline !== undefined && (
-                        <button
-                            type='button'
-                            class='button-quiet sheet-button h-11 w-11 p-0'
-                            aria-label='On this page'
-                            title='On this page'
-                            aria-expanded='false'
-                            aria-controls={OUTLINE_SHEET_ID}
-                            data-sheet-button='outline'
-                        >
-                            <svg
-                                class='h-5 w-5'
-                                viewBox='0 0 24 24'
-                                fill='none'
-                                stroke='currentColor'
-                                stroke-width='2'
-                                stroke-linecap='round'
-                                stroke-linejoin='round'
-                                aria-hidden='true'
-                                focusable='false'
-                            >
-                                <path d='M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01'></path>
-                            </svg>
-                        </button>
-                    )}
-                    {properties.length > 0 && (
-                        <button
-                            type='button'
-                            class='button-quiet sheet-button h-11 w-11 p-0'
-                            aria-label='Properties'
-                            title='Properties'
-                            aria-expanded='false'
-                            aria-controls={PROPERTIES_SHEET_ID}
-                            aria-keyshortcuts={PROPERTIES_SHORTCUT}
-                            data-sheet-button='properties'
-                        >
-                            <svg
-                                class='h-5 w-5'
-                                viewBox='0 0 24 24'
-                                fill='none'
-                                stroke='currentColor'
-                                stroke-width='2'
-                                stroke-linecap='round'
-                                stroke-linejoin='round'
-                                aria-hidden='true'
-                                focusable='false'
-                            >
-                                <path d='M4 4h7l9 9-7 7-9-9zM8 8h.01'></path>
-                            </svg>
-                        </button>
-                    )}
-                    {neighbors.length > 0 && (
-                        <button
-                            type='button'
-                            class='button-quiet sheet-button h-11 w-11 p-0'
-                            aria-label='Local graph'
-                            title='Local graph'
-                            aria-expanded='false'
-                            aria-controls={GRAPH_SHEET_ID}
-                            aria-keyshortcuts={LOCAL_GRAPH_SHORTCUT}
-                            data-sheet-button='graph'
-                        >
-                            <svg
-                                class='h-5 w-5'
-                                viewBox='0 0 24 24'
-                                fill='none'
-                                stroke='currentColor'
-                                stroke-width='2'
-                                stroke-linecap='round'
-                                stroke-linejoin='round'
-                                aria-hidden='true'
-                                focusable='false'
-                            >
-                                <path d='M10 11 6.5 7.5M14 11l3.5-3.5M12 14.5V18'></path>
-                                <circle cx='12' cy='12' r='2.5'></circle>
-                                <circle cx='5' cy='6' r='2'></circle>
-                                <circle cx='19' cy='6' r='2'></circle>
-                                <circle cx='12' cy='20' r='2'></circle>
-                            </svg>
-                        </button>
-                    )}
-                    <button
-                        type='button'
-                        class='button-quiet invisible h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
-                        aria-label='Reader settings'
-                        title='Reader settings'
-                        aria-expanded='false'
-                        aria-controls={READER_PANEL_ID}
-                        data-reader-settings
-                    >
-                        <svg
-                            class='h-5 w-5'
-                            viewBox='0 0 24 24'
-                            fill='none'
-                            stroke='currentColor'
-                            stroke-width='2'
-                            stroke-linecap='round'
-                            aria-hidden='true'
-                            focusable='false'
-                        >
-                            <path d='M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4'></path>
-                        </svg>
-                    </button>
-                    <ReaderToggle place='band' />
-                    <a
-                        class='button-quiet h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9'
-                        href={markdownDownloadPath(note.vaultPath, header.heading)}
-                        download={downloadName(header.heading)}
-                        type='text/markdown'
-                        aria-label='Download as Markdown'
-                        title='Download as Markdown'
-                        data-markdown-download
-                    >
-                        <svg
-                            class='h-5 w-5'
-                            viewBox='0 0 24 24'
-                            fill='none'
-                            stroke='currentColor'
-                            stroke-width='2'
-                            stroke-linecap='round'
-                            stroke-linejoin='round'
-                            aria-hidden='true'
-                            focusable='false'
-                        >
-                            <path d='M12 3v12M7 10l5 5 5-5M5 21h14'></path>
-                        </svg>
-                    </a>
-                </span>
             </p>
+            {/* The actions of the page: plain icons, with no frame. The button of the */}
+            {/* reader settings and the toggle of the reader mode hold their place from the */}
+            {/* first paint, invisible until their script runs, so nothing moves when it */}
+            {/* shows them (R57); the style sheet gives the button of the settings its place */}
+            {/* only in the reader mode, which the head sets before the first paint. A plain */}
+            {/* link saves the Markdown form of the note, named after its title, with no */}
+            {/* script (issue 137). Share opens its menu (or the share sheet of the system), */}
+            {/* More opens the sheet of a phone with every action; the outline, the */}
+            {/* properties and the local graph are buttons of that sheet (issue 141, R111). */}
+            {/* The style sheet shows each control on the screens that need it. */}
+            <div class='nh-actions' data-note-actions>
+                <button
+                    type='button'
+                    class='note-action invisible'
+                    aria-label='Reader settings'
+                    title='Reader settings'
+                    aria-expanded='false'
+                    aria-controls={READER_PANEL_ID}
+                    data-reader-settings
+                >
+                    <NoteIcon name='settings' />
+                </button>
+                <ReaderToggle place='band' />
+                <a
+                    class='note-action'
+                    href={markdownDownloadPath(note.vaultPath, header.heading)}
+                    download={downloadName(header.heading)}
+                    type='text/markdown'
+                    aria-label='Download as Markdown'
+                    title='Download as Markdown'
+                    data-markdown-download
+                >
+                    <NoteIcon name='download' />
+                </a>
+                <NoteShare url={pageUrl} title={header.heading} />
+                <NoteMore
+                    outline={body.outline !== undefined}
+                    properties={properties.length > 0}
+                    graph={neighbors.length > 0}
+                    download={{
+                        href: markdownDownloadPath(note.vaultPath, header.heading),
+                        name: downloadName(header.heading)
+                    }}
+                />
+            </div>
             <ReaderPanel />
         </div>
     </div>

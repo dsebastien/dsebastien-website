@@ -1,0 +1,54 @@
+---
+import { shareTargets } from '../share.ts'
+import { SHARE_MENU_ID } from '../rendering/anchors.ts'
+import NoteIcon from './NoteIcon.astro'
+
+// The Share button of the note header and its menu (issue 187): one icon
+// button that opens a small card with a plain link to the share address of
+// each network (X, LinkedIn, Bluesky, Facebook) and a Copy link. The page
+// loads nothing of those networks before a click. On a device that has the
+// share sheet of its system, the part `share` of the shared script opens that
+// sheet instead of the card. The card is a popover: with no script it still
+// opens and closes, and the browser gives Escape and the focus back to the
+// button.
+interface Props {
+    /** The absolute address of the page, at the canonical host. */
+    url: string
+    /** The title of the note. */
+    title: string
+}
+
+const { url, title } = Astro.props
+---
+
+<button
+    type='button'
+    class='note-action'
+    aria-label='Share'
+    title='Share'
+    aria-expanded='false'
+    popovertarget={SHARE_MENU_ID}
+    data-share
+    data-title={title}
+    data-url={url}
+>
+    <NoteIcon name='share' />
+</button>
+<div id={SHARE_MENU_ID} class='note-menu' popover aria-label='Share this note' data-menu>
+    <p class='note-menu-title'>Share this note</p>
+    {shareTargets(url, title).map((target) => (
+        <a class='note-menu-item' href={target.href} target='_blank' rel='noopener noreferrer'>
+            <NoteIcon
+                name={target.name as 'X' | 'LinkedIn' | 'Bluesky' | 'Facebook'}
+                size='h-4 w-4'
+            />
+            {target.name}
+        </a>
+    ))}
+    <button type='button' class='note-menu-item' data-copy data-url={url}>
+        <NoteIcon name='copy' size='h-4 w-4' />
+        <span data-copy-label aria-live='polite'>
+            Copy link
+        </span>
+    </button>
+</div>

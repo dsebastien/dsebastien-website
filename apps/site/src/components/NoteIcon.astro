@@ -1,0 +1,27 @@
+---
+import { NOTE_ICONS, type NoteIconName } from '../note-icons.ts'
+
+// A picture of the note header (issue 187), drawn from `note-icons.ts`: hidden
+// from a screen reader, as the name of its control says what it does.
+interface Props {
+    name: NoteIconName
+    /** The size classes of the picture. */
+    size?: string
+}
+
+const { name, size = 'h-5 w-5' } = Astro.props
+const icon = NOTE_ICONS[name]
+---
+
+<svg
+    class={`${size} shrink-0`}
+    viewBox={icon.viewBox}
+    fill={icon.filled ? 'currentColor' : 'none'}
+    stroke={icon.filled ? undefined : 'currentColor'}
+    stroke-width={icon.filled ? undefined : '2'}
+    stroke-linecap={icon.filled ? undefined : 'round'}
+    stroke-linejoin={icon.filled ? undefined : 'round'}
+    aria-hidden='true'
+    focusable='false'
+    set:html={icon.markup}
+/>

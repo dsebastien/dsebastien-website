@@ -54,7 +54,7 @@ export const shareScript = `{
     const place = (menu, button) => {
         const box = button.getBoundingClientRect()
         menu.style.setProperty('--menu-top', box.bottom + 6 + 'px')
-        menu.style.setProperty('--menu-right', Math.max(8, innerWidth - box.right) + 'px')
+        menu.style.setProperty('--menu-left', box.right + 'px')
     }
     for (const menu of menus) {
         const button = document.querySelector('[popovertarget="' + menu.id + '"]')
@@ -63,7 +63,7 @@ export const shareScript = `{
             button.setAttribute('aria-expanded', String(event.newState === 'open'))
         })
         menu.addEventListener('click', (event) => {
-            const item = event.target.closest('[data-proxy], a[href]')
+            const item = event.target.closest('[data-proxy], [data-sheet-button], a[href]')
             if (!item) return
             menu.hidePopover()
             if (item.dataset.proxy) document.querySelector(item.dataset.proxy)?.click()

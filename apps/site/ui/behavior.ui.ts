@@ -70,6 +70,21 @@ function isDesktop(projectName: string): boolean {
 }
 
 /**
+ * Opens the More sheet of the note header (issue 187), the only place of the
+ * outline, the properties, the local graph, the reader mode and the download on a phone.
+ */
+async function openMore(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await expect(page.locator('#more-sheet')).toBeVisible()
+}
+
+/** Clicks an item of the More sheet of the note header on a phone. */
+async function chooseInMore(page: Page, name: string): Promise<void> {
+    await openMore(page)
+    await page.locator('#more-sheet').getByRole('button', { name, exact: true }).click()
+}
+
+/**
  * A click or a tap, one or two times, at a point of a canvas. The two taps
  * of a double tap go with no check between them (`touchscreen.tap`), so a
  * slow machine does not part them by more than the time of a double tap.
@@ -328,7 +343,12 @@ test.describe('the reader mode', () => {
         const header = page.locator('[data-reader-toggle="header"]')
         await expect(toggle).toHaveAttribute('aria-pressed', 'false')
         await expect(header).toBeHidden()
-        await toggle.click()
+        // A phone has the reader mode in the More sheet, not in the row (issue 187).
+        const turnOn = async (): Promise<void> => {
+            if (isDesktop(info.project.name)) await toggle.click()
+            else await chooseInMore(page, 'Reader mode')
+        }
+        await turnOn()
         await expect(root).toHaveAttribute('data-reader', 'on')
         await expect(toggle).toHaveAttribute('aria-pressed', 'true')
         for (const selector of ['body > footer', '[data-type-badge]']) {
@@ -341,15 +361,16 @@ test.describe('the reader mode', () => {
         await expect(page.locator('[data-note-title]')).toBeVisible()
         await expect(page.locator('.title-band time').first()).toBeVisible()
         await expect(page.locator('[data-reader-end]')).toBeVisible()
-        // On a phone the outline keeps its button, and the properties lose theirs (issue 141).
-        await expect(
-            page.locator(
-                isDesktop(info.project.name)
-                    ? '[data-outline="rail"]'
-                    : '[data-sheet-button="outline"]'
-            )
-        ).toBeVisible()
-        await expect(page.locator('[data-sheet-button="properties"]')).toBeHidden()
+        // On a phone the outline keeps its item of the More sheet, and the properties lose theirs (issue 141).
+        if (isDesktop(info.project.name)) {
+            await expect(page.locator('[data-outline="rail"]')).toBeVisible()
+        } else {
+            await openMore(page)
+            await expect(page.locator('[data-sheet-button="outline"]')).toBeVisible()
+            await expect(page.locator('[data-sheet-button="properties"]')).toBeHidden()
+            await page.keyboard.press('Escape')
+            await expect(page.locator('#more-sheet')).toBeHidden()
+        }
         // The mode holds on another note page from its first paint, and leaves the parts there.
         await page.goto(PAGES.person)
         await expect(root).toHaveAttribute('data-reader', 'on')
@@ -370,17 +391,17 @@ test.describe('the reader mode', () => {
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
-        await expect(
-            page.locator(
-                isDesktop(info.project.name)
-                    ? '[data-properties]'
-                    : '[data-sheet-button="properties"]'
-            )
-        ).toBeVisible()
+        if (isDesktop(info.project.name)) {
+            await expect(page.locator('[data-properties]')).toBeVisible()
+        } else {
+            await openMore(page)
+            await expect(page.locator('[data-sheet-button="properties"]')).toBeVisible()
+            await page.keyboard.press('Escape')
+        }
         expect(await page.evaluate(() => localStorage.getItem('reader'))).toBeNull()
         // On a phone the toggle of the header leaves the mode with no scroll back to the title.
         if (!isDesktop(info.project.name)) {
-            await toggle.click()
+            await turnOn()
             await page.evaluate(() => {
                 scrollTo(0, 2000)
             })
@@ -416,13 +437,20 @@ test.describe('the reader mode', () => {
         page
     }, info) => {
         await openPage(page, 'long', 'light')
-        await page.locator('[data-reader-toggle="band"]').click()
-        const button = page.getByRole('button', { name: 'Reader settings' })
+        const desktop = isDesktop(info.project.name)
+        if (desktop) await page.locator('[data-reader-toggle="band"]').click()
+        else await chooseInMore(page, 'Reader mode')
+        // On a phone the settings are an item of the More sheet; the button of the row is hidden.
+        const button = page.locator('[data-reader-settings]')
+        const open = async (): Promise<void> => {
+            if (desktop) await button.click()
+            else await chooseInMore(page, 'Reader settings')
+        }
         const panel = page.getByRole('group', { name: 'Reader settings' })
         const text = page.locator('[data-note-body]')
         const size = (): Promise<string> =>
             text.evaluate((element) => getComputedStyle(element).fontSize)
-        await button.click()
+        await open()
         await expect(panel).toBeVisible()
         await expect(button).toHaveAttribute('aria-expanded', 'true')
         await expect(panel.getByRole('radio', { name: 'Sans' })).toBeFocused()
@@ -443,8 +471,8 @@ test.describe('the reader mode', () => {
         )
         await page.keyboard.press('Escape')
         await expect(panel).toBeHidden()
-        await expect(button).toBeFocused()
-        await button.click()
+        if (desktop) await expect(button).toBeFocused()
+        await open()
         await expect(panel).toBeVisible()
         await page.locator('[data-note-title]').click()
         await expect(panel).toBeHidden()
@@ -464,11 +492,11 @@ test.describe('the outline', () => {
             await expect(page.locator('[data-outline="fold"]')).toBeHidden()
             outline = page.locator('[data-outline="rail"]')
         } else {
-            // A phone: the button of the title band opens the folding block as a sheet (issue 141).
+            // A phone: an item of the More sheet opens the folding block as a sheet (issues 141 and 187).
             await expect(page.locator('[data-outline="rail"]')).toBeHidden()
             const fold = page.locator('[data-outline="fold"]')
             await expect(fold).toBeHidden()
-            await page.getByRole('button', { name: 'On this page' }).click()
+            await chooseInMore(page, 'On this page')
             await expect(fold).toHaveAttribute('open', '')
             await expect(fold).toBeVisible()
             outline = fold
@@ -489,7 +517,7 @@ test.describe('the outline', () => {
 })
 
 // Issue 141 (R111): on a phone, the properties panel and the outline are
-// sheets that two buttons of the title band open; the text starts right
+// sheets that two items of the More sheet open; the text starts right
 // under the title band. A tablet and a desktop keep the blocks and the rails.
 test.describe('the sheets of a phone', () => {
     test('the folding blocks leave the column, and the text starts under the title band', async ({
@@ -503,14 +531,18 @@ test.describe('the sheets of a phone', () => {
             await expect(properties).toBeHidden()
             return
         }
-        await expect(outline).toBeVisible()
         await expect(page.locator('[data-properties]')).toBeHidden()
         await expect(page.locator('[data-outline="fold"]')).toBeHidden()
+        // The header holds Share and More only; the items are in the sheet of More.
+        await expect(page.locator('[data-note-actions] > :is(a, button):visible')).toHaveCount(2)
+        await openMore(page)
+        await expect(outline).toBeVisible()
         for (const button of [outline, properties]) {
             const box = await button.boundingBox()
             expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
             expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
         }
+        await page.keyboard.press('Escape')
         const gap = await page.evaluate(() => {
             const band = document.querySelector('.title-band')?.getBoundingClientRect().bottom ?? 0
             const text =
@@ -518,7 +550,7 @@ test.describe('the sheets of a phone', () => {
             return text - band
         })
         expect(gap).toBeLessThanOrEqual(48)
-        // The dates hold one line, next to the badge.
+        // The dates hold one line, under the title on a phone.
         const dates = page.locator('[data-note-dates]')
         expect((await dates.boundingBox())?.height ?? 99).toBeLessThan(28)
     })
@@ -528,11 +560,13 @@ test.describe('the sheets of a phone', () => {
     }, info) => {
         test.skip(isDesktop(info.project.name), 'a desktop has the right rail')
         await openPage(page, 'person', 'dark')
-        const button = page.getByRole('button', { name: 'Properties', exact: true })
+        const button = page.locator('[data-sheet-button="properties"]')
+        const more = page.getByRole('button', { name: 'More actions' })
+        const open = (): Promise<void> => chooseInMore(page, 'Properties')
         const sheet = page.locator('[data-sheet="properties"]')
         const panel = page.locator('[data-properties]')
         await expect(button).toHaveAttribute('aria-expanded', 'false')
-        await button.click()
+        await open()
         await expect(sheet).toBeVisible()
         await expect(panel).toHaveAttribute('open', '')
         await expect(button).toHaveAttribute('aria-expanded', 'true')
@@ -543,23 +577,24 @@ test.describe('the sheets of a phone', () => {
         await page.keyboard.press('Escape')
         await expect(sheet).toBeHidden()
         await expect(panel).not.toHaveAttribute('open')
-        await expect(button).toBeFocused()
+        // The button is an item of the sheet of More, closed: the focus goes to More.
+        await expect(more).toBeFocused()
         await page.keyboard.press('p')
         await expect(sheet).toBeVisible()
         await page.keyboard.press('p')
         await expect(sheet).toBeHidden()
-        await expect(button).toBeFocused()
-        await button.click()
+        await expect(more).toBeFocused()
+        await open()
         await expect(sheet).toBeVisible()
         // The left edge of the screen: the sheet leaves 1rem on each side.
         await page.mouse.click(4, 400)
         await expect(sheet).toBeHidden()
         // Its summary closes it too, and the page loads with it closed.
-        await button.click()
+        await open()
         await panel.locator('> summary').click()
         await expect(sheet).toBeHidden()
-        await expect(button).toBeFocused()
-        await button.click()
+        await expect(more).toBeFocused()
+        await open()
         await page.reload()
         await expect(sheet).toBeHidden()
     })
@@ -613,14 +648,15 @@ test.describe('the sheets of a phone', () => {
     test('a focus that leaves the sheet of the outline closes it', async ({ page }, info) => {
         test.skip(isDesktop(info.project.name), 'a desktop has the left rail')
         await openPage(page, 'long', 'dark')
-        const button = page.getByRole('button', { name: 'On this page' })
+        const button = page.locator('[data-sheet-button="outline"]')
         const sheet = page.locator('[data-sheet="outline"]')
-        await button.click()
+        await chooseInMore(page, 'On this page')
         await expect(sheet).toBeVisible()
         // Firefox gives the focus to a box that scrolls: a focus moved by script, not by Tab.
-        await page.locator('[data-markdown-download]').focus()
+        const share = page.getByRole('button', { name: 'Share', exact: true })
+        await share.focus()
         await expect(sheet).toBeHidden()
-        await expect(page.locator('[data-markdown-download]')).toBeFocused()
+        await expect(share).toBeFocused()
         await expect(button).toHaveAttribute('aria-expanded', 'false')
     })
 })

@@ -208,7 +208,7 @@ describe('build of a content store with one published note', () => {
             /^<script defer src="(\/_astro\/page\.[\w-]{8}\.js)" data-parts="([^"]*)"><\/script>$/u.exec(
                 shared
             )
-        expect(sharedTag?.[2]).toBe('properties old-anchor reader note-sheets mode-switch')
+        expect(sharedTag?.[2]).toBe('properties old-anchor reader note-sheets share mode-switch')
         expect(html.split(sharedTag?.[1] ?? '-')).toHaveLength(2)
         expect(html.indexOf(shared)).toBeLessThan(html.indexOf('type="module"'))
         const file = await readOutput(sharedTag?.[1] ?? '-')

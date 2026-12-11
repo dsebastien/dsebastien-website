@@ -64,6 +64,12 @@ function pageOf(vaultPath: string): Root {
     return page
 }
 
+/** The classes of an element. */
+function classOf(node: Element): string[] {
+    const names = node.properties['className']
+    return Array.isArray(names) ? names.map(String) : []
+}
+
 function textOf(node: Element | undefined): string {
     return node === undefined ? '' : toText(node).replace(/\s+/gu, ' ').trim()
 }
@@ -579,15 +585,15 @@ describe('the title band of a note page on every screen and on a phone', () => {
         )
     })
 
-    test('has a button for the properties and one for the outline, in the row of the actions', () => {
+    test('has a button for the properties and one for the outline, in the More sheet', () => {
         const page = pageOf(HEADINGS)
-        const actions = select('.title-band span:has(> [data-reader-toggle])', page)
-        const buttons = selectAll(':scope > button[data-sheet-button]', actions ?? undefined)
+        const sheet = select('.title-band #more-sheet[popover]', page)
+        const buttons = selectAll(':scope > button[data-sheet-button]', sheet ?? undefined)
 
         expect(
             buttons.map((button) => [
                 button.properties['dataSheetButton'],
-                button.properties['ariaLabel'],
+                textOf(button),
                 button.properties['ariaControls'],
                 button.properties['ariaExpanded']
             ])
@@ -690,7 +696,7 @@ describe('local graph of a note page (PAGE-06)', () => {
 
     test('has a button of its sheet in the title band, which names its block and its key', () => {
         const button = select('.title-band button[data-sheet-button="graph"]', pageOf(BARREL))
-        expect(button?.properties['ariaLabel']).toBe('Local graph')
+        expect(textOf(button ?? undefined)).toBe('Local graph')
         expect(button?.properties['ariaControls']).toEqual(['graph-sheet'])
         expect(button?.properties['ariaKeyShortcuts']).toBe('l')
     })
@@ -943,13 +949,20 @@ describe('the reader mode of a note page', () => {
         const header = select('.site-header button[data-reader-toggle="header"]', pageOf(BARREL))
         expect(header?.properties['ariaLabel']).toBe('Reader mode')
         expect(header?.properties['className']).toContain('invisible')
-        // The toggle and the download share the end of the row.
-        const actions = select('.title-band span:has(> [data-reader-toggle])', pageOf(BARREL))
-        expect(actions?.properties['className']).toContain('ml-auto')
-        expect(actions).toBeDefined()
+        // The toggle, the download and Share share the row of the actions (issue 187).
+        const actions = select('.title-band [data-note-actions]', pageOf(BARREL))
         expect(
-            select(':scope > a[data-markdown-download]', actions ?? pageOf(BARREL))
-        ).toBeDefined()
+            selectAll(
+                ':scope > [data-reader-toggle], :scope > a, :scope > button',
+                actions ?? undefined
+            ).map((control) => control.properties['ariaLabel'])
+        ).toEqual([
+            'Reader settings',
+            'Reader mode',
+            'Download as Markdown',
+            'Share',
+            'More actions'
+        ])
     })
 
     test('has the button and the panel of the settings, closed, with the defaults', () => {
@@ -1025,5 +1038,81 @@ describe('the reader mode of a note page', () => {
             expect(selectAll('[data-reader-toggle]', page), path).toHaveLength(2)
             expect(selectAll('[data-reader-end]', page), path).toHaveLength(1)
         }
+    })
+})
+
+// Issue 187: the note header. The breadcrumb, the title, the dates and the
+// actions are four parts of one grid; the page has one Share button with a
+// menu, one More button with a sheet for a phone, and no share row.
+describe('the note header of a note page', () => {
+    test('has the breadcrumb, the title, the dates and the actions, in that order', () => {
+        const band = select('.title-band > div', pageOf(BARREL))
+        const parts = selectAll(
+            ':scope > .nh-crumbs, :scope > h1, :scope > .nh-meta, :scope > .nh-actions',
+            band ?? undefined
+        )
+
+        expect(parts.map((part) => (part.tagName === 'h1' ? 'h1' : classOf(part)[0]))).toEqual([
+            'nh-crumbs',
+            'h1',
+            'nh-meta',
+            'nh-actions'
+        ])
+        expect(
+            select('.nh-crumbs nav[aria-label="Breadcrumb"]', band ?? pageOf(BARREL))
+        ).toBeDefined()
+        const meta = select(':scope > .nh-meta', band ?? pageOf(BARREL))
+        expect(select(':scope > [data-note-dates]', meta ?? pageOf(BARREL))).toBeDefined()
+    })
+
+    test('has one Share button with a menu of the four networks and Copy link', () => {
+        const page = pageOf(BARREL)
+        const button = select('.title-band button[data-share]', page)
+
+        expect(selectAll('[data-share]', page)).toHaveLength(1)
+        expect(button?.properties['ariaLabel']).toBe('Share')
+        expect(button?.properties['title']).toBe('Share')
+        expect(button?.properties['ariaExpanded']).toBe('false')
+        expect(button?.properties['popoverTarget']).toBe('share-menu')
+        expect(button?.properties['dataTitle']).toBe('Rain barrel')
+        // The address of the page at the canonical host, with no query.
+        expect(button?.properties['dataUrl']).toBe(
+            `https://notes.dsebastien.net${canonicalPath(BARREL)}`
+        )
+        const menu = select('#share-menu[popover][data-menu]', page)
+        const links = selectAll(':scope > a', menu ?? undefined)
+        expect(links.map((link) => textOf(link))).toEqual(['X', 'LinkedIn', 'Bluesky', 'Facebook'])
+        for (const link of links) {
+            expect(link.properties['target']).toBe('_blank')
+            expect(link.properties['rel']).toEqual(['noopener', 'noreferrer'])
+            expect(String(link.properties['href'])).toContain(
+                encodeURIComponent(`https://notes.dsebastien.net${canonicalPath(BARREL)}`)
+            )
+        }
+        expect(textOf(select(':scope > button[data-copy]', menu ?? undefined) ?? undefined)).toBe(
+            'Copy link'
+        )
+    })
+
+    test('has a More button with a sheet of every action, and no share row', () => {
+        const page = pageOf(HEADINGS)
+        const more = select('.title-band button[data-more]', page)
+
+        expect(more?.properties['ariaLabel']).toBe('More actions')
+        expect(more?.properties['popoverTarget']).toBe('more-sheet')
+        expect(more?.properties['ariaExpanded']).toBe('false')
+        const sheet = select('#more-sheet[popover][data-menu]', page)
+        expect(
+            selectAll(':scope > button, :scope > a', sheet ?? undefined).map((item) => textOf(item))
+        ).toEqual([
+            'On this page',
+            'Properties',
+            'Reader mode',
+            'Reader settings',
+            'Download as Markdown'
+        ])
+        expect(selectAll('[data-share-links], [data-share-end]', page)).toEqual([])
+        // The download link of the band stays the only one of its kind.
+        expect(selectAll('a[data-markdown-download]', page)).toHaveLength(1)
     })
 })
