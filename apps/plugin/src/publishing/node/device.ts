@@ -35,7 +35,7 @@ import type {
     Vault,
     VaultEntry
 } from '../ports.ts'
-import { ConfirmationNotKnown, PushNotKnown } from '../ports.ts'
+import { ConfirmationNotKnown, PushNotKnown, StoreMoved } from '../ports.ts'
 import { JOURNAL_FOLDER } from '../renames.ts'
 import { parseTreeListing, SEAL_KEY_VARIABLE, sealedFiles, withSeal } from '../seal.ts'
 import { gitSealedHistory } from './sealed-history.ts'
@@ -1519,7 +1519,25 @@ function gitContentStore(
                     )
                 }
                 if (!known.arrived) {
-                    throw failed(refused, await undo(true))
+                    const failures = await undo(true)
+                    // The push is the conditional write (issue 232): the
+                    // content store moved since the commit before the run,
+                    // and the run left nothing, so the click prepares again.
+                    const moved = await git(
+                        'rev-parse',
+                        '--verify',
+                        '--quiet',
+                        'refs/remotes/origin/main'
+                    ).then(
+                        (remote) => remote !== before,
+                        () => false
+                    )
+                    if (moved && failures.length === 0) {
+                        throw new StoreMoved(
+                            `${refused}: another device changed the content store first`
+                        )
+                    }
+                    throw failed(refused, failures)
                 }
             }
             if (seal !== undefined) {

@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import {
     appendFile,
+    chmod,
     mkdir,
     readdir,
     readFile,
@@ -94,6 +95,7 @@ import {
     NOT_READY_RETRY,
     PublicationCenter,
     STALE_LISTS,
+    STORE_MOVED,
     CANCEL_TOO_LATE,
     FALLBACK,
     isTechnical,
@@ -122,6 +124,7 @@ import { compareCodePoints } from '../publishing/order.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import { STOP_ASKED, STOPPED } from '../publishing/progress-view.ts'
 import type { RetryClock } from './starter-kit.ts'
+import { StoreMoved } from '../publishing/ports.ts'
 import type { Device, Vault } from '../publishing/ports.ts'
 
 // The controller of the publication center (issue 39, R67): what the view
@@ -7620,4 +7623,77 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(center.state.error).toBeUndefined()
         expect(beforePush.reads).toEqual([NOTE])
     }, 60_000)
+})
+
+describe('the push is the conditional write of a click (issue 232, item 4b)', () => {
+    test('a push that another device made first is refused, and the click publishes the same ticks on top of it with no line (S3)', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // Another device publishes while this one is about to push.
+        const other = join(stores.root, 'other-device')
+        await git('clone', '--quiet', stores.contentStore, other)
+        await git('-C', other, 'config', 'user.name', 'Test')
+        await git('-C', other, 'config', 'user.email', 'test@example.invalid')
+        await git('-C', other, 'config', 'commit.gpgsign', 'false')
+        await mkdir(join(other, 'notes'))
+        await writeFile(join(other, 'notes', 'Elsewhere.md'), 'A note of another device\n')
+        await git('-C', other, 'add', '--', 'notes/Elsewhere.md')
+        await git('-C', other, 'commit', '--quiet', '--message', 'A publication of another device')
+        // Sealed, as the tool of another device seals its commits (R104).
+        await sealHead(other)
+        const theirs = await git('-C', other, 'rev-parse', 'HEAD')
+        const hook = join(copy, '.git', 'hooks', 'pre-push')
+        await mkdir(join(copy, '.git', 'hooks'), { recursive: true })
+        await writeFile(
+            hook,
+            `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
+        )
+        await chmod(hook, 0o755)
+        const lines = center.state.log.length
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.published : []
+        ).toEqual([NOTE])
+        await git('--git-dir', stores.contentStore, 'merge-base', '--is-ancestor', theirs, 'main')
+        expect(await git('--git-dir', stores.contentStore, 'show', `main:notes/${NOTE}`)).toContain(
+            '# Frost dates'
+        )
+        // No line says it (rule 23).
+        const said = center.state.log.slice(lines).map((line) => line.text)
+        expect(said.filter((text) => /refused|another|again/iu.test(text))).toEqual([])
+    }, 120_000)
+
+    test('four refused pushes in a row give one plain line, and the ticks stay (S3)', async () => {
+        await using stores = await makeTestStores()
+        const pushes = { tried: 0 }
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                commitAndPush: () => {
+                    pushes.tried += 1
+                    return Promise.reject(
+                        new StoreMoved(
+                            'the push to the content store was refused: another device changed the content store first'
+                        )
+                    )
+                }
+            }
+        }))
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const head = await git('--git-dir', stores.contentStore, 'rev-parse', 'main')
+
+        await center.publish()
+
+        expect(pushes.tried).toBe(4)
+        expect(center.state.error).toBe(STORE_MOVED)
+        expect(center.label()).toBe('Publish: 1 new')
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(head)
+    }, 120_000)
 })

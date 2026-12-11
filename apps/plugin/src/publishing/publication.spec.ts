@@ -15,7 +15,17 @@ import {
 } from '@dsebastien-website/testing'
 import { nodeDevice } from './node/device.ts'
 import { noteId } from './manifest.ts'
-import { plan, publish, status, takedown, unlock, unpublish } from './tool.ts'
+import {
+    plan,
+    prepare,
+    publish,
+    publishPrepared,
+    status,
+    takedown,
+    unlock,
+    unpublish
+} from './tool.ts'
+import { StoreMoved } from './ports.ts'
 import type { Device, Vault } from './ports.ts'
 
 // The first slice (issue 31): one invented note goes through the plan, the
@@ -738,6 +748,46 @@ describe('commit of a publication', () => {
         expect(await git('--git-dir', stores.contentStore, 'show', `main:notes/${NOTE}`)).toBe(
             NOTE_TEXT.trimEnd()
         )
+    }, 60_000)
+
+    // The push is the conditional write of a click (issue 232, item 4b): a
+    // refusal because another device pushed first says that the content
+    // store moved, so the click prepares the same ticks again.
+    test('a push that another device made first is refused as a content store that moved, and nothing stays', async () => {
+        await using stores = await makeTestStores()
+        const setup = await setUp(stores)
+        const other = join(stores.root, 'other-device')
+        await git('clone', '--quiet', stores.contentStore, other)
+        await git('-C', other, 'config', 'user.name', 'Test')
+        await git('-C', other, 'config', 'user.email', 'test@example.invalid')
+        await git('-C', other, 'config', 'commit.gpgsign', 'false')
+        await mkdir(join(other, 'notes'))
+        await writeFile(join(other, 'notes', 'Elsewhere.md'), 'A note of another device\n')
+        await git('-C', other, 'add', '--', 'notes/Elsewhere.md')
+        await git('-C', other, 'commit', '--quiet', '--message', 'A publication of another device')
+        await sealHead(other)
+        const hook = join(setup.copy, '.git', 'hooks', 'pre-push')
+        await mkdir(join(setup.copy, '.git', 'hooks'), { recursive: true })
+        await writeFile(
+            hook,
+            `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
+        )
+        await chmod(hook, 0o755)
+        const prepared = await prepare(setup.device, { include: [NOTE] }, RUN)
+        const head = await git('-C', setup.copy, 'rev-parse', 'HEAD')
+
+        const error = await publishPrepared(setup.device, prepared, RUN).then(
+            () => undefined,
+            (thrown: unknown) => thrown
+        )
+
+        const causes: unknown[] = []
+        for (let at = error; at instanceof Error; at = at.cause) {
+            causes.push(at)
+        }
+        expect(causes.some((cause) => cause instanceof StoreMoved)).toBe(true)
+        expect(await git('-C', setup.copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
     }, 60_000)
 })
 

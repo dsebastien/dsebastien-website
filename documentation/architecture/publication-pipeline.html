@@ -1135,7 +1135,7 @@
                     sub: 'No scan again: the copy must be at the commit of the preparation',
                     t: { kind: 'unknown' },
                     flags: ['rust'],
-                    what: 'Takes the lock of the copy and recovers a run that stopped halfway. Issue 232, item 4b (S2): no fetch and no scan again; when the copy is no longer at the commit that the preparation read, nothing is written (StoreMoved). The plan of the preparation is written as it is.',
+                    what: 'Takes the lock of the copy and recovers a run that stopped halfway. Issue 232, item 4b: no fetch and no scan again, so no stale plan; when the copy is no longer at the commit that the preparation read, nothing is written (StoreMoved), and the click prepares again as after a refused push. The plan of the preparation is written as it is.',
                     why: 'Rule 21 and the run journal: never write on a state that moved. R140 (issue 223): the text that goes online is the text of the click.',
                     code: [
                         'apps/plugin/src/publishing/tool.ts, publishPrepared, withLock, recover',
@@ -1205,22 +1205,23 @@
                     id: 'push',
                     phase: 'publish',
                     lane: 'store',
-                    title: 'Push to GitHub',
-                    sub: 'Never forced, 10-minute limit',
+                    title: 'Push to GitHub: the conditional write',
+                    sub: 'Never forced, 10-minute limit; up to 3 quiet tries again',
                     t: {
                         kind: 'group',
                         note: 'Inside the 466 s between the end of the write and the start of the deploy; its own share is not measured.'
                     },
                     flags: ['rust'],
-                    what: 'git push origin <commit>:refs/heads/main. If GitHub refuses or the time runs out, the commit is undone, the attachments are taken back, and nothing is published. No retry.',
-                    why: 'The content store is the input of every build (ADR 0002, ADR 0006).',
+                    what: 'git push origin <commit>:refs/heads/main. If GitHub refuses or the time runs out, the commit is undone, the attachments are taken back, and nothing is published. Issue 232, item 4b (S3): when GitHub refuses because another device moved the content store (StoreMoved), the click pulls the copy (fetch and fast-forward), prepares the same ticks again on the state of now (its seal is checked), and pushes again, with no message; after 3 such tries again, one plain line ("Another publication changed the site at the same time. Your ticks are kept: click Publish again.") and the ticks stay.',
+                    why: 'The content store is the input of every build (ADR 0002, ADR 0006). The push is the conditional write of a publication: no fetch is needed before it. Rule 21: the state of the other device is used only when a commit of the tool sealed it. Rule 23: a passing state is solved with no message. Decision of the author of 2026-12-11.',
                     code: [
-                        'apps/plugin/src/publishing/node/device.ts, push (lines 585-599), PUSH_LIMIT (line 375)',
-                        'apps/plugin/src/publishing/tool.ts, failure path (lines 3336-3355)'
+                        'apps/plugin/src/publishing/node/device.ts, push, commitAndPush (StoreMoved), PUSH_LIMIT',
+                        'apps/plugin/src/publishing/tool.ts, applyCurrent (failure path)',
+                        'apps/plugin/src/app/center.ts, #publishOnce (MOVED_RETRIES, STORE_MOVED)'
                     ],
                     reads: 'The new commit.',
                     writes: 'main of the content store on GitHub.',
-                    rust: 'cli/src/device.rs, commit_and_push (line 1407).'
+                    rust: 'cli/src/device.rs, commit_and_push (line 1407): the CLI does not try again; the author pulls.'
                 },
                 {
                     id: 'props',

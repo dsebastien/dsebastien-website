@@ -52,6 +52,7 @@ import {
 } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
+import { StoreMoved } from '../publishing/ports.ts'
 import type { Device, RefreshProgress, RefreshResult } from '../publishing/ports.ts'
 import {
     DEFAULT_TIMEOUT_MINUTES,
@@ -994,10 +995,9 @@ function countsOf(report: PublicationReport): string {
 }
 
 /**
- * The most preparations again that one click makes for notes that changed
- * meanwhile (issue 223): after a write that found the vault changed, or to
- * hold a note that the author did not tick. Leaving out a refused note
- * spends none.
+ * The most preparations again that one click makes to hold a note that the
+ * author did not tick and that changed meanwhile (issue 223). Leaving out a
+ * refused note spends none.
  */
 const CLICK_PLANS = 8
 
@@ -1036,9 +1036,26 @@ const UNTICKED =
 const NOT_PREPARED =
     'Nothing was published: the publication could not be prepared. The lists are refreshed: look at them, then publish again. If it fails again, the console of Obsidian shows the details.'
 
-/** True when the write of a publication found that the vault changed since its preparation (`publish` of `tool.ts`). */
-function isStale(error: unknown, id: string): boolean {
-    return error instanceof Error && error.message.startsWith(`the plan ${id} is stale:`)
+/**
+ * The most quiet tries again of a click whose push the content store
+ * refused because it moved (decision of the author of 2026-12-11, issue 232).
+ */
+const MOVED_RETRIES = 3
+
+/** The line of a click whose push was refused after its quiet tries again (decision of the author of 2026-12-11, issue 232). */
+export const STORE_MOVED =
+    'Another publication changed the site at the same time. Your ticks are kept: click Publish again.'
+
+/** True when git refused the push of a run because the content store moved (issue 232): the run left nothing. */
+function isStoreMoved(error: unknown): boolean {
+    const seen = new Set<unknown>()
+    for (let at: unknown = error; at instanceof Error && !seen.has(at); at = at.cause) {
+        if (at instanceof StoreMoved) {
+            return true
+        }
+        seen.add(at)
+    }
+    return false
 }
 
 /** A ticked note that a publication leaves out, with its line for the author (issue 223). */
@@ -3784,9 +3801,10 @@ export class PublicationCenter {
         // The place of this run, read at the click (issue 154): the
         // report names it.
         const destination = await this.#readDestination()
-        // One budget of preparations again for the click: the holds and the
-        // preparations again after a stale write share it.
+        // One budget of preparations again for the click, for the holds.
         const tries = { left: CLICK_PLANS }
+        // The pushes that the content store refused because it moved.
+        let refused = 0
         let started = false
         for (;;) {
             const { prepared, selection, left } = await this.#planAtClick(
@@ -3860,19 +3878,22 @@ export class PublicationCenter {
                     }
                     continue
                 }
-                // The vault changed between the preparation and the write
-                // (issue 223): the click prepares again, with no message.
-                if (done.pushed || !isStale(error, stored.id)) {
+                // The push is the conditional write (issue 232, item 4b):
+                // another publication moved the content store first. The
+                // click brings the copy up to date (its fetch), prepares the
+                // same ticks again on the sealed state of now, and pushes
+                // again, with no message (rule 23).
+                if (done.pushed || !isStoreMoved(error)) {
                     throw error
                 }
-                console.warn(`Vault Publish: ${messageOf(error)}`)
-                if (tries.left === 0) {
-                    throw new Error(KEPT_CHANGING, { cause: error })
-                }
-                tries.left -= 1
-                this.#log(
-                    'Publication: the notes changed while it was prepared, so it is prepared again'
+                console.warn(
+                    `Vault Publish: ${error instanceof Error ? error.message : String(error)}`
                 )
+                if (refused === MOVED_RETRIES) {
+                    throw new Error(STORE_MOVED, { cause: error })
+                }
+                refused += 1
+                await this.host.pull()
                 continue
             }
             done.pushed = true
