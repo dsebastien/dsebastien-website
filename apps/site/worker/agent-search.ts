@@ -52,16 +52,47 @@ export function isAgentSearchPath(pathname: string): boolean {
 }
 
 /**
- * A text of the vault or of a query as one line of plain Markdown: the white
- * space is one space, the control characters go, and each sign that Markdown
- * can read (a link, an image, an autolink, a code span, emphasis, a table, an
- * entity, a heading) is escaped with a backslash.
+ * A text of the vault or of a query as one line of plain Markdown. The white
+ * space is one space; the control characters go, and so do the invisible
+ * format characters (bidirectional marks and isolates, zero-width spaces, the
+ * byte order mark), but the zero-width joiner, which emoji sequences need.
+ * Each sign that Markdown can read is escaped with a backslash: a link, an
+ * image, a code span, emphasis, a table, an entity, a heading; and the colon,
+ * the at sign and the dot of `www.`, so that no autolink literal of GFM
+ * (`https://x`, `www.x`, `a@b.c`) can form.
  */
 export function markdownLine(text: string): string {
     return text
+        .replace(/\p{Cf}/gu, (sign) => (sign === '\u200d' ? sign : ''))
         .replace(/[\p{Cc}\s]+/gu, ' ')
         .trim()
-        .replace(/[\\`*_[\]()<>!#|~&{}]/gu, (sign) => `\\${sign}`)
+        .replace(/[\\`*_[\]()<>!#|~&{}:@]/gu, (sign) => `\\${sign}`)
+        .replace(/www\./giu, (sign) => `${sign.slice(0, 3)}\\.`)
+}
+
+/**
+ * The key of the rate limit for a client address: an IPv4 address as it is
+ * (and the IPv4 of a mapped address), an IPv6 address by its /64 prefix, the
+ * unit of a customer, so that the 2^64 addresses of one connection share one
+ * count. `undefined` for a text that is not an address.
+ */
+export function clientKey(address: string): string | undefined {
+    const text = address.trim().toLowerCase()
+    const four = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(text)?.[1]
+    if (four !== undefined) {
+        return four.split('.').every((part) => Number(part) <= 255) ? four : undefined
+    }
+    if (!/^[\da-f:]+$/u.test(text) || text.split('::').length > 2) return undefined
+    const [head = '', tail] = text.split('::')
+    const words = (part: string): string[] => (part === '' ? [] : part.split(':'))
+    const front = words(head)
+    const back = tail === undefined ? [] : words(tail)
+    const missing = 8 - front.length - back.length
+    if (tail === undefined ? missing !== 0 : missing < 1) return undefined
+    const all = [...front, ...Array<string>(tail === undefined ? 0 : missing).fill('0'), ...back]
+    if (all.some((word) => word.length > 4)) return undefined
+    const prefix = all.slice(0, 4).map((word) => word.replace(/^0+(?=.)/u, ''))
+    return `${prefix.join(':')}::/64`
 }
 
 /** The address of a note on the canonical host, or `undefined` for a path that is not one. */
@@ -88,6 +119,8 @@ function answerHeaders(extra: Record<string, string>): Headers {
         'content-type': 'text/markdown; charset=utf-8',
         'content-security-policy': FILE_POLICY,
         'x-robots-tag': 'noindex',
+        // No copy of an answer stays anywhere: a removed note must leave no trace (rule 16).
+        'cache-control': 'no-store',
         ...SECURITY_HEADERS,
         ...extra
     })
@@ -131,7 +164,7 @@ function searchOf(env: AgentSearchEnvironment): Search {
  * The answer of the endpoint. 405 for a method but GET and HEAD, 429 over the
  * rate limit (before any file is read), 400 for a missing, blank or long
  * query, 200 for the notes (or for none), 503 when the title index cannot be
- * read. An answer that is not 200 is never cached.
+ * read. No answer is cached (`no-store`).
  *
  * @param report takes the detail of a failure, which never goes into an answer
  */
@@ -141,23 +174,32 @@ export async function agentSearch(
     report: (error: unknown) => void
 ): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-        return answer(request, 405, usage(), { 'allow': 'GET, HEAD', 'cache-control': 'no-store' })
+        return answer(request, 405, usage(), { allow: 'GET, HEAD' })
     }
     if (env.SEARCH_LIMITER !== undefined) {
-        const client = request.headers.get('cf-connecting-ip') ?? 'unknown'
+        // Behind Cloudflare the header is always there. Without a usable
+        // address no key is right, and a shared key would count strangers together.
+        const client = clientKey(request.headers.get('cf-connecting-ip') ?? '')
+        if (client === undefined) {
+            return answer(
+                request,
+                400,
+                '# Client address missing\n\nThe request has no usable client address (`CF-Connecting-IP`), so the rate limit cannot count it.\n'
+            )
+        }
         const { success } = await env.SEARCH_LIMITER.limit({ key: client })
         if (!success) {
             return answer(
                 request,
                 429,
                 `# Too many requests\n\nWait ${String(AGENT_SEARCH_RATE.period)} seconds, then ask again. The limit is ${String(AGENT_SEARCH_RATE.limit)} requests in ${String(AGENT_SEARCH_RATE.period)} seconds for each client address.\n`,
-                { 'retry-after': String(AGENT_SEARCH_RATE.period), 'cache-control': 'no-store' }
+                { 'retry-after': String(AGENT_SEARCH_RATE.period) }
             )
         }
     }
     const query = (new URL(request.url).searchParams.get('q') ?? '').trim()
     if (query === '' || Array.from(query).length > AGENT_SEARCH_QUERY_LENGTH) {
-        return answer(request, 400, usage(), { 'cache-control': 'no-store' })
+        return answer(request, 400, usage(), {})
     }
     let matches: TitleMatch[]
     try {
@@ -168,7 +210,7 @@ export async function agentSearch(
             request,
             503,
             '# Search unavailable\n\nThe title index could not be read. Ask again in a few seconds.\n',
-            { 'retry-after': String(RETRY_AFTER_FAILURE), 'cache-control': 'no-store' }
+            { 'retry-after': String(RETRY_AFTER_FAILURE) }
         )
     }
     const lines = matches.flatMap((match) => lineOf(match) ?? [])
@@ -177,5 +219,5 @@ export async function agentSearch(
         lines.length === 0
             ? 'No note matches this query. The search reads the titles and the aliases of the notes: try fewer or shorter words.\n'
             : `${lines.join('\n')}\n`
-    return answer(request, 200, head + body, { 'cache-control': 'public, max-age=60' })
+    return answer(request, 200, head + body)
 }

@@ -174,7 +174,7 @@ describe('the search endpoint for agents', () => {
         const text = await (await ask(query)).text()
         const heading = text.split('\n')[0] ?? ''
         expect(
-            heading.startsWith('# Search results for: x \\[a\\]\\(https://evil.example\\)')
+            heading.startsWith('# Search results for: x \\[a\\]\\(https\\://evil.example\\)')
         ).toBe(true)
         expect(heading).not.toMatch(/(?<!\\)[[\]<>`*_|&]/u)
         expect(heading).not.toContain('\n')
@@ -182,7 +182,7 @@ describe('the search endpoint for agents', () => {
             .split('\n')
             .find((line) => line.startsWith('- ['))
         expect(note).toBe(
-            `- [Weird \\[link\\]\\(https://evil.example\\) \\*bold\\* \\<b\\>x\\</b\\>](${SITE_ORIGIN}/Weird%281%29)`
+            `- [Weird \\[link\\]\\(https\\://evil.example\\) \\*bold\\* \\<b\\>x\\</b\\>](${SITE_ORIGIN}/Weird%281%29)`
         )
     })
 
@@ -246,5 +246,207 @@ describe('the cost of a request', () => {
         const files = release(ENTRIES)
         await ask(undefined, { files })
         expect(files.asked).toEqual([])
+    })
+})
+
+/** The first line of an answer, which holds the query. */
+async function headingOf(query: string): Promise<string> {
+    return (await (await ask(query)).text()).split('\n')[0] ?? ''
+}
+
+/** The line of the first note of an answer. */
+async function firstNote(query: string, entries: readonly TitleEntry[]): Promise<string> {
+    const text = await (await ask(query, { entries })).text()
+    return text.split('\n').find((line) => line.startsWith('- [')) ?? ''
+}
+
+const AUTOLINKS = ['https://evil.com/x', 'http://evil.com', 'www.evil.com', 'a@b.co']
+
+/** A link of GFM in the way that a reader sees it: the signs that start an autolink, unescaped. */
+function hasAutolink(line: string): boolean {
+    return (
+        /(?<!\\)(?:https?|ftp):\/\//iu.test(line.replaceAll('\\:', '')) ||
+        /(?<![\\\w])www\./iu.test(line) ||
+        /[\w.+-]+(?<!\\)@[\w-]+\./u.test(line)
+    )
+}
+
+describe('the autolinks of the escaped text (issue 218, review)', () => {
+    test('are broken in the query', async () => {
+        for (const query of AUTOLINKS) {
+            const heading = await headingOf(query)
+            const prefix = '# Search results for: '
+            expect(heading.startsWith(prefix)).toBe(true)
+            const shown = heading.slice(prefix.length)
+            expect(hasAutolink(shown)).toBe(false)
+            expect(shown).not.toContain('www.')
+            expect(shown).not.toMatch(/(?<!\\)[:@]/u)
+        }
+    })
+
+    test('are broken in a title and in an alias', async () => {
+        const entries = AUTOLINKS.map((text, index) => ({
+            path: `/Note${String(index)}`,
+            title: `Probe ${text}`,
+            aliases: [`Other ${text}`],
+            type: ''
+        }))
+        const rows = [
+            ...(await (await ask('probe', { entries })).text()).split('\n'),
+            ...(await (await ask('other', { entries })).text()).split('\n')
+        ].filter((line) => line.startsWith('- ['))
+        expect(rows.length).toBe(AUTOLINKS.length * 2)
+        for (const line of rows) {
+            const label = line.slice(0, line.indexOf('](https://notes.dsebastien.net/'))
+            expect(hasAutolink(label)).toBe(false)
+            expect(label).not.toMatch(/(?<!\\)[:@]/u)
+            expect(label).not.toContain('www.')
+        }
+    })
+})
+
+describe('the invisible characters of the escaped text (issue 218, review)', () => {
+    const MARKS = '\u202e\u200b\u2066\u2067\u2068\u2069\ufeff'
+
+    test('go from the query, but a joiner of an emoji stays', async () => {
+        const heading = await headingOf(`a${MARKS}b \u{1F468}\u200d\u{1F469}`)
+        expect(heading).toBe('# Search results for: ab \u{1F468}\u200d\u{1F469}')
+    })
+
+    test('go from a title and an alias', async () => {
+        const entries: TitleEntry[] = [
+            {
+                path: '/Odd',
+                title: `Odd${MARKS} title`,
+                aliases: [`Strange${MARKS} alias`],
+                type: `Ty${MARKS}pe`
+            }
+        ]
+        expect(await firstNote('odd', entries)).toBe(`- [Odd title](${SITE_ORIGIN}/Odd) (Type)`)
+        expect(await firstNote('strange', entries)).toBe(
+            `- [Strange alias](${SITE_ORIGIN}/Odd): alias of Odd title (Type)`
+        )
+    })
+})
+
+describe('the key of the rate limit (issue 218, review)', () => {
+    test('is the /64 prefix of an IPv6 address, in a form that does not depend on its writing', async () => {
+        const fake = limiter(true)
+        for (const ip of [
+            '2001:db8:1:2:3:4:5:6',
+            '2001:0DB8:0001:0002::ffff',
+            '2001:db8:1:2::',
+            '2001:db8:1:3::1'
+        ]) {
+            await ask('comp', { limiter: fake, ip })
+        }
+        expect(fake.keys).toEqual([
+            '2001:db8:1:2::/64',
+            '2001:db8:1:2::/64',
+            '2001:db8:1:2::/64',
+            '2001:db8:1:3::/64'
+        ])
+    })
+
+    test('is the whole address for IPv4, and the IPv4 of a mapped address', async () => {
+        const fake = limiter(true)
+        await ask('comp', { limiter: fake, ip: '203.0.113.7' })
+        await ask('comp', { limiter: fake, ip: '::ffff:203.0.113.7' })
+        expect(fake.keys).toEqual(['203.0.113.7', '203.0.113.7'])
+    })
+
+    test('answers 400 without the address, and never shares a key', async () => {
+        const fake = limiter(true)
+        const files = release(ENTRIES)
+        const response = await ask('comp', { limiter: fake, files })
+        expect(response.status).toBe(400)
+        expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+        expect(await response.text()).toContain('client address')
+        expect(fake.keys).toEqual([])
+        expect(files.asked).toEqual([])
+        expect((await ask('comp', { limiter: fake, ip: 'not an address' })).status).toBe(400)
+    })
+
+    test('counts a HEAD request too', async () => {
+        const fake = limiter(true)
+        await ask('comp', { limiter: fake, ip: '203.0.113.7', method: 'HEAD' })
+        expect(fake.keys).toEqual(['203.0.113.7'])
+    })
+})
+
+describe('the cache of the answers (issue 218, review)', () => {
+    test('says no-store for every status', async () => {
+        const down: StaticFiles = { fetch: () => Promise.reject(new Error('down')) }
+        const answers = [
+            await ask('comp'),
+            await ask('zebra'),
+            await ask(undefined),
+            await ask('comp', { method: 'POST' }),
+            await ask('comp', { limiter: limiter(false), ip: '203.0.113.7' }),
+            await ask('comp', { files: down }),
+            await ask('comp', { method: 'HEAD' })
+        ]
+        expect(answers.map((response) => response.status)).toEqual([
+            200, 200, 400, 405, 429, 503, 200
+        ])
+        for (const response of answers) {
+            expect(response.headers.get('cache-control')).toBe('no-store')
+        }
+    })
+})
+
+describe('the query of the request (issue 218, review)', () => {
+    const at = (search: string): Promise<Response> =>
+        agentSearch(
+            new Request(`https://notes.example${AGENT_SEARCH_PATH}${search}`),
+            { ASSETS: release(ENTRIES) },
+            () => undefined
+        )
+
+    test('accepts 200 code points of astral characters and refuses 201', async () => {
+        expect((await ask('\u{1F600}'.repeat(200))).status).toBe(200)
+        expect((await ask('\u{1F600}'.repeat(201))).status).toBe(400)
+    })
+
+    test('reads a plus and a percent-encoding as a space and as the character', async () => {
+        expect((await (await at('?q=brown+matter')).text()).split('\n')[0]).toBe(
+            '# Search results for: brown matter'
+        )
+        const text = await (await at('?q=%42rown%20matter')).text()
+        expect(text.split('\n')[0]).toBe('# Search results for: Brown matter')
+        expect(text).toContain(`[Brown matter](${SITE_ORIGIN}/Compost)`)
+    })
+
+    test('uses the first of a repeated q', async () => {
+        const text = await (await at('?q=tomato&q=compost')).text()
+        expect(text.split('\n')[0]).toBe('# Search results for: tomato')
+        expect(text).toContain('[Tomato]')
+        expect(text).not.toContain('[Compost]')
+    })
+
+    test('answers 400 for a malformed percent-encoding of nothing: an empty q', async () => {
+        expect((await at('?q=')).status).toBe(400)
+        expect((await at('?q=%20%20')).status).toBe(400)
+    })
+})
+
+describe('the escapes of a title (issue 218, review)', () => {
+    test('keep a bracket, a link, a tag, a line break and an entity as text', async () => {
+        const entries: TitleEntry[] = [
+            {
+                path: '/Mixed',
+                title: 'Mixed [a](b) <img src=x onerror=y>\r\nsecond &amp; &#35; line',
+                aliases: ['Mixed alias ![i](j)\n- [k](l)'],
+                type: ''
+            }
+        ]
+        const line = await firstNote('mixed', entries)
+        expect(line).toBe(
+            `- [Mixed \\[a\\]\\(b\\) \\<img src=x onerror=y\\> second \\&amp; \\&\\#35; line](${SITE_ORIGIN}/Mixed)`
+        )
+        const alias = (await (await ask('alias', { entries })).text()).split('\n')
+        expect(alias.filter((row) => row.startsWith('- ['))).toEqual([
+            `- [Mixed alias \\!\\[i\\]\\(j\\) - \\[k\\]\\(l\\)](${SITE_ORIGIN}/Mixed): alias of Mixed \\[a\\]\\(b\\) \\<img src=x onerror=y\\> second \\&amp; \\&\\#35; line`
+        ])
     })
 })
