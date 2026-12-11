@@ -109,7 +109,7 @@ The result of a publication, shown to the author: what is live, what failed, and
 The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224). It has tabs: **Publish** (the main tab, open by default: the lists, the Publish button, the status of a run in progress and one line with the counts of the settings), **Log** (the run log, newest first) and **Settings** (the settings of the content store), in that order (issues 242 and 243).
 
 **Check**:
-The read of the vault and of the copy of the content store that fills the lists of the publication center. It tests its prerequisites first (the settings of the device, the Obsidian Starter Kit, the folder of the attachment storage), so a missing one stops it before the vault is read. It checks the copy one time, with its fetch, before it reads a file of the copy. While it runs, the publication center shows its step, its count when the step has one, and the time since its start, also when the view opens again. A second request of a check while one runs joins it and gets its result.
+The read of the vault and of the copy of the content store that fills the lists of the publication center. It tests its prerequisites first (the settings of the device, the Obsidian Starter Kit, the folder of the attachment storage), so a missing one stops it before the vault is read. It checks the copy one time before it reads a file of the copy: it asks the content store for the commit of its branch, and fetches only when that commit is not the one that the copy knows. It asks the Obsidian Starter Kit only for the published notes whose text changed since the last check, or for every published note when the matching rules changed. While it runs, the publication center shows its step, its count when the step has one, and the time since its start, also when the view opens again. A second request of a check while one runs joins it and gets its result.
 _Avoid_: scan (the part of a check that reads the notes), refresh (the button that asks for a check)
 
 **Unpublish**:
@@ -159,8 +159,11 @@ _Avoid_: rename journal (another record)
 The mark that a publication runs on a device. One publication at a time per device; between devices, the refused push is the lock.
 
 **Stored state of a check**:
-What a device keeps of its last check that succeeded, outside the vault and outside the content of the store: a file record for each file that the check looked at, the manifest of the commit of the copy that it checked, and the last known lists. A check reads a file again only when its size, its times of change or its file number differ from its file record. A full check starts with none. The command line program keeps none.
+What a device keeps of its last check that succeeded, outside the vault and outside the content of the store: a file record for each file that the check looked at, the note type of each published note with the text that it had and the matching rules that gave it, the manifest of the commit of the copy that it checked, and the last known lists. A check reads a file again only when its size, its times of change or its file number differ from its file record. A full check starts with none. The command line program keeps none.
 _Avoid_: fingerprint (the hash of R108), cache, index
+
+**Matching rules**:
+What the Obsidian Starter Kit reads, beside the path and the properties of a note, to give its note type: its note types with their mappings, in their order, and the version of its plugin. The stored state of a check keeps the note types with a copy of them (a hash), so a change of the rules makes the next check ask every published note again.
 
 **File record**:
 One entry of the stored state of a check: the size, the times of change and the file number of a file of the vault, and what the check derived from its bytes (the hashes and the facts that the queue and the guards read).

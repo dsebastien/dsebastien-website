@@ -595,7 +595,9 @@ describe('the timing of the git steps of a write (issue 231)', () => {
         await device.store.verify('must')
         await device.store.head()
 
-        expect(steps).toContain('fetch')
+        // A content store that did not move is asked with ls-remote, not fetched (issue 232).
+        expect(steps).toContain('ls-remote')
+        expect(steps).not.toContain('fetch')
         expect(steps).toContain('rev-parse')
     }, 60_000)
 })

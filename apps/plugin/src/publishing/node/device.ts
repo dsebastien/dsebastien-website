@@ -637,7 +637,10 @@ function gitContentStore(
      * branch: the fetch setting of the copy could else leave origin/main as it
      * was (a setting removed or changed by hand), and a copy that is behind
      * would look up to date. A content store with no branch yet has nothing to
-     * fetch. It throws `Unreachable` when the content store cannot be reached.
+     * fetch, and neither has a branch whose commit is the one of origin/main in
+     * the copy: the quick question of `ls-remote` says it, and the fetch is left
+     * out (issue 232, item 4b). It throws `Unreachable` when the content store
+     * cannot be reached.
      */
     const fetchMain = async (): Promise<void> => {
         let remote: string
@@ -650,7 +653,16 @@ function gitContentStore(
                     fetchLimit
                 )
             ).trim()
-            if (remote !== '') {
+            // The quick question first (issue 232, item 4b): a branch whose
+            // commit is the one that the copy knows has nothing to fetch.
+            const commit = /^[0-9a-f]{40,64}(?=\s)/u.exec(remote)?.[0]
+            const tracked = await git(
+                'rev-parse',
+                '--verify',
+                '--quiet',
+                'refs/remotes/origin/main'
+            ).catch(() => '')
+            if (remote !== '' && (commit === undefined || commit !== tracked)) {
                 await gitWith(
                     ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
                     '',
@@ -1994,10 +2006,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * each question, so a test can change it between two runs. A missing file is
  * a missing Starter Kit. With `asked`, each question is added to that file,
  * one line of JSON per question, before the answers are read. The Rust twin is the switch
- * `DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES` of its debug build.
+ * `DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES` of its debug build. With
+ * `options.rules`, the whole file is the matching rules of the Starter Kit
+ * (issue 232): the stored state of a check keeps the note types with it. By
+ * default it gives none, so every scan asks every note, as the Rust program.
  */
-export function fileNoteTypes(file: string, asked?: string): NoteTypes {
+export function fileNoteTypes(
+    file: string,
+    asked?: string,
+    options: { readonly rules?: boolean } = {}
+): NoteTypes {
     return {
+        ...(options.rules === true ? { rules: () => readFile(file, 'utf8') } : {}),
         async recognize(paths) {
             // The question is kept first, when the test names a file for the
             // questions, so that it sees which notes were asked, also of a

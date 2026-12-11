@@ -136,7 +136,8 @@ export const NOTE_TYPES_LIMIT = 5 * 60 * 1000
  * (issue 151). An answer that says that Obsidian still indexes a note is no
  * failure (issue 219): the question is asked again after 1 s, 2 s, 4 s and
  * so on, until `NOTE_TYPES_RETRY_BOUND`. `ready` makes the same first two
- * tests, with no question (issue 149).
+ * tests, with no question (issue 149). `rules` gives the matching rules of
+ * the plugin, for the note types of the stored state (issue 232).
  */
 export function starterKitNoteTypes(
     app: PluginHost,
@@ -150,6 +151,7 @@ export function starterKitNoteTypes(
                 recognizerOf(app)
                 resolve()
             }),
+        rules: () => rulesOf(app),
         async recognize(paths) {
             const started = clock.now()
             let wait = NOTE_TYPES_RETRY_FIRST
@@ -177,6 +179,36 @@ export function starterKitNoteTypes(
                 wait *= 2
             }
         }
+    }
+}
+
+/**
+ * The matching rules of the Starter Kit, as a text (issue 232, item 4b): the
+ * note types that its API lists (`listNoteTypes`, with their mappings, in
+ * their order) and the version of the plugin. The type of a note comes from
+ * them, its path and its properties only. `undefined` when the plugin cannot
+ * list them: every note is asked.
+ */
+async function rulesOf(app: PluginHost): Promise<string | undefined> {
+    try {
+        const plugin = app.plugins.plugins[STARTER_KIT_ID]
+        const api = isRecord(plugin) ? plugin['api'] : undefined
+        const list = isRecord(api) ? api['listNoteTypes'] : undefined
+        if (typeof list !== 'function') {
+            return undefined
+        }
+        const answer: unknown = await (list as (this: unknown) => unknown).call(api)
+        if (!isRecord(answer) || answer['success'] !== true || !Array.isArray(answer['data'])) {
+            return undefined
+        }
+        const manifest = isRecord(plugin) ? plugin['manifest'] : undefined
+        const version = isRecord(manifest) ? manifest['version'] : undefined
+        return JSON.stringify({
+            version: typeof version === 'string' ? version : null,
+            noteTypes: answer['data']
+        })
+    } catch {
+        return undefined
     }
 }
 

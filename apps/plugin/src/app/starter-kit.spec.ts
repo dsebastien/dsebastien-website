@@ -246,3 +246,57 @@ describe('the Starter Kit while Obsidian indexes the notes', () => {
         expect(starterKitProblemOf(old)).toBe('too old')
     })
 })
+
+describe('the matching rules of the Starter Kit in Obsidian (issue 232, item 4b)', () => {
+    const TYPES = [{ name: 'quotes', mappings: [{ type: 'folder', value: 'Quotes' }] }]
+
+    /** A plugin of this version whose API lists these note types. */
+    function plugin(version: string, types: unknown): unknown {
+        return {
+            manifest: { version },
+            api: {
+                recognizeNoteTypes: () => Promise.resolve({ success: true, data: ANSWER }),
+                listNoteTypes: () => ({ success: true, data: types })
+            }
+        }
+    }
+
+    test('are the note types of the plugin with its version: the same rules give the same text', async () => {
+        const one = await starterKitNoteTypes(host(plugin('2.0.0', TYPES))).rules?.()
+        const two = await starterKitNoteTypes(
+            host(plugin('2.0.0', structuredClone(TYPES)))
+        ).rules?.()
+
+        expect(one).toBeString()
+        expect(two).toBe(one)
+    })
+
+    test('change with a mapping, and with the version of the plugin', async () => {
+        const rules = await starterKitNoteTypes(host(plugin('2.0.0', TYPES))).rules?.()
+        const mapped = [{ name: 'quotes', mappings: [{ type: 'folder', value: 'Sayings' }] }]
+
+        expect(await starterKitNoteTypes(host(plugin('2.0.0', mapped))).rules?.()).not.toBe(rules)
+        expect(await starterKitNoteTypes(host(plugin('2.1.0', TYPES))).rules?.()).not.toBe(rules)
+    })
+
+    test('are none when the plugin cannot list its note types: every note is asked', async () => {
+        const failing = {
+            manifest: { version: '2.0.0' },
+            api: {
+                recognizeNoteTypes: () => Promise.resolve({ success: true, data: ANSWER }),
+                listNoteTypes: () => {
+                    throw new Error('broken')
+                }
+            }
+        }
+        const refused = {
+            api: { ...(failing.api as object), listNoteTypes: () => ({ success: false }) }
+        }
+        const without = { api: { recognizeNoteTypes: failing.api.recognizeNoteTypes } }
+
+        expect(await starterKitNoteTypes(host(failing)).rules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(refused)).rules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(without)).rules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(undefined)).rules?.()).toBeUndefined()
+    })
+})

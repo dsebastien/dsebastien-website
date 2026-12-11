@@ -44,7 +44,7 @@ import type { NoteTypes, Vault } from './ports.ts'
 import { foldMoves, formerPathsAfter, ignoredPathsAfterMoves } from './renames.ts'
 import type { JournalState, RenameWarning } from './renames.ts'
 import { noteFactsOf } from './stored-state.ts'
-import type { CheckRecords, NoteFacts } from './stored-state.ts'
+import type { CheckRecords, KnownNoteType, NoteFacts } from './stored-state.ts'
 import { Parts, WINDOW_TURNS } from './turns.ts'
 import type { Turns } from './turns.ts'
 import { guardName } from '@dsebastien-website/resolver'
@@ -358,6 +358,54 @@ export async function noteTypesOf(
     return readNoteTypes(question, answer)
 }
 
+/**
+ * The note type of each of these notes, as `noteTypesOf` gives it, with the
+ * stored state of a check (issue 232, item 4b): a note whose text is the
+ * text of its stored entry keeps its stored type, while the matching rules of
+ * the Starter Kit are the ones that gave it. Only the other notes are asked,
+ * and none when there is none. The rules are read before the question: a
+ * change of the rules during the question is seen by the next check.
+ */
+async function noteTypesWithRecords(
+    port: NoteTypes,
+    paths: readonly string[],
+    textHashOf: (path: string) => string | undefined,
+    records: CheckRecords | undefined
+): Promise<Map<string, NoteType>> {
+    let rules: string | undefined
+    try {
+        rules = records === undefined ? undefined : await port.rules?.()
+    } catch {
+        rules = undefined
+    }
+    if (records === undefined || rules === undefined) {
+        return await noteTypesOf(port, paths)
+    }
+    const known = records.knownNoteTypes(rules)
+    const wanted = askable(paths)
+    const question = wanted.filter((path) => {
+        const textHash = textHashOf(path)
+        return textHash === undefined || known.get(path)?.textHash !== textHash
+    })
+    const answered =
+        question.length === 0 ? new Map<string, NoteType>() : await noteTypesOf(port, question)
+    const asked = new Set(question)
+    const noteTypes = new Map<string, NoteType>()
+    const kept = new Map<string, KnownNoteType>()
+    for (const path of wanted) {
+        const noteType = asked.has(path) ? answered.get(path) : known.get(path)?.noteType
+        if (noteType !== undefined) {
+            noteTypes.set(path, noteType)
+        }
+        const textHash = textHashOf(path)
+        if (textHash !== undefined) {
+            kept.set(path, { textHash, noteType })
+        }
+    }
+    records.keepNoteTypes(rules, kept)
+    return noteTypes
+}
+
 /** The replacement character: it stands for bytes of a name that are not valid Unicode. */
 const REPLACEMENT = String.fromCharCode(0xfffd)
 
@@ -655,7 +703,7 @@ export async function computeQueue(input: {
     // a note under a guard, and never for a note with a twin, because
     // Obsidian can answer for the twin (R72).
     progress({ step: 'asking the note types' })
-    const noteTypes = await noteTypesOf(
+    const noteTypes = await noteTypesWithRecords(
         input.noteTypes,
         [...notes.keys()].filter(
             (path) =>
@@ -663,7 +711,9 @@ export async function computeQueue(input: {
                 !ignored.has(path) &&
                 !twins.has(path) &&
                 !isCanvasFile(path)
-        )
+        ),
+        (path) => notes.get(path)?.textHash,
+        records
     )
     // A note has the published text when it has its source, or when it
     // differs from it only in the properties that the fingerprint leaves out:

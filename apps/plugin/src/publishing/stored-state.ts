@@ -9,6 +9,8 @@ import { linkPathsOf } from './links.ts'
 import type { ManifestTexts } from './manifest.ts'
 import { postPropertiesOf } from './originals.ts'
 import type { PostProperties } from './originals.ts'
+import { isNoteType } from './note-types.ts'
+import type { NoteType } from './note-types.ts'
 import type { FileStat, LocalStore } from './ports.ts'
 import type { Status } from './tool.ts'
 import { Parts, WINDOW_TURNS } from './turns.ts'
@@ -17,11 +19,12 @@ import type { Turns } from './turns.ts'
 // The stored state of a check (issue 151, decision R121): on this device,
 // for each file of the vault that a check read, its size, its times, its
 // identity on the file system and what the scan derives from its bytes; the
-// manifest of the last commit of the copy that a check found clean; and the
-// lists of that check. A check reads a file again unless all of these are
-// the same. It is outside the parity rule: the Rust program keeps no stored
-// state (it stays the full check of R97). Nothing here changes what a check
-// gives: only what it reads.
+// note type of each published note with its text and the matching rules of
+// the Starter Kit that gave it (issue 232); the manifest of the last commit of
+// the copy that a check found clean; and the lists of that check. A check
+// reads a file again unless all of these are the same. It is outside the
+// parity rule: the Rust program keeps no stored state (it stays the full
+// check of R97). Nothing here changes what a check gives: only what it reads.
 
 /**
  * The version of the rules of the scan that a file record holds: raise it
@@ -119,6 +122,18 @@ interface FileRecord<Facts> {
     readonly facts?: Facts
 }
 
+/** The note type that the Starter Kit gave a note with this text (issue 232): `undefined` for no type. */
+export interface KnownNoteType {
+    readonly textHash: string
+    readonly noteType: NoteType | undefined
+}
+
+/** The note types of a check, with the hash of the text of the matching rules of the Starter Kit that gave them. */
+interface StoredNoteTypes {
+    readonly rules: string
+    readonly notes: ReadonlyMap<string, KnownNoteType>
+}
+
 /** Where a stored state belongs: another vault or another content store is not it. */
 export interface StatePlace {
     /** The absolute path of the vault. */
@@ -148,6 +163,9 @@ export class CheckRecords {
     readonly #settled: number
     readonly #nextNotes = new Map<string, FileRecord<NoteFacts>>()
     readonly #nextFiles = new Map<string, FileRecord<StoredFileFacts>>()
+    /** The note types of the stored check, with the hash of the matching rules that gave them (issue 232). */
+    readonly #noteTypes: StoredNoteTypes | undefined
+    #nextNoteTypes: StoredNoteTypes | undefined
     /** The files that this check read, and the ones that it took from the stored state. */
     readonly counts = { read: 0, stored: 0 }
 
@@ -159,12 +177,14 @@ export class CheckRecords {
         stored?: {
             readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
             readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
+            readonly noteTypes?: StoredNoteTypes
             /** The start of the check that wrote them. */
             readonly start: number
         }
     ) {
         this.#notes = stored?.notes ?? new Map()
         this.#files = stored?.files ?? new Map()
+        this.#noteTypes = stored?.noteTypes
         this.#settled =
             stored === undefined
                 ? Number.NEGATIVE_INFINITY
@@ -235,6 +255,23 @@ export class CheckRecords {
         this.#nextFiles.set(path, { stat, ...(kept === undefined ? {} : { facts: kept }) })
     }
 
+    /**
+     * The note types of the stored check, when the Starter Kit gave them with
+     * these matching rules, else none (issue 232): a note whose text is the
+     * text of its entry keeps its type, every other note is asked.
+     */
+    knownNoteTypes(rules: string): ReadonlyMap<string, KnownNoteType> {
+        const stored = this.#noteTypes
+        return stored !== undefined && stored.rules === sha256Hex(rules)
+            ? stored.notes
+            : new Map<string, KnownNoteType>()
+    }
+
+    /** Records the note types of this check for the next one, with the matching rules that gave them. */
+    keepNoteTypes(rules: string, notes: ReadonlyMap<string, KnownNoteType>): void {
+        this.#nextNoteTypes = { rules: sha256Hex(rules), notes }
+    }
+
     /** True when a record of this check can be kept: its times are older than the start of this check by the margin. */
     #keepable(stat: FileStat): boolean {
         return stat.mtime < this.start - RACY_MARGIN && stat.ctime < this.start - RACY_MARGIN
@@ -266,10 +303,32 @@ export class CheckRecords {
             record.stat.file,
             record.facts ?? null
         ]
+        const notes = [...this.#nextNotes].filter(([, one]) => this.#keepable(one.stat))
+        // A note type is kept only with the record of its note, for the same
+        // text: a note whose text changed meanwhile is asked again.
+        const kept = new Map(notes)
+        const types = this.#nextNoteTypes
         return JSON.stringify({
             fingerprintIgnored: this.fingerprintIgnored,
-            notes: [...this.#nextNotes].filter(([, one]) => this.#keepable(one.stat)).map(row),
-            files: [...files].filter(([, one]) => this.#keepable(one.stat)).map(row)
+            notes: notes.map(row),
+            files: [...files].filter(([, one]) => this.#keepable(one.stat)).map(row),
+            ...(types === undefined
+                ? {}
+                : {
+                      noteTypes: {
+                          rules: types.rules,
+                          notes: [...types.notes]
+                              .filter(
+                                  ([path, known]) =>
+                                      kept.get(path)?.facts?.textHash === known.textHash
+                              )
+                              .map(([path, known]) => [
+                                  path,
+                                  known.textHash,
+                                  known.noteType ?? null
+                              ])
+                      }
+                  })
         })
     }
 }
@@ -386,6 +445,36 @@ function rowsOf<Facts>(
     return records
 }
 
+/** The stored note types of a text of the file records, or none when they cannot be read (issue 232). */
+function storedNoteTypesOf(value: unknown): StoredNoteTypes | undefined {
+    if (!isRecord(value)) {
+        return undefined
+    }
+    const { rules, notes: rows } = value
+    if (typeof rules !== 'string' || !/^[0-9a-f]{64}$/u.test(rules)) {
+        return undefined
+    }
+    if (!Array.isArray(rows)) {
+        return undefined
+    }
+    const notes = new Map<string, KnownNoteType>()
+    for (const item of rows as unknown[]) {
+        if (!Array.isArray(item) || item.length !== 3) {
+            return undefined
+        }
+        const [path, textHash, noteType] = item as unknown[]
+        if (
+            typeof path !== 'string' ||
+            !isHash(textHash) ||
+            (noteType !== null && !isNoteType(noteType))
+        ) {
+            return undefined
+        }
+        notes.set(path, { textHash, noteType: noteType ?? undefined })
+    }
+    return { rules, notes }
+}
+
 /**
  * The records of a text of the file records, or `undefined` when it cannot
  * be read: it is dropped, with no error. The records of the notes are
@@ -400,6 +489,7 @@ function recordsOf(
     | {
           notes: Map<string, FileRecord<NoteFacts>>
           files: Map<string, FileRecord<StoredFileFacts>>
+          noteTypes?: StoredNoteTypes
       }
     | undefined {
     const value = parsed(text)
@@ -415,7 +505,12 @@ function recordsOf(
         isTexts(value['fingerprintIgnored']) &&
         value['fingerprintIgnored'].length === fingerprintIgnored.length &&
         value['fingerprintIgnored'].every((name, index) => name === fingerprintIgnored[index])
-    return { notes: sameList ? notes : new Map<string, FileRecord<NoteFacts>>(), files }
+    const noteTypes = storedNoteTypesOf(value['noteTypes'])
+    return {
+        notes: sameList ? notes : new Map<string, FileRecord<NoteFacts>>(),
+        files,
+        ...(noteTypes === undefined ? {} : { noteTypes })
+    }
 }
 
 /** The parts of the stored state that the header names by the hashes of their texts. */

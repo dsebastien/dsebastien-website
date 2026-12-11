@@ -5353,17 +5353,17 @@ describe('the line of a change of the configuration (R117)', () => {
     })
 })
 
-describe('the stored state of a check in the publication center (issue 151, R121)', () => {
-    /** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
-    async function ageVault(vault: string): Promise<void> {
-        const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
-        for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
-            if (entry.isFile()) {
-                await utimes(join(entry.parentPath, entry.name), day, day)
-            }
+/** Sets the time of every file of the vault one day back: files that the author edited a while ago. */
+async function ageVault(vault: string): Promise<void> {
+    const day = (Date.now() - 24 * 60 * 60 * 1000) / 1000
+    for (const entry of await readdir(vault, { recursive: true, withFileTypes: true })) {
+        if (entry.isFile()) {
+            await utimes(join(entry.parentPath, entry.name), day, day)
         }
     }
+}
 
+describe('the stored state of a check in the publication center (issue 151, R121)', () => {
     /** A second center on the same folders: the plugin after a restart of Obsidian. */
     function restarted(stores: TestStores, vault: string, copy: string): PublicationCenter {
         let minute = 0
@@ -5809,6 +5809,150 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         await control.check()
         expect(control.state.listsAsOf).toBeInstanceOf(Date)
         await device.local.release(lock.text)
+    }, 120_000)
+})
+
+describe('a check with no change asks no note type and runs no fetch (issue 232, item 4b)', () => {
+    /** A center whose Starter Kit gives its matching rules, with the questions and the fetches that it makes. */
+    interface Watched {
+        readonly center: PublicationCenter
+        readonly vault: string
+        readonly copy: string
+        /** The file of the answers of the Starter Kit: its matching rules. */
+        readonly rules: string
+        /** The questions to the Starter Kit since the last call, each one a list of paths. */
+        readonly questions: () => Promise<string[][]>
+        /** The fetches of the content store since the last call. */
+        readonly fetches: () => number
+    }
+
+    /**
+     * Two published notes whose file records and note types are stored: the
+     * check after the publication ran on files older than the margin.
+     */
+    async function watched(stores: TestStores): Promise<Watched> {
+        const { vault, copy } = await setUp(stores)
+        const rules = join(stores.root, 'note-types.json')
+        await writeFile(rules, await readFile(FIXTURE_NOTE_TYPES, 'utf8'))
+        const asked = join(stores.root, 'asked.jsonl')
+        let fetched = 0
+        let minute = 0
+        const center = new PublicationCenter({
+            device: () =>
+                nodeDevice({
+                    vault,
+                    contentStore: copy,
+                    attachmentStorage: stores.attachmentStorage,
+                    noteTypes: fileNoteTypes(rules, asked, { rules: true }),
+                    timing: (step) => {
+                        if (step === 'fetch') {
+                            fetched += 1
+                        }
+                    }
+                }),
+            pull: () => pullContentStore({ contentStore: copy }),
+            now: () => new Date(Date.UTC(2031, 3, 2, 8, minute++)),
+            deviceName: 'garden-shed'
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+        while (center.state.activity !== 'idle') {
+            await Bun.sleep(10)
+        }
+        await ageVault(vault)
+        await Bun.sleep(RACY_MARGIN + 200)
+        await center.check()
+        expect(center.state.queue?.unchanged).toEqual([SECOND, NOTE].sort())
+        const questions = async (): Promise<string[][]> => {
+            const text = await readFile(asked, 'utf8').catch(() => '')
+            await writeFile(asked, '')
+            return text
+                .split('\n')
+                .filter((line) => line !== '')
+                .map((line) => JSON.parse(line) as string[])
+        }
+        await questions()
+        const fetches = (): number => {
+            const count = fetched
+            fetched = 0
+            return count
+        }
+        fetches()
+        return { center, vault, copy, rules, questions, fetches }
+    }
+
+    test('a check with no change asks no note type and runs no fetch', async () => {
+        await using stores = await makeTestStores()
+        const { center, questions, fetches } = await watched(stores)
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        expect(await questions()).toEqual([])
+        expect(fetches()).toBe(0)
+        // The stored note types are the ones that the Starter Kit gave: no technical update.
+        expect(center.state.queue?.unchanged).toEqual([SECOND, NOTE].sort())
+        expect(center.state.queue?.technicalUpdates).toEqual([])
+    }, 120_000)
+
+    test('a note whose text changed is asked again, and only it', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault, questions } = await watched(stores)
+        await appendFile(join(vault, NOTE), '\nOne more line.\n')
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        expect(await questions()).toEqual([[NOTE]])
+        expect(center.state.queue?.changed).toEqual([NOTE])
+    }, 120_000)
+
+    test('a change of the matching rules asks every published note again', async () => {
+        await using stores = await makeTestStores()
+        const { center, rules, questions } = await watched(stores)
+        const answers = JSON.parse(await readFile(rules, 'utf8')) as {
+            noteTypes: { name: string; displayName: string }[]
+        }
+        for (const type of answers.noteTypes) {
+            if (type.name === 'permanent-notes') {
+                type.displayName = 'Evergreen Notes'
+            }
+        }
+        await writeFile(rules, JSON.stringify(answers))
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        const asked = await questions()
+        expect(asked).toHaveLength(1)
+        expect([...(asked[0] ?? [])].sort()).toEqual([SECOND, NOTE].sort())
+        // The new display name of the type of the note is a technical update.
+        expect(center.state.queue?.technicalUpdates).toEqual([NOTE])
+    }, 120_000)
+
+    test('a content store that moved since the last check is fetched', async () => {
+        await using stores = await makeTestStores()
+        const { center, copy, fetches } = await watched(stores)
+        const other = `${copy}-other`
+        await git('clone', '--quiet', stores.contentStore, other)
+        await git('-C', other, 'config', 'user.name', 'Another device')
+        await git('-C', other, 'config', 'user.email', 'another@example.invalid')
+        await writeFile(join(other, 'renames.json'), '{}\n')
+        await git('-C', other, 'add', 'renames.json')
+        await git('-C', other, 'commit', '--quiet', '--message', 'Publish')
+        await sealHead(other)
+        await git('-C', other, 'push', '--quiet', 'origin', 'HEAD:main')
+
+        await center.check()
+
+        expect(fetches()).toBe(1)
+        expect(center.state.queue?.behind).toBe(1)
+        // Once fetched, a check with no other change fetches nothing.
+        await center.check()
+        expect(fetches()).toBe(0)
+        expect(center.state.queue?.behind).toBe(1)
     }, 120_000)
 })
 

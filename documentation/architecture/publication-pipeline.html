@@ -812,15 +812,15 @@
                     sub: 'git ls-remote, fetch, status, hash of every manifest file',
                     t: { kind: 'unknown' },
                     flags: ['repeat', 'rust'],
-                    what: 'git ls-remote and git fetch of main (with no network, the check goes on with the last fetch), rev-list for behind and ahead, ls-tree for symbolic links, two git status, ls-files, then git hash-object --stdin-paths over the configuration, the edits, the renames, the withdrawn list and every file of manifest/. No pull: a pull happens only on a click of Pull.',
+                    what: 'git ls-remote of main, and git fetch only when the commit that it names is not origin/main of the copy (issue 232, item 4b: a content store that did not move is not fetched; with no network, the check goes on with the last fetch), rev-list for behind and ahead, ls-tree for symbolic links, two git status, ls-files, then git hash-object --stdin-paths over the configuration, the edits, the renames, the withdrawn list and every file of manifest/. No pull: a pull happens only on a click of Pull.',
                     why: 'PUB-30 and PERF-16: "behind" must be the state of now. Issue 151: one check of the copy per check.',
                     code: [
-                        'apps/plugin/src/publishing/node/device.ts, verify (lines 778-1056), fetchMain (lines 629-675), hash-object (lines 961-1026)'
+                        'apps/plugin/src/publishing/node/device.ts, verify (lines 778-1056), fetchMain (lines 629-675; the quick ls-remote question of issue 232), hash-object (lines 961-1026)'
                     ],
                     reads: 'GitHub (the remote of the content store), the git objects of the copy, every manifest file.',
                     writes: 'The remote-tracking ref of the copy.',
                     scratch:
-                        'A network round trip to GitHub and a hash of every manifest file (one per published note) at every check.',
+                        'A network round trip to GitHub (ls-remote; the fetch only when the content store moved) and a hash of every manifest file (one per published note) at every check.',
                     rust: 'cli/src/device.rs, verify (line 467), fetch_main (line 940). The CLI does no fetch by default on status.'
                 },
                 {
@@ -892,19 +892,20 @@
                     phase: 'open',
                     lane: 'plugin',
                     title: 'Ask the Starter Kit for the note types',
-                    sub: 'One batch for all published notes, no cache',
+                    sub: 'One batch for the published notes whose text changed',
                     t: { kind: 'unknown' },
                     flags: ['repeat', 'rust', 'wait'],
-                    what: 'Asks the Obsidian Starter Kit plugin, inside Obsidian (its API recognizeNoteTypes, no child process), for the note type of every published note, in one batch. While Obsidian indexes the notes, the question is asked again after 1 s, 2 s, 4 s and so on, up to 45 s; then the check is postponed and a quiet check runs again after 30 s. The plugin does not call osk-cli: only the Rust CLI does.',
+                    what: 'Asks the Obsidian Starter Kit plugin, inside Obsidian (its API recognizeNoteTypes, no child process), in one batch, for the note type of each published note whose text is not the text of its entry in the stored state; with no such note, it asks nothing. The stored state keeps the note types with a hash of the matching rules of the Starter Kit (listNoteTypes of its API and the version of the plugin, read before the question): when they changed, every published note is asked (issue 232, item 4b). While Obsidian indexes the notes, the question is asked again after 1 s, 2 s, 4 s and so on, up to 45 s; then the check is postponed and a quiet check runs again after 30 s. The plugin does not call osk-cli: only the Rust CLI does.',
                     why: 'The manifest entry of a note holds its type (the site shows the type and builds the type hubs). Rule 23 (issue 224, issue 219): a passing state is retried with no message.',
                     code: [
                         'apps/plugin/src/app/starter-kit.ts, starterKitNoteTypes (lines 141-181), askOnce (lines 184-206), retries (lines 99-107, 153-179)',
-                        'apps/plugin/src/publishing/queue.ts, noteTypesOf (lines 347-359), call at lines 657-667'
+                        'apps/plugin/src/publishing/queue.ts, noteTypesOf (lines 347-359), call at lines 657-667',
+                        'Issue 232, item 4b: apps/plugin/src/publishing/queue.ts, noteTypesWithRecords; apps/plugin/src/publishing/stored-state.ts, CheckRecords knownNoteTypes and keepNoteTypes; apps/plugin/src/app/starter-kit.ts, rulesOf'
                     ],
                     reads: 'The Starter Kit plugin (in memory, its note type registry).',
                     writes: 'Nothing.',
                     scratch:
-                        'The types of all published notes are asked again at every check, with no cache.',
+                        'Nothing when no published note changed and the matching rules are the same.',
                     rust: 'cli/src/note_types.rs, recognize (line 332): runs osk-cli recognize as a child process (spawn at line 345).'
                 },
                 {
@@ -1996,7 +1997,6 @@
                     'A hash of every manifest file (git hash-object) and a walk of the sealed history, at each of those checks.',
                     'fetch'
                 ],
-                ['The note types of all published notes, asked again at each check.', 'note-types'],
                 ['Every canvas, read and hashed in full at each scan.', 'scan'],
                 [
                     'A settings change of the content store, which changes no note: 2 or more full scans, a commit, a push, then a full check (issue 220).',

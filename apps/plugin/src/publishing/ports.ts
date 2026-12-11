@@ -343,6 +343,16 @@ export interface NoteTypes {
      * it is tested by its first question.
      */
     ready?(): Promise<void>
+    /**
+     * A copy of the matching rules of the Starter Kit, as a text: what decides
+     * the type of a note beside its path and its text (its note types, their
+     * mappings and their order, and the version of the plugin). The stored
+     * state of a check keeps the note types with it (issue 232, item 4b): a
+     * check asks again only the notes whose text changed, or every note when
+     * the text of the rules changed. `undefined` when the Starter Kit cannot
+     * give it: every note is asked. A port without it keeps no note type.
+     */
+    rules?(): Promise<string | undefined>
 }
 
 /**
