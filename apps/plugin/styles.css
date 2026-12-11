@@ -57,6 +57,7 @@
 .vault-publish-bulk,
 .vault-publish-older {
     flex-basis: 100%;
+    order: 2;
 }
 
 .vault-publish-older {
@@ -176,6 +177,35 @@
     background-color: rgba(var(--color-red-rgb), 0.15);
 }
 
+/*
+ * The box of a folder with some notes ticked (issue 235): the theme of
+ * Obsidian draws the checked box only, so the mixed state gets a bar.
+ */
+.vault-publish-folder input[type='checkbox'] {
+    position: relative;
+}
+
+.vault-publish-folder input[type='checkbox']:indeterminate {
+    border-color: var(--interactive-accent);
+    background-color: var(--interactive-accent);
+}
+
+.vault-publish-folder input[type='checkbox']:indeterminate::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 50%;
+    height: 2px;
+    margin: auto;
+    border-radius: 1px;
+    background-color: var(--checkbox-marker-color, var(--text-on-accent));
+}
+
+/* On a phone the trash mark says it: the name of a marked note keeps the room. */
+.is-phone .vault-publish-removal .vault-publish-note {
+    display: none;
+}
+
 /* The menu button of a folder stays at the end of its row. */
 .vault-publish-folder .vault-publish-more {
     margin-inline-start: auto;
@@ -189,6 +219,7 @@
 /* The switch Tree | Flat (issue 235), at the end of the line under the filters. */
 .vault-publish-layout {
     display: inline-flex;
+    order: 1;
     margin-inline-start: auto;
     padding: 2px;
     border-radius: var(--radius-s);
