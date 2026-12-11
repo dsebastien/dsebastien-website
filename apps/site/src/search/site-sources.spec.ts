@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rejectionOf } from '@dsebastien-website/testing'
-import { siteSources } from './site-sources.ts'
+import { siteSources, titleSources } from './site-sources.ts'
 import { titleFilesOf } from './title-files.ts'
 import { titleIndexOf, type TitleEntry } from './titles.ts'
 
@@ -82,6 +82,21 @@ describe('the sources of the title index', () => {
         expect(await sources.keys()).toEqual({ co: true, to: true })
         // The old keys still name the old part: it is gone, not the new one.
         expect(await sources.part('co', old)).toBeUndefined()
+    })
+
+    test('read the files through another way of reading, when it is given (issue 218)', async () => {
+        const files = build(ENTRIES)
+        const asked: string[] = []
+        const sources = titleSources('/t', (path) => {
+            asked.push(path)
+            const text = files.get(path)
+            return Promise.resolve(
+                text === undefined ? new Response('', { status: 404 }) : new Response(text)
+            )
+        })
+        expect(await sources.keys()).toEqual({ co: true, to: true })
+        expect((await sources.part('to'))?.map((row) => row[0])).toEqual(['Tomato'])
+        expect(asked).toHaveLength(2)
     })
 
     test('give no rows for a key that the keys file does not name', async () => {

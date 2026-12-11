@@ -41,6 +41,12 @@ function sources(engine: FullTextEngine = { search: () => Promise.resolve(empty)
 const empty = { total: 0, hits: () => Promise.resolve([]) }
 
 describe('the titles of the search', () => {
+    test('stop at the limit that the caller gives (issue 218)', async () => {
+        const search = createSearch(sources().sources)
+        expect(await search.titles('comp', 1)).toHaveLength(1)
+        expect(await search.titles('comp', 20)).toHaveLength(2)
+    })
+
     test('answer without the full text', async () => {
         const { sources: from, loaded } = sources()
         const search = createSearch(from)

@@ -9,8 +9,14 @@ import { partFileName, type TitleRow } from './titles.ts'
 // belongs to an older build than the page, so the sources forget the keys,
 // and the search reads them again (`createSearch()`).
 
-async function fetchJson(url: string): Promise<unknown> {
-    const answer = await fetch(url)
+/** How a source reads a file of the site: the `fetch` of the page, or the static files of the Worker. */
+export type Get = (url: string) => Promise<Response>
+
+/** The `fetch` of the host, looked up at each read. */
+const hostFetch: Get = (url) => fetch(url)
+
+async function fetchJson(get: Get, url: string): Promise<unknown> {
+    const answer = await get(url)
     if (!answer.ok) {
         throw new Error(`${url}: ${String(answer.status)}`)
     }
@@ -27,21 +33,28 @@ export interface SiteSources extends SearchSources {
     noindex(): Promise<readonly string[]>
 }
 
+/** The sources of the title index: the keys, the parts and the noindex list. */
+export type TitleSources = Omit<SiteSources, 'fullText'>
+
 /**
- * The sources of the search over the files of the site.
+ * The sources of the title index over the files of the site. The Worker of
+ * the agent search (issue 218) reads the same files with the same code, from
+ * its static files.
  *
  * @param titles the folder of the title index (`TITLES_FOLDER`)
- * @param fullText the folder of the full-text index, with a slash at the end (`FULL_TEXT_BASE`)
+ * @param get how a file is read; by default the `fetch` of the host
  */
-export function siteSources(titles: string, fullText: string): SiteSources {
+export function titleSources(titles: string, get: Get = hostFetch): TitleSources {
     // The keys file is read one time; a failed read is tried again at the next use.
     let read: Promise<unknown> | undefined
     const keysFile = (): Promise<unknown> => {
         if (read !== undefined) return read
-        const reading: Promise<unknown> = fetchJson(`${titles}.json`).catch((error: unknown) => {
-            if (read === reading) read = undefined
-            throw error
-        })
+        const reading: Promise<unknown> = fetchJson(get, `${titles}.json`).catch(
+            (error: unknown) => {
+                if (read === reading) read = undefined
+                throw error
+            }
+        )
         read = reading
         return reading
     }
@@ -83,7 +96,7 @@ export function siteSources(titles: string, fullText: string): SiteSources {
                 return undefined
             }
             const url = `${titles}/${partFileName(key, hash)}.json`
-            const answer = await fetch(url)
+            const answer = await get(url)
             if (answer.status === 404) {
                 // A new publication renamed the part: these keys are old.
                 forget(of)
@@ -102,7 +115,16 @@ export function siteSources(titles: string, fullText: string): SiteSources {
                     (row.length === 3 || row.length === 4) &&
                     row.every((cell) => typeof cell === 'string')
             )
-        },
-        fullText: pagefindEngine(fullText)
+        }
     }
+}
+
+/**
+ * The sources of the search over the files of the site.
+ *
+ * @param titles the folder of the title index (`TITLES_FOLDER`)
+ * @param fullText the folder of the full-text index, with a slash at the end (`FULL_TEXT_BASE`)
+ */
+export function siteSources(titles: string, fullText: string): SiteSources {
+    return { ...titleSources(titles), fullText: pagefindEngine(fullText) }
 }

@@ -57,8 +57,11 @@ export interface SearchSources {
 
 /** The search of the site. */
 export interface Search {
-    /** The titles and aliases that answer a query, the best first. */
-    titles(query: string): Promise<TitleMatch[]>
+    /**
+     * The titles and aliases that answer a query, the best first, at most
+     * `limit` (the page shows `TITLES_SHOWN`; the search for agents shows more, issue 218).
+     */
+    titles(query: string, limit?: number): Promise<TitleMatch[]>
     /** The notes whose text answers a query. */
     fullText(query: string): Promise<FullTextResults>
 }
@@ -109,7 +112,7 @@ export function createSearch(sources: SearchSources): Search {
     }
     const engine = once(() => sources.fullText())
     return {
-        async titles(query) {
+        async titles(query, limit) {
             if (query.trim() === '') {
                 return []
             }
@@ -119,7 +122,7 @@ export function createSearch(sources: SearchSources): Search {
                 const part = partOf(query, keys)
                 if (part === undefined) return []
                 const rows = await partOfKey(of, keys, part.key)
-                if (rows !== undefined) return matchTitles(query, rows)
+                if (rows !== undefined) return matchTitles(query, rows, limit)
                 if (attempt > 0) {
                     throw new Error('the title index changed again during the search')
                 }
