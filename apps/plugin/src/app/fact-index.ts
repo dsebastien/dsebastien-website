@@ -579,16 +579,14 @@ export class FactIndex {
     }
 
     /** What the vault of a click takes from the index for a path: a note taken with no stat, or an entry to compare. */
-    #clickEntry(
-        path: string,
-        always: ReadonlySet<string>
-    ): { readonly trusted: boolean; readonly entry: IndexedNote | IndexedFile } | undefined {
+    #clickEntry(path: string, always: ReadonlySet<string>): ClickEntry | undefined {
+        const ticked = always.has(path)
         const note = this.note(path)
         if (note !== undefined) {
-            return { trusted: note.facts !== undefined && !always.has(path), entry: note }
+            return { trusted: note.facts !== undefined && !ticked, ticked, entry: note }
         }
         const file = this.file(path)
-        return file === undefined ? undefined : { trusted: false, entry: file }
+        return file === undefined ? undefined : { trusted: false, ticked, entry: file }
     }
 
     /** Takes the records of a click into the index: the facts of each note and file that it looked at, with the stat that it saw. */
@@ -725,21 +723,30 @@ export class FactIndex {
 }
 
 /**
+ * What the vault of a click takes from the index for a path: `trusted`, a
+ * note taken with no stat; `ticked`, a path that the click reads from the
+ * disk; and the entry to compare.
+ */
+interface ClickEntry {
+    readonly trusted: boolean
+    readonly ticked: boolean
+    readonly entry: IndexedNote | IndexedFile
+}
+
+/**
  * The vault of one click (issue 232, item 4b). It lists a folder from the
  * file tree of Obsidian when the tree holds it. A note that the index takes
  * with no stat gets the stat of its file record; any other file gets the
  * stat of the file tree, else of the disk, and the stat of its file record
  * when both say the same. A canvas comes from the index while it did not
- * change. Each note is read once while its stat stays the same, so the check
- * of the properties of the ticked notes, the facts of the scan and the read
- * of the plan take one read.
+ * change and is not ticked. Each note is read once while its stat stays the
+ * same, so the check of the properties of the ticked notes, the facts of the
+ * scan and the read of the plan take one read.
  */
 function clickVault(
     given: Vault,
     tree: FileTree | undefined,
-    known: (
-        path: string
-    ) => { readonly trusted: boolean; readonly entry: IndexedNote | IndexedFile } | undefined
+    known: (path: string) => ClickEntry | undefined
 ): Vault {
     const run = given.forRun()
     const runStat = run.stat?.bind(run)
@@ -765,10 +772,11 @@ function clickVault(
         list: async (folder) => tree?.list(folder) ?? (await run.list(folder)),
         listNames: async (folder) => tree?.list(folder) ?? (await run.listNames(folder)),
         readBytes: async (path) => {
+            // A ticked canvas is read from the disk (R140), as one that changed.
             const index = known(path)
             const bytes =
                 index !== undefined && 'bytes' in index.entry ? index.entry.bytes : undefined
-            if (bytes !== undefined && index !== undefined && isCanvasFile(path)) {
+            if (bytes !== undefined && index?.ticked === false && isCanvasFile(path)) {
                 const now = await currentStat(path)
                 if (now !== undefined && sameStat(index.entry, now)) {
                     return bytesOf(bytes)

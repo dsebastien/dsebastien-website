@@ -26,6 +26,9 @@ const SECOND = '10 Garden/Compost basics.md'
 const MOVED = '10 Garden/Frost dates, explained again.md'
 const PLAN = '10 Garden/Garden plan.md'
 const RAIN = '10 Garden/Rain barrel.md'
+const CANVAS = '50 Field guide/Garden board.canvas'
+const TICKED = '50 Field guide/Shade map.canvas'
+const CHANGED = '10 Garden/Herb bed/Herb rows.canvas'
 const RUN = { time: '2031-04-01T08:00:00Z', device: 'garden-shed', face: 'plugin' } as const
 
 /** A device on a copy of the fixture vault, checked once: the index is filled from that check. */
@@ -160,6 +163,48 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(index.notes).toBeGreaterThan(0)
         expect(otherBuild.notes).toBe(0)
         expect(otherVault.notes).toBe(0)
+    }, 60_000)
+
+    test('a click reads a canvas from the disk when it is ticked or changed, and from the index else', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await checked(stores)
+        const index = await FactIndex.load(device().local, vault)
+        await index.fill()
+        // Each canvas gets its bytes in the index from an event of Obsidian.
+        for (const path of [CANVAS, TICKED, CHANGED]) {
+            const now = await device().vault.stat?.(path)
+            if (now === undefined) {
+                throw new Error(`no stat of ${path}`)
+            }
+            index.changed(path, now, await Bun.file(join(vault, path)).text())
+        }
+        // An edit that gives no event: the stat says that it changed.
+        await appendFile(join(vault, CHANGED), ' ')
+        const reads: string[] = []
+        const counted = (): Device => {
+            const given = device()
+            const counting = (vault: Device['vault']): Device['vault'] => ({
+                ...vault,
+                readBytes: async (path) => {
+                    reads.push(path)
+                    return await vault.readBytes(path)
+                },
+                forRun: () => counting(vault.forRun())
+            })
+            return { ...given, vault: counting(given.vault) }
+        }
+        const click = index.click(counted(), undefined, [TICKED])
+
+        const bytes = new Map<string, string>()
+        for (const path of [CANVAS, TICKED, CHANGED]) {
+            const read = await click.device.vault.readBytes(path)
+            bytes.set(path, new TextDecoder().decode(read))
+        }
+
+        expect(reads.sort()).toEqual([CHANGED, TICKED].sort())
+        for (const path of [CANVAS, TICKED, CHANGED]) {
+            expect(bytes.get(path)).toBe(await Bun.file(join(vault, path)).text())
+        }
     }, 60_000)
 
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
