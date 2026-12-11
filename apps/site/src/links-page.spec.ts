@@ -273,11 +273,12 @@ describe('page of a note whose link targets are not published', () => {
         expect(html).toContain(
             'Two definitions of one name: <span class="not-published">a note first</span> and <a href="https://garden.example/first">a site first</a>.'
         )
-        // The download link of the note (issue 137) and the alternate link of its head
-        // (issue 212) name a Markdown file; no other link may.
+        // The download links of the note (issue 137, the row of the header and the More
+        // sheet of a phone, issue 187) and the alternate link of its head (issue 212) name
+        // a Markdown file; no other link may.
         expect(
             html
-                .replace(/<a [^>]*data-markdown-download[^>]*>/gu, '')
+                .replace(/<a [^>]*data-(?:more-|markdown-)download[^>]*>/gu, '')
                 .replace(/<link rel="alternate" type="text\/markdown"[^>]*>/gu, '')
         ).not.toContain('.md"')
         expect(html).not.toContain('garden.example/second')

@@ -40,27 +40,20 @@ export function shareTargets(url: string, title: string): ShareTarget[] {
 
 /**
  * The part `share` of the shared script, the only code that reads
- * `navigator.share`. A menu (`data-menu`, a popover) opens under its button
+ * `navigator.share`. A menu (`data-menu`, a popover) opens from its button
  * (`popovertarget`), which says `aria-expanded`; the browser closes it with
  * Escape and gives the focus back to the button. A click on a link of a menu
  * closes it; an item with `data-proxy` also clicks the control that its
- * selector names (the More sheet of a phone). A scroll moves an open menu
- * with its button; a resize closes it. `data-copy` copies its address and says
- * so in its label. No comment goes inside the string: the shared file is not
- * minified, and its bytes count in its budget (R141).
+ * selector names (the More sheet of a phone). `data-copy` copies its address
+ * and says so in its label. The place of a menu is CSS (`components.css`). No
+ * comment goes inside the string: the shared file is not minified, and its
+ * bytes count in its budget (R141).
  */
 export const shareScript = `{
-    const menus = [...document.querySelectorAll('[data-menu]')]
-    const place = (menu, button) => {
-        const box = button.getBoundingClientRect()
-        menu.style.setProperty('--menu-top', box.bottom + 6 + 'px')
-        menu.style.setProperty('--menu-left', box.right + 'px')
-    }
-    for (const menu of menus) {
+    for (const menu of document.querySelectorAll('[data-menu]')) {
         const button = document.querySelector('[popovertarget="' + menu.id + '"]')
         menu.addEventListener('beforetoggle', (event) => {
-            if (event.newState === 'open') place(menu, button)
-            button.setAttribute('aria-expanded', String(event.newState === 'open'))
+            button.setAttribute('aria-expanded', event.newState === 'open')
         })
         menu.addEventListener('click', (event) => {
             const item = event.target.closest('[data-proxy], [data-sheet-button], a[href]')
@@ -69,14 +62,6 @@ export const shareScript = `{
             if (item.dataset.proxy) document.querySelector(item.dataset.proxy)?.click()
         })
     }
-    addEventListener('scroll', () => {
-        for (const menu of menus) {
-            if (menu.matches(':popover-open')) place(menu, document.querySelector('[popovertarget="' + menu.id + '"]'))
-        }
-    }, { passive: true })
-    addEventListener('resize', () => {
-        for (const menu of menus) if (menu.matches(':popover-open')) menu.hidePopover()
-    })
     const share = document.querySelector('[data-share]')
     if (share && navigator.share) {
         share.addEventListener('click', (event) => {
