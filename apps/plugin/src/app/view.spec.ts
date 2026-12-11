@@ -954,9 +954,9 @@ describe('the tree of folders of the lists (issue 235)', () => {
         await openView({ queue: TREE_QUEUE })
         listTab('Unchanged').click()
         expect(shownLines()).toEqual(['> Barn [3]', '> Pond [1]'])
-        // No check box on a folder whose notes have none: a blank of the same width.
+        // A list with no check box has no column of boxes: the names start after the fold.
         expect(folderRow('Barn').querySelector('input')).toBeNull()
-        expect(folderRow('Barn').querySelector('.vault-publish-box')).not.toBeNull()
+        expect(document.querySelector('.vault-publish-rows .vault-publish-box')).toBeNull()
         one('.vault-publish-folder[data-folder="Barn"] .vault-publish-folder-name').click()
         expect(shownLines()).toEqual(['v Barn [3]', '> Loft [1]', '  Hay', '  Straw', '> Pond [1]'])
         press(
@@ -1099,12 +1099,32 @@ describe('the tree of folders of the lists (issue 235)', () => {
         plugin.textContent = await readFile(STYLES, 'utf8')
         document.head.append(plugin)
         await openView({ queue: TREE_QUEUE })
-        listTab('Unchanged').click()
-        for (const selector of ['.vault-publish-box', '.vault-publish-fold']) {
-            expect(window.getComputedStyle(one(selector) as never).flexShrink).toBe('0')
-        }
         listTab('New').click()
+        expect(window.getComputedStyle(one('.vault-publish-fold') as never).flexShrink).toBe('0')
         const box = one('.vault-publish-row[data-path="Garden/Alpha.md"] input')
         expect(window.getComputedStyle(box as never).flexShrink).toBe('0')
+        // In the flat Unchanged, with no box at all, every path starts at the same place.
+        Array.from(document.querySelectorAll<HTMLElement>('.vault-publish-layout button'))
+            .find((button) => button.textContent === 'Flat')
+            ?.click()
+        listTab('Unchanged').click()
+        expect(document.querySelectorAll('.vault-publish-rows .vault-publish-row').length).toBe(4)
+        expect(document.querySelector('.vault-publish-rows .vault-publish-box')).toBeNull()
+    })
+
+    test('the confirmation of a large folder says how many more notes it marks, under the list of paths', async () => {
+        const many = Array.from({ length: 11 }, (_, index) => `Barn/Note ${String(index + 10)}.md`)
+        await openView({ queue: queueOf({ unchanged: many }) })
+        listTab('Unchanged').click()
+        one('.vault-publish-folder[data-folder="Barn"] .vault-publish-more').click()
+        shownMenu?.find((item) => item.title.startsWith('Remove this folder'))?.click()
+        const dialog = openedModal?.contentEl
+        const list = dialog?.querySelector('.vault-publish-dialog-list')
+        expect(list?.querySelectorAll('.vault-publish-name').length).toBe(8)
+        // Outside the list that scrolls, so it always shows, also on a phone.
+        const more = dialog?.querySelector('.vault-publish-more-paths')
+        expect(more?.textContent).toBe('and 3 more')
+        expect(list?.contains(more ?? null)).toBe(false)
+        expect(list?.nextElementSibling).toBe(more)
     })
 })

@@ -238,6 +238,7 @@
 }
 
 .vault-publish-more-paths {
+    margin-top: var(--size-4-1);
     color: var(--text-muted);
 }
 

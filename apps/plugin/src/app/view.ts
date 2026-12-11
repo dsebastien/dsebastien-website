@@ -291,6 +291,8 @@ export class PublicationCenterView extends ItemView {
     #tree: FolderTree | undefined
     /** The lines of the virtual list: the folders and the notes of the tree, or the flat rows. */
     #lines: TreeLine[] = []
+    /** True when a row of the list has a check box: else the list has no column of boxes (Unchanged). */
+    #hasBoxes = false
     /** A tree of folders or flat paths (issue 235), kept on the device. */
     #layout: ListLayout = 'tree'
     /** The folders that the author opened or closed, by list: the others keep their default. */
@@ -854,6 +856,7 @@ export class PublicationCenterView extends ItemView {
             this.#filtered = filtered
             this.#toggled.clear()
         }
+        this.#hasBoxes = this.#rows.some((row) => row.checkable)
         this.#tree = this.#layout === 'tree' ? folderTree(this.#shown) : undefined
         this.#renderSummary()
         this.#renderLines()
@@ -1162,7 +1165,10 @@ export class PublicationCenterView extends ItemView {
             this.#toggleFolder(folder.path)
         })
         if (folder.check === undefined) {
-            line.createSpan({ cls: 'vault-publish-box' })
+            // A blank keeps the column of the boxes, in a list that has one.
+            if (this.#hasBoxes) {
+                line.createSpan({ cls: 'vault-publish-box' })
+            }
         } else {
             const box = line.createEl('input', {
                 type: 'checkbox',
@@ -1354,7 +1360,7 @@ export class PublicationCenterView extends ItemView {
                 this.#changed()
                 center.choose((queue, choices) => toggleRow(queue, choices, row.path))
             })
-        } else {
+        } else if (this.#hasBoxes) {
             line.createSpan({ cls: 'vault-publish-box' })
         }
         const path = line.createEl('a', {
@@ -2337,8 +2343,9 @@ class FolderRemovalModal extends Modal {
         for (const path of paths.slice(0, FIRST_PATHS)) {
             list.createDiv({ cls: 'vault-publish-name', text: path, attr: { dir: 'auto' } })
         }
+        // Under the list that scrolls: it always shows, also on a phone.
         if (paths.length > FIRST_PATHS) {
-            list.createDiv({
+            contentEl.createDiv({
                 cls: 'vault-publish-more-paths',
                 text: `and ${(paths.length - FIRST_PATHS).toLocaleString()} more`
             })
