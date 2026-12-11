@@ -482,7 +482,7 @@ export class FactIndex {
     click(given: Device, tree: FileTree | undefined, fresh: Iterable<string>): Click {
         const always = new Set(fresh)
         const vault = clickVault(given.vault, tree, (path) => this.#clickEntry(path, always))
-        let last: CheckRecords | undefined
+        let last: { records: CheckRecords; copied: Copied } | undefined
         return {
             device: { ...given, vault },
             records: async (origin, fingerprintIgnored, also) => {
@@ -529,12 +529,17 @@ export class FactIndex {
                 for (const path of always) {
                     records.readFromText(path)
                 }
-                last = records
+                // What the records took from the index: learn() writes a
+                // path back only while its entry is still this one.
+                last = {
+                    records,
+                    copied: { data, notes: new Map(data.notes), files: new Map(data.files) }
+                }
                 return records
             },
             learn: () => {
                 if (last !== undefined) {
-                    this.#learn(last)
+                    this.#learn(last.records, last.copied)
                 }
             }
         }
@@ -552,14 +557,18 @@ export class FactIndex {
     }
 
     /** Takes the records of a click into the index: the facts of each note and file that it looked at, with the stat that it saw. */
-    #learn(records: CheckRecords): void {
+    #learn(records: CheckRecords, copied: Copied): void {
         const data = this.#data
-        if (data === undefined || data.origin !== records.place.origin) {
+        if (data === undefined || data !== copied.data || data.origin !== records.place.origin) {
             return
         }
         const kept = records.kept()
         for (const [path, record] of kept.notes) {
             const old = data.notes.get(path)
+            // An event during the click gave the note a newer entry: it stays.
+            if (old !== copied.notes.get(path)) {
+                continue
+            }
             if (old !== undefined && sameStat(old, record.stat) && old.facts === record.facts) {
                 continue
             }
@@ -568,6 +577,9 @@ export class FactIndex {
         }
         for (const [path, record] of kept.files) {
             const old = data.files.get(path)
+            if (old !== copied.files.get(path)) {
+                continue
+            }
             if (old !== undefined && sameStat(old, record.stat) && old.facts === record.facts) {
                 continue
             }
@@ -624,6 +636,13 @@ export class FactIndex {
             // The next check fills it again.
         }
     }
+}
+
+/** The entries of the index that the records of a click copied, with the data that held them. */
+interface Copied {
+    readonly data: IndexData
+    readonly notes: ReadonlyMap<string, IndexedNote>
+    readonly files: ReadonlyMap<string, IndexedFile>
 }
 
 /**

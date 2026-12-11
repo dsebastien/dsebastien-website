@@ -342,6 +342,28 @@ describe('the index of facts (issue 232, item 4b)', () => {
         )
     }, 120_000)
 
+    test('a click keeps the events that came in while it prepared: learn() does not write an older entry back', async () => {
+        await using stores = await makeTestStores()
+        const { device, index, guard } = await guardable(stores)
+        await Bun.sleep(RACY_MARGIN + 200)
+        const selection = { include: [RAIN] }
+        const click = index.click(device(), undefined, [RAIN])
+        await prepare(click.device, selection, RUN, { records: click.records })
+        // The author edits another note while the click prepares.
+        await guard()
+        click.learn()
+        await Bun.sleep(RACY_MARGIN + 200)
+        const next = index.click(device(), undefined, [RAIN])
+
+        const prepared = await prepare(next.device, selection, RUN, { records: next.records })
+
+        expect(index.note(SECOND)?.facts?.ignoreProperty).toBe(true)
+        expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
+        expect(prepared.stored.plan.forcedRemove).toEqual(
+            (await plan(device(), selection)).plan.forcedRemove
+        )
+    }, 120_000)
+
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
         await using stores = await makeTestStores()
         const { vault, device } = await checked(stores, async (first) => {
