@@ -1333,6 +1333,25 @@ describe('the note header of a note page in a browser', () => {
         await context.close()
     }, 30_000)
 
+    test('on a phone in the reader mode, closing the reader settings gives the focus to More', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}${pathOf(LONG)}`)
+        const more = page.getByRole('button', { name: 'More actions' })
+        await more.tap()
+        await page.locator('#more-sheet').getByRole('button', { name: 'Reader mode' }).tap()
+        await page.waitForFunction(() => document.documentElement.dataset['reader'] !== undefined)
+        await more.tap()
+        await page.locator('#more-sheet').getByRole('button', { name: 'Reader settings' }).tap()
+        await page.locator('[data-reader-panel]').waitFor({ state: 'visible' })
+
+        await page.keyboard.press('Escape')
+        await page.locator('[data-reader-panel]').waitFor({ state: 'hidden' })
+        expect(await focused(page)).toBe('More actions')
+        await context.close()
+    }, 30_000)
+
     test('on a desktop, the reader mode works from the row, and its settings button shows', async () => {
         const traffic = noTraffic()
         const context = await contextOf(traffic)

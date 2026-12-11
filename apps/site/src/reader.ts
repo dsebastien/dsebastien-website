@@ -190,6 +190,8 @@ export const readerScript = `{
     const toggles = [...document.querySelectorAll('[data-reader-toggle]')]
     const toggle = document.querySelector('[data-reader-toggle="band"]')
     const button = document.querySelector('[data-reader-settings]')
+    const more = document.querySelector('[data-more]')
+    const home = () => (!button?.offsetWidth && more?.offsetWidth ? more : button)
     const panel = document.querySelector('[data-reader-panel]')
     if (toggle && button && panel) {
         const steps = ${JSON.stringify(READER_STEPS)}
@@ -238,7 +240,7 @@ export const readerScript = `{
             const focused = inside(document.activeElement) || document.activeElement === document.body
             panel.hidden = true
             button.setAttribute('aria-expanded', 'false')
-            if (refocus && focused) button.focus({ preventScroll: true })
+            if (refocus && focused) home().focus({ preventScroll: true })
         }
         const turn = (on) => {
             const focused = inside(document.activeElement) || (toggles.includes(document.activeElement) && document.activeElement !== toggle)
@@ -275,7 +277,7 @@ export const readerScript = `{
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape' && !panel.hidden) {
                 event.preventDefault()
-                if (!inside(document.activeElement)) button.focus({ preventScroll: true })
+                if (!inside(document.activeElement)) home().focus({ preventScroll: true })
                 close()
                 return
             }
