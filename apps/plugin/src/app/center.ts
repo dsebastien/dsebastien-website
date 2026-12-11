@@ -156,8 +156,11 @@ import type { Destination } from './destination.ts'
 export interface CenterHost {
     /** The device of the settings. It throws with a message that names the missing setting. */
     device(): Device
-    /** Pulls the content store into the copy (`pullContentStore`). */
-    pull(): Promise<void>
+    /**
+     * Pulls the content store into the copy (`pullContentStore`). With `to`,
+     * it moves the copy to exactly that commit of its last fetch, with no fetch.
+     */
+    pull(to?: string): Promise<void>
     now(): Date
     /**
      * The milliseconds of a clock that only goes forward, for the pace of the
@@ -3891,9 +3894,9 @@ export class PublicationCenter {
                 }
                 refused += 1
                 // The state of the other device is used only when the tool
-                // sealed it (rule 21): the copy moves after that check only.
-                await checkFetchedState(device)
-                await this.host.pull()
+                // sealed it (rule 21): the copy moves to the commit that was
+                // checked, never to one that a later fetch would bring.
+                await this.host.pull(await checkFetchedState(device))
                 continue
             }
             done.pushed = true

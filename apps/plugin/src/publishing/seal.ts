@@ -256,7 +256,8 @@ export type StoreDifference = {
 /** The result of the check of the seal. */
 export type SealCheck =
     | { readonly status: 'empty' }
-    | { readonly status: 'sealed' }
+    /** `head`: the commit that the check found sealed, the first of the history it read. */
+    | { readonly status: 'sealed'; readonly head: string }
     | { readonly status: 'differs'; readonly difference: StoreDifference }
 
 /**
@@ -326,7 +327,7 @@ export async function checkSeal(
         (mark === undefined || mark === found.id || (await store.descends(found.id, mark)))
     ) {
         if (stateDigest(found.files) === stateDigest(headFiles)) {
-            return { status: 'sealed' }
+            return { status: 'sealed', head: head.id }
         }
         return {
             status: 'differs',

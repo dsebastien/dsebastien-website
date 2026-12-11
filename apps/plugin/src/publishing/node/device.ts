@@ -2163,19 +2163,24 @@ export function nodeDevice(options: {
 /**
  * Pulls the content store into the copy: exactly `git pull --ff-only origin
  * main`, on a click of the author when another device published first
- * (decision R67). The tool never pulls by itself (R46). It takes the lock of
- * the device for the pull, refuses while another run holds it or while the
- * run journal of a publication that stopped halfway is there, and a pull that
- * is not a fast-forward stops with the message of git.
+ * (decision R67). The plugin pulls by itself in one case only (R46 as amended
+ * by the author on 2026-12-11, issue 232): after a push of a click that the
+ * content store refused, on a state whose seal the click checked, and then to
+ * exactly that commit (`to`): `git merge --ff-only <to>`, with no fetch. It
+ * takes the lock of the device for the pull, refuses while another run holds
+ * it or while the run journal of a publication that stopped halfway is there,
+ * and a pull that is not a fast-forward stops with the message of git.
  *
  * @param options.contentStore the folder of the copy of the content store
  * @param options.git the git program; by default `git` of the path of the system
+ * @param options.to the commit of the last fetch to move the copy to, with no fetch
  */
 export async function pullContentStore(options: {
     /** The longest wait for the pull, in milliseconds (`PUSH_LIMIT`). */
     limit?: number
     contentStore: string
     git?: string
+    to?: string
 }): Promise<void> {
     const local = folderLocalStore(options.contentStore)
     // The lock of the device holds the copy for the pull: no run of another
@@ -2204,9 +2209,13 @@ export async function pullContentStore(options: {
             )
         }
         const program = options.git ?? 'git'
+        const command =
+            options.to === undefined
+                ? ['pull', '--quiet', '--ff-only', 'origin', 'main']
+                : ['merge', '--quiet', '--ff-only', options.to]
         try {
             await endsWithin(
-                run(program, [...GIT_OPTIONS, 'pull', '--quiet', '--ff-only', 'origin', 'main'], {
+                run(program, [...GIT_OPTIONS, ...command], {
                     cwd: options.contentStore,
                     env: gitEnvironment()
                 }),
@@ -2222,7 +2231,7 @@ export async function pullContentStore(options: {
                     ? error.stderr.trim()
                     : ''
             throw new Error(
-                `git pull --ff-only origin main failed in ${options.contentStore} (${program}): ${stderr === '' ? codeOf(error) : stderr}`,
+                `git ${command.filter((one) => one !== '--quiet').join(' ')} failed in ${options.contentStore} (${program}): ${stderr === '' ? codeOf(error) : stderr}`,
                 { cause: error }
             )
         }

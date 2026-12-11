@@ -240,7 +240,11 @@ export class VaultPublishPlugin extends Plugin {
             },
             // Where a publication goes, for the view (issue 154).
             destination: () => destinationOf(loadSettings(this.app)),
-            pull: () => pullContentStore(pullOptionsOf(loadSettings(this.app))),
+            pull: (to) =>
+                pullContentStore({
+                    ...pullOptionsOf(loadSettings(this.app)),
+                    ...(to === undefined ? {} : { to })
+                }),
             // The deploy of the site after a push (issue 32), as a child
             // process in the clean clone of the site code of this device.
             deploy: (kind, signal) => {

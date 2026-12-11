@@ -1626,20 +1626,24 @@ async function staleRecords(device: Device, computed: Computed): Promise<Set<str
  * After a push that the content store refused because it moved (issue 232,
  * item 4b): fetches the content store and makes sure that the state that
  * another device pushed is sealed (R104, rule 21), before the click moves the
- * copy there with a pull. It throws `SealDiffers` when it is not: the copy
- * stays where it was, and the author decides.
+ * copy there. It gives the commit that it checked: the copy moves to exactly
+ * that one, with no second fetch, so a state that arrives after the check is
+ * never taken unchecked. It throws `SealDiffers` when it is not sealed: the
+ * copy stays where it was, and the author decides. It gives nothing when the
+ * store has no fetched history to check.
  */
-export async function checkFetchedState(given: Device): Promise<void> {
+export async function checkFetchedState(given: Device): Promise<string | undefined> {
     const device = forRun(given)
     await device.store.verify('must')
     const fetched = device.store.fetchedSealed
     if (fetched === undefined) {
-        return
+        return undefined
     }
     const checked = await checkSeal(fetched, await sealKey(device))
     if (checked.status === 'differs') {
         throw new SealDiffers(checked.difference)
     }
+    return checked.status === 'sealed' ? checked.head : undefined
 }
 
 /**

@@ -7839,6 +7839,44 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         expect(warnings.some((text) => text.includes(`confirm-state --head ${theirs}`))).toBe(true)
     }, 120_000)
 
+    test('the copy moves to the head whose seal the click checked, not to a head that came after the check (S3)', async () => {
+        await using stores = await makeTestStores()
+        const heads: string[] = []
+        let later = ''
+        const { copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
+            pull: async (to) => {
+                // Another publication, not sealed, arrives after the check of the seal.
+                const other = join(stores.root, 'other-device')
+                await rm(join(copy, '.git', 'hooks', 'pre-push'), { force: true })
+                if (later === '') {
+                    await writeFile(join(other, 'notes', 'Later.md'), 'A later note\n')
+                    await git('-C', other, 'add', '--', 'notes/Later.md')
+                    await git('-C', other, 'commit', '--quiet', '--message', 'A later publication')
+                    await git('-C', other, 'push', '--quiet', 'origin', 'HEAD:main')
+                    later = await git('-C', other, 'rev-parse', 'HEAD')
+                }
+                await pullContentStore({ contentStore: copy, ...(to === undefined ? {} : { to }) })
+                heads.push(await git('-C', copy, 'rev-parse', 'HEAD'))
+            }
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const theirs = await anotherDevicePushesFirst(stores, copy)
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.publish()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(heads[0]).toBe(theirs)
+        expect(heads).not.toContain(later)
+        expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(later)
+        // The later state is not sealed: the next refused push stops there (rule 21).
+        expect(center.state.error).toBeDefined()
+    }, 120_000)
+
     test('four refused pushes in a row give one plain line, and the ticks stay (S3)', async () => {
         await using stores = await makeTestStores()
         const pushes = { tried: 0 }
