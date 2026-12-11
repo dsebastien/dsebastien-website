@@ -1188,9 +1188,6 @@
    the font of the site: a serif text can be a little wider or narrower). */
 :root[data-reader] {
     --reader-size: 1.125rem;
-    /* The text size over 1rem: a character of the text is as many times as wide
-       as one at 1rem, so the related content can take the width of the text. */
-    --reader-scale: 1.125;
     --reader-leading: 1.75;
     --reader-width: 72ch;
 }
@@ -1201,7 +1198,16 @@
 }
 
 :root[data-reader] :is([data-folder-canvases], [data-related], [data-backlinks]) {
-    max-width: calc(var(--reader-width) * var(--reader-scale));
+    /* The size of the text, so that a width in characters is the width of the
+       text in every browser; their content keeps its own size. */
+    font-size: var(--reader-size);
+    max-width: var(--reader-width);
+}
+
+:root[data-reader]
+    :is([data-folder-canvases], [data-related], [data-backlinks])
+    > :not(.section-title) {
+    font-size: 1rem;
 }
 
 /* The button of the settings has its place only in the reader mode, and the
@@ -1267,22 +1273,18 @@
 /* One rule for each step of `READER_STEPS`; the default of each is above. */
 :root[data-reader][data-reader-size='16'] {
     --reader-size: 1rem;
-    --reader-scale: 1;
 }
 
 :root[data-reader][data-reader-size='20'] {
     --reader-size: 1.25rem;
-    --reader-scale: 1.25;
 }
 
 :root[data-reader][data-reader-size='22'] {
     --reader-size: 1.375rem;
-    --reader-scale: 1.375;
 }
 
 :root[data-reader][data-reader-size='24'] {
     --reader-size: 1.5rem;
-    --reader-scale: 1.5;
 }
 
 :root[data-reader][data-reader-leading='1.5'] {
