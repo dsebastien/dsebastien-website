@@ -97,7 +97,9 @@ import {
     edit,
     guards,
     plan,
+    prepare,
     publish,
+    publishPrepared,
     PublicationNotKnown,
     rejectProposal,
     settle,
@@ -111,6 +113,7 @@ import {
 import type {
     EditOptions,
     EditRequest,
+    Prepared,
     ProposalReview,
     PublicationReport,
     Run,
@@ -135,6 +138,7 @@ import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
 import { FactIndex } from './fact-index.ts'
+import type { Click, IndexStat } from './fact-index.ts'
 import type { RefreshOwed } from './settings.ts'
 import type { Destination } from './destination.ts'
 
@@ -220,6 +224,14 @@ export interface CenterHost {
      * Without it, there is no background retry.
      */
     later?(ms: number, run: () => void): () => void
+    /**
+     * The size and the time of a file of the vault from the file tree of
+     * Obsidian, with no read of the disk, or `undefined` when Obsidian does
+     * not know it as this vault path (issue 232, item 4b): the click on
+     * Publish compares them with the index of facts. Without it, the vault
+     * of the device gives them.
+     */
+    files?(path: string): IndexStat | undefined
     /** True while the publication center is open. Without it, it counts as open. */
     viewOpen?(): boolean
     /** The time limit of the deploy in the settings, in minutes: the slow warning of a step with no history waits for it. */
@@ -2527,7 +2539,11 @@ export class PublicationCenter {
      * (issue 224), with one plain line each: an edit after the check, whose
      * event can come late or never.
      */
-    async #brokenTicks(queue: PublicationQueue, choices: Choices): Promise<Map<string, string>> {
+    async #brokenTicks(
+        queue: PublicationQueue,
+        choices: Choices,
+        vault: Device['vault']
+    ): Promise<Map<string, string>> {
         const { edits, guardedEntries, openHashes } = this.#state
         const plan = planOfChoices(queue, choices, edits ?? [], guardedEntries ?? [], openHashes)
         const known = choices.blocked ?? new Map<string, string>()
@@ -2537,12 +2553,6 @@ export class PublicationCenter {
             ...[...this.#moved].filter(([, ticks]) => ticks.publish).map(([path]) => path)
         ].filter((path) => !known.has(path))
         if (paths.length === 0) {
-            return new Map()
-        }
-        let vault: Device['vault']
-        try {
-            vault = this.host.device().vault
-        } catch {
             return new Map()
         }
         return await this.#blockedOf(vault, sortByCodePoint([...new Set(paths)]))
@@ -3724,9 +3734,19 @@ export class PublicationCenter {
         }
         // The choices of the click, when the removals of the click ran first (issue 224).
         const clicked = atClick === undefined ? this.#state.choices : reconcile(queue, atClick)
+        // The publication that follows a run takes only the renames of the
+        // rows that the author changed during it (issue 224).
+        const moved = new Map(
+            [...this.#moved].filter(([path]) => only === undefined || only.paths.has(path))
+        )
+        // The click reads only the ticked notes (issue 232, item 4b): the
+        // facts of the other notes come from the index of facts, and each
+        // ticked note is read once.
+        const click = await this.#click(clicked, moved)
+        const device = click?.device ?? this.#device()
         // A ticked note whose properties the build cannot read at the click
         // is left out with one plain line; the others go (issue 224).
-        const brokenAtClick = await this.#brokenTicks(queue, clicked)
+        const brokenAtClick = await this.#brokenTicks(queue, clicked, device.vault)
         const choices =
             brokenAtClick.size === 0
                 ? clicked
@@ -3750,11 +3770,6 @@ export class PublicationCenter {
             guardedEntries ?? [],
             openHashes
         )
-        // The publication that follows a run takes only the renames of the
-        // rows that the author changed during it (issue 224).
-        const moved = new Map(
-            [...this.#moved].filter(([path]) => only === undefined || only.paths.has(path))
-        )
         const movedFrom = new Set(this.#movedFrom)
         // A note that the build cannot read never goes, also through a rename (issue 224).
         const first = withoutBlocked(
@@ -3762,7 +3777,6 @@ export class PublicationCenter {
             new Set(choices.blocked?.keys() ?? [])
         )
         const ticked = tickedOf(expected, first, moved)
-        const device = this.#device()
         // A push of an earlier run whose result was not known is settled
         // first (issue 224): when it arrived, it is done, and its deploy
         // starts.
@@ -3775,12 +3789,14 @@ export class PublicationCenter {
         const tries = { left: CLICK_PLANS }
         let started = false
         for (;;) {
-            const { stored, selection, left } = await this.#planAtClick(
+            const { prepared, selection, left } = await this.#planAtClick(
                 device,
                 first,
                 ticked,
-                tries
+                tries,
+                click
             )
+            const { stored } = prepared
             left.unshift(...unreadable)
             left.push(...(await this.#gone(ticked, stored, left, movedFrom)))
             const leftOut = left.map((one) => one.text)
@@ -3812,7 +3828,7 @@ export class PublicationCenter {
                 report = await this.#pushing(
                     device,
                     () =>
-                        publish(device, stored.id, {
+                        publishPrepared(device, prepared, {
                             time: canonicalTime(this.host.now()),
                             device: this.host.deviceName,
                             face: 'plugin'
@@ -4569,17 +4585,23 @@ export class PublicationCenter {
         device: Device,
         first: NormalSelection,
         ticked: Ticked,
-        tries: { left: number }
-    ): Promise<{ stored: StoredPlan; selection: NormalSelection; left: LeftOut[] }> {
+        tries: { left: number },
+        click: Click | undefined
+    ): Promise<{ prepared: Prepared; selection: NormalSelection; left: LeftOut[] }> {
         let selection = first
         const left: LeftOut[] = []
         // The holds that the vault refused: a note that comes back is no
         // change that a hold solves.
         const refusedHolds = new Set<string>()
         for (;;) {
-            let stored: StoredPlan
+            let prepared: Prepared
             try {
-                stored = await plan(device, selection, this.#pluginRun())
+                prepared = await prepare(
+                    device,
+                    selection,
+                    this.#pluginRun(),
+                    click === undefined ? {} : { records: click.records }
+                )
             } catch (error) {
                 if (!(error instanceof SelectionError)) {
                     throw error
@@ -4602,6 +4624,7 @@ export class PublicationCenter {
                 }
                 continue
             }
+            const { stored } = prepared
             // A note that the author did not tick waits for the next publication.
             const unticked = [...stored.plan.publish, ...stored.plan.update].filter(
                 (path) => !ticked.notes.has(path)
@@ -4650,8 +4673,40 @@ export class PublicationCenter {
                     UNTICKED
                 )
             }
-            return { stored, selection, left }
+            // The index takes what the click read (issue 232).
+            click?.learn()
+            return { prepared, selection, left }
         }
+    }
+
+    /**
+     * What a click takes from the index of facts (issue 232, item 4b), or
+     * `undefined` when the device keeps none: the ticked notes, at their
+     * paths now, are always read.
+     */
+    async #click(
+        choices: Choices,
+        moved: ReadonlyMap<string, MovedTicks>
+    ): Promise<Click | undefined> {
+        const index = await this.#loadedIndex()
+        if (index === undefined) {
+            return undefined
+        }
+        await this.#indexEvents
+        const { queue, edits, guardedEntries, openHashes } = this.#state
+        const ticks =
+            queue === undefined
+                ? undefined
+                : planOfChoices(queue, choices, edits ?? [], guardedEntries ?? [], openHashes)
+        const fresh = [
+            ...(ticks?.publish ?? []),
+            ...(ticks?.update ?? []),
+            ...choices.include,
+            ...choices.pair.flatMap((pairing) => [pairing.from, pairing.to]),
+            ...choices.unpublish,
+            ...moved.keys()
+        ]
+        return index.click(this.#device(), this.host.files?.bind(this.host), fresh)
     }
 
     /**

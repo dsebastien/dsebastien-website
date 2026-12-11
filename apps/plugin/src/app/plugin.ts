@@ -193,6 +193,13 @@ export class VaultPublishPlugin extends Plugin {
             // The size and the time of a note, read the same way for an
             // event and for a write of a run (issue 106).
             stat: (path) => this.#statOf(path),
+            // The size and the time of a file from the file tree of Obsidian,
+            // with no read of the disk: the click compares them with the index
+            // of facts (issue 232). None for a twin or a path that Obsidian changes.
+            files: (path) => {
+                const file = this.#fileOf(path)
+                return file === null ? undefined : { size: file.stat.size, mtime: file.stat.mtime }
+            },
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
             // The background retry of a check while Obsidian indexes the notes (issue 219).

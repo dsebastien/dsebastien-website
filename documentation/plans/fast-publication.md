@@ -312,7 +312,7 @@ Also decided: before any build work, a small prototype proves that Astro renders
 The path of a click, decided by the author on 2026-12-08: read the run journal, read only the ticked notes from Obsidian at the click (R140) with the guards and the link names from the index of facts, write one sealed commit and push it; the push is the conditional write. Target: a click on Publish of a few notes reaches the push in under 15 s on a vault of 21,000 notes. The slices, in order:
 
 1. S1, the index of facts: per note its size, its time, the facts of its text and its note type. A check fills it, the events of Obsidian keep it up to date, the device keeps it with the copy (`apps/plugin/src/app/fact-index.ts`). Built.
-2. S2, the click with no scan: the run journal, then only the ticked notes, the guards and the link names from the index. No scan of the vault and no fetch before the write.
+2. S2, the click with no scan: the run journal, then only the ticked notes, the guards and the link names from the index. No scan of the vault and no fetch before the write (`prepare` and `publishPrepared` of `tool.ts`). Built.
 3. S3, the push as the conditional write: on a refused push, fetch, make sure that the seal is valid, prepare the same ticks again and push again, up to 3 times with no message; after that, one plain line, and the ticks stay. The step "lock, recover, scan again" goes.
 4. S4: no full check after a run.
 5. S5: a settings change (issue 220) with no scan.

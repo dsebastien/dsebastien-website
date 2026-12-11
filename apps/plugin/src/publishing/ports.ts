@@ -136,6 +136,14 @@ export type Recovery = 'pushed' | 'undone'
 export class PushNotKnown extends Error {}
 
 /**
+ * The content store moved under a publication (issue 232, item 4b): another
+ * device pushed first, so git refused the push, or the copy is no longer at
+ * the commit that the preparation read. Nothing of the run stays: the click
+ * prepares the same publication again on top of the other one.
+ */
+export class StoreMoved extends Error {}
+
+/**
  * A confirmation of the state whose push has no known result (issue 224). It
  * has no run journal, so its commit was taken back: the author confirms
  * again, and when it arrived, the next run asks for a pull first.

@@ -76,7 +76,7 @@ import {
 } from './plan.ts'
 import type { NormalSelection, PublicationPlan, Selection } from './plan.ts'
 import { hasListToRefresh, listsNotRefreshed, liveQueries } from './frozen.ts'
-import { PushNotKnown } from './ports.ts'
+import { PushNotKnown, StoreMoved } from './ports.ts'
 import type {
     Device,
     Fetch,
@@ -327,6 +327,16 @@ export interface StateOptions {
      * `none`: every file is read. By default, the stored state of the device.
      */
     readonly stored?: StoredState | 'none'
+    /**
+     * The file records of a click on Publish (issue 232, item 4b): from the
+     * index of facts of the plugin, for the content store and the list of
+     * the fingerprint that the run reads. `undefined` from it: the records
+     * of the stored state.
+     */
+    readonly records?: (
+        origin: string,
+        fingerprintIgnored: readonly string[]
+    ) => Promise<CheckRecords | undefined>
 }
 
 /** The state of the device that the queue is computed from. */
@@ -405,10 +415,13 @@ async function readState(
     parseWithdrawn(await device.store.read(WITHDRAWN_FILE))
     // The state of the copy is trusted only when a commit of the tool sealed it (R104).
     await refuseUnsealed(device)
+    const fingerprintIgnored = configuration.fingerprintIgnoredProperties
+    const given =
+        origin === undefined ? undefined : await options.records?.(origin, fingerprintIgnored)
     const stored =
         state === undefined || origin === undefined
             ? undefined
-            : { state, records: state.records(origin, configuration.fingerprintIgnoredProperties) }
+            : { state, records: given ?? state.records(origin, fingerprintIgnored) }
     const { entries: manifest, hash: manifestHash } = await manifestOf(
         device,
         head,
@@ -1023,7 +1036,7 @@ interface NoteTexts {
 }
 
 /** A plan with everything that its publication needs. */
-interface Computed {
+export interface Computed {
     readonly plan: PublicationPlan
     /** The attachments that the publication of the plan takes off the site (issue 135). */
     readonly attachmentsRemoved: readonly RemovedAttachment[]
@@ -1228,13 +1241,14 @@ async function recordFor(
  * selection names or that it takes away, has other bytes than the scan took
  * for it: the scan took them from a file record that is not the file of now.
  */
-async function recordsDiffer(device: Device, computed: Computed): Promise<boolean> {
+async function recordsDiffer(device: Device, computed: Computed, holds = true): Promise<boolean> {
     const { scan, selection, plan } = computed
     // The notes that the selection names and the notes that the plan takes
-    // away: their decisions come from their bytes too.
+    // away: their decisions come from their bytes too. A click leaves its
+    // holds out (issue 232): it writes nothing of a held note.
     const named = new Set([
         ...selection.include,
-        ...selection.hold,
+        ...(holds ? selection.hold : []),
         ...selection.remove,
         ...selection.pair.flatMap((pairing) => [pairing.from, pairing.to]),
         ...plan.remove,
@@ -1449,11 +1463,24 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
     if (run !== undefined) {
         checkRun(run)
     }
+    await recoverBeforePlan(device, run)
+    const normal = normalSelection(selection)
+    // The copy was just fetched: the second scan reads it as it is.
+    return (
+        await refreshedPlan(device, (again) =>
+            recordFor(device, () => normal, again ? 'none' : 'try')
+        )
+    ).stored
+}
+
+/**
+ * Puts back a publication that stopped halfway, before a plan: its files
+ * are put back with the lock, so that no publication starts in the middle.
+ * The lock names the run, as the lock of a publication does, so the author
+ * can tell whether a restart came after it (issue 107).
+ */
+async function recoverBeforePlan(device: Device, run: Run | undefined): Promise<void> {
     await refuseWhenLocked(device)
-    // A publication that stopped halfway left files in the copy: they are put
-    // back first, with the lock, so that no publication starts in the middle.
-    // The lock names the run, as the lock of a publication does, so the
-    // author can tell whether a restart came after it (issue 107).
     if ((await readJournal(device))?.step === 'write') {
         const holder: LockHolder =
             run === undefined
@@ -1461,17 +1488,23 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
                 : { command: 'plan', device: run.device, face: run.face, time: run.time }
         await withLock(device, holder, (ownLock) => recover(device, ownLock))
     }
-    const normal = normalSelection(selection)
-    let computed = await recordFor(device, () => normal, 'try')
+}
+
+/**
+ * The plan of a selection, stored on the device, after the refresh of the
+ * lists of its notes (PUB-35, R71): when the refresh wrote a note, the plan
+ * is computed again (`again`), so the record holds the refreshed text
+ * (PUB-92). Only the notes with a list to refresh (rule 4) are asked: a
+ * first publication of every note asks far fewer. A note with a twin is not
+ * asked: Obsidian can refresh the twin (R72), also a file of the deny list,
+ * which the scan does not read, or another file (issue 115).
+ */
+async function refreshedPlan(
+    device: Device,
+    compute: (again: boolean) => Promise<Computed>
+): Promise<{ stored: StoredPlan; computed: Computed }> {
+    let computed = await compute(false)
     const { reached } = computed
-    // The lists of the notes of the plan are refreshed before the plan is
-    // final (PUB-35, R71): when the refresh wrote a note, the plan is
-    // computed again, so the record holds the refreshed text (PUB-92).
-    // Only the notes with a list to refresh (rule 4) are asked: a first
-    // publication of every note asks far fewer.
-    // A note with a twin is not asked: Obsidian can refresh the twin (R72),
-    // also a file of the deny list, which the scan does not read, or another
-    // file (issue 115).
     const twins = computed.scan.twins
     const paths = sortByCodePoint(
         [...computed.plan.publish, ...computed.plan.update].filter((path) => {
@@ -1493,13 +1526,12 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
     if (device.lists !== undefined && paths.length > 0) {
         refresh = await device.lists.refresh(paths)
         if (refresh.wrote) {
-            // The copy was just fetched: the second scan reads it as it is.
-            computed = await recordFor(device, () => normal, 'none')
+            computed = await compute(true)
         }
     }
     const lists = listsOfPlan(computed, refresh.refreshed)
     const problems = new Map(refresh.problems.map((one) => [one.path, one.message]))
-    return {
+    const stored: StoredPlan = {
         id: await store(device, computed),
         plan: computed.plan,
         attachmentsRemoved: computed.attachmentsRemoved,
@@ -1523,6 +1555,96 @@ export async function plan(given: Device, selection: Selection, run?: Run): Prom
         listsRefreshed: sortByCodePoint([...refresh.written.keys()]),
         refreshProblems: refresh.problems
     }
+    return { stored, computed }
+}
+
+/** A publication of a click on Publish, prepared (issue 232, item 4b): its plan, stored on the device, and what its write needs. */
+export interface Prepared {
+    readonly stored: StoredPlan
+    /** The commit of the copy that the preparation read: the write stops when the copy moved since. */
+    readonly head: string | undefined
+    readonly computed: Computed
+}
+
+/** The options of a click on Publish (issue 232, item 4b). */
+export interface ClickOptions {
+    /** The file records of the notes that the click does not read: from the index of facts of the plugin. */
+    readonly records?: StateOptions['records']
+}
+
+/**
+ * Prepares the publication of a click on Publish (issue 232, item 4b): the
+ * run journal first (a publication that stopped halfway is put back), then
+ * the plan of the selection from the copy as it is, with no fetch, and from
+ * the file records of `options` for the notes that it does not read. A note
+ * that the plan writes or takes away is decided from its bytes (R121): when
+ * one of them differs from its record, the plan is made again from a read of
+ * every note. The push of `publishPrepared` is the conditional write: the
+ * content store refuses it when it moved.
+ */
+export async function prepare(
+    given: Device,
+    selection: Selection,
+    run: Run,
+    options: ClickOptions = {}
+): Promise<Prepared> {
+    const device = forRun(given)
+    checkRun(run)
+    await recoverBeforePlan(device, run)
+    const normal = normalSelection(selection)
+    let head: string | undefined
+    const compute = async (again: boolean): Promise<Computed> => {
+        // After a refresh that wrote a note, the vault of a new run reads it again.
+        const runDevice = again ? forRun(given) : device
+        const state = await readState(
+            runDevice,
+            'none',
+            options.records === undefined ? {} : { records: options.records }
+        )
+        const computed = await recordOf(runDevice, () => normal, state)
+        if (options.records !== undefined && (await recordsDiffer(runDevice, computed, false))) {
+            const full = await readState(runDevice, 'none', { stored: 'none' })
+            head = full.head
+            return await recordOf(runDevice, () => normal, full)
+        }
+        head = state.head
+        return computed
+    }
+    const { stored, computed } = await refreshedPlan(device, compute)
+    return { stored, head, computed }
+}
+
+/**
+ * Writes a publication that `prepare` made (issue 232, item 4b), with the
+ * lock of the device: no scan again. A run that stopped halfway since is put
+ * back first; when the copy is no longer at the commit that the preparation
+ * read, nothing is written (`StoreMoved`). Then the journal, the files, the
+ * sealed commit and its push, as `publish` writes a plan.
+ */
+export async function publishPrepared(
+    given: Device,
+    prepared: Prepared,
+    run: Run
+): Promise<PublicationReport> {
+    const device = forRun(given)
+    checkRun(run)
+    const holder: LockHolder = {
+        command: 'publish',
+        device: run.device,
+        face: run.face,
+        time: run.time
+    }
+    return await withLock(device, holder, async (ownLock) => {
+        const owed = (await recover(device, ownLock))?.step === 'correct'
+        if ((await device.store.head()) !== prepared.head) {
+            throw new StoreMoved(
+                'the copy of the content store moved since the publication was prepared'
+            )
+        }
+        // Only the author lets an agent take an entry away (rule 10).
+        refuseUnaccepted(prepared.computed.plan, prepared.computed.selection, run.face)
+        return await applyCurrent(device, prepared.stored.id, run, ownLock, owed, prepared.computed)
+    })
 }
 
 /** The two lists of the frozen lists of a plan (rules 5 and 6 of "The frozen lists of a note"). */

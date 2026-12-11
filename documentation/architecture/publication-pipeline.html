@@ -1088,23 +1088,24 @@
                     phase: 'publish',
                     lane: 'plugin',
                     title: 'Make the plan of the ticks at the click',
-                    sub: '1 to 3 full scans per plan; a refused tick is left out',
+                    sub: 'Only the ticked notes are read; no fetch; a refused tick is left out',
                     t: { kind: 'unknown' },
-                    flags: ['repeat', 'rust'],
-                    what: 'Each plan: a full scan with a fetch ("try"), with the stored state. If the named or planned notes differ from their records, a second full scan with no stored state (every file read). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, a third full scan. Then every planned note and its attachments are read and hashed in full, cleaned, and get their fingerprint. A ticked path that the vault no longer allows (a guard now, no note of the vault any more, a name that the site or Obsidian cannot take) is left out with one plain line, and the plan is made again. A changed note that the plan adds and that the author did not tick is held for the next publication, and the plan is made again (at most 8 such preparations per click, CLICK_PLANS). A ticked note deleted before the click is left out with one plain line; a ticked published note that a guard now takes away gets a line too, and leaves the site as a forced removal. A plan that still names a note that the author did not tick stops the publication; when no ticked note can go, nothing is published. The report lists the left-out notes under "Not published".',
-                    why: 'R140 (issue 223): the ticks decide, with the text of the click; this replaced the stop on a plan that is not the plan of the label. Rule 19: nothing leaves the site for a deleted ticked note. Rule 4: the forced removals. Rule 23: plain words. Rule 17: the plan is a parity output.',
+                    flags: ['rust'],
+                    what: 'Issue 232, item 4b (S2): reads the run journal (a publication that stopped halfway is put back), then the plan of the ticks from the copy as it is, with no fetch. The facts of every note that is not ticked (the guards, the link names, the hashes, the note type) come from the index of facts while its size and time are the ones of the file tree of Obsidian; each ticked note is read once, at the click (the check of its properties, the scan and the read of the plan share the read). A note that the plan writes or takes away with other bytes than its record makes the plan again from a read of every note (R121). The Dataview Serializer refreshes the lists of the planned notes that have one; if it wrote something, the plan is made again. A ticked path that the vault no longer allows (a guard now, no note of the vault any more, a name that the site or Obsidian cannot take) is left out with one plain line, and the plan is made again. A changed note that the plan adds and that the author did not tick is held for the next publication, and the plan is made again (at most 8 such preparations per click, CLICK_PLANS). A ticked note deleted before the click is left out with one plain line.',
+                    why: 'R140 (issue 223): the ticks decide, with the text of the click. Issue 232, item 4b: no scan of the vault and no fetch before the write. Rule 19: nothing leaves the site for a deleted ticked note. Rule 4: the forced removals. Rule 23: plain words. Rule 17: the plan is a parity output.',
                     code: [
-                        'apps/plugin/src/app/center.ts, #planAtClick (lines 3071-3158), leaveOut (lines 790-830), #gone (lines 3168-3194), CLICK_PLANS (line 703)',
-                        'apps/plugin/src/publishing/tool.ts, plan (lines 1360-1439), recordFor (lines 1111-1137), recordsDiffer (lines 1144-1178), serializer refresh (lines 1388-1412), recordOf (lines 1181-1341), readNotes (lines 983-1025)',
-                        'apps/plugin/src/publishing/plan.ts, SelectionRefusal and SelectionError (lines 90-105), computePlan (line 214), planWithSizes (line 549)',
-                        'apps/plugin/src/publishing/clean.ts, cleanNote (lines 62-64)',
-                        'apps/plugin/src/app/view.ts, "Not published" in the report (line 1576)'
+                        'apps/plugin/src/app/center.ts, #publishOnce, #click, #planAtClick, leaveOut, #gone, CLICK_PLANS',
+                        'apps/plugin/src/app/fact-index.ts, click, clickVault',
+                        'apps/plugin/src/publishing/tool.ts, prepare, refreshedPlan, recordOf, recordsDiffer, readNotes',
+                        'apps/plugin/src/publishing/plan.ts, SelectionRefusal and SelectionError, computePlan, planWithSizes',
+                        'apps/plugin/src/publishing/clean.ts, cleanNote',
+                        'apps/plugin/src/app/view.ts, "Not published" in the report'
                     ],
-                    reads: 'The whole vault tree, GitHub (fetch), the planned notes and their attachments in full.',
+                    reads: 'The run journal, the copy, the ticked notes and their attachments in full, the index of facts, the file tree of Obsidian (the listing of the folders still comes from the disk).',
                     writes: 'The stored plan (a sha256 of the record) in the copy.',
                     scratch:
-                        'One to three full scans of the vault and a fetch per plan, a few seconds after the check that made the lists. Each tick left out and each note held makes one more plan.',
-                    rust: 'cli/src/tool.rs, plan (line 1045), record_for (line 544); cli/src/plan.rs, compute_plan (line 230); cli/src/clean.rs, clean_note (line 54), fingerprint_of (line 46). The CLI leaves nothing out by itself: a refused path stops its plan.'
+                        'The listing of the folders of the vault. Each tick left out and each note held makes one more plan.',
+                    rust: 'cli/src/tool.rs, plan (line 1045), record_for (line 544); cli/src/plan.rs, compute_plan (line 230); cli/src/clean.rs, clean_note (line 54), fingerprint_of (line 46). The CLI leaves nothing out by itself: a refused path stops its plan, and it scans the vault.'
                 },
                 {
                     id: 'guards',
@@ -1130,21 +1131,19 @@
                     id: 'apply-scan',
                     phase: 'publish',
                     lane: 'store',
-                    title: 'Lock, recover, scan again',
-                    sub: 'A fetch that must succeed, one more full scan; a quiet retry',
+                    title: 'Lock and recover',
+                    sub: 'No scan again: the copy must be at the commit of the preparation',
                     t: { kind: 'unknown' },
-                    flags: ['repeat', 'rust'],
-                    what: 'Takes the lock of the copy, recovers a run that stopped halfway, then one more full scan with a fetch that must succeed. If the record differs from the stored plan (the vault changed since the preparation), publish stops as stale and writes nothing. The center then prepares the publication again and writes it, with no message: one log line, the technical text in the console. These preparations share the budget of 8 of the click; after that, nothing is published and one plain message says that the notes kept changing.',
-                    why: 'Rule 21 and the run journal: never write on a state that moved. R140 (issue 223): the text that goes online is the text of the last preparation, a few seconds after the click at most.',
+                    flags: ['rust'],
+                    what: 'Takes the lock of the copy and recovers a run that stopped halfway. Issue 232, item 4b (S2): no fetch and no scan again; when the copy is no longer at the commit that the preparation read, nothing is written (StoreMoved). The plan of the preparation is written as it is.',
+                    why: 'Rule 21 and the run journal: never write on a state that moved. R140 (issue 223): the text that goes online is the text of the click.',
                     code: [
-                        'apps/plugin/src/publishing/tool.ts, publish (line 2721), withLock (line 512), apply (line 3209), recordFor "must" (line 3223)',
-                        'apps/plugin/src/app/center.ts, the retry in #publishOnce (lines 2371-2386), isStale (lines 728-730), KEPT_CHANGING (line 712)'
+                        'apps/plugin/src/publishing/tool.ts, publishPrepared, withLock, recover',
+                        'apps/plugin/src/app/center.ts, #publishOnce'
                     ],
-                    reads: 'GitHub, the whole vault tree.',
+                    reads: 'The run journal, the commit of the copy.',
                     writes: 'The lock.',
-                    scratch:
-                        'The third (or a later) full scan of the vault and the second fetch since the click. A retry runs the plan and this step again.',
-                    rust: 'cli/src/tool.rs, publish (line 2835), apply (line 2971).'
+                    rust: 'cli/src/tool.rs, publish (line 2835), apply (line 2971): the CLI scans the vault again and refuses a stale plan.'
                 },
                 {
                     id: 'originals',

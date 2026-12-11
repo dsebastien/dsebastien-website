@@ -118,6 +118,7 @@ import {
     UNPUBLISH_NOT_KNOWN
 } from './messages.ts'
 import { FactIndex } from './fact-index.ts'
+import { compareCodePoints } from '../publishing/order.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import { STOP_ASKED, STOPPED } from '../publishing/progress-view.ts'
 import type { RetryClock } from './starter-kit.ts'
@@ -133,6 +134,7 @@ const NOTE = '10 Garden/Frost dates explained.md'
 const SECOND = '10 Garden/Compost basics.md'
 const NEW_BED = '10 Garden/A new bed.md'
 const PLAN = '10 Garden/Garden plan.md'
+const RAIN = '10 Garden/Rain barrel.md'
 
 async function git(...args: string[]): Promise<string> {
     const child = Bun.spawn(['git', ...args], { env: gitEnvironment(), stdout: 'pipe' })
@@ -1056,7 +1058,8 @@ describe('the publication center', () => {
             const { center, kit, later } = await setUpBusy(stores, false)
             await center.check()
             center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-            busyFrom(center, kit, 'Publication started')
+            // The click asks the Starter Kit while it prepares (issue 232): it writes no scan again.
+            kit.busy = true
 
             const warnings = quietly(() => center.publish())
             while (later.pending === undefined) {
@@ -1081,7 +1084,8 @@ describe('the publication center', () => {
             const { center, kit, later, time } = await setUpBusy(stores, false)
             await center.check()
             center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-            busyFrom(center, kit, 'Publication started')
+            // The click asks the Starter Kit while it prepares (issue 232): it writes no scan again.
+            kit.busy = true
 
             const warnings = quietly(() => center.publish())
             while (later.pending === undefined) {
@@ -1773,7 +1777,7 @@ describe('the publication center', () => {
         }))
     }
 
-    test('a note edited between the preparation and the write is published with its newer text, with no message (issue 223)', async () => {
+    test('a note edited between the preparation and the write is published with its text at the click, and the next check lists it changed (issue 232)', async () => {
         await using stores = await makeTestStores()
         const edits = { left: 0 }
         const { copy, center, started } = await setUpWithEditsAfterPreparation(stores, edits)
@@ -1788,30 +1792,13 @@ describe('the publication center', () => {
         expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
             NOTE
         ])
-        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
         expect(started).toEqual(['Publish: 1 new'])
-        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+        // No scan again before the write (issue 232, item 4b): the text of the click goes.
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain(
             'Written after the preparation.'
         )
+        expect(state.queue?.changed).toContain(NOTE)
     }, 60_000)
-
-    test('a vault that changes at each preparation stops the publication with one plain message (issue 223)', async () => {
-        await using stores = await makeTestStores()
-        const edits = { left: 0 }
-        const { copy, center } = await setUpWithEditsAfterPreparation(stores, edits)
-        await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
-        edits.left = 1000
-
-        await center.publish()
-
-        expect(center.state.error).toBe(
-            'Nothing was published: the notes kept changing while the publication was prepared. Publish again once they are still.'
-        )
-        expect(center.state.error).not.toMatch(/\b(plan|check|stale|source|selection)\b/u)
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
-    }, 120_000)
 
     test('a ticked new note whose address is the address of another note is left out with what to do, and the others are published (issue 223)', async () => {
         await using stores = await makeTestStores()
@@ -7546,5 +7533,91 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(index.note(NOTE)?.facts?.textHash).toBe(
             contentHash(await Bun.file(join(vault, NOTE)).text())
         )
+    }, 60_000)
+    /** A vault that records the path of each read of a note. */
+    function countingVault(vault: Vault, reads: string[]): Vault {
+        return {
+            ...vault,
+            read: async (path) => {
+                reads.push(path)
+                return await vault.read(path)
+            },
+            forRun: () => countingVault(vault.forRun(), reads)
+        }
+    }
+
+    /**
+     * A center whose device records the notes read and the fetches of the
+     * copy until the first push: what a click reads before its write.
+     */
+    async function counted(stores: TestStores): Promise<
+        Setup & {
+            readonly reads: string[]
+            readonly fetches: string[]
+            readonly beforePush: { reads?: string[]; fetches?: string[] }
+        }
+    > {
+        const reads: string[] = []
+        const fetches: string[] = []
+        const beforePush: { reads?: string[]; fetches?: string[] } = {}
+        const setup = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            vault: countingVault(device.vault, reads),
+            store: {
+                ...device.store,
+                verify: async (fetch) => {
+                    fetches.push(fetch)
+                    return await device.store.verify(fetch)
+                },
+                commitAndPush: async (...args) => {
+                    beforePush.reads ??= [...reads]
+                    beforePush.fetches ??= [...fetches]
+                    await device.store.commitAndPush(...args)
+                }
+            }
+        }))
+        await ageVault(setup.vault)
+        // Past the margin of a racy time: the files get records (R121).
+        await Bun.sleep(RACY_MARGIN + 200)
+        return { ...setup, reads, fetches, beforePush }
+    }
+
+    test('a click with 3 ticks reads the 3 ticked notes and no other note, and fetches nothing, before its push (S2)', async () => {
+        await using stores = await makeTestStores()
+        const { center, reads, fetches, beforePush } = await counted(stores)
+        await center.check()
+        const ticked = [NOTE, SECOND, RAIN]
+        for (const path of ticked) {
+            center.choose((queue, choices) => toggleRow(queue, choices, path))
+        }
+        reads.length = 0
+        fetches.length = 0
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.published : []
+        ).toEqual([...ticked].sort(compareCodePoints))
+        expect([...new Set(beforePush.reads)].sort()).toEqual([...ticked].sort())
+        expect(beforePush.reads).toHaveLength(3)
+        expect(beforePush.fetches?.filter((fetch) => fetch !== 'none')).toEqual([])
+    }, 60_000)
+
+    test('a note edited after the check with its event is not read again at the click, and its new text is known (S2)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center, reads, beforePush } = await counted(stores)
+        await center.check()
+        await appendFile(join(vault, PLAN), 'A line written after the check.\n')
+        center.noteChanged(PLAN, await statOf(vault, PLAN))
+        // Past the margin of a racy time: the edit is settled.
+        await Bun.sleep(RACY_MARGIN + 200)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        reads.length = 0
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(beforePush.reads).toEqual([NOTE])
     }, 60_000)
 })
