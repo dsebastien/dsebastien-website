@@ -251,14 +251,22 @@ function dataOf(text: string | undefined, version: string, vault: string): Index
     }
 }
 
-/** A port of the note types with the `ready` of the port that it wraps, and another question. */
+/**
+ * A port of the note types with another question, and the `ready` and the
+ * `matchingRules` of the port that it wraps: without its matching rules, a
+ * check keeps no note type and asks every note (issue 232, S6).
+ */
 function withQuestion(
     port: NoteTypes,
     recognize: (paths: readonly string[]) => Promise<unknown>
 ): NoteTypes {
-    return port.ready === undefined
-        ? { recognize }
-        : { recognize, ready: () => port.ready?.() ?? Promise.resolve() }
+    return {
+        recognize,
+        ...(port.ready === undefined ? {} : { ready: () => port.ready?.() ?? Promise.resolve() }),
+        ...(port.matchingRules === undefined
+            ? {}
+            : { matchingRules: () => port.matchingRules?.() ?? Promise.resolve(undefined) })
+    }
 }
 
 /** The index of facts of one vault on this device (issue 232, item 4b). */
