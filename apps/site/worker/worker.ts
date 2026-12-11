@@ -16,6 +16,7 @@ import {
     type MapPart,
     type StoredFile
 } from '@dsebastien-website/resolver'
+import { agentSearch, isAgentSearchPath, type RateLimiter } from './agent-search.ts'
 import { markedNewInstance, NEW_INSTANCE_TIMING } from './instance.ts'
 
 export { NEW_INSTANCE_TIMING }
@@ -76,6 +77,12 @@ export interface Environment {
      * of the head is not used.
      */
     readonly MAP_PARTS?: string
+    /**
+     * The rate limit of the search endpoint for agents (issue 218): the
+     * Workers Rate Limiting binding that the deployment declares. Without it
+     * the endpoint has no limit.
+     */
+    readonly SEARCH_LIMITER?: RateLimiter
 }
 
 /** An answer with the header that keeps it out of the search engines. */
@@ -654,7 +661,10 @@ export function createWorker(options: WorkerOptions = {}): {
     let answered = false
     return {
         async fetch(request, env, context) {
-            let response = await answer(request, env, context)
+            // The search for agents needs the title index only, not the release.
+            let response = isAgentSearchPath(new URL(request.url).pathname)
+                ? await agentSearch(request, env, report)
+                : await answer(request, env, context)
             if (!answered) {
                 answered = true
                 response = markedNewInstance(response)

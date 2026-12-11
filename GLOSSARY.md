@@ -450,5 +450,9 @@ _Avoid_: bot
 A text file of the build for agents (issue 10, R110): `llms.txt` at the root, which names the site and its entry points, and one file per note type under `/-/llms/`, with the title, the Markdown URL, the description and the date of each published note, and the original on the main site of a note that has one. It holds no text of a note.
 _Avoid_: full-text file, topic pack (those are bulk outputs, R16)
 
+**Search for agents**:
+The endpoint `/.well-known/search?q=<query>` (issue 218, R144): it answers Markdown, with links to the notes whose title or alias matches the query, at most 20, ranked as the title results of the search page. It has a rate limit per client address. It reads no full text.
+_Avoid_: agent search page, search API
+
 **Switch gate**:
 The conditions that must be true before the notes domain moves to the new site.

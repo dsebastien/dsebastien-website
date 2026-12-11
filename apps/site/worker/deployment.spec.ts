@@ -134,6 +134,19 @@ describe('the configuration of the Worker', () => {
         })
     })
 
+    // Issue 218: the rate limit of the search endpoint is in the configuration, so a deployment
+    // makes it with no step in the dashboard.
+    test('declares the rate limit of the search endpoint for agents, with a namespace of the Worker', () => {
+        const configuration = workerConfiguration(PREVIEW, PATHS)
+        const [limiter] = configuration.ratelimits
+        expect(limiter.name).toBe('SEARCH_LIMITER')
+        expect(limiter.namespace_id).toMatch(/^[1-9][0-9]{3,9}$/u)
+        expect(limiter.simple).toEqual({ limit: 30, period: 60 })
+        const other = workerConfiguration({ ...PREVIEW, worker: 'notes-live' }, PATHS)
+        expect(other.ratelimits[0].namespace_id).not.toBe(configuration.ratelimits[0].namespace_id)
+        expect(workerConfiguration(PREVIEW, PATHS).ratelimits).toEqual(configuration.ratelimits)
+    })
+
     // Issue 121: the Worker reads the part of the first path while it reads the head.
     test('gives the Worker the count of the parts of the resolver map of the release', () => {
         expect(workerConfiguration(PREVIEW, PATHS, 1024).vars).toEqual({

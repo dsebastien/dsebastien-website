@@ -29,6 +29,7 @@ import {
 } from '../src/analytics/analytics.ts'
 import { readPublishedCanvases, readPublishedNotes } from '../src/content-store.ts'
 import { HOST_NAME } from '../src/host-name.ts'
+import { AGENT_SEARCH_RATE, SEARCH_LIMITER_BINDING } from './agent-search.ts'
 
 /** Where a release goes. */
 export interface DeployTarget {
@@ -132,7 +133,29 @@ export interface WorkerConfiguration {
         { readonly binding: 'ATTACHMENTS'; readonly bucket_name: string }
     ]
     readonly vars: { readonly NOINDEX: 'true' | 'false'; readonly MAP_PARTS?: string }
+    /** The rate limit of the search endpoint for agents (issue 218): the binding `SEARCH_LIMITER`. */
+    readonly ratelimits: readonly [
+        {
+            readonly name: typeof SEARCH_LIMITER_BINDING
+            readonly namespace_id: string
+            readonly simple: { readonly limit: number; readonly period: 10 | 60 }
+        }
+    ]
     readonly observability: { readonly enabled: true }
+}
+
+/**
+ * The namespace of the rate limit of a Worker: a positive integer that the
+ * name of the Worker gives (FNV-1a), so the same Worker always has the same
+ * namespace, and two Workers of the account have another one in practice.
+ * The namespace is in the configuration: no step in the dashboard.
+ */
+function rateLimitNamespace(worker: string): string {
+    let hash = 0x811c9dc5
+    for (const byte of new TextEncoder().encode(worker)) {
+        hash = Math.imul(hash ^ byte, 0x01000193) >>> 0
+    }
+    return String(1000 + (hash % 900_000_000))
 }
 
 /**
@@ -182,6 +205,13 @@ export function workerConfiguration(
             NOINDEX: target.noindex ? 'true' : 'false',
             ...(mapParts === undefined ? {} : { MAP_PARTS: String(mapParts) })
         },
+        ratelimits: [
+            {
+                name: SEARCH_LIMITER_BINDING,
+                namespace_id: rateLimitNamespace(target.worker),
+                simple: AGENT_SEARCH_RATE
+            }
+        ],
         observability: { enabled: true }
     }
 }

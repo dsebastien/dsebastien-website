@@ -5,11 +5,14 @@ import {
     mapPartFile,
     mapPartsOf,
     partOfKey,
+    SITE_ORIGIN,
     resolverMapOf,
     variantKey,
     variantPath,
     type SiteFiles
 } from '@dsebastien-website/resolver'
+import { titleFilesOf } from '../src/search/title-files.ts'
+import { titleIndexOf } from '../src/search/titles.ts'
 import {
     createWorker,
     NEW_INSTANCE_TIMING,
@@ -270,7 +273,7 @@ function mapReads(site: Host): number {
 function host(
     files: Record<string, string> = SITE,
     withStorage = true,
-    variables: Pick<Environment, 'NOINDEX' | 'MAP_PARTS'> = {},
+    variables: Pick<Environment, 'NOINDEX' | 'MAP_PARTS' | 'SEARCH_LIMITER'> = {},
     failures: Record<string, Failure[]> = {},
     /** True for a pause that never ends. */
     hangingPause = false
@@ -323,6 +326,37 @@ function host(
 }
 
 describe('the Worker', () => {
+    // Issue 218: the search endpoint for agents answers before the release is read.
+    test('answers the search endpoint for agents from the title index, without the resolver map', async () => {
+        const files = titleFilesOf(
+            titleIndexOf([{ path: '/Welcome', title: 'Welcome', aliases: [], type: '' }]),
+            []
+        )
+        const index: Record<string, string> = { '/-/search/titles.json': files.keys }
+        for (const [name, text] of files.parts) index[`/-/search/titles/${name}.json`] = text
+        const limited: string[] = []
+        const site = host(index, true, {
+            NOINDEX: 'true',
+            SEARCH_LIMITER: {
+                limit: ({ key }) => {
+                    limited.push(key)
+                    return Promise.resolve({ success: true })
+                }
+            }
+        })
+        const response = await site.get('/.well-known/search?q=welc', {
+            'cf-connecting-ip': '203.0.113.9'
+        })
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+        expect(response.headers.get('x-robots-tag')).toBe('noindex')
+        expect(response.headers.get('server-timing')).toBe(NEW_INSTANCE_TIMING)
+        expect(await response.text()).toContain(`- [Welcome](${SITE_ORIGIN}/Welcome)`)
+        expect(limited).toEqual(['203.0.113.9'])
+        expect(mapReads(site)).toBe(0)
+        expect(site.reported).toEqual([])
+    })
+
     // IDX-26, issue 30: the preview host is never indexed.
     test('marks every answer noindex on a preview host: pages, files, attachments and errors', async () => {
         const site = host(SITE, true, { NOINDEX: 'true' })
