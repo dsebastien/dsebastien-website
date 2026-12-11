@@ -1,6 +1,6 @@
 ---
 import '../styles/global.css'
-import { MANIFEST_PATH } from '@dsebastien-website/resolver'
+import { AGENT_SEARCH_PATH, MANIFEST_PATH } from '@dsebastien-website/resolver'
 import { analyticsOfEnvironment, analyticsTag, type PageViewKind } from '../analytics/analytics.ts'
 import Footer from '../components/Footer.astro'
 import Header from '../components/Header.astro'
@@ -20,6 +20,8 @@ import { BAR_COLORS } from '../styles/themes/aurora-bar.ts'
 // A note that also exists on the main site names the post there instead, its
 // original (IDX-11): the page and the `og:url` of its card name it.
 // The mode is set before any style (MODE-01): dark until the script runs.
+// Issue 218: every page with scripts names the search endpoint for agents in
+// one `agent:endpoint` meta element (the template with `{query}`).
 // Issue 133: the head names the icon of the site (the mark of the main site:
 // `/favicon.ico` for an old client, the vector icon, the icon of a home
 // screen), the color of the bar of the browser in each mode, which the
@@ -134,6 +136,12 @@ const pageParts = partsAttribute([
         {canonical !== undefined && <link rel='canonical' href={canonical} />}
         {markdown !== undefined && <link rel='alternate' type='text/markdown' href={markdown} />}
         <meta name='author' content={AUTHOR} />
+        {!scriptless && (
+            <meta
+                name='agent:endpoint'
+                content={`${new URL(AGENT_SEARCH_PATH, Astro.site).href}?q={query}`}
+            />
+        )}
         {!scriptless && (
             <>
                 <link rel='icon' href='/favicon.ico' sizes='32x32' />

@@ -1,4 +1,10 @@
-import { FILE_POLICY, SECURITY_HEADERS, SITE_ORIGIN } from '@dsebastien-website/resolver'
+import {
+    AGENT_SEARCH_PATH,
+    AGENT_SEARCH_RESULTS,
+    FILE_POLICY,
+    SECURITY_HEADERS,
+    SITE_ORIGIN
+} from '@dsebastien-website/resolver'
 import { createSearch, type Search } from '../src/search/engine.ts'
 import { TITLES_FOLDER } from '../src/search/paths.ts'
 import { titleSources } from '../src/search/site-sources.ts'
@@ -13,11 +19,7 @@ import type { TitleMatch } from '../src/search/titles.ts'
 // build and reads no full text. Each request costs the keys file and one
 // part; the rate limit per client address keeps that cost small.
 
-/** The path of the endpoint (a reserved root name, URL-09). */
-export const AGENT_SEARCH_PATH = '/.well-known/search'
-
-/** The most notes of an answer. */
-export const AGENT_SEARCH_RESULTS = 20
+export { AGENT_SEARCH_PATH, AGENT_SEARCH_RESULTS }
 
 /** The most characters of a query (code points); a longer one answers 400. */
 export const AGENT_SEARCH_QUERY_LENGTH = 200

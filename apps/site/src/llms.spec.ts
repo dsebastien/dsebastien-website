@@ -246,6 +246,14 @@ describe('llms.txt', () => {
         ORIGIN
     )
 
+    // Issue 218: the endpoint is named in the text, never as a link: a link of this file must lead to a page or a file.
+    test('names the search endpoint for agents, with the address on the origin', () => {
+        expect(text).toContain(
+            `Search the titles and the aliases of the notes: \`https://notes.example/.well-known/search?q=<query>\` answers Markdown, with at most 20 notes as links.`
+        )
+        expect(llmsLinksOf(text).some((url) => url.includes('well-known'))).toBe(false)
+    })
+
     test('is at the root of the site', () => {
         expect(LLMS_PATH).toBe('/llms.txt')
     })
@@ -267,6 +275,8 @@ describe('llms.txt', () => {
                 '> Connected notes.',
                 '',
                 'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.',
+                '',
+                'Search the titles and the aliases of the notes: `https://notes.example/.well-known/search?q=<query>` answers Markdown, with at most 20 notes as links.',
                 '',
                 '## Entry points',
                 '',

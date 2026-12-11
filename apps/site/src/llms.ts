@@ -1,4 +1,11 @@
-import { LLMS_PATH, markdownPath, otherNotesPath, typeHubPath } from '@dsebastien-website/resolver'
+import {
+    AGENT_SEARCH_PATH,
+    AGENT_SEARCH_RESULTS,
+    LLMS_PATH,
+    markdownPath,
+    otherNotesPath,
+    typeHubPath
+} from '@dsebastien-website/resolver'
 import { compareEachCodePoint as compareCodePoints } from '../../plugin/src/publishing/order.ts'
 import { count } from './generated-pages.ts'
 import { SITE_NAME } from './site.ts'
@@ -275,6 +282,8 @@ export function llmsText(site: LlmsSite, origin: string): string {
         `> ${plainText(site.summary)}`,
         '',
         `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.${canvasForms}`,
+        '',
+        `Search the titles and the aliases of the notes: \`${origin}${AGENT_SEARCH_PATH}?q=<query>\` answers Markdown, with at most ${String(AGENT_SEARCH_RESULTS)} notes as links.`,
         '',
         ...section(
             'Entry points',

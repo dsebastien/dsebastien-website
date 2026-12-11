@@ -74,6 +74,12 @@ export function pageOfMarkdownPath(path: string): string {
 /** The path of the index of the site for agents (issue 10, URL-09). */
 export const LLMS_PATH = '/llms.txt'
 
+/** The path of the search endpoint for agents (issue 218, URL-09: `.well-known/` is reserved). */
+export const AGENT_SEARCH_PATH = '/.well-known/search'
+
+/** The most notes of an answer of the search endpoint for agents. */
+export const AGENT_SEARCH_RESULTS = 20
+
 /** The path of the sitemap index (issue 54, URL-09). */
 export const SITEMAP_INDEX_PATH = '/sitemap.xml'
 

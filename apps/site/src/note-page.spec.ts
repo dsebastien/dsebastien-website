@@ -13,6 +13,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
+import { agentSearch } from '../worker/agent-search.ts'
 import { folderListFrom, folderNotesFrom } from './folders/folder-format.ts'
 import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
@@ -409,6 +410,77 @@ describe('the Markdown form of a page (issue 212)', () => {
 
     test('a generated page has none', async () => {
         expect(alternates(await readOutput('-/search.html'))).toEqual([])
+    })
+})
+
+describe('the search endpoint for agents in the head (issue 218)', () => {
+    const endpoints = (html: string): string[] =>
+        [...html.matchAll(/<meta[^>]*agent:endpoint[^>]*>/gu)].map(
+            ([tag]) => /content="?([^"\s>]*)/u.exec(tag)?.[1] ?? ''
+        )
+    const headOf = (html: string): string => html.slice(0, html.indexOf('</head>'))
+
+    test('a note page and a generated page name it once, on the origin of their canonical link', async () => {
+        for (const file of [NOTE_FILE, '-/types.html', 'index.html']) {
+            const head = headOf(await readOutput(file))
+            const canonical = /<link rel="canonical" href="([^"]*)"/u.exec(head)?.[1] ?? ''
+            expect(canonical).not.toBe('')
+            expect(endpoints(head)).toEqual([
+                `${new URL(canonical).origin}/.well-known/search?q={query}`
+            ])
+        }
+    })
+
+    test('the server error page, which has no script, has none', async () => {
+        expect(endpoints(await readOutput('500.html'))).toEqual([])
+    })
+})
+
+describe('the search endpoint for agents on the built site (issue 218)', () => {
+    /** The files of the build as the static files of the Worker, with the bytes that it reads. */
+    function built(): {
+        fetch(request: Request): Promise<Response>
+        asked: string[]
+        bytes: number
+    } {
+        const state = {
+            asked: [] as string[],
+            bytes: 0,
+            async fetch(request: Request): Promise<Response> {
+                const path = new URL(request.url).pathname
+                state.asked.push(path)
+                const file = Bun.file(join(outputPath(), decodeURIComponent(path)))
+                if (!(await file.exists())) return new Response('', { status: 404 })
+                state.bytes += file.size
+                return new Response(file)
+            }
+        }
+        return state
+    }
+
+    test('finds a note of the fixture by its title, and reads the keys file and one part only', async () => {
+        const files = built()
+        const started = performance.now()
+        const response = await agentSearch(
+            new Request('https://notes.example/.well-known/search?q=frost'),
+            { ASSETS: files },
+            (error) => {
+                throw error instanceof Error ? error : new Error(String(error))
+            }
+        )
+        const milliseconds = performance.now() - started
+        expect(response.status).toBe(200)
+        const text = await response.text()
+        expect(text.startsWith('# Search results for: frost\n')).toBe(true)
+        expect(text).toContain(
+            '- [Frost dates explained](https://notes.dsebastien.net/10+Garden/Frost+dates+explained)'
+        )
+        expect(files.asked).toHaveLength(2)
+        expect(files.asked[0]).toBe('/-/search/titles.json')
+        // The bytes are the two files that it asked for, never the other parts.
+        const sizes = files.asked.map((path) => Bun.file(join(outputPath(), path)).size)
+        expect(files.bytes).toBe(sizes.reduce((sum, size) => sum + size, 0))
+        expect(milliseconds).toBeGreaterThanOrEqual(0)
     })
 })
 
