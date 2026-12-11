@@ -4289,8 +4289,11 @@ function listText(paths: readonly string[]): string {
     return paths.length === 0 ? 'none' : paths.map((path) => `"${path}"`).join(', ')
 }
 
-/** True when the two lists hold the same paths, each list taken one time per path. */
-function sameList(seen: readonly string[], now: readonly string[]): boolean {
+/**
+ * True when the two lists hold the same paths, each list taken one time per
+ * path: `now` is sorted by code point, with each path one time.
+ */
+export function sameList(seen: readonly string[], now: readonly string[]): boolean {
     const sorted = sortByCodePoint([...new Set(seen)])
     return sorted.length === now.length && sorted.every((path, index) => path === now[index])
 }

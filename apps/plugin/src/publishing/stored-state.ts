@@ -354,11 +354,13 @@ export class CheckRecords {
     }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** True for a plain object of JSON: not `null`, not a list. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isTexts(value: unknown): value is string[] {
+/** True for a list of texts. */
+export function isTexts(value: unknown): value is string[] {
     return Array.isArray(value) && value.every((item) => typeof item === 'string')
 }
 

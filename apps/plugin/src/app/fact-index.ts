@@ -13,11 +13,14 @@ import {
     CheckRecords,
     isFileFacts,
     isNoteFacts,
+    isRecord,
+    isTexts,
     noteFactsOf,
     storedFileRecords,
     STORED_STATE_VERSION
 } from '../publishing/stored-state.ts'
 import type { FileRecord, NoteFacts, StoredFileFacts } from '../publishing/stored-state.ts'
+import { sameList } from '../publishing/tool.ts'
 
 // The index of facts of the plugin (issue 232, item 4b): for each note of the
 // vault, its file record (size, times, file number) and what the scan derives
@@ -114,10 +117,6 @@ function indexStatOf(stat: IndexStat): IndexStat {
     }
 }
 
-function sameList(one: readonly string[], two: readonly string[]): boolean {
-    return one.length === two.length && one.every((item, at) => item === two[at])
-}
-
 function bytesOf(base64: string): Uint8Array {
     return new Uint8Array(Buffer.from(base64, 'base64'))
 }
@@ -148,14 +147,6 @@ export interface Click {
     ) => Promise<CheckRecords | undefined>
     /** Takes into the index what the click read: the facts of the notes that it read, and their note types. */
     readonly learn: () => void
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isTexts(value: unknown): value is string[] {
-    return Array.isArray(value) && value.every((item) => typeof item === 'string')
 }
 
 /** The stat of a row of the stored index, or `undefined` when it is not one. */
