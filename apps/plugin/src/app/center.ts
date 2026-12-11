@@ -3347,7 +3347,7 @@ export class PublicationCenter {
         const read = { settings: false }
         let status: Awaited<ReturnType<typeof statusWithEdits>>
         // The check fills the index of facts (issue 232): the facts of its
-        // file records, and the note types that the Starter Kit gives.
+        // file records, with the note types that they keep (S6).
         const index = await this.#loadedIndex()
         try {
             // A push of an earlier run whose result was not known is settled

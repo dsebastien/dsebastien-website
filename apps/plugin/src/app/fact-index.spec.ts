@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { appendFile, stat, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     ageVault,
@@ -10,7 +10,11 @@ import {
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { contentHash } from '../publishing/hash.ts'
-import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
+import {
+    fileNoteTypes,
+    fileNoteTypesWithMatchingRules,
+    nodeDevice
+} from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
 import { RACY_MARGIN, storedFileRecords } from '../publishing/stored-state.ts'
 import { plan, prepare, publish, statusWithEdits } from '../publishing/tool.ts'
@@ -36,7 +40,9 @@ const RUN = { time: '2031-04-01T08:00:00Z', device: 'garden-shed', face: 'plugin
 /** A device on a copy of the fixture vault, checked once: the index is filled from that check. */
 async function checked(
     stores: TestStores,
-    before: (device: Device) => Promise<void> = async () => {}
+    before: (device: Device) => Promise<void> = async () => {},
+    /** With it, the Starter Kit gives its matching rules and writes each question to this file. */
+    asked?: string
 ): Promise<{ vault: string; device: () => Device }> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
@@ -45,7 +51,10 @@ async function checked(
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage,
-            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+            noteTypes:
+                asked === undefined
+                    ? fileNoteTypes(FIXTURE_NOTE_TYPES)
+                    : fileNoteTypesWithMatchingRules(FIXTURE_NOTE_TYPES, asked)
         })
     await before(device())
     await ageVault(vault)
@@ -114,21 +123,51 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(index.note(SECOND)).toBeUndefined()
     }, 60_000)
 
-    test('keeps the note type that the Starter Kit gave, until an event of the note', async () => {
+    test('a click takes the note types that the check kept, and asks only a note whose text changed (S6)', async () => {
         await using stores = await makeTestStores()
-        const { vault, device } = await checked(stores)
+        const asked = join(stores.root, 'asked.jsonl')
+        const { vault, device } = await checked(
+            stores,
+            async (first) => {
+                const published = await plan(first, { include: [NOTE, SECOND, PLAN] })
+                await publish(first, published.id, RUN)
+            },
+            asked
+        )
+        /** The questions to the Starter Kit since the last call. */
+        const questions = async (): Promise<string[][]> => {
+            const text = await readFile(asked, 'utf8').catch(() => '')
+            await writeFile(asked, '')
+            return text
+                .split('\n')
+                .filter((line) => line !== '')
+                .map((line) => JSON.parse(line) as string[])
+        }
         const index = await FactIndex.load(device().local, vault)
-        await index.recording(device()).noteTypes.recognize([NOTE, SECOND])
-
         await index.fill()
+        await questions()
+        await appendFile(join(vault, NOTE), 'A line written after the check.\n')
+        const now = await device().vault.stat?.(NOTE)
+        if (now === undefined) {
+            throw new Error(`no stat of ${NOTE}`)
+        }
+        index.changed(NOTE, now, await Bun.file(join(vault, NOTE)).text())
+        await Bun.sleep(RACY_MARGIN + 200)
+        const selection = { include: [RAIN], hold: [NOTE] }
+        const clicked = async (from: FactIndex): Promise<string[][]> => {
+            const click = from.click(device(), undefined, [RAIN])
+            await prepare(click.device, selection, RUN, { records: click.records })
+            click.learn()
+            return await questions()
+        }
 
-        expect(index.note(NOTE)?.noteType).toBeDefined()
-        expect(index.note(SECOND)?.noteType).toBeDefined()
-        const text = await Bun.file(join(vault, NOTE)).text()
-        index.changed(NOTE, await statOf(vault, NOTE), text)
-        expect(index.note(NOTE)?.noteType).toBeUndefined()
-        expect(index.note(SECOND)?.noteType).toBeDefined()
-    }, 60_000)
+        // The published note whose text changed, then the new note of the plan.
+        expect(await clicked(index)).toEqual([[NOTE], [RAIN]])
+        // The click kept the type of the text of now, also after a restart.
+        expect(await clicked(index)).toEqual([[RAIN]])
+        await index.save()
+        expect(await clicked(await FactIndex.load(device().local, vault))).toEqual([[RAIN]])
+    }, 120_000)
 
     test('a restart reads the stored index, with the edits of its events', async () => {
         await using stores = await makeTestStores()

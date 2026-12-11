@@ -129,7 +129,7 @@ export interface KnownNoteType {
 }
 
 /** The note types of a check, with the hash of the text of the matching rules of the Starter Kit that gave them. */
-interface StoredNoteTypes {
+export interface StoredNoteTypes {
     /** The hash (SHA-256, hexadecimal) of the text of the matching rules. */
     readonly matchingRulesHash: string
     readonly notes: ReadonlyMap<string, KnownNoteType>
@@ -292,10 +292,36 @@ export class CheckRecords {
     kept(): {
         readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
         readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
+        readonly noteTypes?: StoredNoteTypes
     } {
         const keepable = <Facts>(records: ReadonlyMap<string, FileRecord<Facts>>) =>
             new Map([...records].filter(([, one]) => this.#keepable(one.stat)))
-        return { notes: keepable(this.#nextNotes), files: keepable(this.#nextFiles) }
+        const notes = keepable(this.#nextNotes)
+        const noteTypes = this.#keptNoteTypes(notes)
+        return {
+            notes,
+            files: keepable(this.#nextFiles),
+            ...(noteTypes === undefined ? {} : { noteTypes })
+        }
+    }
+
+    /**
+     * The note types of this check for the next one. A note type is kept only
+     * with the record of its note, for the same text: a note whose text
+     * changed meanwhile is asked again.
+     */
+    #keptNoteTypes(notes: ReadonlyMap<string, FileRecord<NoteFacts>>): StoredNoteTypes | undefined {
+        const types = this.#nextNoteTypes
+        return types === undefined
+            ? undefined
+            : {
+                  matchingRulesHash: types.matchingRulesHash,
+                  notes: new Map(
+                      [...types.notes].filter(
+                          ([path, known]) => notes.get(path)?.facts?.textHash === known.textHash
+                      )
+                  )
+              }
     }
 
     /**
@@ -325,31 +351,12 @@ export class CheckRecords {
             record.facts ?? null
         ]
         const notes = [...this.#nextNotes].filter(([, one]) => this.#keepable(one.stat))
-        // A note type is kept only with the record of its note, for the same
-        // text: a note whose text changed meanwhile is asked again.
-        const kept = new Map(notes)
-        const types = this.#nextNoteTypes
+        const types = this.#keptNoteTypes(new Map(notes))
         return JSON.stringify({
             fingerprintIgnored: this.fingerprintIgnored,
             notes: notes.map(row),
             files: [...files].filter(([, one]) => this.#keepable(one.stat)).map(row),
-            ...(types === undefined
-                ? {}
-                : {
-                      noteTypes: {
-                          matchingRulesHash: types.matchingRulesHash,
-                          notes: [...types.notes]
-                              .filter(
-                                  ([path, known]) =>
-                                      kept.get(path)?.facts?.textHash === known.textHash
-                              )
-                              .map(([path, known]) => [
-                                  path,
-                                  known.textHash,
-                                  known.noteType ?? null
-                              ])
-                      }
-                  })
+            ...(types === undefined ? {} : { noteTypes: noteTypesData(types) })
         })
     }
 }
@@ -468,8 +475,20 @@ function rowsOf<Facts>(
     return records
 }
 
+/** The stored form of note types: the hash of the matching rules and a row per note (issue 232). */
+export function noteTypesData(types: StoredNoteTypes): unknown {
+    return {
+        matchingRulesHash: types.matchingRulesHash,
+        notes: [...types.notes].map(([path, known]) => [
+            path,
+            known.textHash,
+            known.noteType ?? null
+        ])
+    }
+}
+
 /** The stored note types of a text of the file records, or none when they cannot be read (issue 232). */
-function storedNoteTypesOf(value: unknown): StoredNoteTypes | undefined {
+export function storedNoteTypesOf(value: unknown): StoredNoteTypes | undefined {
     if (!isRecord(value)) {
         return undefined
     }
@@ -846,8 +865,9 @@ export async function lastLists(device: {
 
 /**
  * The file records of the last check that succeeded on this device, with
- * the content store and the list of the fingerprint that they belong to:
- * what the index of facts takes from a check (issue 232). `undefined` when
+ * the content store and the list of the fingerprint that they belong to,
+ * and the note types that it kept: what the index of facts takes from a
+ * check (issue 232). `undefined` when
  * there are none, or they are not of the set of the header, of this vault or
  * of this version.
  */
@@ -860,6 +880,7 @@ export async function storedFileRecords(
           readonly fingerprintIgnored: readonly string[]
           readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
           readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
+          readonly noteTypes?: StoredNoteTypes
       }
     | undefined
 > {

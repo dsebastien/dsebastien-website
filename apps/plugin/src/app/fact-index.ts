@@ -1,14 +1,5 @@
 import { isCanvasFile } from '../publishing/canvas.ts'
-import { isNoteType, readNoteTypes } from '../publishing/note-types.ts'
-import type { NoteType } from '../publishing/note-types.ts'
-import type {
-    Device,
-    FileStat,
-    LocalStore,
-    NoteTypes,
-    Vault,
-    VaultEntry
-} from '../publishing/ports.ts'
+import type { Device, FileStat, LocalStore, Vault, VaultEntry } from '../publishing/ports.ts'
 import {
     CheckRecords,
     isFileFacts,
@@ -16,18 +7,26 @@ import {
     isRecord,
     isTexts,
     noteFactsOf,
+    noteTypesData,
     storedFileRecords,
+    storedNoteTypesOf,
     STORED_STATE_VERSION
 } from '../publishing/stored-state.ts'
-import type { FileRecord, NoteFacts, StoredFileFacts } from '../publishing/stored-state.ts'
+import type {
+    FileRecord,
+    NoteFacts,
+    StoredFileFacts,
+    StoredNoteTypes
+} from '../publishing/stored-state.ts'
 import { sameList } from '../publishing/tool.ts'
 
 // The index of facts of the plugin (issue 232, item 4b): for each note of the
 // vault, its file record (size, times, file number) and what the scan derives
 // from its text (the hash of the text, the state property, the ignore
-// property, the link names and the other facts of `noteFactsOf`), with its
-// note type; for each canvas, its bytes; for each other file that a check
-// looked at, its file record and the facts of its bytes. A check fills it,
+// property, the link names and the other facts of `noteFactsOf`); for each
+// canvas, its bytes; for each other file that a check looked at, its file
+// record and the facts of its bytes; and the note types of the stored state
+// of a check (S6), which a click gives `CheckRecords`. A check fills it,
 // and the events of Obsidian keep it up to date (an edit, a new note, a
 // rename, a delete). The device keeps it with the copy of the content store
 // (`.git/vault-publish/check-index.json`), never in the vault. It is outside
@@ -37,7 +36,7 @@ import { sameList } from '../publishing/tool.ts'
 // delays a guard until the next check, business rule 4).
 
 /** The form of the file of the index. Another form, or another build of the plugin, is dropped. */
-const INDEX_FORM = 2
+const INDEX_FORM = 3
 
 /**
  * The version that the stored index holds: its form, and the version of the
@@ -64,8 +63,6 @@ export interface IndexStat {
 export type IndexedNote = IndexStat & {
     /** The facts of its text, for a note. */
     readonly facts?: NoteFacts
-    /** Its note type (`null`: none), when the Starter Kit gave it for this text. */
-    readonly noteType?: NoteType | null
     /** Its bytes in base 64, for a canvas. */
     readonly bytes?: string
 }
@@ -117,6 +114,14 @@ function indexStatOf(stat: IndexStat): IndexStat {
     }
 }
 
+/** The entry of a note from its file record. */
+function noteEntryOf(record: FileRecord<NoteFacts>): IndexedNote {
+    return {
+        ...indexStatOf(record.stat),
+        ...(record.facts === undefined ? {} : { facts: record.facts })
+    }
+}
+
 function bytesOf(base64: string): Uint8Array {
     return new Uint8Array(Buffer.from(base64, 'base64'))
 }
@@ -129,8 +134,8 @@ function base64Of(bytes: Uint8Array): string {
  * What a click on Publish takes from the index (issue 232, item 4b): the
  * device whose vault lists the folders from the file tree of Obsidian, reads
  * each note once per click, and gives a canvas from the index while it did
- * not change, whose Starter Kit answers from the index; and the file records
- * of the notes that the click does not read.
+ * not change; and the file records of the notes that the click does not
+ * read, with the note types of the index (S6).
  */
 export interface Click {
     readonly device: Device
@@ -183,6 +188,12 @@ interface IndexData {
     readonly fingerprintIgnored: readonly string[]
     readonly notes: Map<string, IndexedNote>
     readonly files: Map<string, IndexedFile>
+    /**
+     * The note types of the last check or click, by the hash of the text of
+     * each note and of the matching rules of the Starter Kit (issue 232, S6):
+     * one cache with the stored state of a check, which `CheckRecords` uses.
+     */
+    readonly noteTypes?: StoredNoteTypes
 }
 
 /** The data of the text of a stored index of this version and this vault, or `undefined`. */
@@ -204,18 +215,22 @@ function dataOf(text: string | undefined, version: string, vault: string): Index
     ) {
         return undefined
     }
+    const noteTypes =
+        value['noteTypes'] === null ? undefined : storedNoteTypesOf(value['noteTypes'])
+    if (value['noteTypes'] !== null && noteTypes === undefined) {
+        return undefined
+    }
     const notes = new Map<string, IndexedNote>()
     for (const row of value['notes'] as unknown[]) {
-        if (!Array.isArray(row) || row.length !== 8) {
+        if (!Array.isArray(row) || row.length !== 7) {
             return undefined
         }
-        const [path, size, mtime, ctime, file, facts, noteType, bytes] = row as unknown[]
+        const [path, size, mtime, ctime, file, facts, bytes] = row as unknown[]
         const stat = statOfRow(size, mtime, ctime, file)
         if (
             typeof path !== 'string' ||
             stat === undefined ||
             (facts !== null && !isNoteFacts(facts)) ||
-            (noteType !== false && noteType !== null && !isNoteType(noteType)) ||
             (bytes !== null && typeof bytes !== 'string')
         ) {
             return undefined
@@ -223,7 +238,6 @@ function dataOf(text: string | undefined, version: string, vault: string): Index
         notes.set(path, {
             ...stat,
             ...(facts === null ? {} : { facts }),
-            ...(noteType === false ? {} : { noteType }),
             ...(bytes === null ? {} : { bytes })
         })
     }
@@ -247,33 +261,14 @@ function dataOf(text: string | undefined, version: string, vault: string): Index
         origin: value['origin'],
         fingerprintIgnored: value['fingerprintIgnored'],
         notes,
-        files
-    }
-}
-
-/**
- * A port of the note types with another question, and the `ready` and the
- * `matchingRules` of the port that it wraps: without its matching rules, a
- * check keeps no note type and asks every note (issue 232, S6).
- */
-function withQuestion(
-    port: NoteTypes,
-    recognize: (paths: readonly string[]) => Promise<unknown>
-): NoteTypes {
-    return {
-        recognize,
-        ...(port.ready === undefined ? {} : { ready: () => port.ready?.() ?? Promise.resolve() }),
-        ...(port.matchingRules === undefined
-            ? {}
-            : { matchingRules: () => port.matchingRules?.() ?? Promise.resolve(undefined) })
+        files,
+        ...(noteTypes === undefined ? {} : { noteTypes })
     }
 }
 
 /** The index of facts of one vault on this device (issue 232, item 4b). */
 export class FactIndex {
     #data: IndexData | undefined
-    /** The note types that the Starter Kit gave since the last fill, by path: the next fill takes them. */
-    readonly #types = new Map<string, NoteType | null>()
     /** The canvases that the check read whole, with the stat of their read: the next fill takes them. */
     readonly #canvases = new Map<string, { stat: IndexStat; bytes: string }>()
     /** True when the index changed since its last save. */
@@ -328,56 +323,20 @@ export class FactIndex {
     }
 
     /**
-     * The note type of a note with this stat: the one that the Starter Kit
-     * gave since the last fill, else the one of its entry of before while
-     * the stat is the same, else none known.
-     */
-    #typeOf(
-        path: string,
-        stat: IndexStat,
-        old: IndexedNote | undefined
-    ): NoteType | null | undefined {
-        if (this.#types.has(path)) {
-            return this.#types.get(path)
-        }
-        return old !== undefined && sameStat(old, stat) ? old.noteType : undefined
-    }
-
-    /** The entry of a note with this stat and these facts, with its note type. */
-    #noteEntry(
-        path: string,
-        stat: IndexStat,
-        facts: NoteFacts | undefined,
-        old: IndexedNote | undefined
-    ): IndexedNote {
-        const noteType = this.#typeOf(path, stat, old)
-        return {
-            ...indexStatOf(stat),
-            ...(facts === undefined ? {} : { facts }),
-            ...(noteType === undefined ? {} : { noteType })
-        }
-    }
-
-    /**
      * Fills the index from the file records of the last check of the device
      * (R121): the notes and the files that it looked at, but the ones whose
      * time was racy against its start, which the next read gives, and the
-     * canvases that it read whole. A note keeps the note type that the
-     * Starter Kit gave in the meantime, or its type of before while its file
-     * record is the same.
+     * canvases that it read whole, with the note types that the check kept
+     * (issue 232, S6).
      */
     async fill(): Promise<void> {
         const stored = await storedFileRecords(this.local, this.vault)
         if (stored === undefined) {
             return
         }
-        const before = this.#data
         const notes = new Map<string, IndexedNote>()
         for (const [path, record] of stored.notes) {
-            notes.set(
-                path,
-                this.#noteEntry(path, record.stat, record.facts, before?.notes.get(path))
-            )
+            notes.set(path, noteEntryOf(record))
         }
         for (const [path, canvas] of this.#canvases) {
             notes.set(path, { ...indexStatOf(canvas.stat), bytes: canvas.bytes })
@@ -389,13 +348,13 @@ export class FactIndex {
                 ...(record.facts === undefined ? {} : { facts: record.facts })
             })
         }
-        this.#types.clear()
         this.#canvases.clear()
         this.#data = {
             origin: stored.origin,
             fingerprintIgnored: stored.fingerprintIgnored,
             notes,
-            files
+            files,
+            ...(stored.noteTypes === undefined ? {} : { noteTypes: stored.noteTypes })
         }
         this.#dirty = true
     }
@@ -403,15 +362,14 @@ export class FactIndex {
     /**
      * An event of Obsidian: the note or the canvas was edited or made, and
      * has this text now, with this stat. Its entry gets the facts of the
-     * text (a canvas: its bytes), and loses its note type: the Starter Kit is
-     * asked again.
+     * text (a canvas: its bytes). Its note type is kept for its text of
+     * before: a text that changed is asked again (S6).
      */
     changed(path: string, stat: IndexStat, text: string): void {
         const data = this.#data
         if (data === undefined) {
             return
         }
-        this.#types.delete(path)
         data.notes.set(
             path,
             isCanvasFile(path)
@@ -423,7 +381,8 @@ export class FactIndex {
 
     /**
      * An event of Obsidian: the note moved. Its facts follow it; its note
-     * type, which can follow its folder, goes.
+     * type, which can follow its folder, is kept for its old path only: the
+     * new path is asked.
      */
     renamed(from: string, to: string): void {
         const data = this.#data
@@ -431,39 +390,26 @@ export class FactIndex {
         if (data === undefined || entry === undefined || from === to) {
             return
         }
-        const { noteType: _type, ...kept } = entry
         data.notes.delete(from)
-        data.notes.set(to, kept)
-        this.#types.delete(from)
-        this.#types.delete(to)
+        data.notes.set(to, entry)
         this.#dirty = true
     }
 
     /** An event of Obsidian: the note is gone. */
     deleted(path: string): void {
-        this.#types.delete(path)
         if (this.#data?.notes.delete(path) === true) {
             this.#dirty = true
         }
     }
 
     /**
-     * The device of a check that fills the index: its Starter Kit records each
-     * answer, and its vault records each canvas that it reads whole, with
-     * its stat when the read did not race with a write. The next fill takes
-     * them.
+     * The device of a check that fills the index: its vault records each
+     * canvas that it reads whole, with its stat when the read did not race
+     * with a write. The next fill takes them. The note types are the ones of
+     * the stored state of the check, which the fill takes.
      */
     recording(device: Device): Device {
-        const port = device.noteTypes
-        return {
-            ...device,
-            noteTypes: withQuestion(port, async (paths) => {
-                const answer = await port.recognize(paths)
-                this.#record(paths, answer)
-                return answer
-            }),
-            vault: this.#recordingVault(device.vault)
-        }
+        return { ...device, vault: this.#recordingVault(device.vault) }
     }
 
     #recordingVault(vault: Vault): Vault {
@@ -494,19 +440,6 @@ export class FactIndex {
         }
     }
 
-    /** Keeps the type of each note of a question that the answer gives; an answer that cannot be read keeps nothing. */
-    #record(question: readonly string[], answer: unknown): void {
-        let types: Map<string, NoteType>
-        try {
-            types = readNoteTypes(question, answer)
-        } catch {
-            return
-        }
-        for (const path of question) {
-            this.#types.set(path, types.get(path) ?? null)
-        }
-    }
-
     /**
      * What a click on Publish takes from the index (issue 232, item 4b). The
      * notes of `fresh` (the ticked notes) are always read: their facts come
@@ -521,11 +454,8 @@ export class FactIndex {
         const always = new Set(fresh)
         const vault = clickVault(given.vault, tree, (path) => this.#clickEntry(path, always))
         let last: CheckRecords | undefined
-        /** The note type that the index takes for a note of the click. */
-        const usable = (path: string): NoteType | null | undefined =>
-            always.has(path) ? undefined : this.note(path)?.noteType
         return {
-            device: { ...given, vault, noteTypes: this.#answering(given.noteTypes, usable) },
+            device: { ...given, vault },
             records: async (origin, fingerprintIgnored, also) => {
                 const data = this.#data
                 if (
@@ -557,11 +487,15 @@ export class FactIndex {
                         ...(entry.facts === undefined ? {} : { facts: entry.facts })
                     })
                 }
+                // The note types of the index: a note whose text is the
+                // text of its entry keeps its type, while the matching rules
+                // of the Starter Kit are the same (S6).
+                const { noteTypes } = data
                 const records = new CheckRecords(
                     { vault: this.vault, origin },
                     fingerprintIgnored,
                     start,
-                    { notes, files, start }
+                    { notes, files, start, ...(noteTypes === undefined ? {} : { noteTypes }) }
                 )
                 for (const path of always) {
                     records.readFromText(path)
@@ -597,16 +531,10 @@ export class FactIndex {
         const kept = records.kept()
         for (const [path, record] of kept.notes) {
             const old = data.notes.get(path)
-            const entry = this.#noteEntry(path, record.stat, record.facts, old)
-            if (
-                old !== undefined &&
-                sameStat(old, entry) &&
-                old.facts === entry.facts &&
-                old.noteType === entry.noteType
-            ) {
+            if (old !== undefined && sameStat(old, record.stat) && old.facts === record.facts) {
                 continue
             }
-            data.notes.set(path, entry)
+            data.notes.set(path, noteEntryOf(record))
             this.#dirty = true
         }
         for (const [path, record] of kept.files) {
@@ -620,63 +548,11 @@ export class FactIndex {
             })
             this.#dirty = true
         }
-        this.#types.clear()
-    }
-
-    /**
-     * The port of the note types of a click: the index answers for each note
-     * of a question whose type it knows; the Starter Kit is asked for the
-     * others, in one question, and its answers are recorded. The answer is
-     * one document for the whole question, as the Starter Kit gives it.
-     */
-    #answering(port: NoteTypes, usable: (path: string) => NoteType | null | undefined): NoteTypes {
-        return withQuestion(port, async (question) => {
-            const known = new Map<string, NoteType | null>()
-            const ask: string[] = []
-            for (const path of question) {
-                const noteType = usable(path)
-                if (noteType === undefined) {
-                    ask.push(path)
-                } else {
-                    known.set(path, noteType)
-                }
-            }
-            if (known.size === 0) {
-                const answer = await port.recognize(question)
-                this.#record(question, answer)
-                return answer
-            }
-            let asked = new Map<string, NoteType>()
-            if (ask.length > 0) {
-                const answer = await port.recognize(ask)
-                // An answer that cannot be read is given as it is: the logic refuses it.
-                try {
-                    asked = readNoteTypes(ask, answer)
-                } catch {
-                    return answer
-                }
-                this.#record(ask, answer)
-            }
-            // The types of the answer of now win over the ones that the index keeps.
-            const definitions = new Map<string, NoteType>()
-            for (const noteType of [...known.values(), ...asked.values()]) {
-                if (noteType !== null) {
-                    definitions.set(noteType.name, noteType)
-                }
-            }
-            return {
-                noteTypes: [...definitions.values()].map((noteType) => ({
-                    name: noteType.name,
-                    displayName: noteType.displayName,
-                    prefix: noteType.prefix ?? '',
-                    suffix: noteType.suffix ?? ''
-                })),
-                notes: question.map((path) => ({
-                    path,
-                    noteType: (asked.get(path) ?? known.get(path) ?? null)?.name ?? null
-                }))
-            }
-        })
+        // The note types of the click, when it kept some (S6).
+        if (kept.noteTypes !== undefined) {
+            this.#data = { ...data, noteTypes: kept.noteTypes }
+            this.#dirty = true
+        }
     }
 
     /**
@@ -703,14 +579,14 @@ export class FactIndex {
                 path,
                 ...row(entry),
                 entry.facts ?? null,
-                entry.noteType === undefined ? false : entry.noteType,
                 entry.bytes ?? null
             ]),
             files: [...data.files].map(([path, entry]) => [
                 path,
                 ...row(entry),
                 entry.facts ?? null
-            ])
+            ]),
+            noteTypes: data.noteTypes === undefined ? null : noteTypesData(data.noteTypes)
         })
         try {
             await this.local.saveCheckState?.('index', text)
