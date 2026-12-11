@@ -12,9 +12,10 @@ import type { TestStores } from '@dsebastien-website/testing'
 import { contentHash } from '../publishing/hash.ts'
 import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
-import { RACY_MARGIN } from '../publishing/stored-state.ts'
+import { RACY_MARGIN, storedFileRecords } from '../publishing/stored-state.ts'
 import { plan, prepare, publish, statusWithEdits } from '../publishing/tool.ts'
 import { FACT_INDEX_VERSION, FactIndex } from './fact-index.ts'
+import type { FileTree, IndexStat } from './fact-index.ts'
 
 // The index of facts (issue 232, item 4b, slice S1): per note of the vault,
 // its size and time and what the scan derives from its text, with its note
@@ -27,6 +28,7 @@ const MOVED = '10 Garden/Frost dates, explained again.md'
 const PLAN = '10 Garden/Garden plan.md'
 const RAIN = '10 Garden/Rain barrel.md'
 const CANVAS = '50 Field guide/Garden board.canvas'
+const FILE = 'Attachments/garden-plan.png'
 const TICKED = '50 Field guide/Shade map.canvas'
 const CHANGED = '10 Garden/Herb bed/Herb rows.canvas'
 const RUN = { time: '2031-04-01T08:00:00Z', device: 'garden-shed', face: 'plugin' } as const
@@ -205,6 +207,52 @@ describe('the index of facts (issue 232, item 4b)', () => {
         for (const path of [CANVAS, TICKED, CHANGED]) {
             expect(bytes.get(path)).toBe(await Bun.file(join(vault, path)).text())
         }
+    }, 60_000)
+
+    test('keeps the change time and the file number of a record, and a click finds a record stale when the stat gives another one (R121)', async () => {
+        await using stores = await makeTestStores()
+        // A published note: the check looks at its attachments.
+        const { vault, device } = await checked(stores, async (first) => {
+            const published = await plan(first, { include: [PLAN] })
+            await publish(first, published.id, RUN)
+        })
+        const index = await FactIndex.load(device().local, vault)
+        await index.fill()
+        await index.save()
+        const stored = await storedFileRecords(device().local, vault)
+        const kept = index.file(FILE)
+        const disk = await device().vault.stat?.(FILE)
+        if (stored === undefined || kept === undefined || disk === undefined) {
+            throw new Error(`no record of ${FILE}`)
+        }
+        expect(kept.ctime).toBe(disk.ctime)
+        expect(kept.file).toBe(disk.file)
+        // A restart reads them back.
+        expect((await FactIndex.load(device().local, vault)).file(FILE)).toEqual(kept)
+
+        /** The stored facts that a click takes for the file when the file tree gives this stat. */
+        const factsWith = async (stat: IndexStat | undefined) => {
+            const tree: FileTree = {
+                stat: (path) => (path === FILE ? stat : undefined),
+                list: () => undefined
+            }
+            const click = index.click(device(), stat === undefined ? undefined : tree, [])
+            const records = await click.records(stored.origin, stored.fingerprintIgnored, new Set())
+            const now = await click.device.vault.stat?.(FILE)
+            return now === undefined ? undefined : records?.file(FILE, now)
+        }
+        const { size, mtime } = disk
+        expect(await factsWith(undefined)).toBeDefined()
+        expect(await factsWith({ size, mtime, ctime: disk.ctime, file: disk.file })).toBeDefined()
+        // The same size and time, with another change time or another file number: stale.
+        expect(
+            await factsWith({ size, mtime, ctime: disk.ctime + 1000, file: disk.file })
+        ).toBeUndefined()
+        expect(
+            await factsWith({ size, mtime, ctime: disk.ctime, file: `${disk.file}0` })
+        ).toBeUndefined()
+        // The file tree of Obsidian gives neither: the record is compared on its size and time.
+        expect(await factsWith({ size, mtime })).toBeDefined()
     }, 60_000)
 
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
