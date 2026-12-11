@@ -1,5 +1,5 @@
 import { FuzzySuggestModal, ItemView, Menu, Modal, Notice, Setting, setIcon } from 'obsidian'
-import type { App, WorkspaceLeaf } from 'obsidian'
+import type { App, ViewStateResult, WorkspaceLeaf } from 'obsidian'
 import {
     bulkScope,
     bulkText,
@@ -226,6 +226,21 @@ export function confirmSetting(
     })
 }
 
+/** The tabs of the center, in their order: Publish is the main one and opens first. */
+const PAGES = [
+    { page: 'publish', label: 'Publish' },
+    { page: 'log', label: 'Log' }
+] as const
+
+type Page = (typeof PAGES)[number]['page']
+
+function isPage(value: unknown): value is Page {
+    return PAGES.some(({ page }) => page === value)
+}
+
+/** The count of the views of the center that opened, for the ids of their tabs. */
+let views = 0
+
 export class PublicationCenterView extends ItemView {
     #list: ViewList = 'changed'
     #filter: Filter = { text: '', folder: '' }
@@ -277,7 +292,16 @@ export class PublicationCenterView extends ItemView {
      * (issue 196).
      */
     #panelsOf: readonly unknown[] | undefined
-    #log!: HTMLElement
+    /** The panel of the Log tab. */
+    #logPage!: HTMLElement
+    /** What the Log tab showed at its last render: the same log keeps its text, so a selection stays. */
+    #logOf: readonly unknown[] | undefined
+    /** The tab that is open (issues 242 and 243). Obsidian keeps it with the state of the view. */
+    #page: Page = 'publish'
+    readonly #pageTabs = new Map<Page, HTMLElement>()
+    readonly #pagePanels = new Map<Page, HTMLElement>()
+    /** The ends of the ids of the tabs, so that two views never share one. */
+    readonly #ids = String(++views)
 
     constructor(
         leaf: WorkspaceLeaf,
@@ -298,38 +322,140 @@ export class PublicationCenterView extends ItemView {
         return 'send'
     }
 
+    /** The open tab goes with the state of the view: it stays when Obsidian restarts or the plugin reloads. */
+    override getState(): Record<string, unknown> {
+        return { ...super.getState(), tab: this.#page }
+    }
+
+    override async setState(state: unknown, result: ViewStateResult): Promise<void> {
+        await super.setState(state, result)
+        const tab =
+            typeof state === 'object' && state !== null && 'tab' in state ? state.tab : undefined
+        if (isPage(tab)) {
+            this.#showPage(tab, false, false)
+        }
+    }
+
+    /**
+     * The tabs and their panels (WAI-ARIA tabs): the tab list on top, one
+     * panel per tab. Returns the panel of Publish. Every panel stays
+     * rendered, so a switch costs nothing and shows no half-drawn view.
+     */
+    #makeTabs(root: HTMLElement): HTMLElement {
+        this.#pageTabs.clear()
+        this.#pagePanels.clear()
+        const list = root.createDiv({
+            cls: 'vault-publish-pages',
+            attr: { 'role': 'tablist', 'aria-label': 'Publication center' }
+        })
+        for (const { page, label } of PAGES) {
+            const tab = list.createEl('button', {
+                cls: 'vault-publish-page-tab',
+                text: label,
+                type: 'button',
+                attr: {
+                    'role': 'tab',
+                    'id': `vault-publish-tab-${page}-${this.#ids}`,
+                    'aria-controls': `vault-publish-panel-${page}-${this.#ids}`
+                }
+            })
+            tab.addEventListener('click', () => {
+                this.#showPage(page, true)
+            })
+            tab.addEventListener('keydown', (event) => {
+                this.#tabKey(event, page)
+            })
+            this.#pageTabs.set(page, tab)
+            this.#pagePanels.set(
+                page,
+                root.createDiv({
+                    cls: `vault-publish-page vault-publish-page-${page}`,
+                    attr: {
+                        'role': 'tabpanel',
+                        'id': `vault-publish-panel-${page}-${this.#ids}`,
+                        'aria-labelledby': `vault-publish-tab-${page}-${this.#ids}`
+                    }
+                })
+            )
+        }
+        this.#logPage = this.#pagePanels.get('log') ?? root
+        this.#logOf = undefined
+        this.#showPage(this.#page, false, false)
+        return this.#pagePanels.get('publish') ?? root
+    }
+
+    /** The arrow keys, Home and End of a tab: the tab that gets the focus opens (automatic activation). */
+    #tabKey(event: KeyboardEvent, page: Page): void {
+        const index = PAGES.findIndex((one) => one.page === page)
+        const last = PAGES.length - 1
+        const target =
+            event.key === 'ArrowRight'
+                ? (index + 1) % PAGES.length
+                : event.key === 'ArrowLeft'
+                  ? (index + last) % PAGES.length
+                  : event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? last
+                      : undefined
+        const next = target === undefined ? undefined : PAGES[target]
+        if (next !== undefined) {
+            event.preventDefault()
+            this.#showPage(next.page, true)
+        }
+    }
+
+    /** Opens a tab. Only the open tab is in the order of the Tab key; the arrow keys reach the others. */
+    #showPage(page: Page, focus: boolean, save = true): void {
+        const changed = page !== this.#page
+        this.#page = page
+        for (const [name, tab] of this.#pageTabs) {
+            const open = name === page
+            tab.setAttribute('aria-selected', String(open))
+            tab.setAttribute('tabindex', open ? '0' : '-1')
+            tab.toggleClass('is-active', open)
+            this.#pagePanels.get(name)?.toggleAttribute('hidden', !open)
+        }
+        if (focus) {
+            this.#pageTabs.get(page)?.focus()
+        }
+        if (changed && save) {
+            this.app.workspace.requestSaveLayout()
+        }
+    }
+
     override async onOpen(): Promise<void> {
         const root = this.contentEl
         root.empty()
         root.addClass('vault-publish-center')
         // The author opened the center: what blocked is in front of him (issue 231).
         this.host.center.acknowledge()
-        this.#header = root.createDiv({ cls: 'vault-publish-header' })
+        const publish = this.#makeTabs(root)
+        this.#header = publish.createDiv({ cls: 'vault-publish-header' })
         // The bar of a check (issue 154): one element for the life of the
         // view, so a step with no total keeps its animation, and its place
         // stays when no check runs, so nothing moves when one starts or ends.
-        this.#bar = root.createEl('progress', {
+        this.#bar = publish.createEl('progress', {
             cls: 'vault-publish-bar',
             attr: { 'aria-label': 'Progress of the check' }
         })
-        this.#message = root.createDiv({ cls: 'vault-publish-message' })
+        this.#message = publish.createDiv({ cls: 'vault-publish-message' })
         // "This publication", above the lists (issue 231).
-        this.#publication = root.createDiv({ cls: 'vault-publish-this-publication' })
-        this.#tabs = root.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
-        this.#filters = root.createDiv({ cls: 'vault-publish-filters' })
+        this.#publication = publish.createDiv({ cls: 'vault-publish-this-publication' })
+        this.#tabs = publish.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
+        this.#filters = publish.createDiv({ cls: 'vault-publish-filters' })
         this.#makeFilters()
-        this.#summary = root.createDiv({ cls: 'vault-publish-summary' })
-        this.#scroller = root.createDiv({ cls: 'vault-publish-scroller' })
+        this.#summary = publish.createDiv({ cls: 'vault-publish-summary' })
+        this.#scroller = publish.createDiv({ cls: 'vault-publish-scroller' })
         this.#spacer = this.#scroller.createDiv({ cls: 'vault-publish-spacer' })
         this.#body = this.#spacer.createDiv({ cls: 'vault-publish-rows' })
         this.registerDomEvent(this.#scroller, 'scroll', () => {
             this.#scheduleRows()
         })
-        this.#sections = root.createDiv({ cls: 'vault-publish-sections' })
-        this.#footer = root.createDiv({ cls: 'vault-publish-footer' })
-        this.#panels = root.createDiv({ cls: 'vault-publish-panels' })
+        this.#sections = publish.createDiv({ cls: 'vault-publish-sections' })
+        this.#footer = publish.createDiv({ cls: 'vault-publish-footer' })
+        this.#panels = publish.createDiv({ cls: 'vault-publish-panels' })
         this.#panelsOf = undefined
-        this.#log = root.createEl('details', { cls: 'vault-publish-log' })
         // One render per frame, however many changes of the state come in it.
         this.#unsubscribe = this.host.center.subscribe(() => {
             cancelAnimationFrame(this.#renderFrame)
@@ -1895,19 +2021,31 @@ export class PublicationCenterView extends ItemView {
         }
     }
 
+    /**
+     * The Log tab (issue 242): the lines of the run log, newest first, with
+     * their time, and a Copy button. A render with the same log leaves the
+     * text as it is, so a selection stays.
+     */
     #renderLog(): void {
-        const open = this.#log.hasAttribute('open')
-        this.#log.empty()
-        if (open) {
-            this.#log.setAttribute('open', '')
-        }
         const { log } = this.host.center.state
-        const last = log.at(-1)
-        this.#log.createEl('summary', {
-            text: last === undefined ? 'Run log: empty' : `Run log: ${isolateNames(last.text)}`
-        })
+        if (this.#logOf === log) {
+            return
+        }
+        this.#logOf = log
+        this.#logPage.empty()
+        const page = this.#logPage.createDiv({ cls: 'vault-publish-log vault-publish-copyable' })
+        const head = page.createDiv({ cls: 'vault-publish-section-title' })
+        head.createSpan({ text: 'Run log' })
+        const lines = page.createDiv({ cls: 'vault-publish-log-lines' })
+        addCopyButton(head, { what: 'the run log', text: () => plainText(lines) }, page)
+        if (log.length === 0) {
+            lines.createDiv({ cls: 'vault-publish-log-empty', text: 'Nothing ran yet.' })
+        }
         for (const line of [...log].reverse()) {
-            this.#log.createDiv({ text: `${line.time} ${isolateNames(line.text)}` })
+            lines.createDiv({
+                cls: 'vault-publish-log-line',
+                text: `${line.time} ${isolateNames(line.text)}`
+            })
         }
     }
 }

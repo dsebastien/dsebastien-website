@@ -196,11 +196,13 @@
 }
 
 .vault-publish-log {
-    max-height: 12em;
-    overflow-y: auto;
     color: var(--text-muted);
     font-family: var(--font-monospace);
     font-size: var(--font-ui-smaller);
+}
+
+.vault-publish-log-line {
+    overflow-wrap: anywhere;
 }
 
 .vault-publish-status {
@@ -488,4 +490,48 @@
 .vault-publish-progress-mark {
     display: inline-flex;
     color: var(--text-muted);
+}
+
+/*
+ * The tabs of the center (issues 242 and 243): Publish, Log and Settings.
+ * The tabs wrap and stay large enough to touch, so they fit a narrow pane
+ * (a phone and a tablet). A panel that is not open is hidden.
+ */
+.vault-publish-pages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4-1);
+    border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.vault-publish-page-tab {
+    flex: 1 1 auto;
+    min-height: var(--input-height);
+    background: transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: var(--radius-s) var(--radius-s) 0 0;
+    box-shadow: none;
+    color: var(--text-muted);
+}
+
+.vault-publish-page-tab.is-active {
+    border-bottom-color: var(--interactive-accent);
+    color: var(--text-normal);
+}
+
+.vault-publish-page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--size-4-2);
+    min-height: 0;
+}
+
+.vault-publish-page[hidden] {
+    display: none;
+}
+
+.vault-publish-page-log,
+.vault-publish-page-settings {
+    overflow-y: auto;
 }

@@ -104,12 +104,27 @@ function addObsidianHelpers(prototype: object): void {
     }
 }
 
+/** How many times the view asked Obsidian to save its layout (where the open tab is kept). */
+let layoutSaves = 0
+
 class ItemView {
-    readonly app = {}
+    readonly app = {
+        workspace: {
+            requestSaveLayout: () => {
+                layoutSaves += 1
+            }
+        }
+    }
     readonly contentEl: HTMLElement
     constructor(readonly leaf: unknown) {
         this.contentEl = document.createElement('div')
         document.body.append(this.contentEl)
+    }
+    getState(): Record<string, unknown> {
+        return {}
+    }
+    setState(): Promise<void> {
+        return Promise.resolve()
     }
     registerDomEvent(element: HTMLElement, type: string, listener: () => void): void {
         element.addEventListener(type, listener)
@@ -150,6 +165,7 @@ interface FakeClipboard {
 let clipboard: FakeClipboard
 
 beforeEach(() => {
+    layoutSaves = 0
     window = new Window({ url: 'https://vault.example/' })
     document = window.document as unknown as Document
     const globals = globalThis as Record<string, unknown>
@@ -272,16 +288,20 @@ class FakeCenter {
     }
 }
 
-async function openView(state: Partial<CenterState>): Promise<{ view: View; center: FakeCenter }> {
-    const center = new FakeCenter(state)
-    const view = new PublicationCenterView({} as never, {
+function hostOf(center: FakeCenter): ConstructorParameters<typeof View>[1] {
+    return {
         center: center as unknown as PublicationCenter,
         measures: new Measures(),
         takeOpenStart: () => undefined,
         openSettings: () => undefined,
         confirmUnlock: () => undefined,
         confirmState: () => undefined
-    })
+    }
+}
+
+async function openView(state: Partial<CenterState>): Promise<{ view: View; center: FakeCenter }> {
+    const center = new FakeCenter(state)
+    const view = new PublicationCenterView({} as never, hostOf(center))
     await view.onOpen()
     return { view, center }
 }
@@ -415,5 +435,203 @@ describe('the copy of the plan of a dry run (issue 196)', () => {
         expect(
             one('.vault-publish-dry-run button.vault-publish-copy').getAttribute('aria-label')
         ).toBe('Copy the plan as text')
+    })
+})
+
+const LOG = [
+    { time: '10:00', text: 'Check started' },
+    { time: '10:01', text: 'Check done: 3 notes to publish' },
+    { time: '10:02', text: 'Publication done' }
+]
+
+/** A key of the keyboard on an element: it bubbles, as in the window of Obsidian. */
+function press(target: Element, key: string): void {
+    target.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key, bubbles: true }) as unknown as Event
+    )
+}
+
+function tabOf(name: string): HTMLElement {
+    const found = Array.from(document.querySelectorAll('[role="tab"].vault-publish-page-tab')).find(
+        (tab) => tab.textContent === name
+    )
+    if (!(found instanceof window.HTMLElement)) {
+        throw new Error(`no tab ${name}`)
+    }
+    return found
+}
+
+describe('the tabs of the publication center (issues 242 and 243)', () => {
+    test('the tabs are Publish, then Log; Publish is selected and shown by default', async () => {
+        await openView({ log: LOG })
+        const tabs = Array.from(document.querySelectorAll('.vault-publish-page-tab'))
+        expect(tabs.map((tab) => tab.textContent)).toEqual(['Publish', 'Log'])
+        expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
+        expect(one('.vault-publish-page-publish').hasAttribute('hidden')).toBe(false)
+        expect(one('.vault-publish-page-log').hasAttribute('hidden')).toBe(true)
+    })
+
+    test('the tabs follow the pattern of tabs of the WAI-ARIA: names, links to their panels', async () => {
+        await openView({ log: LOG })
+        const list = one('[role="tablist"].vault-publish-pages')
+        expect(list.getAttribute('aria-label')).toBe('Publication center')
+        for (const [name, page] of [
+            ['Publish', 'publish'],
+            ['Log', 'log']
+        ] as const) {
+            const tab = tabOf(name)
+            const panel = one(`.vault-publish-page-${page}`)
+            expect(panel.getAttribute('role')).toBe('tabpanel')
+            expect(tab.getAttribute('aria-controls')).toBe(panel.id)
+            expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
+            expect(tab.tagName).toBe('BUTTON')
+        }
+    })
+
+    test('a click on a tab shows its panel and hides the others', async () => {
+        await openView({ log: LOG })
+        tabOf('Log').click()
+        expect(one('.vault-publish-page-publish').hasAttribute('hidden')).toBe(true)
+        expect(one('.vault-publish-page-log').hasAttribute('hidden')).toBe(false)
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        expect(tabOf('Publish').getAttribute('aria-selected')).toBe('false')
+    })
+
+    test('the arrow keys, Home and End move between the tabs; only the selected tab is in the Tab order', async () => {
+        await openView({ log: LOG })
+        expect(tabOf('Publish').getAttribute('tabindex')).toBe('0')
+        expect(tabOf('Log').getAttribute('tabindex')).toBe('-1')
+        press(tabOf('Publish'), 'ArrowRight')
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        expect(document.activeElement).toBe(tabOf('Log'))
+        expect(tabOf('Log').getAttribute('tabindex')).toBe('0')
+        expect(tabOf('Publish').getAttribute('tabindex')).toBe('-1')
+        // From the last tab, the right arrow goes round to the first.
+        press(tabOf('Log'), 'ArrowRight')
+        expect(tabOf('Publish').getAttribute('aria-selected')).toBe('true')
+        press(tabOf('Publish'), 'ArrowLeft')
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        press(tabOf('Log'), 'Home')
+        expect(tabOf('Publish').getAttribute('aria-selected')).toBe('true')
+        press(tabOf('Publish'), 'End')
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        expect(document.activeElement).toBe(tabOf('Log'))
+    })
+
+    test('a tab shows the same after a redraw of the view', async () => {
+        const { center } = await openView({ log: LOG })
+        tabOf('Log').click()
+        center.set({ checkedAt: new Date(0) })
+        await nextFrame()
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        expect(one('.vault-publish-page-log').hasAttribute('hidden')).toBe(false)
+    })
+
+    test('the open tab is part of the state that Obsidian keeps, and comes back after a reload', async () => {
+        const first = await openView({ log: LOG })
+        expect(first.view.getState()).toMatchObject({ tab: 'publish' })
+        const saves = layoutSaves
+        tabOf('Log').click()
+        expect(layoutSaves).toBe(saves + 1)
+        const kept = first.view.getState()
+        expect(kept).toMatchObject({ tab: 'log' })
+        document.body.replaceChildren()
+        // The state comes back before the view opens, or after it.
+        const before = new PublicationCenterView({} as never, hostOf(new FakeCenter({ log: LOG })))
+        await before.setState(kept, {} as never)
+        await before.onOpen()
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        document.body.replaceChildren()
+        const after = await openView({ log: LOG })
+        await after.view.setState(kept, {} as never)
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        expect(one('.vault-publish-page-log').hasAttribute('hidden')).toBe(false)
+        // A state that no tab knows keeps the main tab.
+        document.body.replaceChildren()
+        const odd = await openView({ log: LOG })
+        await odd.view.setState({ tab: 'elsewhere' }, {} as never)
+        expect(tabOf('Publish').getAttribute('aria-selected')).toBe('true')
+    })
+})
+
+describe('the Log tab (issue 242)', () => {
+    test('the Publish tab has no run log; the Log tab lists the lines newest first, with their time', async () => {
+        await openView({ log: LOG })
+        const publish = one('.vault-publish-page-publish')
+        for (const line of LOG) {
+            expect(publish.textContent).not.toContain(line.text)
+        }
+        expect(publish.textContent).not.toContain('Run log')
+        const lines = Array.from(
+            document.querySelectorAll('.vault-publish-page-log .vault-publish-log-line')
+        )
+        expect(lines.map((line) => line.textContent)).toEqual([
+            '10:02 Publication done',
+            '10:01 Check done: 3 notes to publish',
+            '10:00 Check started'
+        ])
+    })
+
+    test('an empty log says so in plain words', async () => {
+        await openView({ log: [] })
+        expect(one('.vault-publish-page-log').textContent).toContain('Nothing ran yet.')
+    })
+
+    test('the Copy button copies the lines as they show, then says so', async () => {
+        await openView({ log: LOG })
+        one('.vault-publish-page-log button.vault-publish-copy').click()
+        await settled()
+        expect(clipboard.written).toEqual([
+            [
+                '10:02 Publication done',
+                '10:01 Check done: 3 notes to publish',
+                '10:00 Check started'
+            ].join('\n')
+        ])
+        expect(one('.vault-publish-page-log .vault-publish-copied').textContent).toBe(
+            'Copied the run log as text.'
+        )
+        expect(
+            one('.vault-publish-page-log button.vault-publish-copy').getAttribute('aria-label')
+        ).toBe('Copy the run log as text')
+    })
+
+    test('the text of the log can be selected: the styles of the center take back the selection', async () => {
+        const obsidian = document.createElement('style')
+        obsidian.textContent = 'body { user-select: none; -webkit-user-select: none; }'
+        const plugin = document.createElement('style')
+        plugin.textContent = await readFile(STYLES, 'utf8')
+        document.head.append(obsidian, plugin)
+        await openView({ log: LOG })
+        const panel = one('.vault-publish-page-log .vault-publish-log')
+        expect(window.getComputedStyle(panel as never).userSelect).toBe('text')
+        for (const element of Array.from(panel.querySelectorAll('.vault-publish-log-line'))) {
+            expect(window.getComputedStyle(element as never).userSelect).not.toBe('none')
+        }
+    })
+
+    test('the Log tab has no unread mark when a line arrives', async () => {
+        const { center } = await openView({ log: LOG })
+        center.set({ log: [...LOG, { time: '10:03', text: 'Check started' }] })
+        await nextFrame()
+        expect(tabOf('Log').textContent).toBe('Log')
+        expect(tabOf('Log').querySelector('*')).toBeNull()
+    })
+
+    test('a line that arrives changes nothing in the Publish tab', async () => {
+        const { center } = await openView({ log: LOG })
+        const before = one('.vault-publish-page-publish').innerHTML
+        center.set({ log: [...LOG, { time: '10:03', text: 'Check started' }] })
+        await nextFrame()
+        expect(one('.vault-publish-page-publish').innerHTML).toBe(before)
+        expect(document.querySelectorAll('.vault-publish-log-line').length).toBe(4)
+    })
+
+    test('a render with the same log keeps its text as it is, so a selection stays', async () => {
+        const { center } = await openView({ log: LOG })
+        const before = one('.vault-publish-page-log .vault-publish-log-line')
+        center.set({ checkedAt: new Date(0) })
+        await nextFrame()
+        expect(one('.vault-publish-page-log .vault-publish-log-line')).toBe(before)
     })
 })
