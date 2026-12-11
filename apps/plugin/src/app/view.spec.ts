@@ -2,10 +2,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test }
 import { readFile } from 'node:fs/promises'
 import { Window } from 'happy-dom'
 import { NO_CHOICES } from '../publishing/center.ts'
+import type { Choices } from '../publishing/center.ts'
+import type { PublicationQueue } from '../publishing/queue.ts'
 import type { PublicationReport } from '../publishing/tool.ts'
 import type { CenterState, PublicationCenter, Report } from './center.ts'
 import { NOT_COPIED } from './copy.ts'
 import { Measures } from './measures.ts'
+import { LIST_LAYOUT_KEY } from './settings.ts'
 import type { PublicationCenterView as View } from './view.ts'
 
 // The text of the report of a run (issue 196):
@@ -115,7 +118,12 @@ class ItemView {
         },
         vault: {
             getAllFolders: () => [{ path: 'Garden' }, { path: 'Garden/Herbs' }, { path: 'Shed' }],
-            getFiles: () => [{ path: 'Garden/Plan.canvas' }, { path: 'Garden/Alpha.md' }]
+            getFiles: () => [{ path: 'Garden/Plan.canvas' }, { path: 'Garden/Alpha.md' }],
+            getFolderByPath: (path: string) => ({ path })
+        },
+        loadLocalStorage: (key: string): unknown => localValues.get(key) ?? null,
+        saveLocalStorage: (key: string, data: unknown): void => {
+            localValues.set(key, data)
         }
     }
     readonly contentEl: HTMLElement
@@ -137,9 +145,82 @@ class ItemView {
     }
 }
 
+/** The local storage of Obsidian on this device: the layout of the lists (issue 235). */
+const localValues = new Map<string, unknown>()
+
 /** A class of `obsidian` that these tests never reach. */
 class Unused {
     readonly stub = true
+}
+
+/** An item of a menu, as the view sets it. */
+interface MenuItem {
+    title: string
+    warning: boolean
+    disabled: boolean
+    click: () => void
+}
+
+/** The last menu that the view showed. */
+let shownMenu: MenuItem[] | undefined
+
+/** A menu of Obsidian: the test reads its items and clicks one. */
+class Menu {
+    readonly items: MenuItem[] = []
+    addItem(make: (item: unknown) => unknown): this {
+        const made: MenuItem = {
+            title: '',
+            warning: false,
+            disabled: false,
+            click: () => undefined
+        }
+        const item = {
+            setTitle: (title: string) => ((made.title = title), item),
+            setIcon: () => item,
+            setChecked: () => item,
+            setSection: () => item,
+            setWarning: (warning: boolean) => ((made.warning = warning), item),
+            setDisabled: (disabled: boolean) => ((made.disabled = disabled), item),
+            onClick: (click: () => void) => ((made.click = click), item)
+        }
+        make(item)
+        this.items.push(made)
+        return this
+    }
+    addSeparator(): this {
+        return this
+    }
+    showAtMouseEvent(): void {
+        shownMenu = this.items
+    }
+    showAtPosition(): void {
+        shownMenu = this.items
+    }
+}
+
+/** The dialog that the view opened last: its title and its content. */
+let openedModal: { readonly title: string; readonly contentEl: HTMLElement } | undefined
+
+/** A dialog of Obsidian: its content is an element of the page. */
+class Modal {
+    readonly contentEl: HTMLElement
+    title = ''
+    constructor(readonly app: unknown) {
+        this.contentEl = document.createElement('div')
+    }
+    setTitle(title: string): this {
+        this.title = title
+        return this
+    }
+    open(): void {
+        document.body.append(this.contentEl)
+        ;(this as unknown as { onOpen: () => void }).onOpen()
+        openedModal = { title: this.title, contentEl: this.contentEl }
+    }
+    close(): void {
+        this.contentEl.remove()
+        openedModal = undefined
+    }
 }
 
 let PublicationCenterView: typeof View
@@ -149,8 +230,8 @@ beforeAll(async () => {
         AbstractInputSuggest: Unused,
         FuzzySuggestModal: Unused,
         ItemView,
-        Menu: Unused,
-        Modal: Unused,
+        Menu,
+        Modal,
         Notice: Unused,
         Setting: Unused,
         setIcon: () => undefined
@@ -169,6 +250,9 @@ let clipboard: FakeClipboard
 
 beforeEach(() => {
     layoutSaves = 0
+    localValues.clear()
+    shownMenu = undefined
+    openedModal = undefined
     window = new Window({ url: 'https://vault.example/' })
     document = window.document as unknown as Document
     const globals = globalThis as Record<string, unknown>
@@ -254,6 +338,16 @@ class FakeCenter {
     }
     filterChoice(): undefined {
         return undefined
+    }
+    folderChoice(folder: string): { action: 'deny'; folder: string; enabled: boolean } {
+        return { action: 'deny', folder, enabled: true }
+    }
+    /** The choices of the author, as the controller changes them. */
+    choose(change: (queue: PublicationQueue, choices: Choices) => Choices): void {
+        const { queue } = this.state
+        if (queue !== undefined) {
+            this.set({ choices: change(queue, this.state.choices) })
+        }
     }
     closeReport(): void {}
     /** The requests of the dialog of a change of a setting, in order. */
@@ -752,5 +846,251 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
         ).toBe(3)
+    })
+})
+
+/** A queue as a check gives it, with every list that the view reads. */
+function queueOf(lists: Partial<PublicationQueue>): PublicationQueue {
+    const queue = {
+        behind: 0,
+        changed: [],
+        missing: [],
+        movedEdited: [],
+        olderThanPublished: [],
+        new: [],
+        pairings: [],
+        proposals: [],
+        renamed: [],
+        technicalUpdates: [],
+        tooLarge: [],
+        toRemove: [],
+        unchanged: [],
+        unpublished: [],
+        unpublishedUnderGuard: [],
+        ...lists
+    }
+    return {
+        ...queue,
+        counts: {
+            changed: queue.changed.length,
+            new: queue.new.length,
+            toRemove: queue.toRemove.length,
+            unchanged: queue.unchanged.length
+        }
+    }
+}
+
+const TREE_QUEUE = queueOf({
+    new: [
+        'Garden/Herbs/Basil.md',
+        'Garden/Herbs/Mint.md',
+        'Garden/Alpha.md',
+        'Shed/Tools/Saws/Hand saw.md'
+    ],
+    changed: ['Garden/Edited.md', 'Garden/Moved.md', 'Garden/Linked.md'],
+    movedEdited: ['Garden/Moved.md'],
+    technicalUpdates: ['Garden/Linked.md'],
+    unchanged: ['Barn/Hay.md', 'Barn/Straw.md', 'Barn/Loft/Old.md', 'Pond/Fish.md']
+})
+
+function listTab(name: string): HTMLElement {
+    const found = Array.from(document.querySelectorAll('.vault-publish-tab')).find((tab) =>
+        tab.textContent.startsWith(name)
+    )
+    if (!(found instanceof window.HTMLElement)) {
+        throw new Error(`no list ${name}`)
+    }
+    return found
+}
+
+/** The rows of the list as text: a folder with its mark and its count, a note with its name. */
+function shownLines(): string[] {
+    return Array.from(document.querySelectorAll('.vault-publish-rows .vault-publish-row')).map(
+        (row) => {
+            const name =
+                row.querySelector('.vault-publish-folder-name, .vault-publish-path')?.textContent ??
+                ''
+            if (row.classList.contains('vault-publish-folder')) {
+                const open = row
+                    .querySelector('.vault-publish-folder-name')
+                    ?.getAttribute('aria-expanded')
+                const counts = Array.from(row.querySelectorAll('.vault-publish-count')).map(
+                    (one) => one.textContent
+                )
+                return `${open === 'true' ? 'v' : '>'} ${name} [${counts.join('|')}]`
+            }
+            return `  ${name}`
+        }
+    )
+}
+
+function folderRow(path: string): HTMLElement {
+    return one(`.vault-publish-folder[data-folder="${path}"]`)
+}
+
+describe('the tree of folders of the lists (issue 235)', () => {
+    test('every list shows a tree by default; the folders of New are open, a chain is one row', async () => {
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        expect(shownLines()).toEqual([
+            'v Garden [0 / 3]',
+            'v Herbs [0 / 2]',
+            '  Basil',
+            '  Mint',
+            '  Alpha',
+            'v Shed / Tools / Saws [0 / 1]',
+            '  Hand saw'
+        ])
+        // A note keeps its full path for the eye and a screen reader.
+        const basil = one(
+            '.vault-publish-row[data-path="Garden/Herbs/Basil.md"] .vault-publish-path'
+        )
+        expect(basil.getAttribute('title')).toBe('Garden/Herbs/Basil.md')
+        // A small indent per level.
+        expect(folderRow('Garden/Herbs').style.getPropertyValue('--vault-publish-depth')).toBe('1')
+    })
+
+    test('the folders of Unchanged start closed; a click on a name opens it, the keyboard too', async () => {
+        await openView({ queue: TREE_QUEUE })
+        listTab('Unchanged').click()
+        expect(shownLines()).toEqual(['> Barn [3]', '> Pond [1]'])
+        // No check box on a folder whose notes have none: a blank of the same width.
+        expect(folderRow('Barn').querySelector('input')).toBeNull()
+        expect(folderRow('Barn').querySelector('.vault-publish-box')).not.toBeNull()
+        one('.vault-publish-folder[data-folder="Barn"] .vault-publish-folder-name').click()
+        expect(shownLines()).toEqual(['v Barn [3]', '> Loft [1]', '  Hay', '  Straw', '> Pond [1]'])
+        press(
+            one('.vault-publish-folder[data-folder="Barn/Loft"] .vault-publish-folder-name'),
+            'ArrowRight'
+        )
+        expect(shownLines()).toContain('  Old')
+        press(one('.vault-publish-folder[data-folder="Barn"] .vault-publish-folder-name'), 'Enter')
+        expect(shownLines()).toEqual(['> Barn [3]', '> Pond [1]'])
+    })
+
+    test('a filter opens every folder, so a match shows', async () => {
+        const { view } = await openView({ queue: TREE_QUEUE })
+        view.showNote('Barn/Loft/Old.md')
+        expect(shownLines()).toEqual(['v Barn / Loft [1]', '  Old'])
+    })
+
+    test('a folder has a tri-state box with "ticked / total"; its tick follows the rules of Select shown', async () => {
+        const { center } = await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        const box = (path: string): HTMLInputElement =>
+            folderRow(path).querySelector('input') as unknown as HTMLInputElement
+        one('.vault-publish-row[data-path="Garden/Herbs/Basil.md"] input').click()
+        await nextFrame()
+        expect(box('Garden').indeterminate).toBe(true)
+        expect(box('Garden').checked).toBe(false)
+        expect(box('Garden').getAttribute('aria-label')).toBe(
+            'Select the folder \u2068Garden\u2069'
+        )
+        expect(shownLines()[0]).toBe('v Garden [1 / 3]')
+        box('Garden').click()
+        await nextFrame()
+        expect([...center.state.choices.include].sort()).toEqual([
+            'Garden/Alpha.md',
+            'Garden/Herbs/Basil.md',
+            'Garden/Herbs/Mint.md'
+        ])
+        expect(box('Garden').checked).toBe(true)
+        expect(box('Garden').indeterminate).toBe(false)
+        // A second click unticks the folder; Shed keeps its state.
+        box('Garden').click()
+        await nextFrame()
+        expect(center.state.choices.include).toEqual([])
+    })
+
+    test('the line under the filters says what the tick of a folder left', async () => {
+        const { center } = await openView({ queue: TREE_QUEUE })
+        listTab('Changed').click()
+        const box = (): HTMLInputElement =>
+            folderRow('Garden').querySelector('input') as unknown as HTMLInputElement
+        // The changed note is ticked by default: the tick ticks nothing more, so it unticks.
+        box().click()
+        await nextFrame()
+        expect(center.state.choices.hold).toEqual(['Garden/Edited.md'])
+        // The technical updates follow their one line: the untick of a folder leaves them.
+        expect(center.state.choices.holdTechnical).toBe(false)
+        expect(one('.vault-publish-summary .vault-publish-bulk').textContent).toContain(
+            'The untick of the folder \u2068Garden\u2069 leaves 1 technical update'
+        )
+        box().click()
+        await nextFrame()
+        expect(center.state.choices.hold).toEqual([])
+        expect(center.state.choices.include).toEqual([])
+        expect(one('.vault-publish-summary .vault-publish-bulk').textContent).toContain(
+            'leaves 1 note that needs a tick of its own'
+        )
+    })
+
+    test('the menu of a folder of published notes removes the whole folder, after a confirmation; nothing leaves before Publish', async () => {
+        const { center } = await openView({ queue: TREE_QUEUE })
+        listTab('Unchanged').click()
+        one('.vault-publish-folder[data-folder="Barn"] .vault-publish-more').click()
+        const titles = shownMenu?.map((item) => item.title)
+        expect(titles).toContain('Remove this folder from the site (3 notes)…')
+        expect(titles).toContain('Never publish the folder \u2068Barn\u2069…')
+        shownMenu?.find((item) => item.title.startsWith('Remove this folder'))?.click()
+        // The confirmation: the count and the first paths, and nothing marked yet.
+        expect(openedModal?.title).toBe('Remove 3 notes from the site?')
+        const dialog = openedModal?.contentEl
+        expect(dialog?.textContent).toContain('Nothing leaves the site before you click Publish')
+        expect(
+            Array.from(
+                dialog?.querySelectorAll('.vault-publish-dialog-list .vault-publish-name') ?? []
+            ).map((line) => line.textContent)
+        ).toEqual(['Barn/Hay.md', 'Barn/Loft/Old.md', 'Barn/Straw.md'])
+        expect(center.state.choices.takeDown ?? []).toEqual([])
+        const mark = Array.from(dialog?.querySelectorAll('button') ?? []).find(
+            (button) => button.textContent === 'Mark 3 notes for removal'
+        )
+        mark?.click()
+        await nextFrame()
+        expect([...(center.state.choices.takeDown ?? [])].sort()).toEqual([
+            'Barn/Hay.md',
+            'Barn/Loft/Old.md',
+            'Barn/Straw.md'
+        ])
+        expect(shownLines()[0]).toBe('> Barn [3 to remove]')
+        expect(one('.vault-publish-summary').textContent).toContain('To remove 3')
+        // The undo of the folder takes every mark away again.
+        one('.vault-publish-folder[data-folder="Barn"] .vault-publish-more').click()
+        expect(shownMenu?.map((item) => item.title)).toContain(
+            'Keep this folder on the site (3 notes)'
+        )
+        shownMenu?.find((item) => item.title.startsWith('Keep this folder'))?.click()
+        await nextFrame()
+        expect(center.state.choices.takeDown).toEqual([])
+    })
+
+    test('the menu of a folder of new notes has no removal', async () => {
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        one('.vault-publish-folder[data-folder="Garden"] .vault-publish-more').click()
+        expect(shownMenu?.some((item) => item.title.startsWith('Remove'))).toBe(false)
+        expect(shownMenu?.map((item) => item.title)).toContain('Collapse')
+    })
+
+    test('the switch Tree | Flat keeps the flat lists, and the choice is kept on the device', async () => {
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        const flat = Array.from(document.querySelectorAll('.vault-publish-layout button')).find(
+            (button) => button.textContent === 'Flat'
+        ) as HTMLElement
+        expect(flat.getAttribute('aria-pressed')).toBe('false')
+        flat.click()
+        expect(shownLines()).toEqual([
+            '  Garden/Herbs/Basil.md',
+            '  Garden/Herbs/Mint.md',
+            '  Garden/Alpha.md',
+            '  Shed/Tools/Saws/Hand saw.md'
+        ])
+        expect(localValues.get(LIST_LAYOUT_KEY)).toBe('flat')
+        document.body.replaceChildren()
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        expect(document.querySelector('.vault-publish-folder')).toBeNull()
     })
 })

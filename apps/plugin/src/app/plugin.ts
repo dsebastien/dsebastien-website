@@ -12,7 +12,8 @@ import {
     TFolder
 } from 'obsidian'
 import type { App, TAbstractFile, TFile, WorkspaceLeaf } from 'obsidian'
-import { removalsOf, toggleRemoval } from '../publishing/center.ts'
+import { folderRemovals, removalsOf, setRemovals, toggleRemoval } from '../publishing/center.ts'
+import { folderKeepTitle, folderRemovalTitle } from '../publishing/folder-tree.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { STATE_PROPERTY } from '../publishing/clean.ts'
 import type { NoteStateKind } from '../publishing/center.ts'
@@ -69,7 +70,7 @@ import type { DeviceSettings } from './settings.ts'
 import { serializerLists } from './serializer.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
-import { confirmSetting, PublicationCenterView, VIEW_TYPE } from './view.ts'
+import { confirmFolderRemoval, confirmSetting, PublicationCenterView, VIEW_TYPE } from './view.ts'
 
 /**
  * The Obsidian plugin of the publishing tool.
@@ -347,6 +348,36 @@ export class VaultPublishPlugin extends Plugin {
                             confirmSetting(this.app, this.center, this.center.reviewFolder(choice))
                         })
                 )
+                // The removal of the published notes of the folder (issue 235),
+                // from the lists of the last check: a mark per note, after a
+                // confirmation; nothing leaves the site before Publish.
+                const { queue, choices } = this.center.state
+                if (queue === undefined) {
+                    return
+                }
+                const { unmarked, marked } = folderRemovals(queue, choices, file.path)
+                if (unmarked.length > 0) {
+                    menu.addItem((item) =>
+                        item
+                            .setTitle(folderRemovalTitle(unmarked.length))
+                            .setIcon('trash-2')
+                            .onClick(() => {
+                                confirmFolderRemoval(this.app, this.center, file.path, unmarked)
+                            })
+                    )
+                }
+                if (marked.length > 0) {
+                    menu.addItem((item) =>
+                        item
+                            .setTitle(folderKeepTitle(marked.length))
+                            .setIcon('undo-2')
+                            .onClick(() => {
+                                this.center.choose((now, chosen) =>
+                                    setRemovals(now, chosen, marked, false)
+                                )
+                            })
+                    )
+                }
             })
         )
         this.registerView(

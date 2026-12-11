@@ -100,6 +100,106 @@
     width: var(--checkbox-size, 1em);
 }
 
+/*
+ * The tree of folders of the lists (issue 235): a small indent per level,
+ * smaller on a phone, so a deep folder keeps room for its name.
+ */
+.vault-publish-center {
+    --vault-publish-indent: var(--size-4-4);
+}
+
+.is-phone .vault-publish-center {
+    --vault-publish-indent: var(--size-4-3);
+}
+
+.vault-publish-tree-row {
+    padding-inline-start: calc(
+        var(--size-4-2) + var(--vault-publish-depth, 0) * var(--vault-publish-indent)
+    );
+}
+
+.vault-publish-fold {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--vault-publish-indent);
+    color: var(--text-faint);
+    cursor: pointer;
+}
+
+.vault-publish-fold svg {
+    width: var(--icon-xs);
+    height: var(--icon-xs);
+    transition: transform 100ms ease-in-out;
+}
+
+.vault-publish-fold.is-collapsed svg {
+    transform: rotate(-90deg);
+}
+
+.vault-publish-folder-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: var(--font-semibold);
+    color: var(--text-normal);
+    cursor: pointer;
+    unicode-bidi: isolate;
+}
+
+.vault-publish-count {
+    flex: 0 0 auto;
+    padding-inline: var(--size-4-2);
+    border-radius: var(--radius-l);
+    background-color: var(--background-modifier-hover);
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+}
+
+.vault-publish-count.is-removal,
+.vault-publish-to-remove {
+    color: var(--text-error);
+}
+
+.vault-publish-count.is-removal {
+    background-color: rgba(var(--color-red-rgb), 0.15);
+}
+
+/* The menu button of a folder stays at the end of its row. */
+.vault-publish-folder .vault-publish-more {
+    margin-inline-start: auto;
+}
+
+.vault-publish-removal .vault-publish-folder-name {
+    text-decoration: line-through;
+    color: var(--text-muted);
+}
+
+/* The switch Tree | Flat (issue 235), at the end of the line under the filters. */
+.vault-publish-layout {
+    display: inline-flex;
+    margin-inline-start: auto;
+    padding: 2px;
+    border-radius: var(--radius-s);
+    background-color: var(--background-modifier-hover);
+}
+
+.vault-publish-layout button {
+    box-shadow: none;
+    background-color: transparent;
+    font-size: var(--font-ui-smaller);
+}
+
+.vault-publish-layout button.is-active {
+    background-color: var(--interactive-normal);
+    color: var(--text-normal);
+}
+
+.vault-publish-more-paths {
+    color: var(--text-muted);
+}
+
 .vault-publish-path {
     flex: 1 1 auto;
     min-width: 0;

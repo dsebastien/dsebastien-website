@@ -13,6 +13,7 @@ import {
     toggleRow,
     withProgress,
     toggleTechnical,
+    setRemovals,
     progressMeter,
     progressStepText,
     progressText,
@@ -22,6 +23,21 @@ import {
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
+import {
+    flatLines,
+    folderKeepTitle,
+    folderRemovalTitle,
+    folderTickLeft,
+    folderTickOf,
+    folderTickText,
+    folderTree,
+    isRemovableRow,
+    rowsOfFolder,
+    tickFolder,
+    treeLines
+} from '../publishing/folder-tree.ts'
+import type { FolderLine, FolderTree, NoteLine, TreeLine } from '../publishing/folder-tree.ts'
+import { sortByCodePoint } from '../publishing/order.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
 import { FolderSuggest } from './folder-suggest.ts'
@@ -53,6 +69,8 @@ import { succeeded } from '../publishing/deploy.ts'
 import type { Measures } from './measures.ts'
 import { isolateName, isolateNames, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
+import { loadListLayout, saveListLayout } from './settings.ts'
+import type { ListLayout } from './settings.ts'
 
 // The view of the publication center (TOOL-20 to TOOL-22, TOOL-25, decision
 // R67): a tab in the main area that shows the state of the controller and the
@@ -70,6 +88,9 @@ const MARGIN_ROWS = 10
 
 /** The most lines of a section that is not virtual: the moves, the pairings, a list of a report. */
 const SECTION_LINES = 200
+
+/** The first paths of the confirmation of the removal of a folder (issue 235). */
+const FIRST_PATHS = 8
 
 const LISTS: readonly { list: ViewList; label: string }[] = [
     { list: 'new', label: 'New' },
@@ -266,6 +287,18 @@ export class PublicationCenterView extends ItemView {
     #changeStart: number | undefined
     #rows: Row[] = []
     #shown: Row[] = []
+    /** The tree of folders of the shown rows (issue 235); `undefined` in the flat layout. */
+    #tree: FolderTree | undefined
+    /** The lines of the virtual list: the folders and the notes of the tree, or the flat rows. */
+    #lines: TreeLine[] = []
+    /** A tree of folders or flat paths (issue 235), kept on the device. */
+    #layout: ListLayout = 'tree'
+    /** The folders that the author opened or closed, by list: the others keep their default. */
+    readonly #toggled = new Map<ViewList, Set<string>>()
+    /** True when a filter was set at the last render: a filter opens every folder. */
+    #filtered = false
+    /** What the last tick of a folder left, for the line under the filters (R132). */
+    #folderNote: { readonly list: ViewList; readonly text: string } | undefined
     #frame = 0
     #renderFrame = 0
     /** The rows of the last queue and choices: a scroll and a filter do not compute them again. */
@@ -448,6 +481,7 @@ export class PublicationCenterView extends ItemView {
         const root = this.contentEl
         root.empty()
         root.addClass('vault-publish-center')
+        this.#layout = loadListLayout(this.app)
         // The author opened the center: what blocked is in front of him (issue 231).
         this.host.center.acknowledge()
         const publish = this.#makeTabs(root)
@@ -632,6 +666,7 @@ export class PublicationCenterView extends ItemView {
             timer = window.setTimeout(() => {
                 this.#changed()
                 this.#filter = { ...this.#filter, text: text.value }
+                this.#folderNote = undefined
                 this.#render()
             }, 120)
         })
@@ -644,6 +679,7 @@ export class PublicationCenterView extends ItemView {
         const apply = (): void => {
             this.#changed()
             this.#filter = { ...this.#filter, folder: folder.value }
+            this.#folderNote = undefined
             this.#render()
         }
         new FolderSuggest(this.app, folder, apply)
@@ -803,6 +839,7 @@ export class PublicationCenterView extends ItemView {
             })
             tab.addEventListener('click', () => {
                 this.#list = list
+                this.#folderNote = undefined
                 this.#scroller.scrollTop = 0
                 this.#render()
             })
@@ -810,9 +847,16 @@ export class PublicationCenterView extends ItemView {
         this.#renderDenyFilter()
         this.#rows = rows?.[this.#list] ?? []
         this.#shown = filterRows(this.#rows, this.#filter)
+        // A filter opens every folder, so a match shows; the folders that the
+        // author opened or closed before take their default again.
+        const filtered = this.#filter.text.trim() !== '' || this.#filter.folder.trim() !== ''
+        if (filtered !== this.#filtered) {
+            this.#filtered = filtered
+            this.#toggled.clear()
+        }
+        this.#tree = this.#layout === 'tree' ? folderTree(this.#shown) : undefined
         this.#renderSummary()
-        this.#spacer.style.height = `${String(this.#shown.length * ROW_HEIGHT)}px`
-        this.#renderRows()
+        this.#renderLines()
         this.#renderSections()
         this.#renderFooter()
         this.#renderPanels()
@@ -938,6 +982,19 @@ export class PublicationCenterView extends ItemView {
         this.#summary.createSpan({
             text: `Shown ${summary.shown.toLocaleString()} of ${summary.total.toLocaleString()} · Selected ${summary.selected.toLocaleString()}${summary.hidden > 0 ? ` (${summary.hidden.toLocaleString()} not shown)` : ''}`
         })
+        // The removal marks of the list (issue 235): many notes of a folder at once.
+        const removals = this.#rows.filter((row) => row.removal === true).length
+        if (removals > 0) {
+            this.#summary.createSpan({
+                cls: 'vault-publish-to-remove',
+                text: `To remove ${removals.toLocaleString()}`
+            })
+        }
+        this.#renderLayoutSwitch()
+        // What the last tick of a folder left (R132).
+        if (this.#folderNote?.list === this.#list) {
+            this.#summary.createSpan({ cls: 'vault-publish-bulk', text: this.#folderNote.text })
+        }
         // No bulk tick on the older notes: each one is a choice of its own (R108).
         if (this.#list === 'older') {
             this.#summary.createEl('p', {
@@ -987,18 +1044,84 @@ export class PublicationCenterView extends ItemView {
         })
     }
 
+    /** The switch Tree | Flat of the lists (issue 235): the choice is kept on the device. */
+    #renderLayoutSwitch(): void {
+        const group = this.#summary.createDiv({
+            cls: 'vault-publish-layout',
+            attr: { 'role': 'group', 'aria-label': 'Show the lists as' }
+        })
+        for (const [layout, label] of [
+            ['tree', 'Tree'],
+            ['flat', 'Flat']
+        ] as const) {
+            const button = group.createEl('button', {
+                cls: layout === this.#layout ? 'is-active' : '',
+                text: label,
+                attr: {
+                    'aria-pressed': String(layout === this.#layout),
+                    'data-focus': `layout\n${layout}`
+                }
+            })
+            button.addEventListener('click', () => {
+                if (this.#layout !== layout) {
+                    this.#layout = layout
+                    saveListLayout(this.app, layout)
+                    this.#render()
+                }
+            })
+        }
+    }
+
+    /** True when the folder of the list is open: its default, or the choice of the author. */
+    #isOpen(folder: string): boolean {
+        // The folders of Unchanged (about 20,000 notes) start closed, but under a filter.
+        const byDefault = this.#list !== 'unchanged' || this.#filtered
+        return byDefault !== (this.#toggled.get(this.#list)?.has(folder) ?? false)
+    }
+
+    /** Opens or closes a folder of the tree: the lines only, the tree stays. */
+    #toggleFolder(folder: string, open?: boolean): void {
+        if (open !== undefined && open === this.#isOpen(folder)) {
+            return
+        }
+        let toggled = this.#toggled.get(this.#list)
+        if (toggled === undefined) {
+            toggled = new Set()
+            this.#toggled.set(this.#list, toggled)
+        }
+        if (toggled.has(folder)) {
+            toggled.delete(folder)
+        } else {
+            toggled.add(folder)
+        }
+        const focused = this.#focused()
+        this.#renderLines()
+        this.#refocus(focused)
+    }
+
+    /** The lines of the list, from the tree or the flat rows, and the visible ones. */
+    #renderLines(): void {
+        const tree = this.#tree
+        this.#lines =
+            tree === undefined
+                ? flatLines(this.#shown)
+                : treeLines(tree, (folder) => this.#isOpen(folder))
+        this.#spacer.style.height = `${String(this.#lines.length * ROW_HEIGHT)}px`
+        this.#renderRows()
+    }
+
     /** Renders the visible rows only (PERF-12): about 20,000 unchanged notes from the first day. */
     #renderRows(): void {
         const top = this.#scroller.scrollTop
         const height = this.#scroller.clientHeight || 600
         const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - MARGIN_ROWS)
         const last = Math.min(
-            this.#shown.length,
+            this.#lines.length,
             Math.ceil((top + height) / ROW_HEIGHT) + MARGIN_ROWS
         )
         this.#body.empty()
         this.#body.style.transform = `translateY(${String(first * ROW_HEIGHT)}px)`
-        if (this.#shown.length === 0) {
+        if (this.#lines.length === 0) {
             this.#body.createDiv({
                 cls: 'vault-publish-empty',
                 text:
@@ -1010,18 +1133,216 @@ export class PublicationCenterView extends ItemView {
             })
             return
         }
-        for (const row of this.#shown.slice(first, last)) {
-            this.#renderRow(row)
+        for (const line of this.#lines.slice(first, last)) {
+            if (line.kind === 'folder') {
+                this.#renderFolder(line)
+            } else {
+                this.#renderRow(line)
+            }
         }
     }
 
-    #renderRow(row: Row): void {
-        const { center } = this.host
+    /** A line of a folder of the tree (issue 235): its fold, its tri-state box, its name, its counts and its menu. */
+    #renderFolder(folder: FolderLine): void {
         const line = this.#body.createDiv({
-            cls: 'vault-publish-row',
+            cls: 'vault-publish-row vault-publish-tree-row vault-publish-folder',
+            attr: { 'data-folder': folder.path }
+        })
+        line.style.height = `${String(ROW_HEIGHT)}px`
+        line.style.setProperty('--vault-publish-depth', String(folder.depth))
+        if (folder.notes > 0 && folder.removals === folder.notes) {
+            line.addClass('vault-publish-removal')
+        }
+        const fold = line.createSpan({
+            cls: folder.open ? 'vault-publish-fold' : 'vault-publish-fold is-collapsed',
+            attr: { 'aria-hidden': 'true' }
+        })
+        setIcon(fold, 'chevron-down')
+        fold.addEventListener('click', () => {
+            this.#toggleFolder(folder.path)
+        })
+        if (folder.check === undefined) {
+            line.createSpan({ cls: 'vault-publish-box' })
+        } else {
+            const box = line.createEl('input', {
+                type: 'checkbox',
+                attr: {
+                    'aria-label': `Select the folder ${isolated(folder.path)}`,
+                    'data-focus': `folder box\n${folder.path}`
+                }
+            })
+            box.checked = folder.check === 'all'
+            box.indeterminate = folder.check === 'some'
+            box.addEventListener('change', () => {
+                this.#tickFolder(folder.path)
+            })
+        }
+        const name = line.createSpan({
+            cls: 'vault-publish-folder-name',
+            text: folder.label,
+            attr: {
+                'dir': 'auto',
+                'role': 'button',
+                'tabindex': '0',
+                'title': folder.path,
+                'aria-expanded': String(folder.open),
+                'data-focus': `folder\n${folder.path}`
+            }
+        })
+        name.addEventListener('click', () => {
+            this.#toggleFolder(folder.path)
+        })
+        name.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                this.#toggleFolder(folder.path)
+            } else if (event.key === 'ArrowRight') {
+                this.#toggleFolder(folder.path, true)
+            } else if (event.key === 'ArrowLeft') {
+                this.#toggleFolder(folder.path, false)
+            }
+        })
+        if (folder.check !== undefined) {
+            line.createSpan({
+                cls: 'vault-publish-count',
+                text: `${folder.ticked.toLocaleString()} / ${folder.boxes.toLocaleString()}`,
+                attr: {
+                    'aria-label': `${folder.ticked.toLocaleString()} of ${folder.boxes.toLocaleString()} selected`
+                }
+            })
+        }
+        if (folder.removals > 0) {
+            line.createSpan({
+                cls: 'vault-publish-count is-removal',
+                text:
+                    folder.removals === folder.notes
+                        ? `${folder.removals.toLocaleString()} to remove`
+                        : `${folder.removals.toLocaleString()} of ${folder.notes.toLocaleString()} to remove`
+            })
+        } else if (folder.check === undefined) {
+            line.createSpan({
+                cls: 'vault-publish-count',
+                text: folder.notes.toLocaleString(),
+                attr: {
+                    'aria-label': `${folder.notes.toLocaleString()} ${folder.notes === 1 ? 'note' : 'notes'}`
+                }
+            })
+        }
+        const more = line.createEl('button', {
+            cls: 'clickable-icon vault-publish-more',
+            attr: {
+                'aria-label': `Actions for the folder ${isolated(folder.path)}`,
+                'data-focus': `folder more\n${folder.path}`
+            }
+        })
+        setIcon(more, 'more-horizontal')
+        line.addEventListener('contextmenu', (event) => {
+            event.preventDefault()
+            this.#folderMenuOf(folder).showAtMouseEvent(event)
+        })
+        more.addEventListener('click', (event) => {
+            const menu = this.#folderMenuOf(folder)
+            if (event.detail === 0) {
+                const place = more.getBoundingClientRect()
+                menu.showAtPosition({ x: place.left, y: place.bottom })
+            } else {
+                menu.showAtMouseEvent(event)
+            }
+        })
+    }
+
+    /** The shown rows of a folder of the tree, at any depth. */
+    #rowsOfFolder(folder: string): Row[] {
+        return this.#tree === undefined ? [] : rowsOfFolder(this.#tree, folder)
+    }
+
+    /**
+     * A click on the box of a folder (issue 235): the tick of its shown rows,
+     * by the rules of "Select shown" (R132), and the line that says what it
+     * left. A tick stays per note: a note added to the folder later has none.
+     */
+    #tickFolder(folder: string): void {
+        const rows = this.#rowsOfFolder(folder)
+        const ticked = folderTickOf(rows)
+        const text = folderTickText(isolated(folder), ticked, folderTickLeft(rows, ticked))
+        this.#folderNote = text === undefined ? undefined : { list: this.#list, text }
+        this.#changed()
+        this.host.center.choose((queue, choices) => tickFolder(queue, choices, rows, ticked))
+    }
+
+    /** The menu of a folder of the tree (issue 235): open or close, remove the folder from the site, never publish it. */
+    #folderMenuOf(folder: FolderLine): Menu {
+        const { center } = this.host
+        const menu = new Menu()
+        menu.addItem((item) =>
+            item
+                .setTitle(folder.open ? 'Collapse' : 'Expand')
+                .setIcon(folder.open ? 'chevrons-down-up' : 'chevrons-up-down')
+                .onClick(() => {
+                    this.#toggleFolder(folder.path)
+                })
+        )
+        const published = this.#rowsOfFolder(folder.path).filter(isRemovableRow)
+        const unmarked = published.filter((row) => row.removal !== true).map((row) => row.path)
+        const marked = published.filter((row) => row.removal === true).map((row) => row.path)
+        if (unmarked.length > 0 || marked.length > 0) {
+            menu.addSeparator()
+        }
+        if (unmarked.length > 0) {
+            menu.addItem((item) =>
+                item
+                    .setTitle(folderRemovalTitle(unmarked.length))
+                    .setIcon('trash-2')
+                    .setWarning(true)
+                    .onClick(() => {
+                        confirmFolderRemoval(this.app, center, folder.path, unmarked)
+                    })
+            )
+        }
+        if (marked.length > 0) {
+            menu.addItem((item) =>
+                item
+                    .setTitle(folderKeepTitle(marked.length))
+                    .setIcon('undo-2')
+                    .onClick(() => {
+                        this.#changed()
+                        center.choose((queue, choices) =>
+                            setRemovals(queue, choices, marked, false)
+                        )
+                    })
+            )
+        }
+        // Never publish the folder, with the dialog of the settings (issue 207).
+        const choice = center.folderChoice(folder.path)
+        if (choice?.action === 'deny' && this.app.vault.getFolderByPath(folder.path) !== null) {
+            menu.addSeparator()
+            menu.addItem((item) =>
+                item
+                    .setTitle(rowFolderTitle(choice))
+                    .setIcon('folder-x')
+                    .setDisabled(!choice.enabled)
+                    .onClick(() => {
+                        confirmSetting(this.app, center, center.reviewFolder(choice))
+                    })
+            )
+        }
+        return menu
+    }
+
+    #renderRow(shown: NoteLine): void {
+        const { row } = shown
+        const { center } = this.host
+        const inTree = this.#tree !== undefined
+        const line = this.#body.createDiv({
+            cls: inTree ? 'vault-publish-row vault-publish-tree-row' : 'vault-publish-row',
             attr: { 'data-path': row.path }
         })
         line.style.height = `${String(ROW_HEIGHT)}px`
+        if (inTree) {
+            // A note of the tree: its box under the box of its folder.
+            line.style.setProperty('--vault-publish-depth', String(shown.depth))
+            line.createSpan({ cls: 'vault-publish-fold', attr: { 'aria-hidden': 'true' } })
+        }
         if (row.checkable) {
             const box = line.createEl('input', {
                 type: 'checkbox',
@@ -1038,12 +1359,14 @@ export class PublicationCenterView extends ItemView {
         }
         const path = line.createEl('a', {
             cls: 'vault-publish-path',
-            text: row.path,
+            text: shown.label,
             attr: {
                 'dir': 'auto',
                 'tabindex': '0',
                 'role': 'link',
-                'data-focus': `path\n${row.path}`
+                'data-focus': `path\n${row.path}`,
+                // The full path, for the eye in a tree and for a screen reader.
+                ...(inTree ? { 'title': row.path, 'aria-label': row.path } : {})
             }
         })
         const open = (newLeaf: boolean): void => {
@@ -1968,6 +2291,78 @@ export class PublicationCenterView extends ItemView {
  * computed again when the dialog opens, and one button. Escape and the close
  * button of the dialog cancel it.
  */
+/**
+ * Asks the author to confirm the removal of the published notes of a folder
+ * (issue 235): the count and the first paths. Each note then gets a removal
+ * mark of its own, as from the menu of its row; nothing leaves the site
+ * before Publish (rule 19, ADR 0014). The menu of a folder of the lists and
+ * of the file explorer use it.
+ */
+export function confirmFolderRemoval(
+    app: App,
+    center: PublicationCenter,
+    folder: string,
+    paths: readonly string[]
+): void {
+    new FolderRemovalModal(app, folder, sortByCodePoint(paths), () => {
+        center.choose((queue, choices) => setRemovals(queue, choices, paths, true))
+    }).open()
+}
+
+/** The confirmation of the removal of a folder from the site (issue 235). */
+class FolderRemovalModal extends Modal {
+    constructor(
+        app: App,
+        private readonly folder: string,
+        private readonly paths: readonly string[],
+        private readonly confirm: () => void
+    ) {
+        super(app)
+    }
+
+    override onOpen(): void {
+        const { contentEl, paths } = this
+        const count = paths.length.toLocaleString()
+        const notes = `${count} ${paths.length === 1 ? 'note' : 'notes'}`
+        this.setTitle(`Remove ${notes} from the site?`)
+        const first = contentEl.createEl('p', { text: 'The folder ' })
+        first.createSpan({ cls: 'vault-publish-name', text: this.folder, attr: { dir: 'auto' } })
+        first.appendText(
+            ` holds ${paths.length === 1 ? '1 published note' : `${count} published notes`} that you can remove. Each one gets a removal mark. Nothing leaves the site before you click Publish: the button then says "Remove ${count}".`
+        )
+        contentEl.createEl('p', {
+            text: 'A mark is for one note: a note that you add to this folder later gets no mark. To clear the marks, use the menu of the folder or of a row.'
+        })
+        const list = contentEl.createDiv({ cls: 'vault-publish-moves vault-publish-dialog-list' })
+        for (const path of paths.slice(0, FIRST_PATHS)) {
+            list.createDiv({ cls: 'vault-publish-name', text: path, attr: { dir: 'auto' } })
+        }
+        if (paths.length > FIRST_PATHS) {
+            list.createDiv({
+                cls: 'vault-publish-more-paths',
+                text: `and ${(paths.length - FIRST_PATHS).toLocaleString()} more`
+            })
+        }
+        const buttons = contentEl.createDiv({ cls: 'modal-button-container' })
+        const cancel = buttons.createEl('button', { text: 'Cancel' })
+        cancel.addEventListener('click', () => {
+            this.close()
+        })
+        const mark = buttons.createEl('button', {
+            cls: 'mod-warning',
+            text: `Mark ${notes} for removal`
+        })
+        mark.addEventListener('click', () => {
+            this.close()
+            this.confirm()
+        })
+    }
+
+    override onClose(): void {
+        this.contentEl.empty()
+    }
+}
+
 export class ConfirmProposalModal extends Modal {
     constructor(
         app: App,
