@@ -325,8 +325,8 @@ describe('the index of facts (issue 232, item 4b)', () => {
     test('a check keeps the events that came in while it ran: a guard of an event is not undone by the fill', async () => {
         await using stores = await makeTestStores()
         const { device, index, guard } = await guardable(stores)
-        // The check starts and reads the note; the event comes before its fill.
-        index.recording(device())
+        // The check reads the note; the event comes after that read, before the fill.
+        await statusWithEdits(index.recording(device()), { fetch: 'try' })
         await guard()
         await index.fill()
         await Bun.sleep(RACY_MARGIN + 200)
@@ -362,6 +362,34 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(prepared.stored.plan.forcedRemove).toEqual(
             (await plan(device(), selection)).plan.forcedRemove
         )
+    }, 120_000)
+
+    test('a check that could not save its stored state leaves no index: a click compares the stat of each note', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, index } = await guardable(stores)
+        // An edit whose event Obsidian dropped, which the next check reads.
+        const text = await Bun.file(join(vault, SECOND)).text()
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
+        await Bun.sleep(RACY_MARGIN + 200)
+        const given = device()
+        const failing: Device = {
+            ...given,
+            local: {
+                ...given.local,
+                saveCheckState: () => Promise.reject(new Error('the disk is full'))
+            }
+        }
+        await statusWithEdits(index.recording(failing), { fetch: 'try' })
+        await index.fill()
+        await index.save()
+        const selection = { include: [RAIN] }
+        const click = index.click(device(), undefined, [RAIN])
+
+        const prepared = await prepare(click.device, selection, RUN, { records: click.records })
+
+        expect(index.notes).toBe(0)
+        expect((await FactIndex.load(device().local, vault)).notes).toBe(0)
+        expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
     }, 120_000)
 
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {

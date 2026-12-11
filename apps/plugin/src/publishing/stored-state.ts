@@ -881,6 +881,8 @@ export async function storedFileRecords(
           readonly notes: ReadonlyMap<string, FileRecord<NoteFacts>>
           readonly files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
           readonly noteTypes?: StoredNoteTypes
+          /** The start of the check that wrote them, on the clock of the file system. */
+          readonly start: number
       }
     | undefined
 > {
@@ -898,7 +900,7 @@ export async function storedFileRecords(
         const records = recordsOf(text ?? '', fingerprintIgnored)
         return records === undefined
             ? undefined
-            : { origin: header.origin, fingerprintIgnored, ...records }
+            : { origin: header.origin, start: header.start, fingerprintIgnored, ...records }
     } catch {
         return undefined
     }

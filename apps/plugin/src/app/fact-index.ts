@@ -114,6 +114,16 @@ function indexStatOf(stat: IndexStat): IndexStat {
     }
 }
 
+/** The start of the check of the text of a stored state, or `undefined`. */
+function startOf(text: string): number | undefined {
+    try {
+        const value: unknown = JSON.parse(text)
+        return isRecord(value) && typeof value['start'] === 'number' ? value['start'] : undefined
+    } catch {
+        return undefined
+    }
+}
+
 /** The entry of a note from its file record. */
 function noteEntryOf(record: FileRecord<NoteFacts>): IndexedNote {
     return {
@@ -277,6 +287,11 @@ export class FactIndex {
      * gave them, never the older read of the check.
      */
     readonly #events = new Set<string>()
+    /**
+     * The check that runs (`recording()`), with the start of the stored state
+     * that it saved: the fill takes only that one.
+     */
+    #check: { start: number | undefined } | undefined
     /** True when the index changed since its last save. */
     #dirty = false
 
@@ -340,7 +355,15 @@ export class FactIndex {
      */
     async fill(): Promise<void> {
         const stored = await storedFileRecords(this.local, this.vault)
-        if (stored === undefined) {
+        const check = this.#check
+        this.#check = undefined
+        // The stored state of an older check, or none: a check that could
+        // not save its own leaves no index, and a click compares the stat of
+        // each note with the stored state.
+        if (stored === undefined || (check !== undefined && check.start !== stored.start)) {
+            if (check !== undefined) {
+                this.#drop()
+            }
             return
         }
         const notes = new Map<string, IndexedNote>()
@@ -438,7 +461,34 @@ export class FactIndex {
      */
     recording(device: Device): Device {
         this.#events.clear()
-        return { ...device, vault: this.#recordingVault(device.vault) }
+        const check: { start: number | undefined } = { start: undefined }
+        this.#check = check
+        const { local } = device
+        const save = local.saveCheckState?.bind(local)
+        return {
+            ...device,
+            vault: this.#recordingVault(device.vault),
+            local:
+                save === undefined
+                    ? local
+                    : {
+                          ...local,
+                          saveCheckState: async (name, text) => {
+                              await save(name, text)
+                              if (name === 'state') {
+                                  check.start = startOf(text)
+                              }
+                          }
+                      }
+        }
+    }
+
+    /** No index: the click takes the stored state with a stat of each note, until the next check. */
+    #drop(): void {
+        this.#data = undefined
+        this.#events.clear()
+        this.#canvases.clear()
+        this.#dirty = true
     }
 
     #recordingVault(vault: Vault): Vault {
@@ -602,7 +652,17 @@ export class FactIndex {
      */
     async save(): Promise<void> {
         const data = this.#data
-        if (data === undefined || !this.#dirty) {
+        if (!this.#dirty) {
+            return
+        }
+        if (data === undefined) {
+            // A dropped index: the stored one goes too.
+            try {
+                await this.local.saveCheckState?.('index', '')
+                this.#dirty = false
+            } catch {
+                // The next check fills it again.
+            }
             return
         }
         const row = (entry: IndexStat): unknown[] => [
