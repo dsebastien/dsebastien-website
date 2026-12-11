@@ -14,6 +14,7 @@ import { readerScript } from './reader.ts'
 import { oldAnchorScript } from './rendering/anchors.ts'
 import { sectionLinkScript } from './rendering/section-links.ts'
 import { sectionBarScript } from './section-bar.ts'
+import { shareScript } from './share.ts'
 
 // The shared script of the pages (issue 232): the scripts that need not run
 // before the first paint, in one file that the browser keeps between pages,
@@ -43,6 +44,7 @@ export const PAGE_PARTS = [
     'cta',
     'video-player',
     'section-links',
+    'share',
     'list-view',
     'mode-switch'
 ] as const
@@ -62,6 +64,7 @@ export const PART_SCRIPTS: Readonly<Record<PagePart, string>> = {
     'cta': ctaScript,
     'video-player': videoPlayerScript,
     'section-links': sectionLinkScript,
+    'share': shareScript,
     'list-view': listViewScript,
     'mode-switch': modeSwitchScript
 }
