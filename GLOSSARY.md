@@ -106,7 +106,7 @@ _Avoid_: dry run (the act that gives a publication plan)
 The result of a publication, shown to the author: what is live, what failed, and the warnings.
 
 **Publication center**:
-The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224). It has tabs: **Publish** (the main tab, open by default: the lists, the Publish button and the status of a run in progress) and **Log** (the run log, newest first), in that order (issues 242 and 243).
+The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224). It has tabs: **Publish** (the main tab, open by default: the lists, the Publish button, the status of a run in progress and one line with the counts of the settings), **Log** (the run log, newest first) and **Settings** (the settings of the content store), in that order (issues 242 and 243).
 
 **Check**:
 The read of the vault and of the copy of the content store that fills the lists of the publication center. It tests its prerequisites first (the settings of the device, the Obsidian Starter Kit, the folder of the attachment storage), so a missing one stops it before the vault is read. It checks the copy one time, with its fetch, before it reads a file of the copy. While it runs, the publication center shows its step, its count when the step has one, and the time since its start, also when the view opens again. A second request of a check while one runs joins it and gets its result.

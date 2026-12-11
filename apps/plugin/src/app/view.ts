@@ -47,6 +47,7 @@ import type {
     CenterState,
     CheckProgress,
     FolderChoice,
+    StoreSettings,
     PublicationCenter,
     Report
 } from './center.ts'
@@ -229,13 +230,30 @@ export function confirmSetting(
 /** The tabs of the center, in their order: Publish is the main one and opens first. */
 const PAGES = [
     { page: 'publish', label: 'Publish' },
-    { page: 'log', label: 'Log' }
+    { page: 'log', label: 'Log' },
+    { page: 'settings', label: 'Settings' }
 ] as const
 
 type Page = (typeof PAGES)[number]['page']
 
 function isPage(value: unknown): value is Page {
     return PAGES.some(({ page }) => page === value)
+}
+
+/**
+ * The counts of the settings, with the names of their lists; `undefined`
+ * when the settings are not read yet or every count is 0.
+ */
+function settingCounts(settings: StoreSettings | undefined): [string, number][] | undefined {
+    if (settings === undefined) {
+        return undefined
+    }
+    const counts: [string, number][] = [
+        ['Never published', settings.denyList.length],
+        ['Not indexed', settings.noindexFolders.length],
+        ['Ignored canvases', settings.ignoredPaths.length]
+    ]
+    return counts.some(([, count]) => count > 0) ? counts : undefined
 }
 
 /** The count of the views of the center that opened, for the ids of their tabs. */
@@ -294,6 +312,10 @@ export class PublicationCenterView extends ItemView {
     #panelsOf: readonly unknown[] | undefined
     /** The panel of the Log tab. */
     #logPage!: HTMLElement
+    /** The panel of the Settings tab. */
+    #settingsPage!: HTMLElement
+    /** The line of the counts of the settings in Publish: it opens the Settings tab. */
+    #settingsLine!: HTMLElement
     /** What the Log tab showed at its last render: the same log keeps its text, so a selection stays. */
     #logOf: readonly unknown[] | undefined
     /** The tab that is open (issues 242 and 243). Obsidian keeps it with the state of the view. */
@@ -379,6 +401,7 @@ export class PublicationCenterView extends ItemView {
             )
         }
         this.#logPage = this.#pagePanels.get('log') ?? root
+        this.#settingsPage = this.#pagePanels.get('settings') ?? root
         this.#logOf = undefined
         this.#showPage(this.#page, false, false)
         return this.#pagePanels.get('publish') ?? root
@@ -442,6 +465,8 @@ export class PublicationCenterView extends ItemView {
         this.#message = publish.createDiv({ cls: 'vault-publish-message' })
         // "This publication", above the lists (issue 231).
         this.#publication = publish.createDiv({ cls: 'vault-publish-this-publication' })
+        // The counts of the settings, in one line that opens their tab (issue 243).
+        this.#settingsLine = publish.createDiv({ cls: 'vault-publish-settings-line-box' })
         this.#tabs = publish.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
         this.#filters = publish.createDiv({ cls: 'vault-publish-filters' })
         this.#makeFilters()
@@ -514,19 +539,12 @@ export class PublicationCenterView extends ItemView {
     }
 
     /**
-     * Opens the section of the settings of the content store and scrolls to
-     * it (issue 207): the deny list, the noindex folders and the ignored
-     * paths. Before the first check, the check that runs shows it.
+     * Opens the Settings tab (issues 207 and 243): the deny list, the
+     * noindex folders and the ignored paths. Before the first check, the
+     * check that runs shows them.
      */
     showSettings(): void {
-        this.#seen.add('settings')
-        this.#open.add('settings')
-        this.#render()
-        const section = this.#sections.querySelector('.vault-publish-settings')
-        if (section instanceof HTMLElement) {
-            section.scrollIntoView({ block: 'start' })
-            section.querySelector('summary')?.focus()
-        }
+        this.#showPage('settings', true)
     }
 
     #allRows(): Record<ViewList, Row[]> | undefined {
@@ -801,6 +819,10 @@ export class PublicationCenterView extends ItemView {
         this.#renderSections()
         this.#renderFooter()
         this.#renderPanels()
+        // The settings show also when a check stopped before the lists, so
+        // the author can correct a deny list entry (PUB-91).
+        this.#renderSettingsLine()
+        this.#renderSettings()
         this.#renderLog()
         if (rows !== undefined) {
             const opened = this.host.takeOpenStart()
@@ -1216,9 +1238,6 @@ export class PublicationCenterView extends ItemView {
         const { center } = this.host
         const { queue, choices } = center.state
         if (queue === undefined) {
-            // A check that a deny list entry stops still shows the settings,
-            // so the author can correct the entry (PUB-91).
-            this.#renderSettings()
             return
         }
         if (queue.renamed.length > 0) {
@@ -1274,7 +1293,6 @@ export class PublicationCenterView extends ItemView {
             }
         }
         this.#renderProposals(queue.proposals)
-        this.#renderSettings()
         const guarded = center.plan()?.guardedAttachments ?? []
         if (guarded.length > 0) {
             const box = this.#section(
@@ -1395,31 +1413,48 @@ export class PublicationCenterView extends ItemView {
      * parent is cut, never the last part. Every change opens a dialog that
      * says what it does, computed now.
      */
+    /**
+     * The counts of the settings in Publish (issue 243): one short line that
+     * opens the Settings tab. It is not shown when every count is 0: there
+     * is nothing to remind, and the tab is one click away.
+     */
+    #renderSettingsLine(): void {
+        const { settings } = this.host.center.state
+        this.#settingsLine.empty()
+        const counts = settingCounts(settings)
+        this.#settingsLine.toggleAttribute('hidden', counts === undefined)
+        if (counts === undefined) {
+            return
+        }
+        const line = this.#settingsLine.createEl('button', {
+            cls: 'vault-publish-settings-line',
+            text: counts.map(([label, count]) => `${label} ${String(count)}`).join(' · '),
+            type: 'button',
+            attr: {
+                'aria-label': `Open the settings: ${counts
+                    .map(([label, count]) => `${label} ${String(count)}`)
+                    .join(', ')}`
+            }
+        })
+        line.addEventListener('click', () => {
+            this.#showPage('settings', true)
+        })
+    }
+
+    /** The Settings tab (issue 243): the settings of the content store, each in its card (R114). */
     #renderSettings(): void {
         const { center } = this.host
         const { settings } = center.state
+        this.#settingsPage.empty()
         if (settings === undefined) {
+            this.#settingsPage.createDiv({
+                cls: 'vault-publish-settings-hint',
+                text: 'The settings show after the first check.'
+            })
             return
         }
         const busy = center.state.activity !== 'idle'
-        const box = this.#section(
-            this.#sections,
-            'settings',
-            'Settings of the content store',
-            'vault-publish-moves vault-publish-settings'
-        )
-        const summary = box.querySelector('summary')
-        const chips = summary?.createSpan({ cls: 'vault-publish-chips' })
-        for (const [label, paths] of [
-            ['Never published', settings.denyList],
-            ['Not indexed', settings.noindexFolders],
-            ['Ignored canvases', settings.ignoredPaths]
-        ] as const) {
-            chips?.createSpan({
-                cls: 'vault-publish-chip',
-                text: `${label} ${paths.length.toLocaleString()}`
-            })
-        }
+        const box = this.#settingsPage.createDiv({ cls: 'vault-publish-settings' })
         box.createEl('p', {
             cls: 'vault-publish-settings-hint',
             text: 'Right-click a folder in the file explorer to never publish it.'

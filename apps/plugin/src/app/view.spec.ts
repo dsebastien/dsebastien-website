@@ -113,6 +113,10 @@ class ItemView {
             requestSaveLayout: () => {
                 layoutSaves += 1
             }
+        },
+        vault: {
+            getAllFolders: () => [{ path: 'Garden' }, { path: 'Garden/Herbs' }, { path: 'Shed' }],
+            getFiles: () => [{ path: 'Garden/Plan.canvas' }, { path: 'Garden/Alpha.md' }]
         }
     }
     readonly contentEl: HTMLElement
@@ -279,6 +283,12 @@ class FakeCenter {
         return undefined
     }
     closeReport(): void {}
+    /** The requests of the dialog of a change of a setting, in order. */
+    readonly reviewed: { action: string; path: string }[] = []
+    reviewSetting(request: { action: string; path: string }): Promise<undefined> {
+        this.reviewed.push(request)
+        return Promise.resolve(undefined)
+    }
     /** A new state, as the controller sets one: the view renders at the next frame. */
     set(change: Partial<CenterState>): void {
         this.state = { ...this.state, ...change }
@@ -465,8 +475,12 @@ describe('the tabs of the publication center (issues 242 and 243)', () => {
     test('the tabs are Publish, then Log; Publish is selected and shown by default', async () => {
         await openView({ log: LOG })
         const tabs = Array.from(document.querySelectorAll('.vault-publish-page-tab'))
-        expect(tabs.map((tab) => tab.textContent)).toEqual(['Publish', 'Log'])
-        expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
+        expect(tabs.map((tab) => tab.textContent)).toEqual(['Publish', 'Log', 'Settings'])
+        expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual([
+            'true',
+            'false',
+            'false'
+        ])
         expect(one('.vault-publish-page-publish').hasAttribute('hidden')).toBe(false)
         expect(one('.vault-publish-page-log').hasAttribute('hidden')).toBe(true)
     })
@@ -477,7 +491,8 @@ describe('the tabs of the publication center (issues 242 and 243)', () => {
         expect(list.getAttribute('aria-label')).toBe('Publication center')
         for (const [name, page] of [
             ['Publish', 'publish'],
-            ['Log', 'log']
+            ['Log', 'log'],
+            ['Settings', 'settings']
         ] as const) {
             const tab = tabOf(name)
             const panel = one(`.vault-publish-page-${page}`)
@@ -501,21 +516,27 @@ describe('the tabs of the publication center (issues 242 and 243)', () => {
         await openView({ log: LOG })
         expect(tabOf('Publish').getAttribute('tabindex')).toBe('0')
         expect(tabOf('Log').getAttribute('tabindex')).toBe('-1')
+        expect(tabOf('Settings').getAttribute('tabindex')).toBe('-1')
         press(tabOf('Publish'), 'ArrowRight')
         expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
         expect(document.activeElement).toBe(tabOf('Log'))
         expect(tabOf('Log').getAttribute('tabindex')).toBe('0')
         expect(tabOf('Publish').getAttribute('tabindex')).toBe('-1')
-        // From the last tab, the right arrow goes round to the first.
         press(tabOf('Log'), 'ArrowRight')
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+        // From the last tab, the right arrow goes round to the first, and the left arrow back.
+        press(tabOf('Settings'), 'ArrowRight')
         expect(tabOf('Publish').getAttribute('aria-selected')).toBe('true')
         press(tabOf('Publish'), 'ArrowLeft')
-        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
-        press(tabOf('Log'), 'Home')
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+        press(tabOf('Settings'), 'Home')
         expect(tabOf('Publish').getAttribute('aria-selected')).toBe('true')
         press(tabOf('Publish'), 'End')
-        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
-        expect(document.activeElement).toBe(tabOf('Log'))
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+        expect(document.activeElement).toBe(tabOf('Settings'))
+        // Another key changes nothing.
+        press(tabOf('Settings'), 'a')
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
     })
 
     test('a tab shows the same after a redraw of the view', async () => {
@@ -633,5 +654,133 @@ describe('the Log tab (issue 242)', () => {
         center.set({ checkedAt: new Date(0) })
         await nextFrame()
         expect(one('.vault-publish-page-log .vault-publish-log-line')).toBe(before)
+    })
+})
+
+const SETTINGS = {
+    denyList: ['Shed/Private', 'Garden/Herbs'],
+    noindexFolders: ['Garden/Seeds'],
+    ignoredPaths: ['Garden/Plan.canvas']
+}
+
+describe('the Settings tab and the count line (issue 243)', () => {
+    test('the Publish tab has no settings section; one line holds the counts', async () => {
+        await openView({ settings: SETTINGS })
+        const publish = one('.vault-publish-page-publish')
+        expect(publish.querySelector('.vault-publish-settings')).toBeNull()
+        expect(publish.querySelector('.vault-publish-card')).toBeNull()
+        expect(publish.textContent).not.toContain('Settings of the content store')
+        expect(one('.vault-publish-settings-line').textContent).toBe(
+            'Never published 2 · Not indexed 1 · Ignored canvases 1'
+        )
+        expect(one('.vault-publish-settings-line').closest('.vault-publish-page-publish')).toBe(
+            publish
+        )
+    })
+
+    test('the count line is a button: a click, Enter and Space open the Settings tab', async () => {
+        await openView({ settings: SETTINGS })
+        const line = one('.vault-publish-settings-line')
+        // A real button: Enter and Space click it, and it is in the order of the Tab key.
+        expect(line.tagName).toBe('BUTTON')
+        expect(line.getAttribute('type')).toBe('button')
+        expect(line.getAttribute('aria-label')).toBe(
+            'Open the settings: Never published 2, Not indexed 1, Ignored canvases 1'
+        )
+        line.click()
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+        expect(one('.vault-publish-page-settings').hasAttribute('hidden')).toBe(false)
+        expect(one('.vault-publish-page-publish').hasAttribute('hidden')).toBe(true)
+    })
+
+    test('with every count at 0, the line is not shown', async () => {
+        await openView({ settings: { denyList: [], noindexFolders: [], ignoredPaths: [] } })
+        expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
+        // The settings are still in their tab, with their add buttons.
+        expect(
+            document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-add').length
+        ).toBe(3)
+    })
+
+    test('before the first check, with no settings read, there is no line', async () => {
+        await openView({})
+        expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
+    })
+
+    test('the Settings tab shows each setting with its text, its folders and its actions', async () => {
+        await openView({ settings: SETTINGS })
+        const page = one('.vault-publish-page-settings')
+        expect(page.querySelector('.vault-publish-settings-hint')?.textContent).toBe(
+            'Right-click a folder in the file explorer to never publish it.'
+        )
+        const cards = Array.from(page.querySelectorAll('.vault-publish-card'))
+        expect(
+            cards.map((card) => card.querySelector('.vault-publish-card-title')?.textContent)
+        ).toEqual(['Never published', 'Not indexed', 'Ignored canvases'])
+        expect(
+            cards.map((card) => card.querySelector('.vault-publish-card-add')?.textContent)
+        ).toEqual(['+ Add a folder', '+ Add a folder', '+ Add a canvas'])
+        // The paths are sorted for the eye.
+        expect(
+            Array.from(cards[0]?.querySelectorAll('.vault-publish-card-path') ?? []).map(
+                (path) => path.textContent
+            )
+        ).toEqual(['Garden/Herbs', 'Shed/Private'])
+        const remove = page.querySelectorAll('.vault-publish-card-remove')
+        expect(remove.length).toBe(4)
+        expect(remove[0]?.getAttribute('aria-label')).toContain('Garden/Herbs')
+        expect(remove[0]?.getAttribute('aria-label')).toContain('Never published')
+    })
+
+    test('a remove button asks for the dialog of the change (R114): nothing changes before it', async () => {
+        const { center } = await openView({ settings: SETTINGS })
+        const first = one('.vault-publish-page-settings .vault-publish-card-remove')
+        first.click()
+        expect(center.reviewed).toEqual([{ action: 'allow', path: 'Garden/Herbs' }])
+        expect(center.state.settings).toBe(SETTINGS)
+    })
+
+    test('the buttons wait while a run is in progress', async () => {
+        await openView({ settings: SETTINGS, activity: 'publishing' })
+        const buttons = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+                '.vault-publish-page-settings .vault-publish-card button'
+            )
+        )
+        expect(buttons.length).toBe(7)
+        expect(buttons.every((button) => button.disabled)).toBe(true)
+    })
+
+    test('a change of the settings shows in the line and in the tab at the next frame, and keeps the tab', async () => {
+        const { center } = await openView({ settings: SETTINGS })
+        tabOf('Settings').click()
+        center.set({
+            settings: { ...SETTINGS, denyList: ['Garden/Herbs'], noindexFolders: [] }
+        })
+        await nextFrame()
+        expect(one('.vault-publish-settings-line').textContent).toBe(
+            'Never published 1 · Not indexed 0 · Ignored canvases 1'
+        )
+        expect(
+            document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-remove')
+                .length
+        ).toBe(2)
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+    })
+
+    test('showSettings opens the Settings tab', async () => {
+        const { view } = await openView({ settings: SETTINGS })
+        view.showSettings()
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+    })
+
+    test('the Settings tab shows the settings also when a check stopped before the lists (PUB-91)', async () => {
+        await openView({
+            settings: SETTINGS,
+            error: 'The deny list names a folder that does not exist.'
+        })
+        expect(
+            document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
+        ).toBe(3)
     })
 })

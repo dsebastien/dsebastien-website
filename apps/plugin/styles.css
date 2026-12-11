@@ -356,14 +356,6 @@
  * sizes come from the theme of Obsidian. A row keeps the last part of its
  * path in sight: on a narrow pane, only the parent part is cut.
  */
-.vault-publish-chips {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: var(--size-4-1);
-    margin-inline-start: var(--size-4-2);
-    vertical-align: middle;
-}
-
 .vault-publish-chip {
     padding: 0 var(--size-4-2);
     border-radius: var(--radius-l);
@@ -534,4 +526,16 @@
 .vault-publish-page-log,
 .vault-publish-page-settings {
     overflow-y: auto;
+}
+
+/* The counts of the settings in Publish: one short line that opens the Settings tab (issue 243). */
+.vault-publish-settings-line {
+    flex: 0 1 auto;
+    max-width: 100%;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    text-align: start;
+    white-space: normal;
 }
