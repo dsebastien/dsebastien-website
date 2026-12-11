@@ -45,6 +45,7 @@ class FakeNode {
 
     closest(selector: string): FakeNode | null {
         if (selector === 'a[href]' && this.tag === 'a') return this
+        if (selector === '[popover]' && this.attributes.has('popover')) return this
         return this.parent?.closest(selector) ?? null
     }
 
@@ -104,7 +105,10 @@ class FakePage {
     active: FakeNode | undefined
     readonly listeners = new Map<string, Listener[]>()
     readonly body = new FakeNode('body', this)
-    readonly button = this.body.add(new FakeNode('button', this))
+    /** The More button and the sheet of a phone that holds the button of a sheet, when `inMore`. */
+    readonly more = this.body.add(new FakeNode('button', this))
+    readonly menu = this.body.add(new FakeNode('div', this))
+    readonly button: FakeNode
     readonly sheet = this.body.add(new FakeNode('details', this))
     readonly summary = this.sheet.add(new FakeNode('summary', this))
     readonly link = this.sheet.add(new FakeNode('a', this))
@@ -113,14 +117,20 @@ class FakePage {
     readonly root = { dataset: {} as Record<string, string> }
     observer: (() => void) | undefined
 
-    constructor() {
+    constructor(inMore = false) {
+        this.button = (inMore ? this.menu : this.body).add(new FakeNode('button', this))
+        if (inMore) this.menu.setAttribute('popover', '')
         this.button.setAttribute('aria-controls', 'outline-sheet')
         this.button.setAttribute('aria-expanded', 'false')
         this.button.dataset = { sheetButton: 'outline' }
         const document = {
             body: this.body,
             querySelector: (selector: string) =>
-                selector === '[data-reader-toggle="band"]' ? this.readerToggle : null,
+                selector === '[data-reader-toggle="band"]'
+                    ? this.readerToggle
+                    : selector === '[data-more]'
+                      ? this.more
+                      : null,
             querySelectorAll: (selector: string) =>
                 selector === '[data-sheet-button]' ? [this.button] : [],
             getElementById: (id: string) => (id === 'outline-sheet' ? this.sheet : null),
@@ -180,6 +190,16 @@ describe('a sheet of a phone', () => {
         expect(page.button.getAttribute('aria-expanded')).toBe('true')
         expect(page.active).toBe(page.summary)
         expect(page.summary.focused).toEqual({ preventScroll: true })
+    })
+
+    test('closes with its button in the More sheet: the focus goes back to the More button', () => {
+        const page = new FakePage(true)
+        page.button.click()
+        page.send('keydown', { key: 'Escape', preventDefault: () => undefined })
+
+        expect(page.isOpen).toBe(false)
+        expect(page.active).toBe(page.more)
+        expect(page.more.focused).toEqual({ preventScroll: true })
     })
 
     test('reads the box of its summary before it moves the focus there (WebKit)', () => {

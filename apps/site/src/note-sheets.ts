@@ -1,7 +1,7 @@
 // The sheets of a note page on a phone (issue 141, R111). Below the small
 // breakpoint (`sm`, 40rem), the properties panel and the outline leave the
-// column above the text: two icon buttons of the title band open each of
-// them as a sheet over the page. The style sheet decides this from the first
+// column above the text: items of the More sheet of the note header (issue
+// 187) open each of them as a sheet over the page. The style sheet decides this from the first
 // paint, with the media feature `scripting`: without a script, or in a
 // browser that does not know the feature, the buttons stay hidden and the
 // two folding blocks stay above the text, as on a tablet. So nothing moves
@@ -13,7 +13,8 @@
 // its summary, Escape, a press outside (`pointerdown`: iOS Safari sends no
 // click on plain text), a link of the sheet or a focus that leaves it closes
 // it, and the focus goes back to the button (with no scroll) unless it went
-// to another control. A screen as wide as the breakpoint and the reader mode,
+// to another control; a button in the More sheet, which is closed by then,
+// gives it to the More button. A screen as wide as the breakpoint and the reader mode,
 // when it turns on (the key `r`, the palette), close it too; the reader mode
 // gives a focus that was in the sheet to its toggle, as it can hide the button.
 
@@ -37,6 +38,7 @@ export const noteSheetsScript = `{
         const fold = sheet?.matches('details') ? sheet : sheet?.querySelector('details')
         if (!sheet || !fold) continue
         const summary = fold.querySelector('summary')
+        const home = button.closest('[popover]') ? document.querySelector('[data-more]') : button
         const openers = button.dataset.sheetButton === 'outline' && bar ? [button, bar] : [button]
         const inside = (element) => element instanceof Node && (sheet.contains(element) || openers.some((each) => each.contains(element)))
         const isOpen = () => sheet.hasAttribute('data-sheet-open')
@@ -53,7 +55,7 @@ export const noteSheetsScript = `{
             sheet.removeAttribute('data-sheet-open')
             fold.open = false
             button.setAttribute('aria-expanded', 'false')
-            if (refocus && focused) button.focus({ preventScroll: true })
+            if (refocus && focused) home?.focus({ preventScroll: true })
         }
         button.addEventListener('click', () => (isOpen() ? close() : open()))
         fold.addEventListener('toggle', () => {
@@ -65,7 +67,7 @@ export const noteSheetsScript = `{
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape' && isOpen()) {
                 event.preventDefault()
-                if (!inside(document.activeElement)) button.focus({ preventScroll: true })
+                if (!inside(document.activeElement)) home?.focus({ preventScroll: true })
                 close()
             }
         })
