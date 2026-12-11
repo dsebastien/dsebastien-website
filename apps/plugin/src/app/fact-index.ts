@@ -271,6 +271,12 @@ export class FactIndex {
     #data: IndexData | undefined
     /** The canvases that the check read whole, with the stat of their read: the next fill takes them. */
     readonly #canvases = new Map<string, { stat: IndexStat; bytes: string }>()
+    /**
+     * The notes of the events of Obsidian since the start of the last check
+     * (`recording()`), or since the last fill: the fill keeps what the events
+     * gave them, never the older read of the check.
+     */
+    readonly #events = new Set<string>()
     /** True when the index changed since its last save. */
     #dirty = false
 
@@ -327,7 +333,10 @@ export class FactIndex {
      * (R121): the notes and the files that it looked at, but the ones whose
      * time was racy against its start, which the next read gives, and the
      * canvases that it read whole, with the note types that the check kept
-     * (issue 232, S6).
+     * (issue 232, S6). A note of an event since the start of the check keeps
+     * the entry of its event: the check can have read it before the event.
+     * When there is none, or it holds facts of another list of the
+     * fingerprint, the note has no entry, and a click reads it.
      */
     async fill(): Promise<void> {
         const stored = await storedFileRecords(this.local, this.vault)
@@ -348,6 +357,20 @@ export class FactIndex {
                 ...(record.facts === undefined ? {} : { facts: record.facts })
             })
         }
+        const before = this.#data
+        const kept =
+            before !== undefined &&
+            before.origin === stored.origin &&
+            sameList(before.fingerprintIgnored, stored.fingerprintIgnored)
+        for (const path of this.#events) {
+            const entry = kept ? before.notes.get(path) : undefined
+            if (entry === undefined) {
+                notes.delete(path)
+            } else {
+                notes.set(path, entry)
+            }
+        }
+        this.#events.clear()
         this.#canvases.clear()
         this.#data = {
             origin: stored.origin,
@@ -366,6 +389,7 @@ export class FactIndex {
      * before: a text that changed is asked again (S6).
      */
     changed(path: string, stat: IndexStat, text: string): void {
+        this.#events.add(path)
         const data = this.#data
         if (data === undefined) {
             return
@@ -385,6 +409,8 @@ export class FactIndex {
      * new path is asked.
      */
     renamed(from: string, to: string): void {
+        this.#events.add(from)
+        this.#events.add(to)
         const data = this.#data
         const entry = data?.notes.get(from)
         if (data === undefined || entry === undefined || from === to) {
@@ -397,6 +423,7 @@ export class FactIndex {
 
     /** An event of Obsidian: the note is gone. */
     deleted(path: string): void {
+        this.#events.add(path)
         if (this.#data?.notes.delete(path) === true) {
             this.#dirty = true
         }
@@ -406,9 +433,11 @@ export class FactIndex {
      * The device of a check that fills the index: its vault records each
      * canvas that it reads whole, with its stat when the read did not race
      * with a write. The next fill takes them. The note types are the ones of
-     * the stored state of the check, which the fill takes.
+     * the stored state of the check, which the fill takes. It starts the
+     * check: the fill keeps the entries of the events from now on.
      */
     recording(device: Device): Device {
+        this.#events.clear()
         return { ...device, vault: this.#recordingVault(device.vault) }
     }
 

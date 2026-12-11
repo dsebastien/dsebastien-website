@@ -70,6 +70,34 @@ async function statOf(vault: string, path: string): Promise<{ size: number; mtim
     return { size: facts.size, mtime: facts.mtimeMs }
 }
 
+/**
+ * A device checked after a publication of three notes, its index filled,
+ * and an edit with its event that gives one of them the ignore property.
+ */
+async function guardable(stores: TestStores): Promise<{
+    vault: string
+    device: () => Device
+    index: FactIndex
+    guard: () => Promise<void>
+}> {
+    const { vault, device } = await checked(stores, async (first) => {
+        const published = await plan(first, { include: [NOTE, SECOND, PLAN] })
+        await publish(first, published.id, RUN)
+    })
+    const index = await FactIndex.load(device().local, vault)
+    await index.fill()
+    const guard = async (): Promise<void> => {
+        const text = await Bun.file(join(vault, SECOND)).text()
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
+        const now = await device().vault.stat?.(SECOND)
+        if (now === undefined) {
+            throw new Error(`no stat of ${SECOND}`)
+        }
+        index.changed(SECOND, now, await Bun.file(join(vault, SECOND)).text())
+    }
+    return { vault, device, index, guard }
+}
+
 describe('the index of facts (issue 232, item 4b)', () => {
     test('a check fills one entry per note: its size, its time and the facts of its text', async () => {
         await using stores = await makeTestStores()
@@ -293,6 +321,26 @@ describe('the index of facts (issue 232, item 4b)', () => {
         // The file tree of Obsidian gives neither: the record is compared on its size and time.
         expect(await factsWith({ size, mtime })).toBeDefined()
     }, 60_000)
+
+    test('a check keeps the events that came in while it ran: a guard of an event is not undone by the fill', async () => {
+        await using stores = await makeTestStores()
+        const { device, index, guard } = await guardable(stores)
+        // The check starts and reads the note; the event comes before its fill.
+        index.recording(device())
+        await guard()
+        await index.fill()
+        await Bun.sleep(RACY_MARGIN + 200)
+        const selection = { include: [RAIN] }
+        const click = index.click(device(), undefined, [RAIN])
+
+        const prepared = await prepare(click.device, selection, RUN, { records: click.records })
+
+        expect(index.note(SECOND)?.facts?.ignoreProperty).toBe(true)
+        expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
+        expect(prepared.stored.plan.forcedRemove).toEqual(
+            (await plan(device(), selection)).plan.forcedRemove
+        )
+    }, 120_000)
 
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
         await using stores = await makeTestStores()
