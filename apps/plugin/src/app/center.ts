@@ -526,13 +526,6 @@ export function rowFolderTitle(choice: FolderChoice): string {
     return `Never publish the folder ${isolateName(choice.folder)}…`
 }
 
-/** The text of the button of the header that shows the settings of the content store (issue 207). */
-export function settingsButtonText(settings: StoreSettings | undefined): string {
-    return settings === undefined
-        ? 'Never published folders'
-        : `Never published folders ${settings.denyList.length.toLocaleString()}`
-}
-
 /** The folders of a vault path, from its own folder to the top: `A/B/c.md` gives `A/B` and `A`. */
 export function foldersOf(path: string): string[] {
     const folders: string[] = []

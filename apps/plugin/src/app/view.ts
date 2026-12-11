@@ -39,7 +39,6 @@ import {
     onlyProgressChanged,
     refreshingText,
     rowFolderTitle,
-    settingsButtonText,
     shownWarnings,
     sortedForView
 } from './center.ts'
@@ -893,18 +892,6 @@ export class PublicationCenterView extends ItemView {
         full.disabled = state.activity !== 'idle'
         full.addEventListener('click', () => {
             void center.fullCheck()
-        })
-        // The settings of the content store from the header (issue 207): the
-        // deny list was hard to find in its closed section.
-        const never = this.#header.createEl('button', {
-            text: settingsButtonText(state.settings),
-            attr: {
-                'aria-label': 'Show the folders that are never published',
-                'data-focus': 'show settings'
-            }
-        })
-        never.addEventListener('click', () => {
-            this.showSettings()
         })
         const behind = state.queue?.behind ?? 0
         if (behind > 0) {

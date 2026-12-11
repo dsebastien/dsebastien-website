@@ -678,6 +678,16 @@ describe('the Settings tab and the count line (issue 243)', () => {
         )
     })
 
+    test('the header has no button for the never published folders: the count line replaces it', async () => {
+        await openView({ settings: SETTINGS })
+        const header = one('.vault-publish-header')
+        expect(header.textContent).not.toContain('Never published')
+        expect(header.querySelector('[data-focus="show settings"]')).toBeNull()
+        expect(header.querySelector('[aria-label*="never published"]')).toBeNull()
+        one('.vault-publish-settings-line').click()
+        expect(tabOf('Settings').getAttribute('aria-selected')).toBe('true')
+    })
+
     test('the count line is a button: a click, Enter and Space open the Settings tab', async () => {
         await openView({ settings: SETTINGS })
         const line = one('.vault-publish-settings-line')

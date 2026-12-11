@@ -75,7 +75,6 @@ import {
     folderMenuTitle,
     foldersOf,
     rowFolderTitle,
-    settingsButtonText,
     sortedForView,
     listsAfterRunText,
     OWED_REFRESH_TEXT,
@@ -2482,17 +2481,15 @@ describe('never publish a folder with a right click (issue 207)', () => {
         expect(review).toMatchObject({ action: 'deny', path: GARDEN })
     }, 120_000)
 
-    test('the items of a row, the button of the folder filter and the button of the header (issue 207)', async () => {
+    test('the items of a row and the button of the folder filter (issue 207)', async () => {
         await using stores = await makeTestStores()
         const { center } = await setUp(stores)
-        expect(settingsButtonText(center.state.settings)).toBe('Never published folders')
         await center.check()
 
         expect(center.denyChoices(MINT).map(rowFolderTitle)).toEqual([
             `Never publish the folder ⁨${HERB_BED}⁩…`,
             `Never publish the folder ⁨${GARDEN}⁩…`
         ])
-        expect(settingsButtonText(center.state.settings)).toBe('Never published folders 2')
         const folders = new Set([GARDEN, HERB_BED, LOCKED, `${LOCKED}/Attachments`])
         const isFolder = (path: string): boolean => folders.has(path)
         expect(center.filterChoice(` ${GARDEN}/ `, isFolder)).toEqual({
