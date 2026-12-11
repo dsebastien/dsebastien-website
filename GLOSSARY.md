@@ -439,7 +439,7 @@ The style sheet of the motion, which a page loads after its first picture, apart
 _Avoid_: second CSS file, animation CSS
 
 **Reader mode**:
-A state of a note page that keeps only the site header, the title, the dates, the text with its images and the outline, in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
+A state of a note page that keeps only the site header, the title, the dates, the text with its images, the outline and the related content (the canvases of a folder note, the related notes, the backlinks), in the font, size, line height and column width that the reader set. The reader turns it on and off; it holds on every note page.
 _Avoid_: focus mode, reading view
 
 **Agent**:

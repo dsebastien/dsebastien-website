@@ -1180,9 +1180,11 @@
 
 /* Out of the layers, so that the reader mode wins over the utilities of the
    markup (`max-w-[72ch]` of the text). In the reader mode, the site header,
-   the title, the dates, the text with its images and the outline stay
-   (R109): the footer, the type badge, the properties, the backlinks, the
-   related notes, the canvases of a folder note, the ad and the newsletter bar leave, and the line at the end of the text shows. */
+   the title, the dates, the text with its images, the outline and the related
+   content (the canvases of a folder note, the related notes and the backlinks)
+   stay (R109, decision of the author of 2026-12-11): the footer, the type
+   badge, the properties, the ad and the newsletter bar leave, and the line at
+   the end of the text shows. The related content follows the width setting. */
 :root[data-reader] {
     --reader-size: 1.125rem;
     --reader-leading: 1.75;
@@ -1190,17 +1192,12 @@
 }
 
 :root[data-reader]
-    :is(
-        body > footer,
-        [data-type-badge],
-        .note-properties,
-        [data-backlinks],
-        [data-related],
-        [data-folder-canvases],
-        [data-ad],
-        [data-newsletter]
-    ) {
+    :is(body > footer, [data-type-badge], .note-properties, [data-ad], [data-newsletter]) {
     display: none;
+}
+
+:root[data-reader] :is([data-folder-canvases], [data-related], [data-backlinks]) {
+    max-width: var(--reader-width);
 }
 
 /* The button of the settings has its place only in the reader mode, and the

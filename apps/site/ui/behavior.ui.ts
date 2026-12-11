@@ -319,7 +319,7 @@ test.describe('the properties panel', () => {
 
 // The reader mode of a note page (issue 4, R109): a style switch on the same HTML.
 test.describe('the reader mode', () => {
-    test('the toggle and the key r keep only the header, the title, the dates, the text and the outline, on every note page', async ({
+    test('the toggle and the key r keep the header, the title, the dates, the text, the outline and the related content, on every note page', async ({
         page
     }, info) => {
         await openPage(page, 'long', 'dark')
@@ -354,8 +354,10 @@ test.describe('the reader mode', () => {
         await page.goto(PAGES.person)
         await expect(root).toHaveAttribute('data-reader', 'on')
         await expect(page.locator('[data-properties]')).toBeHidden()
-        await expect(page.locator('[data-backlinks]')).toBeHidden()
-        await expect(page.locator('[data-related]')).toBeHidden()
+        // The related content stays (decision of the author of 2026-12-11): a
+        // reader who reads in the reader mode still wants the notes around this one.
+        await expect(page.locator('[data-related]')).toBeVisible()
+        await expect(page.locator('[data-backlinks]')).toBeVisible()
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
