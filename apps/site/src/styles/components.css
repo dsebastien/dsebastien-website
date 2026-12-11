@@ -1738,7 +1738,7 @@
         inset: auto 0 0;
         width: 100%;
         max-width: none;
-        border-radius: var(--radius-card) var(--radius-card) 0 0;
+        @apply rounded-t-card rounded-b-none;
         padding: 0.5rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom));
     }
 

@@ -425,7 +425,7 @@ describe('the breadcrumb of a note page (NAV-08)', () => {
         const page = noteOf(FILM)
         const nav = select('.title-band nav[aria-label="Breadcrumb"]', page)
         expect(nav).toBeDefined()
-        expect(select('.title-band nav + h1', page)).toBeDefined()
+        expect(select('.title-band .nh-crumbs + h1', page)).toBeDefined()
         const items = selectAll(':scope > ol > li', nav)
         const last = items.at(-1)
         expect(last?.properties['ariaCurrent']).toBe('page')
