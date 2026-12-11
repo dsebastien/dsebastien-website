@@ -136,7 +136,7 @@ export const NOTE_TYPES_LIMIT = 5 * 60 * 1000
  * (issue 151). An answer that says that Obsidian still indexes a note is no
  * failure (issue 219): the question is asked again after 1 s, 2 s, 4 s and
  * so on, until `NOTE_TYPES_RETRY_BOUND`. `ready` makes the same first two
- * tests, with no question (issue 149). `rules` gives the matching rules of
+ * tests, with no question (issue 149). `matchingRules` gives the matching rules of
  * the plugin, for the note types of the stored state (issue 232).
  */
 export function starterKitNoteTypes(
@@ -151,7 +151,7 @@ export function starterKitNoteTypes(
                 recognizerOf(app)
                 resolve()
             }),
-        rules: () => rulesOf(app),
+        matchingRules: () => matchingRulesOf(app),
         async recognize(paths) {
             const started = clock.now()
             let wait = NOTE_TYPES_RETRY_FIRST
@@ -189,7 +189,7 @@ export function starterKitNoteTypes(
  * them, its path and its properties only. `undefined` when the plugin cannot
  * list them: every note is asked.
  */
-async function rulesOf(app: PluginHost): Promise<string | undefined> {
+async function matchingRulesOf(app: PluginHost): Promise<string | undefined> {
     try {
         const plugin = app.plugins.plugins[STARTER_KIT_ID]
         const api = isRecord(plugin) ? plugin['api'] : undefined

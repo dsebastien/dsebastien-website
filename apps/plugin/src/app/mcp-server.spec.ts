@@ -487,11 +487,12 @@ describe('the MCP server of the plugin', () => {
 
             // The read takes the activity at once, then the author clicks.
             const read = center.serve({ tool: 'status' })
-            await center.dryRun()
+            await center.publish()
             await read
 
             expect(center.state.error).toBeUndefined()
-            expect(center.state.dryRun?.plan.publish).toEqual([NOTE])
+            const { report } = center.state
+            expect(report?.kind === 'publication' ? report.report.published : []).toEqual([NOTE])
             expect(center.state.log.map((line) => line.text).join('\n')).not.toContain('refused')
         } finally {
             await server.stop()

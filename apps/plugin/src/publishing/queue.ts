@@ -363,8 +363,8 @@ export async function noteTypesOf(
  * stored state of a check (issue 232, item 4b): a note whose text is the
  * text of its stored entry keeps its stored type, while the matching rules of
  * the Starter Kit are the ones that gave it. Only the other notes are asked,
- * and none when there is none. The rules are read before the question: a
- * change of the rules during the question is seen by the next check.
+ * and none when there is none. The matching rules are read before the
+ * question: a change of them during the question is seen by the next check.
  */
 async function noteTypesWithRecords(
     port: NoteTypes,
@@ -372,16 +372,16 @@ async function noteTypesWithRecords(
     textHashOf: (path: string) => string | undefined,
     records: CheckRecords | undefined
 ): Promise<Map<string, NoteType>> {
-    let rules: string | undefined
+    let matchingRules: string | undefined
     try {
-        rules = records === undefined ? undefined : await port.rules?.()
+        matchingRules = records === undefined ? undefined : await port.matchingRules?.()
     } catch {
-        rules = undefined
+        matchingRules = undefined
     }
-    if (records === undefined || rules === undefined) {
+    if (records === undefined || matchingRules === undefined) {
         return await noteTypesOf(port, paths)
     }
-    const known = records.knownNoteTypes(rules)
+    const known = records.knownNoteTypes(matchingRules)
     const wanted = askable(paths)
     const question = wanted.filter((path) => {
         const textHash = textHashOf(path)
@@ -402,7 +402,7 @@ async function noteTypesWithRecords(
             kept.set(path, { textHash, noteType })
         }
     }
-    records.keepNoteTypes(rules, kept)
+    records.keepNoteTypes(matchingRules, kept)
     return noteTypes
 }
 

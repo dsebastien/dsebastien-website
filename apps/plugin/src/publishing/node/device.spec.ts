@@ -601,3 +601,39 @@ describe('the timing of the git steps of a write (issue 231)', () => {
         expect(steps).toContain('rev-parse')
     }, 60_000)
 })
+
+describe('the fetch of a check (issue 232, item 4b)', () => {
+    test('a content store whose branch moved is fetched, and one that did not move is not', async () => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        const steps: string[] = []
+        const device = nodeDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            timing: (step) => {
+                steps.push(step)
+            }
+        })
+        // Another device pushes a commit: the branch of the content store moves.
+        const other = join(stores.root, 'other')
+        await gitIn(stores.root, ['clone', '--quiet', stores.contentStore, other], '')
+        await gitIn(other, ['config', 'user.name', 'Another device'], '')
+        await gitIn(other, ['config', 'user.email', 'another@example.invalid'], '')
+        await writeFile(join(other, 'renames.json'), '{}\n')
+        await gitIn(other, ['add', 'renames.json'], '')
+        await gitIn(other, ['commit', '--quiet', '--message', 'Publish'], '')
+        await gitIn(other, ['push', '--quiet', 'origin', 'HEAD:main'], '')
+
+        const moved = await device.store.verify('try')
+
+        expect(steps.filter((step) => step === 'fetch')).toHaveLength(1)
+        expect(moved.behind).toBe(1)
+        steps.length = 0
+        const still = await device.store.verify('try')
+        expect(steps).toContain('ls-remote')
+        expect(steps).not.toContain('fetch')
+        expect(still.behind).toBe(1)
+    }, 60_000)
+})

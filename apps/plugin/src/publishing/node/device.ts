@@ -2006,18 +2006,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * each question, so a test can change it between two runs. A missing file is
  * a missing Starter Kit. With `asked`, each question is added to that file,
  * one line of JSON per question, before the answers are read. The Rust twin is the switch
- * `DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES` of its debug build. With
- * `options.rules`, the whole file is the matching rules of the Starter Kit
- * (issue 232): the stored state of a check keeps the note types with it. By
- * default it gives none, so every scan asks every note, as the Rust program.
+ * `DSEBASTIEN_VAULT_PUBLISH_TEST_NOTE_TYPES` of its debug build. It gives no
+ * matching rules, so every scan asks every note, as the Rust program.
  */
-export function fileNoteTypes(
-    file: string,
-    asked?: string,
-    options: { readonly rules?: boolean } = {}
-): NoteTypes {
+export function fileNoteTypes(file: string, asked?: string): NoteTypes {
     return {
-        ...(options.rules === true ? { rules: () => readFile(file, 'utf8') } : {}),
         async recognize(paths) {
             // The question is kept first, when the test names a file for the
             // questions, so that it sees which notes were asked, also of a
@@ -2043,6 +2036,15 @@ export function fileNoteTypes(
             }
         }
     }
+}
+
+/**
+ * `fileNoteTypes` whose matching rules are the whole file (issue 232): the
+ * stored state of a check keeps the note types with them, as with the
+ * Starter Kit in Obsidian, so a check asks only the notes whose text changed.
+ */
+export function fileNoteTypesWithMatchingRules(file: string, asked?: string): NoteTypes {
+    return { ...fileNoteTypes(file, asked), matchingRules: () => readFile(file, 'utf8') }
 }
 
 /**

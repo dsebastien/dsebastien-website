@@ -316,7 +316,6 @@ export type DeploymentState =
 export type Activity =
     | 'idle'
     | 'checking'
-    | 'planning'
     | 'publishing'
     | 'taking down'
     | 'pulling'
@@ -330,7 +329,6 @@ export type Activity =
 const ACTIVITY_NAMES: Record<Activity, string> = {
     'idle': 'nothing',
     'checking': 'check',
-    'planning': 'dry run',
     'publishing': 'publication',
     'taking down': 'takedown',
     'pulling': 'pull',
@@ -610,8 +608,6 @@ export interface CenterState {
      * activity never takes it away (the run log keeps it too).
      */
     readonly failure?: string
-    /** The plan of the last dry run, or of a publication that stopped because its plan changed. */
-    readonly dryRun?: StoredPlan
     readonly report?: Report
     /** The deploy after the last push, apart from the report of the publication. */
     readonly deployment?: DeploymentState
@@ -720,7 +716,7 @@ function followedReport(state: ReturnType<typeof foldProgress> | undefined): Dep
 }
 
 /**
- * The refusal of a dry run or a publication from the last known lists (R121):
+ * The refusal of a publication from the last known lists (R121):
  * only the lists of a check of this load are ever published.
  */
 export const STALE_LISTS =
@@ -1455,9 +1451,6 @@ export class PublicationCenter {
             if (this.#state.activity === 'publishing') {
                 this.#runTicks = changedTicks(before, after, this.#runTicks)
             }
-            // A new choice makes the plan of the last dry run old.
-            const { dryRun: _old, ...rest } = this.#state
-            this.#state = rest
             this.#set({ choices: after })
         }
     }
@@ -2865,7 +2858,7 @@ export class PublicationCenter {
 
     /**
      * Reads where a publication goes again (issue 154), at a check and at the
-     * click of a dry run or a publication, so a setting changed meanwhile
+     * click of a publication, so a setting changed meanwhile
      * never leaves a stale place on the screen. A read that fails keeps the
      * last one.
      */
@@ -3404,32 +3397,6 @@ export class PublicationCenter {
             }
         })
         return started
-    }
-
-    /**
-     * A dry run: the plan of the choices, from the vault. It writes nothing
-     * but the frozen lists that the refresh before the plan updates (PUB-33,
-     * R71).
-     */
-    dryRun(): Promise<RunResult> {
-        return this.#run('planning', 'Dry run', async () => {
-            const { queue, choices } = this.#state
-            if (queue === undefined) {
-                throw new Error('check the vault first')
-            }
-            if (this.#state.listsAsOf !== undefined) {
-                throw new Error(STALE_LISTS)
-            }
-            const device = this.#device()
-            // Where the publication would go, read at the click (issue 154).
-            await this.#readDestination()
-            const stored = await plan(device, selectionOf(queue, choices), this.#pluginRun())
-            this.#set({ dryRun: stored })
-            this.#log(
-                `Dry run: ${describePlan(stored.plan)}${stored.offline ? ' (no network: the last fetch)' : ''}`
-            )
-            this.#logLists(stored)
-        })
     }
 
     /**
@@ -4647,7 +4614,8 @@ export class PublicationCenter {
     /**
      * Removes the lock that a run left when it stopped halfway (a crash, a
      * power cut, Obsidian closed during a run), then checks again. The next
-     * dry run, publication or takedown puts the copy back (PUB-27, PUB-94).
+     * publication, takedown or plan of an agent puts the copy back (PUB-27,
+     * PUB-94).
      * Only when no run of any face runs on this device.
      */
     async unlock(): Promise<void> {

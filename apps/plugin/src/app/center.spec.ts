@@ -47,7 +47,12 @@ import {
     reviewProposal as reviewProposalOf,
     reviewStoreSetting
 } from '../publishing/tool.ts'
-import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
+import {
+    fileNoteTypes,
+    fileNoteTypesWithMatchingRules,
+    nodeDevice,
+    pullContentStore
+} from '../publishing/node/device.ts'
 import {
     deployCommandOf,
     deploymentText,
@@ -145,6 +150,27 @@ async function statOf(vault: string, path: string): Promise<FileStat | undefined
     } catch {
         return undefined
     }
+}
+
+/** The plan of an agent (the `plan` tool of the MCP server), as data: the one plan of the center (issue 232). */
+interface AgentPlan {
+    readonly plan: {
+        readonly publish: string[]
+        readonly update: string[]
+        readonly move: { from: string; to: string }[]
+    }
+    readonly listsNotRefreshed: string[]
+    readonly liveQueries: string[]
+    readonly tooLarge: { file: string; path: string; size: number }[]
+}
+
+/** Asks the center for the plan of these notes, as an agent does, and gives its answer. */
+async function planOfAgent(center: PublicationCenter, include: string[]): Promise<AgentPlan> {
+    const answer = await center.serve({ tool: 'plan', include, hold: [], remove: [], pair: [] })
+    if (answer.failure !== undefined) {
+        throw new Error(answer.failure)
+    }
+    return JSON.parse(answer.output) as AgentPlan
 }
 
 interface Setup {
@@ -442,22 +468,6 @@ describe('the publication center', () => {
         expect(
             center.state.report?.kind === 'publication' ? center.state.report.report.published : []
         ).toEqual([SECOND])
-    }, 60_000)
-
-    test('a dry run shows the plan and writes nothing', async () => {
-        await using stores = await makeTestStores()
-        const { vault, copy, center } = await setUp(stores)
-        await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        const head = await git('-C', copy, 'rev-parse', 'HEAD')
-        const text = await Bun.file(join(vault, NOTE)).text()
-
-        await center.dryRun()
-
-        expect(center.state.dryRun?.plan.publish).toEqual([NOTE])
-        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
-        expect(await git('-C', copy, 'status', '--porcelain')).toBe('')
-        expect(await Bun.file(join(vault, NOTE)).text()).toBe(text)
     }, 60_000)
 
     test('unpublishes a marked note with the next publication', async () => {
@@ -1464,11 +1474,11 @@ describe('the publication center', () => {
         await center.check()
 
         const checking = center.check()
-        const planning = center.dryRun()
-        await Promise.all([checking, planning])
+        const pulling = center.pull()
+        await Promise.all([checking, pulling])
 
         expect(center.state.error).toBe(
-            'Dry run refused: a check runs already. Try again when it ends.'
+            'Pull refused: a check runs already. Try again when it ends.'
         )
     }, 60_000)
 
@@ -1943,11 +1953,11 @@ describe('the publication center', () => {
         const { center } = await setUp(stores)
         await center.check()
 
-        const planning = center.dryRun()
+        const pulling = center.pull()
         const refused = await center.check()
-        await planning
+        await pulling
 
-        expect(refused).toEqual({ refused: 'Check refused: a dry run runs already' })
+        expect(refused).toEqual({ refused: 'Check refused: a pull runs already' })
         expect(center.state.error).toBeUndefined()
     }, 60_000)
 
@@ -2636,18 +2646,17 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         return { center, copy, vault, asked, late }
     }
 
-    test('a dry run refreshes the lists and names the notes whose lists were not refreshed', async () => {
+    test('a plan refreshes the lists and names the notes whose lists were not refreshed', async () => {
         await using stores = await makeTestStores()
         const { center, asked } = await setUpWithLists(stores, { refreshes: false })
         await center.check()
-        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, FROZEN), LIVE))
 
-        await center.dryRun()
+        const planned = await planOfAgent(center, [FROZEN, LIVE])
 
         // Only the notes with a list to refresh are asked.
         expect(asked).toEqual([[FROZEN]])
-        expect(center.state.dryRun?.listsNotRefreshed).toEqual([FROZEN])
-        expect(center.state.dryRun?.liveQueries).toEqual([LIVE])
+        expect(planned.listsNotRefreshed).toEqual([FROZEN])
+        expect(planned.liveQueries).toEqual([LIVE])
         const log = center.state.log.map((line) => line.text)
         expect(log).toContain(
             `Lists not refreshed, published as they are in the note now: "${FROZEN}": not refreshed here`
@@ -2685,9 +2694,8 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         await using stores = await makeTestStores()
         const { center } = await setUpWithLists(stores)
         await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
 
-        await center.dryRun()
+        await planOfAgent(center, [FROZEN])
 
         expect(center.state.log.map((line) => line.text)).toContain(
             `Lists refreshed by the Dataview Serializer: "${FROZEN}"`
@@ -2699,7 +2707,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         const { center, copy, vault, late } = await setUpWithLists(stores, { lateEvent: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
-        await center.dryRun()
+        await planOfAgent(center, [FROZEN])
         for (const path of late.splice(0)) {
             center.noteChanged(path, await statOf(vault, path))
         }
@@ -2726,11 +2734,12 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         await using stores = await makeTestStores()
         const { center } = await setUpWithLists(stores, { throws: true })
         await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
 
-        await center.dryRun()
+        const message = await rejectionOf(
+            center.serve({ tool: 'plan', include: [FROZEN], hold: [], remove: [], pair: [] })
+        )
 
-        expect(center.state.error).toContain('the serializer stopped')
+        expect(message).toContain('the serializer stopped')
         expect(center.stateOf(FROZEN).label).toContain('edited since the check')
     }, 60_000)
 
@@ -2817,49 +2826,6 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
     }, 90_000)
 
-    // A takedown never waits (issue 111): it starts while the lists of a plan
-    // are refreshed, and the plan is computed after it.
-    test('a takedown starts while the lists of a plan are refreshed', async () => {
-        await using stores = await makeTestStores()
-        const gate: { held: Promise<void> | undefined } = { held: undefined }
-        const { center, asked } = await setUpWithLists(stores, { gate })
-        await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        await center.publish()
-        // The refresh after the publication runs in the background.
-        while (center.state.activity !== 'idle') {
-            await Bun.sleep(20)
-        }
-        await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
-        let release = (): void => undefined
-        gate.held = new Promise<void>((resolve) => {
-            release = resolve
-        })
-        asked.length = 0
-        const planning = center.dryRun()
-        while (asked.length === 0) {
-            await Bun.sleep(20)
-        }
-
-        const takingDown = center.takedown([NOTE])
-        const first = await Promise.race([
-            takingDown.then(() => 'taken down'),
-            Bun.sleep(20_000).then(() => 'waited')
-        ])
-        release()
-        await Promise.all([planning, takingDown])
-
-        expect(first).toBe('taken down')
-        const { state } = center
-        expect(state.report?.kind === 'takedown' ? state.report.report.takenDown : []).toEqual([
-            NOTE
-        ])
-        // The plan was computed after the takedown: it does not update the note taken down.
-        expect(state.dryRun?.plan.publish).toEqual([FROZEN])
-        expect(state.dryRun?.plan.update).toEqual([])
-    }, 90_000)
-
     test('the late events of a note written in two passes are no edit either', async () => {
         await using stores = await makeTestStores()
         const { center, vault, late } = await setUpWithLists(stores, {
@@ -2868,7 +2834,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
-        await center.dryRun()
+        await planOfAgent(center, [FROZEN])
         for (const path of late.splice(0)) {
             center.noteChanged(path, await statOf(vault, path))
         }
@@ -3683,7 +3649,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
 
         expect(center.state.deployment).toEqual({ running: true })
         expect(center.state.activity).toBe('idle')
-        await center.dryRun()
+        await center.check()
         expect(center.state.error).toBeUndefined()
         fake.release()
         await deployEnd(center)
@@ -4219,7 +4185,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
 })
 
 describe('the size limit of an attachment in the publication center (issue 72)', () => {
-    test('a dry run logs one line for each note that it holds, with the file and its size', async () => {
+    test('a plan logs one line for each note that it holds, with the file and its size', async () => {
         await using stores = await makeTestStores()
         const { center, vault } = await setUp(stores)
         const VIDEO = 'Attachments/field-walk.mp4'
@@ -4229,11 +4195,10 @@ describe('the size limit of an attachment in the publication center (issue 72)',
         const text = await Bun.file(join(vault, NOTE)).text()
         await writeFile(join(vault, NOTE), `${text}\n![[field-walk.mp4]]\n`)
         await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
 
-        await center.dryRun()
+        const planned = await planOfAgent(center, [NOTE])
 
-        expect(center.state.dryRun?.tooLarge).toEqual([{ file: VIDEO, path: NOTE, size: SIZE }])
+        expect(planned.tooLarge).toEqual([{ file: VIDEO, path: NOTE, size: SIZE }])
         expect(center.state.log.map((line) => line.text)).toContain(
             `Held, above the size limit of an attachment: "${NOTE}" links "${VIDEO}" (${String(SIZE)} bytes)`
         )
@@ -5591,7 +5556,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         expect(after.state.choices.include).toContain(NOTE)
     }, 120_000)
 
-    test('a dry run and a publication never run from the last known lists', async () => {
+    test('a publication never runs from the last known lists', async () => {
         await using stores = await makeTestStores()
         const { center, vault, copy } = await setUp(stores)
         await center.check()
@@ -5615,8 +5580,6 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         expect(after.state.queue?.new).toContain(NOTE)
         after.choose((known, choices) => toggleRow(known, choices, NOTE))
 
-        await after.dryRun()
-        expect(after.state.error).toContain('the lists are the last known ones')
         await after.publish()
         expect(after.state.error).toContain('the lists are the last known ones')
         expect(await readdir(join(copy, 'manifest')).catch(() => [])).toEqual([])
@@ -5691,7 +5654,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         expect(after.state.listsAsOf).toBeUndefined()
     }, 120_000)
 
-    test('a dry run and a publication refuse the last known lists of another build', async () => {
+    test('a publication refuses the last known lists of another build', async () => {
         await using stores = await makeTestStores()
         const { center, vault, copy } = await setUp(stores)
         await center.check()
@@ -5716,8 +5679,6 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         expect(after.state.queue?.new).toContain(NOTE)
         after.choose((known, choices) => toggleRow(known, choices, NOTE))
 
-        await after.dryRun()
-        expect(after.state.error).toBe(STALE_LISTS)
         await after.publish()
         expect(after.state.error).toBe(STALE_LISTS)
         expect(await readdir(join(copy, 'manifest')).catch(() => [])).toEqual([])
@@ -5819,7 +5780,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
         readonly vault: string
         readonly copy: string
         /** The file of the answers of the Starter Kit: its matching rules. */
-        readonly rules: string
+        readonly matchingRules: string
         /** The questions to the Starter Kit since the last call, each one a list of paths. */
         readonly questions: () => Promise<string[][]>
         /** The fetches of the content store since the last call. */
@@ -5832,8 +5793,8 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
      */
     async function watched(stores: TestStores): Promise<Watched> {
         const { vault, copy } = await setUp(stores)
-        const rules = join(stores.root, 'note-types.json')
-        await writeFile(rules, await readFile(FIXTURE_NOTE_TYPES, 'utf8'))
+        const matchingRules = join(stores.root, 'note-types.json')
+        await writeFile(matchingRules, await readFile(FIXTURE_NOTE_TYPES, 'utf8'))
         const asked = join(stores.root, 'asked.jsonl')
         let fetched = 0
         let minute = 0
@@ -5843,7 +5804,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
                     vault,
                     contentStore: copy,
                     attachmentStorage: stores.attachmentStorage,
-                    noteTypes: fileNoteTypes(rules, asked, { rules: true }),
+                    noteTypes: fileNoteTypesWithMatchingRules(matchingRules, asked),
                     timing: (step) => {
                         if (step === 'fetch') {
                             fetched += 1
@@ -5880,7 +5841,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
             return count
         }
         fetches()
-        return { center, vault, copy, rules, questions, fetches }
+        return { center, vault, copy, matchingRules, questions, fetches }
     }
 
     test('a check with no change asks no note type and runs no fetch', async () => {
@@ -5911,8 +5872,8 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
 
     test('a change of the matching rules asks every published note again', async () => {
         await using stores = await makeTestStores()
-        const { center, rules, questions } = await watched(stores)
-        const answers = JSON.parse(await readFile(rules, 'utf8')) as {
+        const { center, matchingRules, questions } = await watched(stores)
+        const answers = JSON.parse(await readFile(matchingRules, 'utf8')) as {
             noteTypes: { name: string; displayName: string }[]
         }
         for (const type of answers.noteTypes) {
@@ -5920,7 +5881,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
                 type.displayName = 'Evergreen Notes'
             }
         }
-        await writeFile(rules, JSON.stringify(answers))
+        await writeFile(matchingRules, JSON.stringify(answers))
 
         await center.check()
 
@@ -6170,7 +6131,7 @@ describe('the findings of the first real pass in the publication center (issue 1
         ])
     }, 60_000)
 
-    test('a dry run and a publication read where a publication goes at their click, and the report names it', async () => {
+    test('a publication reads where it goes at its click, and the report names it', async () => {
         await using stores = await makeTestStores()
         let host = 'first.example.org'
         const { center } = await setUp(stores, true, undefined, undefined, undefined, {
@@ -6189,18 +6150,12 @@ describe('the findings of the first real pass in the publication center (issue 1
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
 
         host = 'second.example.org'
-        await center.dryRun()
-        expect(center.state.destination?.deploy).toEqual({
-            kind: 'host',
-            host: 'second.example.org'
-        })
-        host = 'third.example.org'
         await center.publish()
 
         const { report } = center.state
         expect(report?.kind === 'publication' ? report.destination?.deploy : undefined).toEqual({
             kind: 'host',
-            host: 'third.example.org'
+            host: 'second.example.org'
         })
     }, 60_000)
 
@@ -6450,15 +6405,17 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         })
     }, 120_000)
 
-    test('a dry run and a publication give one line per canvas with withheld cards, in the view only', async () => {
+    test('a publication gives one line per canvas with withheld cards, in the view only', async () => {
         await using stores = await makeTestStores()
         const { center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
 
-        await center.dryRun()
+        await center.publish()
 
-        const withheld = center.state.dryRun?.withheldCards ?? []
+        expect(center.state.error).toBeUndefined()
+        const report = center.state.report
+        const withheld = report?.kind === 'publication' ? (report.withheldCards ?? []) : []
         expect(withheld).toEqual([
             {
                 path: NEW_BOARD,
@@ -6470,11 +6427,6 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(withheld.map(withheldCardsText)).toEqual([
             `"${NEW_BOARD}": 2 cards will show "Not published": "${NOTE}"; addresses that cannot show: "obsidian://open?vault=x"`
         ])
-        await center.publish()
-
-        expect(center.state.error).toBeUndefined()
-        const report = center.state.report
-        expect(report?.kind === 'publication' ? report.withheldCards : undefined).toEqual(withheld)
         // The run log never names the notes of a withheld card.
         const log = center.state.log.map((line) => line.text).join('\n')
         expect(log).not.toContain(NOTE)
@@ -6508,8 +6460,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         )
         expect(center.state.choices.include).not.toContain(NEW_BOARD)
         expect(center.state.choices.include).not.toContain(LOCKED_BOARD)
-        await center.dryRun()
-        const planned = center.state.dryRun?.plan
+        const planned = center.plan()
         expect([...(planned?.publish ?? []), ...(planned?.update ?? [])]).not.toContain(NEW_BOARD)
         expect([...(planned?.publish ?? []), ...(planned?.update ?? [])]).not.toContain(
             LOCKED_BOARD
@@ -6600,12 +6551,10 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
 
-        await center.dryRun()
+        const planned = await planOfAgent(center, [NOTE])
         // The moved canvas is no update: only the edited one and the technical update are.
-        expect(center.state.dryRun?.plan.update).toEqual([BOARD, OTHER])
-        expect(center.state.dryRun?.plan.move).toEqual([
-            { from: MOVED_BOARD, to: 'Elsewhere/Two.canvas' }
-        ])
+        expect(planned.plan.update).toEqual([BOARD, OTHER])
+        expect(planned.plan.move).toEqual([{ from: MOVED_BOARD, to: 'Elsewhere/Two.canvas' }])
         await center.publish()
 
         expect(center.state.error).toBeUndefined()

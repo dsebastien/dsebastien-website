@@ -2,8 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test }
 import { readFile } from 'node:fs/promises'
 import { Window } from 'happy-dom'
 import { NO_CHOICES } from '../publishing/center.ts'
-import type { PublicationPlan } from '../publishing/plan.ts'
-import type { PublicationReport, StoredPlan } from '../publishing/tool.ts'
+import type { PublicationReport } from '../publishing/tool.ts'
 import type { CenterState, PublicationCenter, Report } from './center.ts'
 import { NOT_COPIED } from './copy.ts'
 import { Measures } from './measures.ts'
@@ -204,16 +203,6 @@ afterEach(async () => {
     await window.happyDOM.close()
 })
 
-const NO_PLAN: PublicationPlan = {
-    edits: [],
-    forcedRemove: [],
-    guardedAttachments: [],
-    move: [],
-    publish: [],
-    update: [],
-    remove: []
-}
-
 const NO_REPORT: PublicationReport = {
     attachmentsDeleted: [],
     attachmentsRemoved: [],
@@ -240,22 +229,6 @@ const REPORT: Report = {
         warnings: [{ path: 'Garden/Gamma.md', message: 'an image is missing' }]
     },
     addresses: [{ path: 'Garden/Alpha.md', url: 'https://notes.example/Garden/Alpha' }]
-}
-
-const DRY_RUN: StoredPlan = {
-    id: 'plan-1',
-    plan: { ...NO_PLAN, publish: ['Garden/Alpha.md'], update: ['Garden/Gamma.md'] },
-    attachmentsRemoved: [],
-    offline: false,
-    listsNotRefreshed: [],
-    listsNotRefreshedReasons: [],
-    liveQueries: [],
-    tooLarge: [],
-    withheldCards: [],
-    heldCanvases: [],
-    configurationChanged: false,
-    listsRefreshed: [],
-    refreshProblems: []
 }
 
 /** A controller that holds a state: what the view reads to render. */
@@ -432,12 +405,6 @@ describe('the Dry run button leaves the center (issue 232, item 4b)', () => {
         expect(texts).toContain('Nothing to publish')
         expect(texts.filter((text) => /dry run/iu.test(text))).toEqual([])
         expect(document.querySelector('[data-focus="dry run"]')).toBeNull()
-    })
-
-    test('a plan in the state of the controller shows no panel of its own', async () => {
-        await openView({ dryRun: DRY_RUN })
-        expect(document.querySelector('.vault-publish-dry-run')).toBeNull()
-        expect(document.body.textContent).not.toContain('Nothing was published')
     })
 })
 

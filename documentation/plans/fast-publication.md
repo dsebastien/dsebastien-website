@@ -307,6 +307,13 @@ Also decided: before any build work, a small prototype proves that Astro renders
 
 14. Option E (no content store, R2 as the store of record, with the three compensations of the author): later. The author decides it after the timing table of issue 231 and after step 5. Until then, the new objects of steps 1 and 5 are stored under the hash of their content, so that E stays open.
 
+## 15. Item 4b of issue 232: the check in the plugin
+
+Item 4b removes from the check and from the click what a publication does not need. It is cut into slices; S1 to S3 (the path of a click) are built on their own branch. Done:
+
+- S6. A check with no change asks no note type and runs no fetch. The stored state of a check keeps the note type of each published note with the hash of its text and the hash of the matching rules of the Starter Kit (its note types with their mappings and order, and the version of its plugin). The next check asks only the notes whose text changed, every note when the matching rules changed, and nothing when no note is left (11.6 s on the real vault before). The fetch of the content store starts with `git ls-remote` of `main`: when the commit that it names is `origin/main` of the copy, nothing is fetched (8 to 17 s per check before). The Rust program keeps no stored state and asks every note, as before.
+- S7. The Dry run button left the publication center, with the controller code that only it used. The plan that writes nothing stays the `plan` of the command line program and of the agents (MCP), and the parity tests compare it.
+
 ## The One Thing
 
 Build the prototype that renders one note page on request in the Worker with Pele, because decision 1 and every step after step 3 depend on it.

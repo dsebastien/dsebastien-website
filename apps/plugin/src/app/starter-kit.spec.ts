@@ -262,21 +262,25 @@ describe('the matching rules of the Starter Kit in Obsidian (issue 232, item 4b)
     }
 
     test('are the note types of the plugin with its version: the same rules give the same text', async () => {
-        const one = await starterKitNoteTypes(host(plugin('2.0.0', TYPES))).rules?.()
+        const one = await starterKitNoteTypes(host(plugin('2.0.0', TYPES))).matchingRules?.()
         const two = await starterKitNoteTypes(
             host(plugin('2.0.0', structuredClone(TYPES)))
-        ).rules?.()
+        ).matchingRules?.()
 
         expect(one).toBeString()
         expect(two).toBe(one)
     })
 
     test('change with a mapping, and with the version of the plugin', async () => {
-        const rules = await starterKitNoteTypes(host(plugin('2.0.0', TYPES))).rules?.()
+        const rules = await starterKitNoteTypes(host(plugin('2.0.0', TYPES))).matchingRules?.()
         const mapped = [{ name: 'quotes', mappings: [{ type: 'folder', value: 'Sayings' }] }]
 
-        expect(await starterKitNoteTypes(host(plugin('2.0.0', mapped))).rules?.()).not.toBe(rules)
-        expect(await starterKitNoteTypes(host(plugin('2.1.0', TYPES))).rules?.()).not.toBe(rules)
+        expect(await starterKitNoteTypes(host(plugin('2.0.0', mapped))).matchingRules?.()).not.toBe(
+            rules
+        )
+        expect(await starterKitNoteTypes(host(plugin('2.1.0', TYPES))).matchingRules?.()).not.toBe(
+            rules
+        )
     })
 
     test('are none when the plugin cannot list its note types: every note is asked', async () => {
@@ -294,9 +298,9 @@ describe('the matching rules of the Starter Kit in Obsidian (issue 232, item 4b)
         }
         const without = { api: { recognizeNoteTypes: failing.api.recognizeNoteTypes } }
 
-        expect(await starterKitNoteTypes(host(failing)).rules?.()).toBeUndefined()
-        expect(await starterKitNoteTypes(host(refused)).rules?.()).toBeUndefined()
-        expect(await starterKitNoteTypes(host(without)).rules?.()).toBeUndefined()
-        expect(await starterKitNoteTypes(host(undefined)).rules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(failing)).matchingRules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(refused)).matchingRules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(without)).matchingRules?.()).toBeUndefined()
+        expect(await starterKitNoteTypes(host(undefined)).matchingRules?.()).toBeUndefined()
     })
 })

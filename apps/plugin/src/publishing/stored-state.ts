@@ -130,7 +130,8 @@ export interface KnownNoteType {
 
 /** The note types of a check, with the hash of the text of the matching rules of the Starter Kit that gave them. */
 interface StoredNoteTypes {
-    readonly rules: string
+    /** The hash (SHA-256, hexadecimal) of the text of the matching rules. */
+    readonly matchingRulesHash: string
     readonly notes: ReadonlyMap<string, KnownNoteType>
 }
 
@@ -260,16 +261,16 @@ export class CheckRecords {
      * these matching rules, else none (issue 232): a note whose text is the
      * text of its entry keeps its type, every other note is asked.
      */
-    knownNoteTypes(rules: string): ReadonlyMap<string, KnownNoteType> {
+    knownNoteTypes(matchingRules: string): ReadonlyMap<string, KnownNoteType> {
         const stored = this.#noteTypes
-        return stored !== undefined && stored.rules === sha256Hex(rules)
+        return stored !== undefined && stored.matchingRulesHash === sha256Hex(matchingRules)
             ? stored.notes
             : new Map<string, KnownNoteType>()
     }
 
     /** Records the note types of this check for the next one, with the matching rules that gave them. */
-    keepNoteTypes(rules: string, notes: ReadonlyMap<string, KnownNoteType>): void {
-        this.#nextNoteTypes = { rules: sha256Hex(rules), notes }
+    keepNoteTypes(matchingRules: string, notes: ReadonlyMap<string, KnownNoteType>): void {
+        this.#nextNoteTypes = { matchingRulesHash: sha256Hex(matchingRules), notes }
     }
 
     /** True when a record of this check can be kept: its times are older than the start of this check by the margin. */
@@ -316,7 +317,7 @@ export class CheckRecords {
                 ? {}
                 : {
                       noteTypes: {
-                          rules: types.rules,
+                          matchingRulesHash: types.matchingRulesHash,
                           notes: [...types.notes]
                               .filter(
                                   ([path, known]) =>
@@ -450,8 +451,8 @@ function storedNoteTypesOf(value: unknown): StoredNoteTypes | undefined {
     if (!isRecord(value)) {
         return undefined
     }
-    const { rules, notes: rows } = value
-    if (typeof rules !== 'string' || !/^[0-9a-f]{64}$/u.test(rules)) {
+    const { matchingRulesHash, notes: rows } = value
+    if (typeof matchingRulesHash !== 'string' || !/^[0-9a-f]{64}$/u.test(matchingRulesHash)) {
         return undefined
     }
     if (!Array.isArray(rows)) {
@@ -472,7 +473,7 @@ function storedNoteTypesOf(value: unknown): StoredNoteTypes | undefined {
         }
         notes.set(path, { textHash, noteType: noteType ?? undefined })
     }
-    return { rules, notes }
+    return { matchingRulesHash, notes }
 }
 
 /**
