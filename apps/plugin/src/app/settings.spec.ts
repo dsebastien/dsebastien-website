@@ -5,6 +5,9 @@ import {
     claudeCommandOf,
     deviceOf,
     keyOf,
+    LIST_LAYOUT_KEY,
+    loadListLayout,
+    saveListLayout,
     loadMcpSettings,
     loadSettings,
     mcpPortOfVault,
@@ -354,5 +357,22 @@ describe('the mark of an owed refresh of the lists (R131)', () => {
         expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: true }))).toBe(true)
         expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: [1] }))).toBe(false)
         expect(loadRefreshOwed(storage({ [REFRESH_OWED_KEY]: [] }))).toBe(false)
+    })
+})
+
+describe('the layout of the lists of the center (issue 235)', () => {
+    test('a tree by default; the choice of Flat is kept in the local storage of the device', () => {
+        const kept = storage()
+        expect(loadListLayout(kept)).toBe('tree')
+        saveListLayout(kept, 'flat')
+        expect(kept.values.get(LIST_LAYOUT_KEY)).toBe('flat')
+        expect(loadListLayout(kept)).toBe('flat')
+        saveListLayout(kept, 'tree')
+        expect(loadListLayout(kept)).toBe('tree')
+    })
+
+    test('a value that is no layout reads as the tree', () => {
+        expect(loadListLayout(storage({ [LIST_LAYOUT_KEY]: 'grid' }))).toBe('tree')
+        expect(loadListLayout(storage({ [LIST_LAYOUT_KEY]: 3 }))).toBe('tree')
     })
 })

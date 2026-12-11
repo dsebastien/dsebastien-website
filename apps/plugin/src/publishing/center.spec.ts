@@ -28,6 +28,8 @@ import {
     removalsOf,
     REMOVAL_FAILED,
     toggleRemoval,
+    setRemovals,
+    folderRemovals,
     withProgress,
     changedTicks,
     onlyChangedTicks,
@@ -1169,5 +1171,87 @@ describe('the publication that follows a run takes only the ticks made during it
         expect(planOfChoices(QUEUE, only, [], [])).toMatchObject({ update: ['Garden/Linked.md'] })
         expect(followsUp(QUEUE, only, line)).toBe(true)
         expect(followsUp(QUEUE, onlyChangedTicks(QUEUE, held, line), line)).toBe(false)
+    })
+})
+
+describe('the removal of a whole folder (issue 235)', () => {
+    const FOLDER = queueOf({
+        changed: ['Garden/Edited.md'],
+        new: ['Garden/Idea.md'],
+        toRemove: ['Garden/Gone.md'],
+        missing: ['Garden/Gone.md'],
+        unchanged: ['Garden/Stable.md', 'Garden/Deep/Old.md', 'Gardens/Other.md', 'Shed/Saw.md'],
+        unpublishedUnderGuard: ['Garden/Private.md']
+    })
+
+    test('marks each published note of the paths with a removal of its own; a new note gets none', () => {
+        const paths = [
+            'Garden/Edited.md',
+            'Garden/Idea.md',
+            'Garden/Stable.md',
+            'Garden/Deep/Old.md'
+        ]
+        const choices = setRemovals(FOLDER, NO_CHOICES, paths, true)
+        expect(removalsOf(FOLDER, choices)).toEqual([
+            'Garden/Deep/Old.md',
+            'Garden/Edited.md',
+            'Garden/Stable.md'
+        ])
+        // A mark wins over a tick and over a mark for the unpublish, as the row menu.
+        const marked = markUnpublish(
+            FOLDER,
+            { ...NO_CHOICES, include: ['Garden/Idea.md'] },
+            'Garden/Stable.md'
+        )
+        const after = setRemovals(FOLDER, marked, paths, true)
+        expect(after.unpublish).toEqual([])
+        expect(after.include).toEqual(['Garden/Idea.md'])
+    })
+
+    test('a second call takes the marks away again; a mark of another note stays', () => {
+        let choices = toggleRemoval(FOLDER, NO_CHOICES, 'Shed/Saw.md')
+        choices = setRemovals(FOLDER, choices, ['Garden/Stable.md', 'Garden/Deep/Old.md'], true)
+        choices = setRemovals(FOLDER, choices, ['Garden/Stable.md', 'Garden/Deep/Old.md'], false)
+        expect(removalsOf(FOLDER, choices)).toEqual(['Shed/Saw.md'])
+        // A note marked one time is marked one time only.
+        const twice = setRemovals(
+            FOLDER,
+            toggleRemoval(FOLDER, NO_CHOICES, 'Shed/Saw.md'),
+            ['Shed/Saw.md'],
+            true
+        )
+        expect(twice.takeDown).toEqual(['Shed/Saw.md'])
+    })
+
+    test('the published notes of a folder of the vault, marked or not, at any depth and from every list', () => {
+        const choices = toggleRemoval(FOLDER, NO_CHOICES, 'Garden/Stable.md')
+        expect(folderRemovals(FOLDER, choices, 'Garden')).toEqual({
+            unmarked: [
+                'Garden/Deep/Old.md',
+                'Garden/Edited.md',
+                'Garden/Gone.md',
+                'Garden/Private.md'
+            ],
+            marked: ['Garden/Stable.md']
+        })
+        // A folder whose name starts like another one, and a slash at the end.
+        expect(folderRemovals(FOLDER, NO_CHOICES, 'Gardens/').unmarked).toEqual([
+            'Gardens/Other.md'
+        ])
+        expect(folderRemovals(FOLDER, NO_CHOICES, 'Drafts')).toEqual({ unmarked: [], marked: [] })
+    })
+
+    test('a note added to the folder later is not marked: a mark is for one note', () => {
+        const choices = setRemovals(
+            FOLDER,
+            NO_CHOICES,
+            folderRemovals(FOLDER, NO_CHOICES, 'Shed').unmarked,
+            true
+        )
+        const later = queueOf({ unchanged: ['Shed/Saw.md', 'Shed/Hammer.md'] })
+        expect(folderRemovals(later, reconcile(later, choices), 'Shed')).toEqual({
+            unmarked: ['Shed/Hammer.md'],
+            marked: ['Shed/Saw.md']
+        })
     })
 })

@@ -122,6 +122,59 @@ export function toggleRemoval(queue: QueueLists, choices: Choices, path: string)
 }
 
 /**
+ * The choices with the removal of every note of these paths marked, or
+ * cleared (issue 235): the removal of a whole folder. Each note gets a mark
+ * of its own, as from the menu of its row, so a note added to the folder
+ * later has none. A path that a removal cannot take changes nothing.
+ */
+export function setRemovals(
+    queue: QueueLists,
+    choices: Choices,
+    paths: readonly string[],
+    removed: boolean
+): Choices {
+    const removable = removableOf(queue)
+    const ticked = new Set(choices.takeDown ?? [])
+    const changing = new Set(
+        paths.filter((path) => removable.has(path) && ticked.has(path) !== removed)
+    )
+    if (changing.size === 0) {
+        return choices
+    }
+    if (!removed) {
+        return { ...choices, takeDown: [...ticked].filter((path) => !changing.has(path)) }
+    }
+    return {
+        ...choices,
+        include: choices.include.filter((path) => !changing.has(path)),
+        unpublish: choices.unpublish.filter((path) => !changing.has(path)),
+        pair: choices.pair.filter((one) => !changing.has(one.from) && !changing.has(one.to)),
+        takeDown: [...ticked, ...changing]
+    }
+}
+
+/**
+ * The published notes of a folder of the vault that a removal can take, at
+ * any depth, apart by their mark (issue 235): the menu of a folder in the
+ * file explorer. Each list is sorted by path.
+ */
+export function folderRemovals(
+    queue: QueueLists,
+    choices: Choices,
+    folder: string
+): { readonly unmarked: string[]; readonly marked: string[] } {
+    const prefix = `${folder.replace(/\/+$/u, '')}/`
+    const ticked = new Set(choices.takeDown ?? [])
+    const inside = sortByCodePoint(
+        [...removableOf(queue)].filter((path) => path.startsWith(prefix))
+    )
+    return {
+        unmarked: inside.filter((path) => !ticked.has(path)),
+        marked: inside.filter((path) => ticked.has(path))
+    }
+}
+
+/**
  * The label of the publish button (issue 224): what the plan does, and the
  * count of the removals ("Publish: 3 new · Remove 1").
  */

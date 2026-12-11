@@ -266,3 +266,22 @@ export function loadRefreshOwed(storage: DeviceStorage): RefreshOwed {
 export function saveRefreshOwed(storage: DeviceStorage, owed: RefreshOwed): void {
     storage.saveLocalStorage(REFRESH_OWED_KEY, owed)
 }
+
+/**
+ * The key of the layout of the lists of the publication center (issue 235)
+ * in the local storage of Obsidian: a tree of folders or the flat lists.
+ */
+export const LIST_LAYOUT_KEY = 'dsebastien-vault-publish-list-layout'
+
+/** How the lists of the center show their rows (issue 235): a tree of folders, or flat paths. */
+export type ListLayout = 'tree' | 'flat'
+
+/** The layout of the lists that the author chose on this device: the tree by default. */
+export function loadListLayout(storage: DeviceStorage): ListLayout {
+    return storage.loadLocalStorage(LIST_LAYOUT_KEY) === 'flat' ? 'flat' : 'tree'
+}
+
+/** Keeps the layout of the lists that the author chose (issue 235). */
+export function saveListLayout(storage: DeviceStorage, layout: ListLayout): void {
+    storage.saveLocalStorage(LIST_LAYOUT_KEY, layout)
+}
