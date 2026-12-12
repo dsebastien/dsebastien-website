@@ -53,3 +53,19 @@ export function ignoredByProperties(
             value !== 'false'
     )
 }
+
+/**
+ * True when the properties hold the key with a value that the metadata cache
+ * cannot tell from the guard's `false` (issue 225): the boolean `false` or
+ * the text `false`. The guard reads the text of the note: `false` alone does
+ * not exclude, but `False`, `FALSE` or `"false"` do, and the reader of YAML
+ * gives the same value for all of them. For such a note the answer of the
+ * guard comes from the text.
+ */
+export function hasFalseForm(properties: Readonly<Record<string, unknown>> | undefined): boolean {
+    return Object.entries(properties ?? {}).some(
+        ([key, value]) =>
+            key.replace(/[A-Z]/gu, (letter) => letter.toLowerCase()) === IGNORE_PROPERTY &&
+            (value === false || value === 'false')
+    )
+}

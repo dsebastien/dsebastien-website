@@ -336,6 +336,7 @@ describe('the built plugin', () => {
                     }
                 },
                 getFileByPath: () => null,
+                getMarkdownFiles: () => [],
                 on: (name: string, listener: (...values: unknown[]) => void) => {
                     listeners.set(name, listener)
                     return { name }
@@ -666,6 +667,7 @@ describe('the menu of a folder of the file explorer (issue 207)', () => {
                     write: () => Promise.resolve(),
                     append: () => Promise.resolve()
                 },
+                getMarkdownFiles: () => [],
                 on: (name: string) => ({ name })
             },
             workspace: {

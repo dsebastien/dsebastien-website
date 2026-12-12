@@ -275,6 +275,32 @@ describe('the exclusion of notes in the center, more (issue 225)', () => {
         expect(center.state.queue?.new).not.toContain(SECOND)
     }, 180_000)
 
+    test('a note with False, which the cache cannot tell from false, is read as the guard reads it: excluded', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        const text = await readFile(join(vault, SECOND), 'utf8')
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: False\n'))
+        // The cache gives the boolean false; the guard excludes the note (its text is not `false`).
+        await center.readGuard(SECOND)
+        expect(center.isExcluded(SECOND)).toBe(true)
+
+        const again = await center.reviewExclusion('unignore', [SECOND])
+        if (again === undefined) throw new Error(center.state.error)
+        expect(again.reviews.map((one) => one.path)).toEqual([SECOND])
+        await center.applyExclusion(again)
+
+        expect(center.state.error).toBeUndefined()
+        expect(await readFile(join(vault, SECOND), 'utf8')).not.toContain('publish_ignore')
+        center.noteChanged(SECOND)
+        expect(center.isExcluded(SECOND)).toBe(false)
+        // The exact text `false` does not exclude, as the guard reads it.
+        const plain = await readFile(join(vault, NOTE), 'utf8')
+        await writeFile(join(vault, NOTE), plain.replace('---\n', '---\npublish_ignore: false\n'))
+        await center.readGuard(NOTE)
+        expect(center.isExcluded(NOTE)).toBe(false)
+    }, 180_000)
+
     test('the reading of the property agrees with the guard: any case of the key, any value but false', () => {
         expect(ignoredByProperties({ publish_ignore: true })).toBe(true)
         expect(ignoredByProperties({ Publish_Ignore: 'yes' })).toBe(true)

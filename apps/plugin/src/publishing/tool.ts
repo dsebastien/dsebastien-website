@@ -3956,6 +3956,13 @@ interface EditContext {
     readonly log: EditsLog
     /** The scans of the edit (issue 207): the origin of the copy, for the file records of the stored state, and the listener of their progress. */
     readonly scans?: EditScans
+    /**
+     * The ignored paths after the moves of the rename journals, set by the
+     * check of an `unignore` of a canvas (issue 225): a canvas that was moved
+     * after its exclusion is on the list at its new path before a publication
+     * writes the list.
+     */
+    ignoredNow?: readonly string[]
 }
 
 /**
@@ -4543,11 +4550,13 @@ async function checkCanvasEdit(
     action: 'ignore' | 'unignore',
     path: string
 ): Promise<void> {
-    const { ignoredPaths } = context.configuration
     if (action === 'unignore') {
-        if (!ignoredPaths.includes(path)) {
+        // The entry as the rename journals moved it (issue 225).
+        const now = await ignoredAfterMoves(device, context)
+        if (!now.includes(path)) {
             throw new Error(`"${path}" is not an entry of the ignored paths`)
         }
+        context.ignoredNow = now
         return
     }
     if (guardOfPath(path, context.configuration) !== undefined) {
@@ -4566,6 +4575,12 @@ async function checkCanvasEdit(
     // Before the open proposals: the configuration must be written again
     // with the same bytes in both implementations (rule 8).
     refuseInexactNumbers(context.configurationText)
+}
+
+/** The ignored paths after the moves of the rename journals (issue 225). */
+async function ignoredAfterMoves(device: Device, context: EditContext): Promise<readonly string[]> {
+    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
+    return (await scan(context.configuration.denyList)).ignoredPaths
 }
 
 /** Checks an edit of the ignore property of a note. The result is the text of the note and its text after the write. */
@@ -4812,7 +4827,9 @@ function configurationAfter(context: EditContext, event: EditEvent): string | un
                 'ignoredPaths',
                 event.action === 'ignore'
                     ? [...context.configuration.ignoredPaths, event.path]
-                    : context.configuration.ignoredPaths.filter((one) => one !== event.path)
+                    : (context.ignoredNow ?? context.configuration.ignoredPaths).filter(
+                          (one) => one !== event.path
+                      )
             )
     }
 }
@@ -4895,7 +4912,7 @@ async function heldByUnignore(
     const after = await scan(
         context.configuration.denyList,
         undefined,
-        context.configuration.ignoredPaths.filter((one) => one !== path)
+        (context.ignoredNow ?? context.configuration.ignoredPaths).filter((one) => one !== path)
     )
     const edited =
         after.manifest.get(path)?.id === entry.id &&
@@ -5160,7 +5177,7 @@ async function unignoreOpens(
     const after = await scan(
         context.configuration.denyList,
         undefined,
-        context.configuration.ignoredPaths.filter((one) => one !== path)
+        (context.ignoredNow ?? context.configuration.ignoredPaths).filter((one) => one !== path)
     )
     const published = after.manifest.get(path)?.state === 'published'
     return {
@@ -5430,7 +5447,9 @@ export async function changeExclusions(
             }
         }
         // The ignored paths of the canvases, after every path of the batch.
-        let ignoredPaths = context.configuration.ignoredPaths
+        let ignoredPaths = reviews.some((one) => isCanvasFile(one.path))
+            ? await ignoredAfterMoves(device, context)
+            : context.configuration.ignoredPaths
         for (const review of reviews) {
             if (isCanvasFile(review.path)) {
                 ignoredPaths =

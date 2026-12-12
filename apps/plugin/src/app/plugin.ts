@@ -17,7 +17,7 @@ import { folderRemovals, removalsOf, setRemovals, toggleRemoval } from '../publi
 import { folderKeepTitle, folderRemovalTitle } from '../publishing/folder-tree.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { STATE_PROPERTY } from '../publishing/clean.ts'
-import { ignoredByProperties } from '../publishing/guards.ts'
+import { hasFalseForm, ignoredByProperties } from '../publishing/guards.ts'
 import type { NoteStateKind } from '../publishing/center.ts'
 import { runDeploy, succeeded } from '../publishing/deploy.ts'
 import type { DeployReport } from '../publishing/deploy.ts'
@@ -345,6 +345,12 @@ export class VaultPublishPlugin extends Plugin {
             }
             // The menus of a folder know the deny list before the first check (issue 207).
             void this.center.knowSettings()
+            // A note whose property holds a form of false: the guard reads its text, so the menus agree with it (issue 225).
+            for (const file of this.app.vault.getMarkdownFiles()) {
+                if (hasFalseForm(this.app.metadataCache.getFileCache(file)?.frontmatter)) {
+                    void this.center.readGuard(this.#eventPath(file.path))
+                }
+            }
             this.registerEvent(this.app.vault.on('modify', changed))
             this.registerEvent(this.app.vault.on('create', changed))
             // A deploy that an earlier load started still runs: follow it (issue 231).

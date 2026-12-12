@@ -365,6 +365,15 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         // The menus read the entry of the list as the journal moved it.
         expect(center.state.settings?.ignoredPaths).toEqual([moved])
         expect(center.isExcluded(moved)).toBe(true)
+        // "Publish this canvas again" works on the new path, before a publication wrote the list.
+        const again = await center.reviewExclusion('unignore', [moved])
+        if (again === undefined) throw new Error(center.state.error)
+        expect(again.reviews.map((one) => one.path)).toEqual([moved])
+        await center.applyExclusion(again)
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.ignoredPaths).toEqual([])
+        expect(center.isExcluded(moved)).toBe(false)
+        expect(center.state.queue?.new).toContain(moved)
     }, 180_000)
 
     test('a published canvas that is excluded shows in the review of the published ones', async () => {

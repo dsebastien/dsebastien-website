@@ -38,7 +38,6 @@ import {
 import type { ChangedTicks, Choices, NoteState, RowsInProgress } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
 import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
-import { IGNORE_PROPERTY } from '../publishing/guards.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { propertiesProblem } from './properties.ts'
 import { compareCodePoints, sortByCodePoint } from '../publishing/order.ts'
@@ -90,7 +89,8 @@ import type {
     PublicationQueue
 } from '../publishing/queue.ts'
 import { isNoteEdit } from '../publishing/edits.ts'
-import { ignoredByProperties } from '../publishing/guards.ts'
+import { namesInProperties } from '../publishing/frontmatter.ts'
+import { hasFalseForm, ignoredByProperties, IGNORE_PROPERTY } from '../publishing/guards.ts'
 import { SealDiffers } from '../publishing/seal.ts'
 import type { ConfigurationFolders } from '../publishing/seal.ts'
 import {
@@ -1685,6 +1685,10 @@ export class PublicationCenter {
      * that write, no edit.
      */
     noteChanged(path: string, stat?: FileStat): void {
+        // A note whose property changed is read by the guard again (issue 225).
+        if (this.#guardReads.delete(path) && hasFalseForm(this.host.noteProperties?.(path))) {
+            void this.readGuard(path)
+        }
         // The box of a note whose properties were fixed comes back at once (issue 224).
         void this.#recheckProperties(path)
         // The index of facts reads the note again (issue 232).
@@ -5036,7 +5040,36 @@ export class PublicationCenter {
         if (isCanvasFile(path)) {
             return this.#state.settings?.ignoredPaths.includes(path) === true
         }
-        return ignoredByProperties(this.host.noteProperties?.(path))
+        const properties = this.host.noteProperties?.(path)
+        if (hasFalseForm(properties)) {
+            // The cache cannot tell `false` from `False`: the guard reads the text.
+            const known = this.#guardReads.get(path)
+            if (known !== undefined) {
+                return known
+            }
+            void this.readGuard(path)
+        }
+        return ignoredByProperties(properties)
+    }
+
+    /** What the guard says of the text of a note whose cache holds a form of false, by vault path (issue 225). */
+    readonly #guardReads = new Map<string, boolean>()
+
+    /**
+     * Reads the text of a note whose properties hold a form of false, and
+     * keeps what the guard says of it, so that `isExcluded` agrees with the
+     * guard (issue 225). The plugin asks it for such notes at the start and at
+     * each change of a note.
+     */
+    async readGuard(path: string): Promise<void> {
+        try {
+            const text = await this.host.device().vault.read(path)
+            if (text !== undefined) {
+                this.#guardReads.set(path, namesInProperties(text, IGNORE_PROPERTY))
+            }
+        } catch {
+            // The review reads the text and has the last word.
+        }
     }
 
     /**
