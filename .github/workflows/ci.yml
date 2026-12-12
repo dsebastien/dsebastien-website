@@ -227,9 +227,12 @@ jobs:
 
             # The rule of the paths (issue 249): a branch whose changes cannot
             # reach the site or the UI tests skips the next steps, and passes.
+            # The checkout belongs to another user than the one of the container.
             - name: Changes of the branch
               id: scope
-              run: bun scripts/ci-jobs.ts ui
+              run: |
+                  git config --global --add safe.directory "$GITHUB_WORKSPACE"
+                  bun scripts/ci-jobs.ts ui
 
             # Astro and Playwright have a `node` shebang.
             - name: Setup Node

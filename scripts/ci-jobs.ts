@@ -160,10 +160,6 @@ if (import.meta.main) {
         process.stderr.write('Usage: bun scripts/ci-jobs.ts <rust|ui> [<base>]\n')
         process.exit(2)
     }
-    // The checkout belongs to another user in the container of the job `ui`.
-    process.env['GIT_CONFIG_COUNT'] = '1'
-    process.env['GIT_CONFIG_KEY_0'] = 'safe.directory'
-    process.env['GIT_CONFIG_VALUE_0'] = '*'
     const decision = decide(job, fileURLToPath(new URL('..', import.meta.url)), base)
     process.stdout.write(`ci-jobs: ${job} ${decision.run ? 'runs' : 'skips'}: ${decision.why}\n`)
     const output = process.env['GITHUB_OUTPUT']
