@@ -61,6 +61,8 @@ export interface PageActions {
     toggleProperties(): void
     /** Turns the reader mode on or off, as its toggle does. */
     toggleReader(): void
+    /** Opens the drawer of the folders, as the Folders button of the header does (issue 211). */
+    openFolders(): void
     /** Opens or closes the local graph of a note, as its key does (issue 52). */
     toggleLocalGraph(): void
     /** On the graph page: gives the focus to its search, opens its filters, resets its view or shows it full screen. */
@@ -110,8 +112,18 @@ export function commandsOf(facts: PageFacts): Command[] {
             'latest'
         ]),
         page('library', 'Go to the library', LIBRARY, ['books', 'media', 'films']),
-        // A phone has no folders button in its header (issue 205): this is its way.
-        page('folders', 'Go to the folders', FOLDERS, ['tree', 'browse', 'place']),
+        // A phone has no folders button in its header (issue 205): this is its way. It opens
+        // the drawer of the folders (issue 211); in a new tab it opens the folders page.
+        {
+            id: 'folders',
+            title: 'Open the folders',
+            keywords: ['tree', 'browse', 'place'],
+            run: (actions, { newTab }) => {
+                if (newTab) actions.go(FOLDERS, true)
+                else actions.openFolders()
+                return undefined
+            }
+        },
         {
             ...page('graph', 'Open the graph', GRAPH, ['network', 'links', 'map', 'connections']),
             keys: GRAPH_KEYS

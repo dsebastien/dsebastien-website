@@ -87,6 +87,7 @@ const actions: PageActions = {
     chooseDesign: (design) => done.push(`design ${design}`),
     toggleProperties: () => done.push('properties'),
     toggleReader: () => done.push('reader'),
+    openFolders: () => done.push('folders'),
     toggleLocalGraph: () => done.push('local graph'),
     graph: (action) => done.push(`graph ${action}`),
     randomNote: () => Promise.resolve('/20+Library/Seed+catalogue'),
@@ -184,7 +185,7 @@ describe('the opening (SRCH-08)', () => {
             'Go to the notes added recently',
             'Go to the notes updated recently',
             'Go to the library',
-            'Go to the folders',
+            'Open the folders',
             'Open the graph',
             'Open a random note',
             'Switch to the light mode'
@@ -599,5 +600,22 @@ describe('the commands of the theme', () => {
         await settle()
         expect(picked).toEqual(['signal'])
         expect(document.querySelector<HTMLInputElement>('[value="signal"]')?.checked).toBe(true)
+    })
+    test('the folders command clicks the Folders button of the header, after the palette closed (issue 211)', async () => {
+        const clicked: string[] = []
+        const control = document.querySelector('header')
+        control?.insertAdjacentHTML(
+            'beforeend',
+            '<a href="/-/folders" data-folders-link id="folders">Folders</a>'
+        )
+        document.querySelector('#folders')?.addEventListener('click', () => {
+            clicked.push(dialog().open ? 'palette open' : 'palette closed')
+        })
+        const own = createPalette(document, { search, timer })
+        own.open(null, '')
+        await type('>folders')
+        key({ key: 'Enter' })
+        await settle()
+        expect(clicked).toEqual(['palette closed'])
     })
 })
