@@ -208,7 +208,7 @@ bun run rust:test
 - Run tests with `bun run test`, never bare `bun test`. The script adds `--isolate`.
 - `bun run test:affected [<base>]` runs only the specs that a change can affect (the commits since the base, default `origin/main`, and the changes not committed); `--list` prints them with the reason for each. It follows the imports backwards, and runs more where they cannot tell: the install, the test configuration, `fixtures/` and `packages/testing` run the whole suite; a test helper, a file that is not TypeScript and a source that no spec imports run every spec of their workspace. The rules: `scripts/affected-specs.ts`.
 - `bun run test:wsl [<spec or folder>...]` runs specs on Linux in WSL from Windows (none: the whole suite; `--affected [<base>]`: the specs of `test:affected`). No Windows-only failure, no antivirus cost. It runs in a clone in the WSL home, synced to the worktree (its commit and its changes not committed), and removes its temp folders at the end. Set-up, one time:
-    1. Install Ubuntu in WSL (`wsl --install -d Ubuntu`), with `git`, `curl`, `unzip`, Google Chrome for the browser tests, and `rustup` in the WSL home for the parity tests.
+    1. Install Ubuntu in WSL (`wsl --install -d Ubuntu`), with `git`, `curl`, `unzip`, a current Google Chrome for the browser tests, and `rustup` in the WSL home for the parity tests.
     2. Run `bun run test:wsl --setup` from Windows. It puts the Bun of `packageManager` and the Node of `.nvmrc` into `~/.dsebastien-website-tests` (no sudo) and clones the repository there. Another distribution: set `TEST_WSL_DISTRO`.
 - Test files end in `.spec.ts` and sit next to the file they test.
 - Test external behavior through the interface of a module. Do not test internals.
