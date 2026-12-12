@@ -1,3 +1,5 @@
+import { matchesChips } from './chips.ts'
+import type { Chip, ChipFacts } from './chips.ts'
 import { isCanvasFile } from './canvas.ts'
 import type { EditEvent } from './edits.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
@@ -903,16 +905,26 @@ export function followsUp(queue: QueueLists, only: Choices, changed: ChangedTick
     )
 }
 
-/** The filters of the view (TOOL-21): a text and a folder, together. */
+/** The filters of the view (TOOL-21): a text, a folder and chips (issue 248), together. */
 export interface Filter {
     /** Words that the path must hold, in any letter case. */
     readonly text: string
     /** A folder of the vault: the rows of this folder and of the folders below it. Empty for every folder. */
     readonly folder: string
+    /** The chips (issue 248): every kind that has one must match, by any of its chips. */
+    readonly chips?: readonly Chip[]
 }
 
-/** The rows that the filter shows, in their order. */
-export function filterRows(rows: readonly Row[], filter: Filter): Row[] {
+/**
+ * The rows that the filter shows, in their order. `factsOf` gives the facts
+ * of a note for the chips; it reads no file (issue 248).
+ */
+export function filterRows(
+    rows: readonly Row[],
+    filter: Filter,
+    factsOf?: (path: string) => ChipFacts | undefined
+): Row[] {
+    const chips = filter.chips ?? []
     const words = filter.text
         .toLowerCase()
         .split(/\s+/u)
@@ -923,7 +935,10 @@ export function filterRows(rows: readonly Row[], filter: Filter): Row[] {
             return false
         }
         const path = one.path.toLowerCase()
-        return words.every((word) => path.includes(word))
+        return (
+            words.every((word) => path.includes(word)) &&
+            (chips.length === 0 || matchesChips(chips, factsOf?.(one.path)))
+        )
     })
 }
 
