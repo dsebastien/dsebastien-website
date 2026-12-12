@@ -1,4 +1,6 @@
 import { isCanvasFile } from '../publishing/canvas.ts'
+import type { NoteType } from '../publishing/note-types.ts'
+import { compareCodePoints } from '../publishing/order.ts'
 import type { Device, FileStat, LocalStore, Vault, VaultEntry } from '../publishing/ports.ts'
 import {
     CheckRecords,
@@ -331,6 +333,28 @@ export class FactIndex {
     /** What the index knows of a note or of a canvas. */
     note(path: string): IndexedNote | undefined {
         return this.#data?.notes.get(path)
+    }
+
+    /**
+     * The note type that the index holds for a note (issue 248, S6), or
+     * `undefined`: a note with no type, a note that was never asked (only a
+     * published note is asked), or an index with no types. No file is read.
+     */
+    noteType(path: string): NoteType | undefined {
+        return this.#data?.noteTypes?.notes.get(path)?.noteType
+    }
+
+    /** The distinct note types that the index holds, sorted by display name (issue 248). */
+    noteTypeList(): NoteType[] {
+        const types = new Map<string, NoteType>()
+        for (const known of this.#data?.noteTypes?.notes.values() ?? []) {
+            if (known.noteType !== undefined) {
+                types.set(known.noteType.name, known.noteType)
+            }
+        }
+        return [...types.values()].sort((one, two) =>
+            compareCodePoints(one.displayName, two.displayName)
+        )
     }
 
     /** What the index knows of a file that is not a note. */

@@ -81,6 +81,7 @@ import {
     outcomeOfTakedown
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
+import type { NoteType } from '../publishing/note-types.ts'
 import { noteTypesReady } from '../publishing/queue.ts'
 import type {
     GuardedEntry,
@@ -1526,6 +1527,8 @@ export class PublicationCenter {
      * keep it up to date, one at a time.
      */
     #index: Promise<FactIndex | undefined> | undefined
+    /** The index of facts once it loaded, for the filter chips of the view (issue 248). */
+    #loadedNow: FactIndex | undefined
     /** The last change of the index from an event: the next one waits for it. */
     #indexEvents: Promise<void> = Promise.resolve()
 
@@ -1730,6 +1733,20 @@ export class PublicationCenter {
         })
     }
 
+    /**
+     * The note type of a published note, from the index of facts (issue 248):
+     * no file is read. `undefined` for a note with no type, a note that was
+     * never published, or before the first check.
+     */
+    noteTypeOf(path: string): NoteType | undefined {
+        return this.#loadedNow?.noteType(path)
+    }
+
+    /** The note types that the index of facts holds, sorted by display name (issue 248). */
+    noteTypeList(): NoteType[] {
+        return this.#loadedNow?.noteTypeList() ?? []
+    }
+
     /** The index of facts of the device, read once from the copy (issue 232), or `undefined` when the device keeps none. */
     #loadedIndex(): Promise<FactIndex | undefined> {
         this.#index ??= (async () => {
@@ -1746,6 +1763,8 @@ export class PublicationCenter {
         void this.#index.then((index) => {
             if (index === undefined) {
                 this.#index = undefined
+            } else {
+                this.#loadedNow = index
             }
         })
         return this.#index

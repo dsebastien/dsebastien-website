@@ -773,6 +773,35 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         return text.replace('---\n', '---\npublish_ignore: true\n')
     }
 
+    test('the center gives the note types of the index of facts, with no read of a note (issue 248)', async () => {
+        await using stores = await makeMemoryStores()
+        const seen: Seen = { reads: [], lists: [], canvases: [], fetches: [], beforePush: {} }
+        const { vault, center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            vault: countingVault(device.vault, seen),
+            noteTypes: fileNoteTypesWithMatchingRules(
+                FIXTURE_NOTE_TYPES,
+                join(stores.root, 'asked.jsonl')
+            )
+        }))
+        await aged(vault)
+        await center.check()
+        // Before a publication no note has a type: only a published note is asked.
+        expect(center.noteTypeOf(SECOND)).toBeUndefined()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+        await aged(vault)
+        await center.check()
+        seen.reads.length = 0
+        seen.canvases.length = 0
+
+        expect(center.noteTypeOf(SECOND)?.name).toBe('maps-of-content')
+        expect(center.noteTypeOf(NEW_BED)).toBeUndefined()
+        expect(center.noteTypeList().map((type) => type.name)).toEqual(['maps-of-content'])
+        expect(seen.reads).toEqual([])
+        expect(seen.canvases).toEqual([])
+    }, 60_000)
+
     test('a click with 3 ticks reads the 3 ticked notes and no other note, and fetches nothing, before its push (S2)', async () => {
         await using stores = await makeMemoryStores()
         const { center, beforePush, clear } = await counted(stores)

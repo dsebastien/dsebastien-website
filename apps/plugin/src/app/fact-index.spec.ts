@@ -206,6 +206,31 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(await clicked(await FactIndex.load(device().local, vault))).toEqual([[RAIN]])
     }, 120_000)
 
+    test('the index gives the note type of a published note, and the types that it holds (issue 248)', async () => {
+        await using stores = await makeMemoryStores()
+        const asked = join(stores.root, 'asked.jsonl')
+        const { vault, device } = await checked(
+            stores,
+            async (first) => {
+                const published = await plan(first, { include: [NOTE, SECOND] })
+                await publish(first, published.id, RUN)
+            },
+            asked
+        )
+        const index = await FactIndex.load(device().local, vault)
+        await index.fill()
+        await index.save()
+
+        expect(index.noteType(NOTE)?.name).toBe('permanent-notes')
+        // A note that was never published is not asked: it has no type here.
+        expect(index.noteType(RAIN)).toBeUndefined()
+        expect(index.noteType('No/Such note.md')).toBeUndefined()
+        expect(index.noteTypeList().map((type) => type.name)).toContain('permanent-notes')
+        // The types come back after a restart.
+        const again = await FactIndex.load(device().local, vault)
+        expect(again.noteType(NOTE)?.name).toBe('permanent-notes')
+    }, 60_000)
+
     test('a restart reads the stored index, with the edits of its events', async () => {
         await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
