@@ -75,3 +75,8 @@ html.folders-open {
 .folders-foot {
     @apply shrink-0 border-t border-border px-4 py-3 text-sm pb-[max(0.75rem,env(safe-area-inset-bottom))];
 }
+
+/* The note of the page that the drawer opened at: marked, not only coloured. */
+.folders-panel .folder-note[aria-current='page'] {
+    @apply bg-well font-semibold text-primary;
+}

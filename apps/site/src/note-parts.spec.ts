@@ -992,6 +992,8 @@ describe('the drawer of the folders', () => {
         const text = await readFile(join(dir, bundle), 'utf8')
         expect(text).toContain('.folders-panel')
         expect(text).toContain('.folder-row')
+        // The current note is marked by more than its colour.
+        expect(text).toContain('aria-current')
         const chunks = new Set(await readdir(join(dir, '_astro')))
         let bytes = 0
         for (const file of files) {
