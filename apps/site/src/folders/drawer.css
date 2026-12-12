@@ -59,6 +59,11 @@ html.folders-open {
     @apply bg-well text-primary;
 }
 
+/* The landmark fills the panel under its bar: the foot stays at the bottom while the rows come. */
+.folders-nav {
+    @apply flex min-h-0 flex-1 flex-col;
+}
+
 .folders-body {
     @apply flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-2;
 }

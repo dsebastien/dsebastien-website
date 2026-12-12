@@ -20,19 +20,29 @@ async function focusInDrawer(page: Page): Promise<boolean> {
 /** The layout shifts of the page since it started, in the unit of the Layout Instability API. */
 async function startShiftCount(page: Page): Promise<void> {
     await page.addInitScript(() => {
-        const total = { value: 0 }
+        const names: string[] = []
+        const total = { value: 0, names }
         Object.assign(window, { shifts: total })
         new PerformanceObserver((list) => {
             for (const entry of list.getEntries()) {
-                const shift = entry as PerformanceEntry & { value: number; hadRecentInput: boolean }
-                if (!shift.hadRecentInput) total.value += shift.value
+                const shift = entry as PerformanceEntry & {
+                    value: number
+                    hadRecentInput: boolean
+                    sources?: { node?: Element }[]
+                }
+                if (shift.hadRecentInput) continue
+                total.value += shift.value
+                for (const source of shift.sources ?? []) {
+                    const node = source.node
+                    names.push(`${node?.tagName ?? '?'}.${node?.className ?? ''}`)
+                }
             }
         }).observe({ type: 'layout-shift', buffered: true })
     })
 }
 
-async function shiftsOf(page: Page): Promise<number> {
-    return page.evaluate(() => (Reflect.get(window, 'shifts') as { value: number }).value)
+async function shiftsOf(page: Page): Promise<{ value: number; names: string[] }> {
+    return page.evaluate(() => Reflect.get(window, 'shifts') as { value: number; names: string[] })
 }
 
 test.describe('the drawer of the folders from the header', () => {
@@ -236,7 +246,12 @@ test.describe('the pinned drawer on a wide screen', () => {
         expect(after?.width).toBe(656)
         // The drawer holds the left of the screen, the text starts after it.
         expect(after?.x ?? 0).toBeGreaterThan(288)
-        expect(await shiftsOf(page)).toBeLessThan(0.001)
+        const shifts = await shiftsOf(page)
+        // What the pin could move: the frame of the page, the layout of the note, the drawer.
+        // A paragraph that its late font reflows is not the pin (it shifts without it too).
+        const frame =
+            /^(BODY|MAIN|HEADER|FOOTER|NAV|DIALOG|ASIDE)\.|note-layout|note-outline|title-band|site-header|folders/u
+        expect(shifts.names.filter((name) => frame.test(name))).toEqual([])
     })
 
     test('on a screen that is not wide, a pinned reader gets the overlay and no drawer code at load', async ({
