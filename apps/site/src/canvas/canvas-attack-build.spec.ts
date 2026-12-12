@@ -50,7 +50,7 @@ const CANVAS_HUB_ROW =
  */
 const INDEXED_TEXT = `Bed layout. ${TEXT}. (EDGELABEL). Garden plan.`
 const LLMS_CANVAS_SENTENCE =
-    ' Each canvas has a Markdown form too: `https://notes.dsebastien.net/-/md/<path>.canvas.md`, where `https://notes.dsebastien.net/<path>.canvas` is the address of its page; it says what the page shows.'
+    ' Each canvas has a Markdown form too: `https://notes.dsebastien.net/-/md/<path>.canvas.md`, where `https://notes.dsebastien.net/<path>.canvas` is the address of its page; it says what the page shows. `https://notes.dsebastien.net/<path>.canvas.md` gives it too, as for a note.'
 
 const box = { height: 100, width: 200 }
 const STORED = {

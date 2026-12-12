@@ -273,7 +273,7 @@ export function llmsText(site: LlmsSite, origin: string): string {
     const canvasForms =
         canvases.length === 0
             ? ''
-            : ` Each canvas has a Markdown form too: \`${origin}/-/md/<path>.canvas.md\`, where \`${origin}/<path>.canvas\` is the address of its page; it says what the page shows.`
+            : ` Each canvas has a Markdown form too: \`${origin}/-/md/<path>.canvas.md\`, where \`${origin}/<path>.canvas\` is the address of its page; it says what the page shows. \`${origin}/<path>.canvas.md\` gives it too, as for a note.`
     const section = (title: string, lines: readonly string[]): string[] =>
         lines.length === 0 ? [] : [`## ${title}`, '', ...lines, '']
     return [
@@ -281,7 +281,7 @@ export function llmsText(site: LlmsSite, origin: string): string {
         '',
         `> ${plainText(site.summary)}`,
         '',
-        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.${canvasForms}`,
+        `Each note has a Markdown form: \`${origin}/-/md/<path>.md\`, where \`${origin}/<path>\` is the canonical URL of the note. A request for the canonical URL of a note with the header \`Accept: text/markdown\` gets the same Markdown. So does a request with the header \`Accept: text/markdown\` for \`${origin}/<path>.md\`, the canonical URL with \`.md\` at its end, which leads a browser to the page. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.${canvasForms}`,
         '',
         `Search the titles and the aliases of the notes: \`${origin}${AGENT_SEARCH_PATH}?q=<query>\` answers Markdown, with at most ${String(AGENT_SEARCH_RESULTS)} notes as links.`,
         '',

@@ -254,6 +254,15 @@ describe('llms.txt', () => {
         expect(llmsLinksOf(text).some((url) => url.includes('well-known'))).toBe(false)
     })
 
+    // Issue 217: the three ways to the Markdown of a note, and the indexes keep the `/-/md/` links.
+    test('names the three ways to the Markdown of a note', () => {
+        expect(text).toContain('`https://notes.example/-/md/<path>.md`')
+        expect(text).toContain('canonical URL of a note with the header `Accept: text/markdown`')
+        expect(text).toContain(
+            '`https://notes.example/<path>.md`, the canonical URL with `.md` at its end'
+        )
+    })
+
     test('is at the root of the site', () => {
         expect(LLMS_PATH).toBe('/llms.txt')
     })
@@ -274,7 +283,7 @@ describe('llms.txt', () => {
                 '',
                 '> Connected notes.',
                 '',
-                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.',
+                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. So does a request with the header `Accept: text/markdown` for `https://notes.example/<path>.md`, the canonical URL with `.md` at its end, which leads a browser to the page. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.',
                 '',
                 'Search the titles and the aliases of the notes: `https://notes.example/.well-known/search?q=<query>` answers Markdown, with at most 20 notes as links.',
                 '',
@@ -342,7 +351,7 @@ describe('the canvases in llms.txt (issue 172)', () => {
 
     test('say that a canvas has a Markdown form too', () => {
         expect(main).toContain(
-            'Each canvas has a Markdown form too: `https://notes.example/-/md/<path>.canvas.md`, where `https://notes.example/<path>.canvas` is the address of its page; it says what the page shows.'
+            'Each canvas has a Markdown form too: `https://notes.example/-/md/<path>.canvas.md`, where `https://notes.example/<path>.canvas` is the address of its page; it says what the page shows. `https://notes.example/<path>.canvas.md` gives it too, as for a note.'
         )
     })
 
