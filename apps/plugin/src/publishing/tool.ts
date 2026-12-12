@@ -1651,9 +1651,10 @@ export async function checkFetchedState(given: Device): Promise<string | undefin
  * ticked note that the plan writes is read again, a read that the vault of a
  * click gives from its cache while the stat of the disk is the same. The text
  * of the click goes (R140), but a note whose text of now has the ignore
- * property, for example one that got it while the Starter Kit answered,
- * throws `TicksChanged`: nothing is written, and the click prepares again,
- * so the guard wins.
+ * property, for example one that got it while the Starter Kit answered, or
+ * that is no longer at its path (deleted, or moved, maybe into a folder of
+ * the deny list), throws `TicksChanged`: nothing is written, and the click
+ * prepares again, so the guard wins.
  */
 async function refuseChangedTicks(device: Device, computed: Computed): Promise<void> {
     const changed: string[] = []
@@ -1664,17 +1665,18 @@ async function refuseChangedTicks(device: Device, computed: Computed): Promise<v
             continue
         }
         const text = await device.vault.read(path).catch(() => undefined)
+        // A note that is gone (deleted, or moved, maybe under a guard) or
+        // that has the ignore property now: the click prepares again.
         if (
-            text !== undefined &&
-            contentHash(text) !== texts.textHash &&
-            namesInProperties(text, IGNORE_PROPERTY)
+            text === undefined ||
+            (contentHash(text) !== texts.textHash && namesInProperties(text, IGNORE_PROPERTY))
         ) {
             changed.push(path)
         }
     }
     if (changed.length > 0) {
         throw new TicksChanged(
-            `the ticked notes ${changed.map((path) => `"${path}"`).join(', ')} got the ignore property since the publication was prepared`
+            `the ticked notes ${changed.map((path) => `"${path}"`).join(', ')} got the ignore property or left their path since the publication was prepared`
         )
     }
 }

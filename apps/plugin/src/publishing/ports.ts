@@ -144,9 +144,9 @@ export class PushNotKnown extends Error {}
 export class StoreMoved extends Error {}
 
 /**
- * A ticked note that got the ignore property between the preparation of a
- * click and its write (issue 232, rule 4): nothing is written, and the click
- * prepares again from its text of now, with its guards.
+ * A ticked note that got the ignore property, or left its path, between the
+ * preparation of a click and its write (issue 232, rule 4): nothing is
+ * written, and the click prepares again from the vault of now, with its guards.
  */
 export class TicksChanged extends Error {}
 

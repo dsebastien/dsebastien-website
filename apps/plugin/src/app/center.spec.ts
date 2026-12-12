@@ -11,7 +11,7 @@ import {
     utimes,
     writeFile
 } from 'node:fs/promises'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
     ageVault,
@@ -7928,6 +7928,37 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         expect(
             await git('--git-dir', stores.contentStore, 'ls-tree', '-r', '--name-only', 'main')
         ).not.toContain(NOTE)
+        expect(center.state.error).toBeDefined()
+    }, 120_000)
+
+    test('a ticked note moved into a folder of the deny list between the preparation and the write is not published (rule 4)', async () => {
+        await using stores = await makeTestStores()
+        let vaultFolder = ''
+        const { vault, copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
+            // The author moves the note under a guard while the click prepares.
+            started: () => {
+                mkdirSync(join(vaultFolder, '90 Locked Shed'), { recursive: true })
+                renameSync(
+                    join(vaultFolder, NOTE),
+                    join(vaultFolder, '90 Locked Shed', 'Frost dates explained.md')
+                )
+            }
+        })
+        vaultFolder = vault
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.publish()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(
+            await git('--git-dir', stores.contentStore, 'ls-tree', '-r', '--name-only', 'main')
+        ).not.toContain('Frost dates explained')
         expect(center.state.error).toBeDefined()
     }, 120_000)
 
