@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AstroIntegration } from 'astro'
 
@@ -9,13 +9,21 @@ import type { AstroIntegration } from 'astro'
 // `.astro/` (`content-modules.mjs`, `content-assets.mjs`, the types), with a
 // temporary file of one fixed name: two syncs that write a missing file at
 // the same time break one of the builds (ENOENT on the rename). Astro has no
-// setting for that folder. The lock is a folder (its creation is atomic)
-// with the process id of its owner; the content sync runs between the hooks
-// `astro:config:done` and `astro:build:start`. A lock whose owner ended is
-// taken over. A build of real notes (no SITE_CACHE_FOLDER) takes no lock.
+// setting for that folder. Every write into it ends before the hook
+// `astro:build:start`, after the content sync.
+//
+// The lock is the file `lock.<n>` of the highest number in its folder,
+// created with the exclusive flag and the process id of its owner. A build
+// takes the lock when there is none, or when the owner of the highest one
+// ended, by creating `lock.<n + 1>`: only one creation of a number succeeds,
+// so two builds that find the same old lock never both take it over. A
+// release removes the own file. A build of real notes (no SITE_CACHE_FOLDER)
+// takes no lock.
 
-/** How long a build waits for the lock before it goes on without it. */
-const LOCK_WAIT_MS = 180_000
+/** How long a build waits for the lock before it fails. */
+const LOCK_WAIT_MS = 300_000
+
+const LOCK_FILE = /^lock\.(\d+)$/u
 
 /** A held lock: release it once. */
 export interface Lock {
@@ -32,48 +40,75 @@ export function processRuns(pid: number): boolean {
     }
 }
 
-function ownerOf(folder: string): number | undefined {
-    try {
-        const pid = Number(readFileSync(join(folder, 'pid'), 'utf8'))
-        return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined
-    } catch {
-        return undefined
-    }
+/** The numbers of the lock files of a folder, the highest first. */
+function numbersOf(folder: string): number[] {
+    return readdirSync(folder)
+        .map((name) => LOCK_FILE.exec(name)?.[1])
+        .filter((number) => number !== undefined)
+        .map(Number)
+        .sort((a, b) => b - a)
 }
 
 /**
- * Takes the lock of a folder, waiting while another process holds it.
- * Returns undefined when the wait passed `waitMs`: the build goes on.
+ * The owner of a lock file: its process id, `writing` while its owner has
+ * not written it yet, or `gone` when the file was removed.
  */
+function ownerOf(file: string): number | 'writing' | 'gone' {
+    let text: string
+    try {
+        text = readFileSync(file, 'utf8')
+    } catch {
+        return 'gone'
+    }
+    const pid = Number(text)
+    return text !== '' && Number.isSafeInteger(pid) && pid > 0 ? pid : 'writing'
+}
+
+/** Takes the lock of a folder, waiting while another running process holds it. */
 export async function takeLock(
     folder: string,
     options: { pid?: number; waitMs?: number; runs?: (pid: number) => boolean } = {}
-): Promise<Lock | undefined> {
+): Promise<Lock> {
     const pid = options.pid ?? process.pid
     const runs = options.runs ?? processRuns
-    const until = Date.now() + (options.waitMs ?? LOCK_WAIT_MS)
+    const waitMs = options.waitMs ?? LOCK_WAIT_MS
+    const until = Date.now() + waitMs
+    mkdirSync(folder, { recursive: true })
     for (;;) {
-        try {
-            mkdirSync(folder)
-            writeFileSync(join(folder, 'pid'), String(pid))
-            let held = true
-            return {
-                release: () => {
-                    if (!held) return
-                    held = false
-                    if (ownerOf(folder) === pid) rmSync(folder, { recursive: true, force: true })
+        const numbers = numbersOf(folder)
+        const top = numbers[0]
+        const owner = top === undefined ? 'gone' : ownerOf(join(folder, `lock.${String(top)}`))
+        if (owner !== 'gone' || top === undefined) {
+            const free = top === undefined || (typeof owner === 'number' && !runs(owner))
+            if (free) {
+                const mine = join(folder, `lock.${String((top ?? 0) + 1)}`)
+                try {
+                    writeFileSync(mine, String(pid), { flag: 'wx' })
+                } catch (error) {
+                    if ((error as { code?: unknown }).code !== 'EEXIST') throw error
+                    continue
+                }
+                // The lock files of processes that ended, below the own one.
+                for (const number of numbers) {
+                    rmSync(join(folder, `lock.${String(number)}`), { force: true })
+                }
+                let held = true
+                return {
+                    release: () => {
+                        if (!held) return
+                        held = false
+                        if (ownerOf(mine) === pid) rmSync(mine, { force: true })
+                    }
                 }
             }
-        } catch (error) {
-            if ((error as { code?: unknown }).code !== 'EEXIST') throw error
+            if (Date.now() > until) {
+                const by = typeof owner === 'number' ? `process ${String(owner)}` : 'a process'
+                throw new Error(
+                    `the content sync waited ${String(Math.round(waitMs / 1000))} s for the lock ${folder}, held by ${by}: ` +
+                        'stop that build, or remove the lock file of a process that no longer runs'
+                )
+            }
         }
-        const owner = ownerOf(folder)
-        // A lock whose owner ended, or a folder whose owner did not write its id yet.
-        if (owner !== undefined && !runs(owner)) {
-            rmSync(folder, { recursive: true, force: true })
-            continue
-        }
-        if (Date.now() > until) return undefined
         // The build runs in Node: no Bun.sleep.
         await new Promise((done) => setTimeout(done, 50))
     }
@@ -89,10 +124,9 @@ export function contentSyncLock(folder: string, enabled: boolean): AstroIntegrat
     return {
         name: 'content-sync-lock',
         hooks: {
-            'astro:config:done': async ({ logger }) => {
+            'astro:config:done': async () => {
                 if (!enabled) return
                 lock = await takeLock(folder)
-                if (lock === undefined) logger.warn(`no lock of the content sync: ${folder}`)
                 process.once('exit', release)
             },
             'astro:build:start': () => {
