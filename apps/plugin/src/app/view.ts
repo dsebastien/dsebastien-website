@@ -938,7 +938,11 @@ export class PublicationCenterView extends ItemView {
             : undefined
     }
 
-    /** Gives the focus back to the element of the key, when the render made it again. */
+    /**
+     * Gives the focus back to the element of the key, when the render made it
+     * again. It never scrolls (issue 238): a frame of the scroll draws the rows
+     * again, and a scroll to the focused box would hold the list in place.
+     */
     #refocus(key: string | undefined): void {
         if (key === undefined) {
             return
@@ -947,7 +951,7 @@ export class PublicationCenterView extends ItemView {
             (element) => element.getAttribute('data-focus') === key
         )
         if (found instanceof HTMLElement) {
-            found.focus()
+            found.focus({ preventScroll: true })
         }
     }
 
