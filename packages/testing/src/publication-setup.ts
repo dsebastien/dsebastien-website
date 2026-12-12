@@ -7,12 +7,24 @@ import {
     withSeal
 } from '../../../apps/plugin/src/publishing/seal.ts'
 import { FIXTURE_CONFIGURATION, FIXTURE_VAULT } from './fixture-vault.ts'
+import {
+    cloneMemory,
+    memoryCopyAt,
+    memoryGit,
+    memoryRemoteAt,
+    sealMemoryHead
+} from './memory-store.ts'
 import { gitEnvironment, type TestStores } from './test-stores.ts'
 
 // What a test of a publication needs next to the stores: a vault that it can
-// change, and the copy of the content store on which the tool works.
+// change, and the copy of the content store on which the tool works. Each
+// helper works on a content store of git and on a content store in memory
+// (`makeMemoryStores()`, issue 247).
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
+    if ((await memoryGit(['-C', cwd, ...args])) !== undefined) {
+        return
+    }
     const child = Bun.spawn(['git', ...args], {
         cwd,
         env: gitEnvironment(),
@@ -71,6 +83,19 @@ export async function sealOfCommit(
     commit = 'HEAD',
     key = testSealKey()
 ): Promise<string> {
+    const memory = memoryCopyAt(repository)
+    if (memory !== undefined) {
+        const id = commit === 'HEAD' ? memory.head : commit
+        if (id === undefined) {
+            throw new Error('git rev-parse HEAD failed: the copy has no commit')
+        }
+        const stored = memory.remote.stored(id)
+        return sealOf(
+            Uint8Array.from(Buffer.from(key, 'hex')),
+            stored.parents,
+            sealedFiles(memory.files(id))
+        )
+    }
     const files = sealedFiles(
         parseTreeListing(
             await gitOutput(repository, ['ls-tree', '-r', '-z', '--full-tree', commit])
@@ -89,6 +114,11 @@ export async function sealOfCommit(
  * of the tool of another device. The commit must not be pushed yet.
  */
 export async function sealHead(copy: string, key = testSealKey()): Promise<void> {
+    const memory = memoryCopyAt(copy)
+    if (memory !== undefined) {
+        sealMemoryHead(memory, Uint8Array.from(Buffer.from(key, 'hex')))
+        return
+    }
     const head = (await gitOutput(copy, ['rev-parse', 'HEAD'])).trim()
     const parents = await parentsOf(copy, 'HEAD')
     const message = await gitOutput(copy, ['log', '-1', '--format=%B', 'HEAD'])
@@ -123,7 +153,12 @@ export async function copyFixtureVault(stores: TestStores, name = 'vault'): Prom
  */
 export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): Promise<string> {
     const copy = join(stores.root, name)
-    await git(stores.root, 'clone', '--quiet', stores.contentStore, copy)
+    const remote = memoryRemoteAt(stores.contentStore)
+    if (remote === undefined) {
+        await git(stores.root, 'clone', '--quiet', stores.contentStore, copy)
+    } else {
+        await cloneMemory(remote, copy)
+    }
     await git(copy, 'config', 'user.name', 'Test')
     await git(copy, 'config', 'user.email', 'test@example.invalid')
     await git(copy, 'config', 'commit.gpgsign', 'false')
@@ -144,6 +179,11 @@ export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): P
  * see it, and stop the run before the push.
  */
 export async function refusePushes(contentStore: string): Promise<void> {
+    const remote = memoryRemoteAt(contentStore)
+    if (remote !== undefined) {
+        remote.refuse = true
+        return
+    }
     const hook = join(contentStore, 'hooks', 'pre-receive')
     await mkdir(dirname(hook), { recursive: true })
     await writeFile(hook, '#!/bin/sh\necho "another device pushed first" >&2\nexit 1\n')
@@ -190,6 +230,12 @@ export async function setNetwork(
     copy: string,
     network: Network
 ): Promise<void> {
+    const memory = memoryCopyAt(copy)
+    if (memory !== undefined) {
+        memory.network = network
+        memory.cut = false
+        return
+    }
     const slash = (path: string) => path.replaceAll('\\', '/')
     await git(copy, 'config', 'protocol.ext.allow', 'always')
     await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
@@ -238,7 +284,12 @@ export async function anotherDevicePushesFirst(
     sealed = true
 ): Promise<string> {
     const other = join(stores.root, 'other-device')
-    await git(stores.root, 'clone', '--quiet', stores.contentStore, other)
+    const remote = memoryRemoteAt(stores.contentStore)
+    if (remote === undefined) {
+        await git(stores.root, 'clone', '--quiet', stores.contentStore, other)
+    } else {
+        await cloneMemory(remote, other)
+    }
     await git(other, 'config', 'user.name', 'Test')
     await git(other, 'config', 'user.email', 'test@example.invalid')
     await git(other, 'config', 'commit.gpgsign', 'false')
@@ -256,5 +307,15 @@ export async function anotherDevicePushesFirst(
         `#!/bin/sh\nenv -i PATH="$PATH" HOME="$HOME" git -C "${other}" push --quiet origin HEAD:main\n`
     )
     await chmod(hook, 0o755)
+    const memory = memoryCopyAt(copy)
+    const theirs = memoryCopyAt(other)
+    if (memory !== undefined && theirs?.head !== undefined) {
+        const commit = theirs.head
+        // The hook pushes the commit of the other device: nothing to do when
+        // the content store has it, refused when it is no fast-forward.
+        memory.beforePush = () =>
+            memory.remote.main === commit || memory.remote.receive(commit, theirs.known)
+        return commit
+    }
     return (await gitOutput(other, ['rev-parse', 'HEAD'])).trim()
 }

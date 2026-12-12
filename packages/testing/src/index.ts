@@ -26,6 +26,20 @@ export {
 } from './publication-setup.ts'
 export { crashingStore, type CrashPoint } from './crash.ts'
 export {
+    blobId,
+    cloneMemory,
+    makeMemoryStores,
+    memoryCopyAt,
+    memoryGit,
+    memoryRemoteAt,
+    testDevice,
+    testPull,
+    type MemoryCopy,
+    type MemoryNetwork,
+    type MemoryRemote,
+    type MemoryStores
+} from './memory-store.ts'
+export {
     MARKDOWN_FORMS,
     checkHtml,
     readMarkdownForms,

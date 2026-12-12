@@ -445,7 +445,10 @@ function unwritableCause(path: string, folder: string): string | undefined {
     return undefined
 }
 
-function waysOut(different: readonly { code: string; path: string }[], folder: string): string {
+export function waysOut(
+    different: readonly { code: string; path: string }[],
+    folder: string
+): string {
     const ways: string[] = []
     const configuration = configurationCode(different)
     if (configuration !== undefined) {
