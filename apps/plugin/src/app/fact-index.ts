@@ -621,7 +621,8 @@ export class FactIndex {
                     { vault: this.vault, origin },
                     fingerprintIgnored,
                     start,
-                    { notes, files, start, ...(noteTypes === undefined ? {} : { noteTypes }) }
+                    { notes, files, start, ...(noteTypes === undefined ? {} : { noteTypes }) },
+                    given.local.racyMargin
                 )
                 for (const path of always) {
                     records.readFromText(path)

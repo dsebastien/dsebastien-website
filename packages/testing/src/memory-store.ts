@@ -1196,6 +1196,27 @@ export function testDevice(options: Parameters<typeof nodeDevice>[0]): Device {
 }
 
 /**
+ * The margin of a racy time of a test device (R121): far below the real one
+ * (`RACY_MARGIN`), and above the tick of the clock of a file system (about
+ * 16 milliseconds on Windows), so that a test waits less.
+ */
+export const TEST_RACY_MARGIN = 50
+
+/** The device with the margin of a racy time of a test (`TEST_RACY_MARGIN`). */
+export function withTestRacyMargin(device: Device): Device {
+    return { ...device, local: { ...device.local, racyMargin: TEST_RACY_MARGIN } }
+}
+
+/**
+ * Waits past `TEST_RACY_MARGIN`, with room for the tick of the clock: on a
+ * device of `withTestRacyMargin`, the files changed before the call get file
+ * records (R121).
+ */
+export async function pastTestRacyMargin(): Promise<void> {
+    await Bun.sleep(TEST_RACY_MARGIN + 100)
+}
+
+/**
  * Pulls the content store into the copy, as `pullContentStore`: with the
  * content store in memory when the folder of the copy is a copy in memory.
  * The same lock, the same refusals, and a fast-forward only.
