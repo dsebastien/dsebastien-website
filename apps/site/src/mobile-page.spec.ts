@@ -171,9 +171,6 @@ async function phone(
             }
         )
     })
-    await context.route(`**${GONE}`, (route) =>
-        route.fulfill({ status: 410, contentType: 'text/html', body: gonePage })
-    )
     return context
 }
 
@@ -330,6 +327,15 @@ async function still(page: Page): Promise<void> {
  * it too; then once nothing moves.
  */
 async function visit(page: Page, path: string): Promise<void> {
+    // The gone page answers its one request: a route of Playwright turns the
+    // cache of Chrome off while it is on, so it is never on for other pages.
+    if (path === GONE) {
+        await page.route(
+            `**${GONE}`,
+            (route) => route.fulfill({ status: 410, contentType: 'text/html', body: gonePage }),
+            { times: 1 }
+        )
+    }
     await page.goto(path)
     await page.waitForFunction(
         () =>
