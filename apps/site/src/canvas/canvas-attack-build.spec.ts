@@ -387,7 +387,6 @@ describe('the Worker on the address of a canvas', () => {
         const page = await ask('/50+Field+guide/Bed+layout.canvas')
         expect(page.status).toBe(200)
         for (const path of [
-            '/50+Field+guide/Bed+layout.canvas.md',
             '/50+Field+guide/Bed+layout.canvas.md/',
             '/-/md/50+Field+guide/Bed+layout.canvas',
             '/canvases/50+Field+guide/Bed+layout.canvas',
@@ -400,6 +399,18 @@ describe('the Worker on the address of a canvas', () => {
             expect(answer.body, path).not.toContain('EDGELABEL')
             expect(answer.body, path).not.toContain('"nodes"')
         }
+        // The address with `.md` (issue 217) gives the Markdown form for a request that does not
+        // ask for HTML first, never the file of the canvas, and leads a browser to the page.
+        const suffix = await ask('/50+Field+guide/Bed+layout.canvas.md')
+        expect(suffix.status).toBe(200)
+        expect(suffix.type).toBe('text/markdown; charset=utf-8')
+        expect(suffix.body).not.toContain('"nodes"')
+        expect(suffix.body).toBe(
+            (await ask('/50+Field+guide/Bed+layout.canvas', 'text/markdown')).body
+        )
+        const browser = await ask('/50+Field+guide/Bed+layout.canvas.md', 'text/html')
+        expect(browser.status).toBe(301)
+        expect(browser.location).toBe('/50+Field+guide/Bed+layout.canvas')
     })
 
     test('a variant of the address is one redirect to the canonical address', async () => {

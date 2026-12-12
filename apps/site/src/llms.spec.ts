@@ -283,7 +283,7 @@ describe('llms.txt', () => {
                 '',
                 '> Connected notes.',
                 '',
-                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. So does a request with the header `Accept: text/markdown` for `https://notes.example/<path>.md`, the canonical URL with `.md` at its end, which leads a browser to the page. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.',
+                'Each note has a Markdown form: `https://notes.example/-/md/<path>.md`, where `https://notes.example/<path>` is the canonical URL of the note. A request for the canonical URL of a note with the header `Accept: text/markdown` gets the same Markdown. So does a request for `https://notes.example/<path>.md`, the canonical URL with `.md` at its end, unless the request asks for HTML first: a browser is led to the page. The indexes below list every published note, one file per note type, with the title, the Markdown URL, the description and the date of the last update of each, and the URL of its original when the main site publishes it.',
                 '',
                 'Search the titles and the aliases of the notes: `https://notes.example/.well-known/search?q=<query>` answers Markdown, with at most 20 notes as links.',
                 '',
