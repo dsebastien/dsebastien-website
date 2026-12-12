@@ -6,6 +6,7 @@ import {
     copyFixtureVault,
     crashingStore,
     type CrashPoint,
+    fromTemplate,
     gitEnvironment,
     makeContentStoreCopy,
     memoryGit,
@@ -612,10 +613,23 @@ export function hashOf(text: string): string {
 
 /** A second clone of the content store: the copy of another device. */
 export async function makeContentStoreCopyOf(stores: TestStores, name: string): Promise<string> {
+    const copy = join(stores.root, name)
+    // On an empty content store of git: a copy of the result, made one time.
+    if (!(await fromTemplate(stores, copy, 'empty-deny-list', copyOfEmptyDenyList))) {
+        await copyOfEmptyDenyList(stores, copy)
+    }
+    return copy
+}
+
+/** Clones the content store into the copy, after it pushed an empty deny list when the store has no commit. */
+async function copyOfEmptyDenyList(
+    stores: Pick<TestStores, 'root' | 'contentStore'>,
+    copy: string
+): Promise<void> {
     // The content store needs its configuration (R67): an empty deny list,
     // pushed one time from a clone of its own when the store has no commit.
     if ((await git(stores.root, 'ls-remote', stores.contentStore, 'refs/heads/main')) === '') {
-        const seed = join(stores.root, `${name}-seed`)
+        const seed = `${copy}-seed`
         await git(stores.root, 'clone', '--quiet', stores.contentStore, seed)
         await git(seed, 'config', 'user.name', 'Other')
         await git(seed, 'config', 'user.email', 'other@example.invalid')
@@ -627,12 +641,10 @@ export async function makeContentStoreCopyOf(stores: TestStores, name: string): 
         await sealHead(seed)
         await git(seed, 'push', '--quiet', 'origin', 'HEAD:main')
     }
-    const copy = join(stores.root, name)
     await git(stores.root, 'clone', '--quiet', stores.contentStore, copy)
     await git(copy, 'config', 'user.name', 'Other')
     await git(copy, 'config', 'user.email', 'other@example.invalid')
     await git(copy, 'config', 'commit.gpgsign', 'false')
-    return copy
 }
 
 /** The manifest entry of a note in the copy of the content store, as data. */

@@ -160,17 +160,9 @@ export async function copyFixtureVault(stores: TestStores, name = 'vault'): Prom
  */
 export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): Promise<string> {
     const copy = join(stores.root, name)
-    const remote = memoryRemoteAt(stores.contentStore)
-    if (remote === undefined && (await hasNoCommit(stores.contentStore))) {
-        // The same content store and copy, made one time by git and copied.
-        const template = await firstCommitTemplate()
-        await rm(stores.contentStore, { recursive: true })
-        await copyFolder(template.contentStore, stores.contentStore)
-        await copyFolder(template.copy, copy)
-        await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
-        return copy
+    if (!(await fromTemplate(stores, copy, 'first-commit', makeFirstCommit))) {
+        await makeFirstCommit(stores, copy)
     }
-    await makeFirstCommit(stores, copy)
     return copy
 }
 
@@ -180,28 +172,56 @@ async function hasNoCommit(contentStore: string): Promise<boolean> {
     return branches?.length === 0 && !existsSync(join(contentStore, 'packed-refs'))
 }
 
-/** The content store and the copy of `makeContentStoreCopy()` on an empty content store, made once. */
-let firstCommit: Promise<{ readonly contentStore: string; readonly copy: string }> | undefined
+/** The templates of `fromTemplate()` of this test file, by name. */
+const templates = new Map<
+    string,
+    Promise<{ readonly contentStore: string; readonly copy: string }>
+>()
 
-async function firstCommitTemplate(): Promise<{
-    readonly contentStore: string
-    readonly copy: string
-}> {
-    firstCommit ??= (async () => {
-        const root = join(await templateFolder(), 'first-commit')
-        const contentStore = join(root, 'content-store.git')
-        await mkdir(root)
-        await makeEmptyContentStore(contentStore)
-        const copy = join(root, 'copy')
-        await makeFirstCommit({ root, contentStore }, copy)
-        return { contentStore, copy }
-    })()
+/**
+ * Gives an empty content store of git and a copy of it the state that `make`
+ * gives them, from a template: `make` runs one time per test file on a
+ * content store of its own, and each test copies the result, which is faster
+ * than the git commands of `make`. The copy gets its own origin. False, with
+ * nothing done, when the content store is in memory or has a commit.
+ */
+export async function fromTemplate(
+    stores: Pick<TestStores, 'contentStore'>,
+    copy: string,
+    name: string,
+    make: (stores: Pick<TestStores, 'root' | 'contentStore'>, copy: string) => Promise<void>
+): Promise<boolean> {
+    if (
+        memoryRemoteAt(stores.contentStore) !== undefined ||
+        !(await hasNoCommit(stores.contentStore))
+    ) {
+        return false
+    }
+    let template = templates.get(name)
+    if (template === undefined) {
+        template = (async () => {
+            const root = join(await templateFolder(), name)
+            const contentStore = join(root, 'content-store.git')
+            await mkdir(root)
+            await makeEmptyContentStore(contentStore)
+            const made = join(root, 'copy')
+            await make({ root, contentStore }, made)
+            return { contentStore, copy: made }
+        })()
+        templates.set(name, template)
+    }
+    let made: { readonly contentStore: string; readonly copy: string }
     try {
-        return await firstCommit
+        made = await template
     } catch (error) {
-        firstCommit = undefined
+        templates.delete(name)
         throw error
     }
+    await rm(stores.contentStore, { recursive: true })
+    await copyFolder(made.contentStore, stores.contentStore)
+    await copyFolder(made.copy, copy)
+    await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
+    return true
 }
 
 /** Clones the content store into the copy, and pushes the sealed configuration of the fixture vault. */
