@@ -35,8 +35,8 @@ import type { AstroIntegration } from 'astro'
 // build that decided on an old view and created a number that a newer owner
 // had removed finds the higher file, removes its own and waits. A lower file
 // that Windows does not let a build remove (a reader holds it) stays: only
-// the highest file counts. A build of
-// real notes (no SITE_CACHE_FOLDER) takes no lock.
+// the highest file counts. A build of real notes (no SITE_CACHE_FOLDER)
+// takes no lock.
 
 /** The folder of the lock of the content sync of the site in a folder (`apps/site`). */
 export function syncLockFolder(site: string): string {
