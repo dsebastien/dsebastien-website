@@ -230,11 +230,25 @@ export interface PageCheck {
     failures: string[]
 }
 
+/**
+ * The sizes that `brotliSize()` measured, by the SHA-256 of the bytes. The
+ * check of every note page of a build measures the same style sheet and
+ * script files again on each page: quality 11 took 130 of the 138 s of the
+ * check of the budget sample (7,090 measures of 674 different texts). Brotli
+ * gives the same size for the same bytes.
+ */
+const brotliSizes = new Map<string, number>()
+
 /** The size of these bytes with Brotli at quality 11. */
 export function brotliSize(bytes: Uint8Array): number {
-    return brotliCompressSync(bytes, {
+    const key = createHash('sha256').update(bytes).digest('base64')
+    const known = brotliSizes.get(key)
+    if (known !== undefined) return known
+    const size = brotliCompressSync(bytes, {
         params: { [constants.BROTLI_PARAM_QUALITY]: 11 }
     }).byteLength
+    brotliSizes.set(key, size)
+    return size
 }
 
 /** The hash of a chunk name: 8 characters between the name and `.js` or `.css`. */
