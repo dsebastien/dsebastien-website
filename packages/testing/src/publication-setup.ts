@@ -234,6 +234,7 @@ export async function setNetwork(
     if (memory !== undefined) {
         memory.network = network
         memory.cut = false
+        memory.url = undefined
         return
     }
     const slash = (path: string) => path.replaceAll('\\', '/')

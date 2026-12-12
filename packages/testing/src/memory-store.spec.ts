@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { checkSeal, sealOf } from '../../../apps/plugin/src/publishing/seal.ts'
 import type { Sealer } from '../../../apps/plugin/src/publishing/ports.ts'
+import { crashingStore } from './crash.ts'
 import { blobId, makeMemoryStores, memoryGit, testDevice, testPull } from './memory-store.ts'
 import {
     anotherDevicePushesFirst,
@@ -448,6 +449,135 @@ describe('the content store in memory agrees with git (issue 247)', () => {
         })
         expect(memory).toEqual(git)
     }, 120_000)
+
+    test('the git commands of the tests on a copy: add, rm, commit, status, counts, subject, changed paths, checkout and pull', async () => {
+        const { git, memory } = await both(async (world) => {
+            const { copy } = world
+            const status = async (): Promise<void> => {
+                world.seen.push(await world.git('-C', copy, 'status', '--porcelain'))
+            }
+            await world.git('-C', copy, 'config', 'core.autocrlf', 'false')
+            await status()
+            await world.write('notes/A.md', 'A\n')
+            await world.write('notes/Deep/B c.md', 'B\n')
+            await world.write('manifest/00.json', '{}\n')
+            await status()
+            await world.git('-C', copy, 'add', '--all')
+            await world.git('-C', copy, 'commit', '--quiet', '--message', 'First line\n\nBody')
+            await status()
+            await world.write('notes/A.md', 'Another A\n')
+            await world.write('notes/Deep/D.md', 'D\n')
+            await world.write('renames.json', '{}\n')
+            await rm(join(copy, 'manifest', '00.json'))
+            await status()
+            await world.git('-C', copy, 'checkout', '--', 'notes', 'manifest')
+            world.seen.push(await workFile(world, 'notes/A.md'))
+            await status()
+            await world.git('-C', copy, 'rm', '--quiet', 'notes/A.md')
+            await world.git('-C', copy, 'commit', '--quiet', '--message', 'Two\nlines')
+            world.seen.push(
+                await workFile(world, 'notes/A.md'),
+                await world.git('-C', copy, 'log', '-1', '--format=%s'),
+                await world.git('-C', copy, 'show', '--name-only', '--format=', 'HEAD'),
+                await world.git('-C', copy, 'rev-list', '--count', 'HEAD'),
+                await world.git('-C', copy, 'rev-list', '--count', 'HEAD^..HEAD'),
+                await world.git('-C', copy, 'rev-parse', 'refs/remotes/origin/main'),
+                await outcome(world.git('-C', copy, 'rm', '--quiet', 'notes/No such note.md'))
+            )
+            await world.git('-C', copy, 'push', '--quiet', 'origin', 'HEAD:main')
+            world.seen.push(await world.git('-C', copy, 'rev-parse', 'origin/main'))
+            // Another device pushes, and the copy pulls its commit.
+            await anotherDevicePushesFirst(world.stores, world.copy)
+            const other = join(world.stores.root, 'other-device')
+            await world.git('-C', other, 'push', '--quiet', 'origin', 'HEAD:main')
+            await world.git('-C', copy, 'pull', '--quiet', '--ff-only', 'origin', 'main')
+            world.seen.push(
+                await workFile(world, 'notes/Elsewhere.md'),
+                await world.git('-C', copy, 'rev-list', '--count', 'HEAD')
+            )
+            await status()
+        })
+        expect(memory).toEqual(git)
+    }, 120_000)
+
+    test('the git commands of the tests on the content store: changed paths, names, a commit with its changes, older commits', async () => {
+        const { git, memory } = await both(async (world) => {
+            const { copy } = world
+            const store = world.stores.contentStore
+            await world.write('notes/A b.md', 'A\n')
+            await world.write('manifest/00.json', '{}\n')
+            await world.write('renames.json', '{"renames": []}\n')
+            await world.git('-C', copy, '-c', 'core.autocrlf=false', 'add', '--', 'notes/A b.md')
+            await world.git('-C', copy, 'add', '--force', '--', 'manifest/00.json', 'renames.json')
+            await world.git('-C', copy, 'commit', '--quiet', '--message', 'Publish\n\nPlan: p')
+            // A removal and a change, and no new file: git finds no rename.
+            await world.write('notes/A b.md', 'Another A\n')
+            await rm(join(copy, 'manifest', '00.json'))
+            await world.git('-C', copy, 'add', '--all')
+            await world.git('-C', copy, 'commit', '--quiet', '--message', 'Second')
+            await world.git('-C', copy, 'push', '--quiet', 'origin', 'HEAD:main')
+            const show = ['show', '--name-status', '--format=%B', '--no-renames']
+            world.seen.push(
+                await world.git('--git-dir', store, 'diff', '--name-only', '-z', 'main~1', 'main'),
+                await world.git('--git-dir', store, 'diff', '--name-only', '-z', 'main~2', 'main'),
+                await world.git('--git-dir', store, 'ls-tree', '-r', '--name-only', '-z', 'main'),
+                await world.git('--git-dir', store, 'ls-tree', '-r', '--name-only', 'main~1'),
+                await world.git('--git-dir', store, ...show, 'main'),
+                await world.git('--git-dir', store, ...show, 'main^'),
+                await world.git('--git-dir', store, 'rev-parse', 'main~2'),
+                await world.git('-C', copy, 'rev-parse', 'HEAD~2'),
+                await world.git('--git-dir', store, 'rev-list', '--count', 'main~1')
+            )
+        })
+        expect(memory).toEqual(git)
+    }, 120_000)
+
+    test('a copy whose origin is a folder that is not the content store: no fetch and no push reach it, until it is set back', async () => {
+        const { git, memory } = await both(async (world) => {
+            const { store } = world.device
+            const address = await world.git('-C', world.copy, 'remote', 'get-url', 'origin')
+            const away = join(world.stores.root, 'unreachable')
+            await world.git('-C', world.copy, 'remote', 'set-url', 'origin', away)
+            world.seen.push(await world.git('-C', world.copy, 'remote', 'get-url', 'origin'))
+            await look(world, 'try')
+            await look(world, 'must')
+            const before = await store.head()
+            await world.write('notes/L.md', 'L\n')
+            world.seen.push(
+                await outcome(store.commitAndPush('Publish\n\nPlan: plan-4', ['notes/L.md'], seal)),
+                await outcome(store.recover(before, ['notes/L.md'], 'plan-4', async () => {}))
+            )
+            await world.git('-C', world.copy, 'remote', 'set-url', 'origin', address)
+            world.seen.push(
+                await outcome(store.recover(before, ['notes/L.md'], 'plan-4', async () => {})),
+                await workFile(world, 'notes/L.md')
+            )
+            await look(world, 'must')
+        })
+        expect(memory).toEqual(git)
+    }, 120_000)
+
+    for (const at of ['commit', 'push'] as const) {
+        test(`a run that halts after its ${at} (crashingStore), then the recovery of the run`, async () => {
+            const { git, memory } = await both(async (world) => {
+                const { store } = world.device
+                const before = await store.head()
+                await world.write('notes/M.md', 'M\n')
+                await world.write('manifest/00.json', '{}\n')
+                const paths = ['manifest/00.json', 'notes/M.md']
+                const stopped = crashingStore(store, world.copy, at)
+                void stopped.store.commitAndPush('Publish\n\nPlan: plan-5\n', paths, seal)
+                await stopped.reached
+                await look(world, 'none')
+                world.seen.push(
+                    await outcome(store.recover(before, paths, 'plan-5', async () => {})),
+                    await workFile(world, 'notes/M.md')
+                )
+                await look(world, 'try')
+            })
+            expect(memory).toEqual(git)
+        }, 120_000)
+    }
 
     test('a pull refuses while a run holds the lock, or while a run journal is there', async () => {
         const { git, memory } = await both(async (world) => {

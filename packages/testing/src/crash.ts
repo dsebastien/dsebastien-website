@@ -1,3 +1,4 @@
+import { cleanMessage, memoryCopyAt } from './memory-store.ts'
 import { gitEnvironment } from './test-stores.ts'
 import type { Sealer } from '../../../apps/plugin/src/publishing/ports.ts'
 
@@ -51,7 +52,11 @@ export function crashingStore<Store extends Committing>(
                 paths: readonly string[],
                 seal?: Sealer
             ): Promise<void> {
-                if (at === 'commit') {
+                const memory = memoryCopyAt(copy)
+                if (at === 'commit' && memory !== undefined) {
+                    // The same commit on the copy in memory: the paths on top of `HEAD`.
+                    memory.commitPaths(cleanMessage(message), await memory.treeWith(paths))
+                } else if (at === 'commit') {
                     await git(copy, 'add', '--force', '--', ...paths)
                     await git(
                         copy,

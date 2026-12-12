@@ -194,6 +194,11 @@ export class MemoryCopy {
     network: MemoryNetwork = { push: 'answers', fetch: 'answers' }
     /** True once a push cut the network of the fetches (`fails after the push`). */
     cut = false
+    /**
+     * The address of `origin` that a test set with `git remote set-url`, when
+     * it is not the content store: then no fetch and no push reaches it.
+     */
+    url: string | undefined = undefined
     /** The push of another device that the hook `pre-push` makes, while its file is there. */
     beforePush: (() => boolean) | undefined = undefined
     /** Hears the git commands of the fake, by their names (the timing of `nodeDevice`). */
@@ -211,6 +216,9 @@ export class MemoryCopy {
 
     /** The address of the origin: the one of `setNetwork` while the fetches are cut. */
     origin(): string {
+        if (this.url !== undefined) {
+            return this.url
+        }
         return this.cut
             ? `${dirname(this.remote.path).replaceAll('\\', '/')}/unreachable`
             : this.remote.path
@@ -301,7 +309,7 @@ export class MemoryCopy {
      */
     async fetchMain(): Promise<void> {
         this.timing?.('ls-remote', 0)
-        if (this.cut) {
+        if (this.cut || this.url !== undefined) {
             throw new Unreachable(
                 `the content store cannot be reached (git fetch origin failed: fatal: the content store does not answer). A publication fetches it first, so that a copy that is behind is never used: ${this.folder}`
             )
@@ -336,6 +344,10 @@ export class MemoryCopy {
             if (this.network.fetch === 'fails after the push') {
                 this.cut = true
             }
+            return refused
+        }
+        // A push to an address that is not the content store does not reach it.
+        if (this.url !== undefined) {
             return refused
         }
         // The hook of another device runs while its file is there, as a hook of git.
@@ -449,6 +461,91 @@ export class MemoryCopy {
                 .map((path) => ({ code: '??', path })),
             ...(await changes(cleaned))
         ]
+    }
+
+    /** Every file of the work tree, but the files of git, as paths of the store. */
+    async allWorkFiles(): Promise<string[]> {
+        const found: string[] = []
+        for (const entry of await readdir(this.folder, { recursive: true, withFileTypes: true })) {
+            if (entry.isFile()) {
+                const full = join(entry.parentPath, entry.name)
+                const path = full.slice(this.folder.length + 1).replaceAll('\\', '/')
+                if (!path.startsWith('.git/')) {
+                    found.push(path)
+                }
+            }
+        }
+        return found.sort(compareCodePoints)
+    }
+
+    /**
+     * The changes of the work tree, as `git status --porcelain` gives them:
+     * the tracked files that changed or are gone, then the untracked files,
+     * with a folder that holds no tracked file as one line. It knows a copy
+     * with nothing staged and paths with no character that git escapes.
+     */
+    async status(): Promise<string> {
+        if (this.staged.size > 0) {
+            throw new Error('the content store in memory has no git status with staged files')
+        }
+        const tree = this.tree(this.head)
+        const quoted = (path: string): string => {
+            // eslint-disable-next-line no-control-regex
+            if (/[\u0000-\u001f\u007f-\uffff]/u.test(path)) {
+                throw new Error(`the content store in memory has no git status for ${path}`)
+            }
+            return /[ "\\]/u.test(path) ? `"${path.replace(/["\\]/gu, '\\$&')}"` : path
+        }
+        const lines: string[] = []
+        for (const [path, blob] of [...tree].sort((one, two) =>
+            compareCodePoints(one[0], two[0])
+        )) {
+            const bytes = await this.bytes(path)
+            if (bytes === undefined) {
+                lines.push(` D ${quoted(path)}`)
+            } else if (blobId(bytes) !== blob) {
+                lines.push(` M ${quoted(path)}`)
+            }
+        }
+        const untracked = new Set<string>()
+        const tracked = [...tree.keys()]
+        for (const path of await this.allWorkFiles()) {
+            if (tree.has(path)) {
+                continue
+            }
+            // The highest folder of the path that holds no tracked file stands for it.
+            const parts = path.split('/')
+            let shown = path
+            for (let end = 1; end < parts.length; end += 1) {
+                const folder = `${parts.slice(0, end).join('/')}/`
+                if (!tracked.some((one) => one.startsWith(folder))) {
+                    shown = folder
+                    break
+                }
+            }
+            untracked.add(shown)
+        }
+        for (const path of [...untracked].sort(compareCodePoints)) {
+            lines.push(`?? ${quoted(path)}`)
+        }
+        return lines.map((line) => `${line}\n`).join('')
+    }
+
+    /** A pull of the branch `main` of the content store with a fast-forward only, as `git pull --ff-only`. */
+    async pullMain(): Promise<void> {
+        await this.fetchMain()
+        const target = this.tracked
+        const head = this.head
+        if (target === undefined) {
+            throw new Error("git pull failed: fatal: couldn't find remote ref main")
+        }
+        if (head !== undefined && this.remote.descends(head, target)) {
+            return
+        }
+        if (head !== undefined && !this.remote.descends(target, head)) {
+            throw new Error('git pull failed: fatal: Not possible to fast-forward, aborting.')
+        }
+        await this.checkout(head, target)
     }
 
     /** The fake of the port: the git part in memory, the files of the copy from the git device. */
@@ -871,25 +968,46 @@ export async function memoryGit(args: readonly string[]): Promise<string | undef
     if (remote === undefined) {
         return undefined
     }
-    const [command, ...options] = rest
+    // The fake has no conversion of line ends: `core.autocrlf=false` is what it does.
+    const [command, ...options] =
+        rest[0] === '-c' && rest[1] === 'core.autocrlf=false' ? rest.slice(2) : rest
     const failed = (why: string): Error => new Error(`git ${args.join(' ')} failed: ${why}`)
-    /** A revision of the command: `HEAD` of the copy, `main` of the content store, a parent with `^`. */
+    /**
+     * A revision of the command: `HEAD` of the copy, `main` of the content
+     * store, `origin/main` of the copy, a commit id, then parents with `^` or `~<n>`.
+     */
     const revision = (name: string): string => {
-        const parent = name.endsWith('^')
-        const base = parent ? name.slice(0, -1) : name
-        const id =
+        const [, base = '', steps = ''] = /^(.*?)((?:\^|~\d*)*)$/su.exec(name) ?? []
+        let found =
             base === 'HEAD' && copy !== undefined
                 ? copy.head
                 : base === 'main' && copy === undefined
                   ? remote.main
-                  : remote.commits.has(base)
-                    ? base
-                    : undefined
-        const found = parent && id !== undefined ? remote.stored(id).parents[0] : id
+                  : (base === 'origin/main' || base === 'refs/remotes/origin/main') &&
+                      copy !== undefined
+                    ? copy.tracked
+                    : remote.commits.has(base)
+                      ? base
+                      : undefined
+        for (const step of steps.match(/\^|~\d*/gu) ?? []) {
+            const count = step === '^' || step === '~' ? 1 : Number(step.slice(1))
+            for (let left = count; left > 0 && found !== undefined; left -= 1) {
+                found = remote.stored(found).parents[0]
+            }
+        }
         if (found === undefined) {
             throw failed(`fatal: ambiguous argument '${name}'`)
         }
         return found
+    }
+    /** The paths whose files differ between two commits, by path. */
+    const changedPaths = (from: string | undefined, to: string): [string, string][] => {
+        const before = from === undefined ? new Map<string, string>() : remote.stored(from).tree
+        const after = remote.stored(to).tree
+        return [...new Set([...before.keys(), ...after.keys()])]
+            .filter((path) => before.get(path) !== after.get(path))
+            .sort(compareCodePoints)
+            .map((path) => [before.has(path) ? (after.has(path) ? 'M' : 'D') : 'A', path])
     }
     switch (command) {
         case 'config':
@@ -899,15 +1017,80 @@ export async function memoryGit(args: readonly string[]): Promise<string | undef
             if (options.join(' ') === '--quiet -B main') {
                 return ''
             }
+            // The files of these paths as `HEAD` has them.
+            if (copy !== undefined && options[0] === '--') {
+                const tracked = [...copy.tree(copy.head).keys()]
+                const paths = tracked.filter((one) =>
+                    options.slice(1).some((path) => one === path || one.startsWith(`${path}/`))
+                )
+                await copy.putBack(copy.head, paths)
+                return ''
+            }
             break
         case 'rev-parse':
             return `${revision(options[0] ?? '')}\n`
+        case 'rev-list':
+            if (options[0] === '--count' && options.length === 2) {
+                const [from, to] = (options[1] ?? '').includes('..')
+                    ? (options[1] ?? '').split('..')
+                    : [undefined, options[1]]
+                const after = remote.ancestors(revision(to ?? ''))
+                const before = from === undefined ? new Set() : remote.ancestors(revision(from))
+                return `${String([...after].filter((id) => !before.has(id)).length)}\n`
+            }
+            break
         case 'log':
             if (options.join(' ') === '-1 --format=%B') {
                 return `${remote.stored(revision('HEAD')).message}\n`
             }
+            // The subject: the first paragraph of the message, on one line.
+            if (options.join(' ') === '-1 --format=%s') {
+                const message = remote.stored(revision('HEAD')).message
+                return `${(message.split('\n\n')[0] ?? '').trim().replaceAll('\n', ' ')}\n`
+            }
+            break
+        case 'status':
+            if (copy !== undefined && options.join(' ') === '--porcelain') {
+                return await copy.status()
+            }
+            break
+        case 'remote':
+            if (copy !== undefined && options.join(' ') === 'get-url origin') {
+                return `${copy.origin()}\n`
+            }
+            if (copy !== undefined && options.slice(0, 2).join(' ') === 'set-url origin') {
+                const url = options[2] ?? ''
+                copy.url = resolve(url) === remote.path ? undefined : url
+                return ''
+            }
+            break
+        case 'pull':
+            if (copy !== undefined && options.join(' ') === '--quiet --ff-only origin main') {
+                await copy.pullMain()
+                return ''
+            }
             break
         case 'show': {
+            // The paths that the last commit changed.
+            if (options.join(' ') === '--name-only --format= HEAD' && copy !== undefined) {
+                const head = revision('HEAD')
+                const changed = changedPaths(remote.stored(head).parents[0], head)
+                // Git names a rename by its new path only: the fake finds no rename.
+                const codes = new Set(changed.map(([code]) => code))
+                if (codes.has('A') && codes.has('D')) {
+                    throw new Error('the content store in memory finds no rename (git show)')
+                }
+                return changed.map(([, path]) => `${path}\n`).join('')
+            }
+            // The message of a commit, then the paths that it changed with their codes.
+            if (options.slice(0, 3).join(' ') === '--name-status --format=%B --no-renames') {
+                const id = revision(options[3] ?? '')
+                const commit = remote.stored(id)
+                const changes = changedPaths(commit.parents[0], id)
+                    .map(([code, path]) => `${code}\t${path}\n`)
+                    .join('')
+                return `${commit.message}\n\n${changes}`
+            }
             const [name, path] = (options[0] ?? '').split(/:(.*)/su)
             const blob = remote.stored(revision(name ?? '')).tree.get(path ?? '')
             if (blob === undefined) {
@@ -917,7 +1100,22 @@ export async function memoryGit(args: readonly string[]): Promise<string | undef
         }
         case 'ls-tree':
             if (options.slice(0, 2).join(' ') === '-r --name-only') {
-                return `${[...remote.stored(revision(options[2] ?? '')).tree.keys()].sort(compareCodePoints).join('\n')}\n`
+                const ending = options[2] === '-z' ? '\0' : '\n'
+                return [...remote.stored(revision(options.at(-1) ?? '')).tree.keys()]
+                    .sort(compareCodePoints)
+                    .map((path) => `${path}${ending}`)
+                    .join('')
+            }
+            break
+        case 'diff':
+            if (options.slice(0, 2).join(' ') === '--name-only -z' && options.length === 4) {
+                const changed = changedPaths(revision(options[2] ?? ''), revision(options[3] ?? ''))
+                // Git names a rename by its new path only: the fake finds no rename.
+                const codes = new Set(changed.map(([code]) => code))
+                if (codes.has('A') && codes.has('D')) {
+                    throw new Error('the content store in memory finds no rename (git diff)')
+                }
+                return changed.map(([, path]) => `${path}\0`).join('')
             }
             break
         case 'merge-base':
@@ -930,7 +1128,30 @@ export async function memoryGit(args: readonly string[]): Promise<string | undef
             break
         case 'add':
             if (copy !== undefined) {
-                for (const path of options.filter((one) => one !== '--')) {
+                if (options.includes('--all')) {
+                    // Every file of the work tree, and every tracked file that is gone.
+                    for (const path of [
+                        ...(await copy.allWorkFiles()),
+                        ...copy.tree(copy.head).keys()
+                    ]) {
+                        copy.staged.add(path)
+                    }
+                    return ''
+                }
+                for (const path of options.filter((one) => one !== '--' && one !== '--force')) {
+                    copy.staged.add(path)
+                }
+                return ''
+            }
+            break
+        case 'rm':
+            // The removal of tracked files: from the work tree, for the next commit.
+            if (copy !== undefined && options[0] === '--quiet') {
+                for (const path of options.slice(1).filter((one) => one !== '--')) {
+                    if (!copy.tree(copy.head).has(path)) {
+                        throw failed(`fatal: pathspec '${path}' did not match any files`)
+                    }
+                    await rm(join(copy.folder, path), { force: true })
                     copy.staged.add(path)
                 }
                 return ''
