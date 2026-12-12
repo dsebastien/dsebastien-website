@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Browser, BrowserContext, Page } from 'playwright-core'
+import type { Browser, BrowserContext, Page, Route } from 'playwright-core'
 import {
     BUDGET_SAMPLE,
     BUDGET_SAMPLE_CANVAS,
@@ -399,22 +399,45 @@ async function still(page: Page): Promise<void> {
  * it too; then once nothing moves.
  */
 async function visit(page: Page, path: string): Promise<void> {
-    // The gone page answers its one request: a route of Playwright turns the
-    // cache of Chrome off while it is on, so it is never on for other pages.
-    if (path === GONE) {
-        await page.route(
-            `**${GONE}`,
-            (route) => route.fulfill({ status: 410, contentType: 'text/html', body: gonePage }),
-            { times: 1 }
-        )
-    }
-    await page.goto(path)
+    if (path === GONE) await visitGone(page)
+    else await page.goto(path)
     await page.waitForFunction(
         () =>
             matchMedia('(prefers-reduced-motion: reduce)').matches ||
             document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
     )
     await still(page)
+}
+
+/**
+ * Opens the gone page (410), which the server of the test does not have:
+ * the service workers of the site are removed first, so none answers the
+ * visit with the "not found" page of the server; a route of the context
+ * answers it with the gone page and is removed after the visit, because a
+ * route turns the cache of Chrome off for its context; the visit fails
+ * unless its answer has the status 410.
+ */
+async function visitGone(page: Page): Promise<void> {
+    if (server === undefined) throw new Error('the site was not built')
+    const context = page.context()
+    const cdp = await context.newCDPSession(page)
+    try {
+        await cdp.send('Storage.clearDataForOrigin', {
+            origin: server.url,
+            storageTypes: 'service_workers'
+        })
+    } finally {
+        await cdp.detach()
+    }
+    const answer = (route: Route): Promise<void> =>
+        route.fulfill({ status: 410, contentType: 'text/html', body: gonePage })
+    await context.route(`**${GONE}`, answer)
+    try {
+        const response = await page.goto(GONE)
+        expect(response?.status(), 'the answer of the gone page').toBe(410)
+    } finally {
+        await context.unroute(`**${GONE}`, answer)
+    }
 }
 
 async function check(page: Page): Promise<string[]> {
