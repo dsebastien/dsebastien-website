@@ -40,7 +40,9 @@ export const SERIAL: Readonly<Record<string, string>> = {
     'apps/site/src/takedown-site.spec.ts':
         'reads the default cache of the builds of the site (node_modules/.astro)',
     'apps/site/src/page-budgets.spec.ts':
-        'its build of the budget sample passes its limit of 300 s next to other files'
+        'its build of the budget sample passes its limit of 300 s next to other files',
+    'apps/site/src/parallel-builds.spec.ts':
+        'removes the generated files of apps/site/.astro that every build of the site reads'
 }
 
 /**
