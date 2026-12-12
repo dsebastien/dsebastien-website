@@ -1043,6 +1043,19 @@ const CLICK_PLANS = 8
 /** The notes whose properties a check reads at once (issue 224). */
 const PROPERTY_READS = 32
 
+/**
+ * The file records of a change of a setting from the index of facts (issue
+ * 220): no note is read from its text, since none is ticked.
+ */
+function recordsOfClick(click: Click | undefined): Pick<EditOptions, 'records'> {
+    return click === undefined
+        ? {}
+        : {
+              records: (origin, fingerprintIgnored) =>
+                  click.records(origin, fingerprintIgnored, new Set())
+          }
+}
+
 /** The choices with these notes that the build cannot read, and no key when there is none (issue 224). */
 function withBlocked(choices: Choices, blocked: ReadonlyMap<string, string>): Choices {
     const { blocked: _old, ...rest } = choices
@@ -4416,11 +4429,122 @@ export class PublicationCenter {
     async reviewSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
         let review: StoreSettingReview | undefined
         await this.#run('reviewing', 'Review', async () => {
+            // The review takes the notes from the index of facts (issue 220).
+            const click = await this.#settingClick()
             review = await this.#scanning((options) =>
-                reviewStoreSetting(this.#device(), request, options)
+                reviewStoreSetting(click?.device ?? this.#device(), request, {
+                    ...options,
+                    ...recordsOfClick(click)
+                })
             )
+            click?.learn()
         })
         return review
+    }
+
+    /**
+     * What a change of a setting of the content store takes from the index of
+     * facts (issue 220), as a click with no tick: every note with facts in the
+     * index is taken with no stat, and the folders are listed from the file
+     * tree of Obsidian. `undefined` when the device keeps no index or no
+     * check of this load made the lists: the scans then take the stored
+     * state, with a stat of each note.
+     */
+    async #settingClick(): Promise<Click | undefined> {
+        if (this.#state.queue === undefined || this.#state.listsAsOf !== undefined) {
+            return undefined
+        }
+        const index = await this.#loadedIndex()
+        if (index === undefined) {
+            return undefined
+        }
+        await this.#indexEvents
+        return index.click(this.#device(), this.host.files, [])
+    }
+
+    /**
+     * The lists after a change of a setting of the content store (issue 220):
+     * computed from the copy after the change and from the index of facts,
+     * with no check of the vault. Only the notes that join the new or the
+     * changed notes are read, for the properties that the build cannot read
+     * (issue 224). With no index, or when the lists cannot be made so, a
+     * check makes them, as after any run. It never throws: a failure is the
+     * line of a check after a run (`done` when the change succeeded).
+     */
+    async #listsAfterSetting(click: Click | undefined, done: boolean): Promise<void> {
+        try {
+            if (click !== undefined && (await this.#listsFromIndex(click))) {
+                return
+            }
+            await this.#check()
+        } catch (error) {
+            const text = done ? DONE.editing : undefined
+            const plain = this.#plain(
+                error,
+                text === undefined ? { kind: 'check' } : { kind: 'after', done: text }
+            )
+            if (plain.busy) {
+                this.#notReady(`Check postponed: ${plain.text}`, plain)
+            } else {
+                this.#log(`Check failed: ${plain.text}`)
+                if (this.#state.error === undefined) {
+                    this.#set({ error: plain.text, ...confirmHeadOf(error) })
+                }
+            }
+        }
+    }
+
+    /**
+     * The lists after a change of a setting, from the index of facts (issue
+     * 220). False when they cannot be made so; a busy Starter Kit throws, as
+     * for a check.
+     */
+    async #listsFromIndex(click: Click): Promise<boolean> {
+        let status: Awaited<ReturnType<typeof statusWithEdits>>
+        try {
+            status = await statusWithEdits(click.device, {
+                ...recordsOfClick(click),
+                settings: (settings) => {
+                    this.#set({ settings })
+                }
+            })
+        } catch (error) {
+            if (plainOf(error, { kind: 'check' }).busy) {
+                throw error
+            }
+            // A check makes the lists: the technical text goes to the console only (rule 23).
+            console.warn(
+                `Vault Publish: the lists after the change of the settings come from a check: ${messageOf(error)}`
+            )
+            return false
+        }
+        const { queue } = status
+        const before = this.#state.queue
+        const shown = new Set([...(before?.new ?? []), ...(before?.changed ?? [])])
+        const now = new Set([...queue.new, ...queue.changed])
+        const blocked = new Map(
+            [...(this.#state.choices.blocked ?? [])].filter(([path]) => now.has(path))
+        )
+        const joined = [...now].filter((path) => !shown.has(path))
+        for (const [path, problem] of await this.#blockedOf(click.device.vault, joined)) {
+            blocked.set(path, problem)
+        }
+        this.#fresh = true
+        // The note types are ready: the line of a wait goes (issue 219).
+        this.#ready()
+        this.#set({
+            queue,
+            edits: status.edits,
+            guardedEntries: status.guardedEntries,
+            configurationChanged: status.configurationChanged,
+            configurationFolders: status.configurationFolders,
+            openHashes: status.openHashes,
+            obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
+            choices: withBlocked(reconcile(queue, this.#state.choices), blocked)
+        })
+        // The index takes what the change read: the notes of a folder that came back.
+        click.learn()
+        return true
     }
 
     /**
@@ -4523,32 +4647,40 @@ export class PublicationCenter {
 
     /**
      * The author changes a setting of the content store with the review that
-     * the dialog showed (R114), then checks again: when the change would do
-     * something else now, nothing is applied.
+     * the dialog showed (R114): when the change would do something else now,
+     * nothing is applied. The lists then follow the change, from the index of
+     * facts, with no scan of the vault (issue 220); without an index, or
+     * when they cannot be made so, a check makes them.
      */
     async changeSetting(review: StoreSettingReview): Promise<void> {
-        await this.#run(
-            'editing',
-            'Settings',
-            async () => {
-                const device = this.#device()
-                this.#log(`Settings started: ${review.action} "${review.path}"`)
-                this.#fresh = false
-                const run = {
-                    time: canonicalTime(this.host.now()),
-                    device: this.host.deviceName,
-                    face: 'plugin'
-                } as const
+        await this.#run('editing', 'Settings', async () => {
+            const click = await this.#settingClick()
+            const device = click?.device ?? this.#device()
+            this.#log(`Settings started: ${review.action} "${review.path}"`)
+            this.#fresh = false
+            const run = {
+                time: canonicalTime(this.host.now()),
+                device: this.host.deviceName,
+                face: 'plugin'
+            } as const
+            let done = false
+            try {
                 const events = await this.#scanning((options) =>
-                    changeStoreSetting(device, review, run, options)
+                    changeStoreSetting(device, review, run, {
+                        ...options,
+                        ...recordsOfClick(click)
+                    })
                 )
+                done = true
                 const last = events.at(-1)
                 this.#log(
                     `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
                 )
-            },
-            'author'
-        )
+            } finally {
+                // Also after a refusal: the copy is as the change left it.
+                await this.#listsAfterSetting(click, done)
+            }
+        })
     }
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */

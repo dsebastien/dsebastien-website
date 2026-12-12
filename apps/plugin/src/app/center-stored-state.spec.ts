@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { appendFile, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { appendFile, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     ageVault,
@@ -18,9 +18,9 @@ import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import { PublicationCenter, STALE_LISTS } from './center.ts'
 import type { CenterHost, CheckProgress } from './center.ts'
 import { FactIndex } from './fact-index.ts'
-import type { FileTree, IndexStat } from './fact-index.ts'
+import type { FileTree } from './fact-index.ts'
 import { compareCodePoints } from '../publishing/order.ts'
-import type { Device, Vault, VaultEntry } from '../publishing/ports.ts'
+import type { Device, Vault } from '../publishing/ports.ts'
 import {
     NOTE,
     SECOND,
@@ -30,7 +30,8 @@ import {
     git,
     statOf,
     setUp,
-    renameNote
+    renameNote,
+    treeOf
 } from './center-test-setup.ts'
 import type { Setup } from './center-test-setup.ts'
 
@@ -190,7 +191,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         expect(edited).not.toEqual(deny)
     }, 180_000)
 
-    test('a deny and an allow of the author take the notes from the stored state, show their progress, and the check after reads only what changed (issue 207)', async () => {
+    test('a deny and an allow of the author take the notes from the file records, show their progress, and need no check after (issues 207, 220)', async () => {
         await using stores = await makeMemoryStores()
         const { vault, copy } = await setUp(stores)
         const center = restarted(stores, vault, copy)
@@ -221,17 +222,18 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         scans.length = 0
         await center.changeSetting(review)
         expect(center.state.error).toBeUndefined()
-        // The two scans of the change and the check after it: no note is read again.
-        expect(scans).toHaveLength(3)
+        // The two scans of the change, and no check after it (issue 220): no note is read again.
+        expect(scans).toHaveLength(2)
         expect(scans.every((one) => one.progress.read === 0)).toBe(true)
-        const checked = scans.at(-1)?.progress
-        expect(checked?.stored).toBe(checked?.total)
+        const changed = scans.at(-1)?.progress
+        expect(changed?.stored).toBe(changed?.total)
 
         scans.length = 0
-        const back = await center.reviewSetting({ action: 'allow', path: '10 Garden' })
+        const back = await center.reviewSetting({ action: 'allow', path: '90 Locked Shed' })
         if (back === undefined) throw new Error(center.state.error)
         await center.changeSetting(back)
-        // The check after the allow reads the notes of the folder only.
+        // The allow of a folder that no check read reads the notes of the folder only.
+        expect(scans).toHaveLength(4)
         const reopened = scans.at(-1)?.progress
         expect(reopened?.read).toBeGreaterThan(0)
         expect((reopened?.read ?? 0) + (reopened?.stored ?? 0)).toBe(reopened?.total ?? -1)
@@ -750,32 +752,6 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
                 delete beforePush.fetches
             }
         }
-    }
-
-    /** The file tree of Obsidian for a test: the files and the folders of the vault as they are now, but the hidden ones. */
-    async function treeOf(vault: string): Promise<FileTree> {
-        const files = new Map<string, IndexStat>()
-        const folders = new Map<string, VaultEntry[]>()
-        const walk = async (folder: string): Promise<void> => {
-            const entries: VaultEntry[] = []
-            for (const entry of await readdir(join(vault, folder), { withFileTypes: true })) {
-                if (entry.name.startsWith('.')) {
-                    continue
-                }
-                const path = folder === '' ? entry.name : `${folder}/${entry.name}`
-                if (entry.isDirectory()) {
-                    entries.push({ name: entry.name, kind: 'folder' })
-                    await walk(path)
-                } else {
-                    const facts = await stat(join(vault, path))
-                    entries.push({ name: entry.name, kind: 'file' })
-                    files.set(path, { size: facts.size, mtime: facts.mtimeMs })
-                }
-            }
-            folders.set(folder, entries)
-        }
-        await walk('')
-        return { stat: (path) => files.get(path), list: (folder) => folders.get(folder) }
     }
 
     /** A center with SECOND published, and its file record in the index once the check after the run aged. */

@@ -258,7 +258,7 @@ export interface Scan {
  * and its time did not change (R121), else from a read. `undefined` when the
  * note went away. It throws when the note cannot be read.
  */
-async function noteFactsAt(
+export async function noteFactsAt(
     vault: Vault,
     path: string,
     fingerprintIgnored: readonly string[],

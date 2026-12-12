@@ -12,7 +12,7 @@ import {
     withoutGoneCards
 } from './canvas.ts'
 import type { CanvasContext } from './canvas.ts'
-import { linksOf } from './links.ts'
+import { linksOf, linksOfPaths } from './links.ts'
 import type { CanonicalValue } from './canonical.ts'
 import {
     CONFIGURATION_FILE,
@@ -88,7 +88,7 @@ import type {
     Sealer,
     Verified
 } from './ports.ts'
-import { computeQueue, movedEntry, noteTypesOf, shownQueue } from './queue.ts'
+import { computeQueue, movedEntry, noteFactsAt, noteTypesOf, shownQueue } from './queue.ts'
 import type { GuardedEntry, Move, ProgressListener, PublicationQueue, Scan } from './queue.ts'
 import { foldMoves, movedFolder, parseMarkers, readJournals, RENAMES_FILE } from './renames.ts'
 import {
@@ -101,8 +101,8 @@ import {
 } from './seal.ts'
 import type { ConfigurationFolders, StoreDifference } from './seal.ts'
 import { parseWithdrawn, WITHDRAWN_FILE, withdrawnKeys, withdrawnText } from './withdrawn.ts'
-import { lastLists, statusOfLists, StoredState } from './stored-state.ts'
-import type { CheckRecords } from './stored-state.ts'
+import { lastLists, noteFactsOf, statusOfLists, StoredState } from './stored-state.ts'
+import type { CheckRecords, NoteFacts } from './stored-state.ts'
 import type { JournalState } from './renames.ts'
 import { FACES, isCanonicalTime, isOneLine } from './run.ts'
 import type { Face } from './run.ts'
@@ -328,10 +328,12 @@ export interface StateOptions {
      */
     readonly stored?: StoredState | 'none'
     /**
-     * The file records of a click on Publish (issue 232, item 4b): from the
-     * index of facts of the plugin, for the content store and the list of
-     * the fingerprint that the run reads. `undefined` from it: the records
-     * of the stored state.
+     * The file records of a click on Publish (issue 232, item 4b), and of the
+     * lists after a change of a setting (issue 220): from the index of facts
+     * of the plugin, for the content store and the list of the fingerprint
+     * that the run reads. `undefined` from it: the records of the stored
+     * state. A status with them writes no stored state: it is no check of
+     * the disk.
      */
     readonly records?: (
         origin: string,
@@ -768,7 +770,7 @@ export interface StatusOptions extends StateOptions {
  */
 export async function statusWithEdits(given: Device, options: StatusOptions = {}): Promise<Status> {
     const device = forRun(given)
-    const { progress, settings } = options
+    const { progress, settings, records } = options
     const stopped = async (): Promise<void> => {
         if ((await readJournal(device))?.step === 'write') {
             throw new Error(
@@ -782,6 +784,7 @@ export async function statusWithEdits(given: Device, options: StatusOptions = {}
         const state = await readState(device, verified ?? 'none', {
             ...(progress === undefined ? {} : { progress }),
             ...(settings === undefined ? {} : { settings }),
+            ...(records === undefined ? {} : { records }),
             stored:
                 options.stored ?? (await StoredState.open(device, options.full === true)) ?? 'none'
         })
@@ -794,6 +797,11 @@ export async function statusWithEdits(given: Device, options: StatusOptions = {}
         // A full check here clears nothing: it holds no lock. It reads every
         // file, and its write replaces the file records.
         const { status, state } = await queueOf(undefined)
+        // The lists from the records of the index of facts (issue 220) are
+        // no check of the disk: the stored state of the last check stays.
+        if (records !== undefined) {
+            return status
+        }
         // The stored state is written with the lock of a check (R121). This
         // check read the copy without it: it writes the file records and the
         // lists only when it takes the lock and the copy is still at the
@@ -3942,15 +3950,27 @@ interface EditContext {
     readonly scans?: EditScans
 }
 
-/** What a caller of an edit can give its scans: the listener of their progress (issue 207). */
+/**
+ * What a caller of an edit can give its scans: the listener of their progress
+ * (issue 207), and the file records of the index of facts of the plugin
+ * (issue 220).
+ */
 export interface EditOptions {
     readonly progress?: ProgressListener
+    /**
+     * The file records of the index of facts of the plugin (issue 220): for
+     * the content store and the list of the fingerprint that the edit reads,
+     * as for a click on Publish (`records` of `StateOptions`). `undefined`
+     * from it: the records of the stored state.
+     */
+    readonly records?: NonNullable<StateOptions['records']>
 }
 
 function scansOf(verified: Verified, options: EditOptions): EditScans {
     return {
         verified,
-        ...(options.progress === undefined ? {} : { progress: options.progress })
+        ...(options.progress === undefined ? {} : { progress: options.progress }),
+        ...(options.records === undefined ? {} : { records: options.records })
     }
 }
 
@@ -3964,6 +3984,8 @@ export interface EditScans {
     /** The check of the copy that the edit made: its origin, its commit and the object ids of its manifest. */
     readonly verified?: Verified
     readonly progress?: ProgressListener
+    /** The file records of the index of facts (issue 220), before the ones of the stored state. */
+    readonly records?: NonNullable<StateOptions['records']>
 }
 
 /** What the check of an edit found. */
@@ -4090,7 +4112,9 @@ async function scansOfOneRead(
     device: Device,
     log: EditsLog,
     configuration: Configuration,
-    scans: EditScans = {}
+    scans: EditScans = {},
+    /** The folder of a deny: the notes of the manifest that it covers are read from their text. */
+    covered?: string
 ): Promise<{
     readonly vault: Device['vault']
     readonly scan: (
@@ -4098,14 +4122,19 @@ async function scansOfOneRead(
         note?: NoteForm,
         ignoredPaths?: readonly string[]
     ) => Promise<Scan>
+    /** The facts of a note of the vault: from the file records, else from a read (issue 220). */
+    readonly facts: (path: string) => Promise<NoteFacts | undefined>
 }> {
     const vault = oneRead(device.vault)
     // The file records of the last check of this copy, read only (R121, issue
     // 207): a scan takes the facts of a file whose size and times did not
-    // change from them, as a check does, so it finds the same queue.
+    // change from them, as a check does, so it finds the same queue. The
+    // records of the index of facts of the plugin come first (issue 220):
+    // the facts of a note that the events of Obsidian keep, with no stat.
     const { verified, progress } = scans
     const origin = verified?.origin
     const state = origin === undefined ? undefined : await StoredState.open(device)
+    const fingerprintIgnored = configuration.fingerprintIgnoredProperties
     const journals = await readJournals(
         device.renames,
         parseMarkers(await device.store.read(RENAMES_FILE))
@@ -4118,6 +4147,38 @@ async function scansOfOneRead(
         verified?.manifestBlobs,
         state === undefined || origin === undefined ? undefined : { state, origin }
     )
+    // The entries that the folder of a deny covers, at their paths after the
+    // moves of the journals: their notes are read from their text, never
+    // taken from a record, so the entries that the deny takes away are the
+    // ones of the vault of now, also after an event that Obsidian dropped
+    // (issue 220, rule 4).
+    const coveredNotes: string[] = []
+    if (covered !== undefined) {
+        const unpublished = new Set(
+            [...manifest].filter(([, entry]) => entry.state === 'unpublished').map(([path]) => path)
+        )
+        for (const position of foldMoves(
+            manifest.keys(),
+            journals.lines,
+            unpublished
+        ).positions.values()) {
+            if (position.startsWith(`${covered}/`)) {
+                coveredNotes.push(position)
+            }
+        }
+    }
+    const recordsOf = async (): Promise<CheckRecords | undefined> => {
+        if (origin === undefined) {
+            return undefined
+        }
+        const records =
+            (await scans.records?.(origin, fingerprintIgnored)) ??
+            state?.records(origin, fingerprintIgnored)
+        for (const path of coveredNotes) {
+            records?.readFromText(path)
+        }
+        return records
+    }
     const scan = async (
         denyList: readonly string[],
         note?: NoteForm,
@@ -4131,7 +4192,7 @@ async function scansOfOneRead(
         }
         // The note read in another form never takes its stored facts: they
         // are the facts of the file (issue 207).
-        const stored = state?.records(origin ?? '', configuration.fingerprintIgnoredProperties)
+        const stored = await recordsOf()
         const records =
             stored === undefined || note === undefined ? stored : stored.readFromText(note.path)
         return await computeQueue({
@@ -4161,7 +4222,25 @@ async function scansOfOneRead(
             ...(records === undefined ? {} : { records })
         })
     }
-    return { vault, scan }
+    const facts = async (path: string): Promise<NoteFacts | undefined> => {
+        if (!isCanvasFile(path)) {
+            return await noteFactsAt(vault, path, fingerprintIgnored, await recordsOf())
+        }
+        // A canvas has no file record: its text comes from its bytes, which
+        // the vault of a change gives from the index of facts (issue 220).
+        const bytes = await vault.readBytes(path)
+        if (bytes === undefined) {
+            return undefined
+        }
+        let text: string
+        try {
+            text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+        } catch (error) {
+            throw new Error(`"${path}" is not valid UTF-8`, { cause: error })
+        }
+        return noteFactsOf(text, fingerprintIgnored)
+    }
+    return { vault, scan, facts }
 }
 
 /**
@@ -4216,7 +4295,15 @@ async function editLists(
         readonly ignoredPaths?: readonly string[]
     }
 ): Promise<{ removes: string[]; affects: string[] }> {
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
+    // The notes of the entries that a new folder of the deny list covers are read (issue 220).
+    const covered = applied.denyList.find((one) => !context.configuration.denyList.includes(one))
+    const { scan } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration,
+        context.scans,
+        covered
+    )
     const before = await scan(context.configuration.denyList)
     const after = await scan(applied.denyList, applied.note, applied.ignoredPaths)
     // An ignore guards a note or a canvas, not a file.
@@ -4242,7 +4329,7 @@ async function allowOpens(
     inside: string[]
     linkingCandidates: string[]
 }> {
-    const { vault, scan } = await scansOfOneRead(
+    const { scan, facts } = await scansOfOneRead(
         device,
         context.log,
         context.configuration,
@@ -4252,13 +4339,17 @@ async function allowOpens(
     const after = await scan(context.configuration.denyList.filter((one) => one !== folder))
     const forced = forcedRemovals(after)
     const candidates = new Set(before.queue.new)
-    /** True when the note links to a file of the folder after the allow. */
+    /**
+     * True when the note links to a file of the folder after the allow: from
+     * the link paths of its facts, which the file records give with no read
+     * of an unchanged note (issue 220).
+     */
     const linksIntoFolder = async (path: string): Promise<boolean> => {
-        const text = await vault.read(path)
-        if (text === undefined) {
+        const found = await facts(path)
+        if (found === undefined) {
             return false
         }
-        const { files } = linksOf(sourceOf(text), path, after.index, after.guarded)
+        const { files } = linksOfPaths(found.linkPaths, path, after.index, after.guarded)
         return files.some((file) => file.path.startsWith(`${folder}/`))
     }
     const opens: string[] = []

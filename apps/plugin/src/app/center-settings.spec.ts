@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { sealHead, makeMemoryStores } from '@dsebastien-website/testing'
+import { ageVault, sealHead, makeMemoryStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
+import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
     denyEntryOf,
@@ -11,7 +12,9 @@ import {
     rowFolderTitle,
     sortedForView
 } from './center.ts'
-import { NOTE, SECOND, git, setUp } from './center-test-setup.ts'
+import type { FileTree } from './fact-index.ts'
+import { NOTE, SECOND, git, renameNote, setUp, treeOf, usingDisk } from './center-test-setup.ts'
+import type { DiskUse } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the edits of the guards, the settings
 // of the content store, and the folders of a right click. It runs the operations of the logic on a
@@ -296,6 +299,190 @@ describe('the settings of the content store in the publication center (R114)', (
 
         expect(center.state.error).toBeUndefined()
         expect(center.state.settings?.denyList).toEqual(denyList)
+    }, 120_000)
+})
+
+describe('a change of the settings with no scan of the vault (issue 220)', () => {
+    const LOCKED = '90 Locked Shed'
+    const GARDEN = '10 Garden'
+    const ORCHARD = '60 Orchard'
+    const ROWS = 12
+    const TREES = 100
+    const two = (count: number): string => String(count).padStart(2, '0')
+    const rowOf = (row: number): string => `${ORCHARD}/Row ${two(row)}`
+    const nameOf = (row: number, tree: number): string =>
+        `Tree ${two(row)}-${String(tree).padStart(3, '0')}`
+    const treeAt = (row: number, tree: number): string => `${rowOf(row)}/${nameOf(row, tree)}.md`
+
+    /** Plants the invented notes of a large vault: ROWS folders of TREES notes, each linked to the next one. */
+    async function plant(vault: string): Promise<void> {
+        for (let row = 1; row <= ROWS; row += 1) {
+            await mkdir(join(vault, rowOf(row)), { recursive: true })
+            for (let tree = 1; tree <= TREES; tree += 1) {
+                await writeFile(
+                    join(vault, treeAt(row, tree)),
+                    `---\ntitle: ${nameOf(row, tree)}\n---\nAn invented tree of row ${two(row)}, next to [[${nameOf(row, tree + 1)}]].\n`
+                )
+            }
+        }
+    }
+
+    /** Past the margin of a racy time (R121): every file gets a file record, and the check fills the index of facts. */
+    async function agedCheck(vault: string, center: { check(): Promise<unknown> }): Promise<void> {
+        await ageVault(vault)
+        await Bun.sleep(RACY_MARGIN + 200)
+        await center.check()
+    }
+
+    /** How many reads, stats and listings the vault asked of the disk. */
+    const countsOf = (use: DiskUse) => ({
+        reads: use.reads.length,
+        stats: use.stats.length,
+        lists: use.lists.length
+    })
+
+    test('on a large invented vault, a deny and an allow read, stat and list no file of the vault but the notes that come back, and the lists follow the change', async () => {
+        await using stores = await makeMemoryStores()
+        const use: DiskUse = { reads: [], stats: [], lists: [] }
+        const tree: { now?: FileTree } = {}
+        const { vault, center } = await setUp(
+            stores,
+            true,
+            undefined,
+            undefined,
+            (device) => ({ ...device, vault: usingDisk(device.vault, use) }),
+            {
+                files: {
+                    stat: (path) => tree.now?.stat(path),
+                    list: (folder) => tree.now?.list(folder)
+                }
+            }
+        )
+        await plant(vault)
+        await center.check()
+        const published = [treeAt(1, 1), treeAt(1, 2)]
+        for (const path of published) {
+            center.choose((queue, choices) => toggleRow(queue, choices, path))
+        }
+        await center.publish()
+        await agedCheck(vault, center)
+        tree.now = await treeOf(vault)
+        const clear = (): void => {
+            for (const list of [use.reads, use.stats, use.lists]) {
+                list.length = 0
+            }
+        }
+        clear()
+
+        // Only the published notes that the folder holds are read, by the
+        // review and by the change: the entries that leave are the ones of
+        // the vault of now (rule 4).
+        const deny = await center.reviewSetting({ action: 'deny', path: rowOf(1) })
+        expect(deny).toMatchObject({ removes: published, affects: [] })
+        if (deny === undefined) throw new Error(center.state.error)
+        await center.changeSetting(deny)
+
+        expect(center.state.error).toBeUndefined()
+        expect([...use.reads].sort()).toEqual([...published, ...published].sort())
+        expect({ stats: use.stats.length, lists: use.lists.length }).toEqual({
+            stats: 0,
+            lists: 0
+        })
+        expect(center.state.settings?.denyList).toEqual(['80 Templates', LOCKED, rowOf(1)])
+        expect(center.state.queue?.toRemove).toEqual(published)
+        expect(center.state.queue?.new.some((path) => path.startsWith(`${rowOf(1)}/`))).toBe(false)
+
+        // The folder comes back: its notes come from the index of facts. Only
+        // the notes that join the new notes are read, after the push, for the
+        // properties that the build cannot read (issue 224).
+        clear()
+        const allow = await center.reviewSetting({ action: 'allow', path: rowOf(1) })
+        expect(allow).toMatchObject({ inside: published, opens: [] })
+        if (allow === undefined) throw new Error(center.state.error)
+        expect(countsOf(use)).toEqual({ reads: 0, stats: 0, lists: 0 })
+        await center.changeSetting(allow)
+
+        expect(center.state.error).toBeUndefined()
+        const joined = center.state.queue?.new.filter((path) => path.startsWith(`${rowOf(1)}/`))
+        expect(joined).toHaveLength(TREES - published.length)
+        expect([...use.reads].sort()).toEqual([...(joined ?? [])].sort())
+        expect({ stats: use.stats.length, lists: use.lists.length }).toEqual({
+            stats: 0,
+            lists: 0
+        })
+        expect(center.state.queue?.toRemove).toEqual([])
+
+        // A folder that no check read: only its own files are read.
+        clear()
+        const opened = await center.reviewSetting({ action: 'allow', path: LOCKED })
+        if (opened === undefined) throw new Error(center.state.error)
+        await center.changeSetting(opened)
+
+        expect(center.state.error).toBeUndefined()
+        expect(use.reads.length).toBeGreaterThan(0)
+        expect(use.reads.filter((path) => !path.startsWith(`${LOCKED}/`))).toEqual([])
+        expect({ stats: use.stats.length, lists: use.lists.length }).toEqual({
+            stats: 0,
+            lists: 0
+        })
+        expect(center.state.queue?.new.some((path) => path.startsWith(`${LOCKED}/`))).toBe(true)
+    }, 180_000)
+
+    test('the lists follow the change at once, with no check of the vault after it', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const checks = (): number =>
+            center.state.log.filter((line) => line.text.startsWith('Check started')).length
+        const before = checks()
+
+        const review = await center.reviewSetting({ action: 'deny', path: GARDEN })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(checks()).toBe(before)
+        expect(center.state.queue?.toRemove).toEqual([NOTE])
+        expect(center.state.queue?.new.some((path) => path.startsWith(`${GARDEN}/`))).toBe(false)
+    }, 120_000)
+
+    test('the notes of the entries that a deny covers are read from the disk: an edit whose event Obsidian dropped counts (rule 4)', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+        await agedCheck(vault, center)
+        // Obsidian drops the event of the edit: the index still has the note without the property.
+        const text = await Bun.file(join(vault, SECOND)).text()
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
+
+        const review = await center.reviewSetting({ action: 'deny', path: GARDEN })
+
+        // The ignore property takes the note away already: the deny takes the other one.
+        expect(review).toMatchObject({ removes: [NOTE], affects: [] })
+    }, 120_000)
+
+    test('a published note that a rename moved into the folder leaves with the deny (rule 4)', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const moved = '20 Library/Frost dates explained.md'
+        await renameNote(vault, center, NOTE, moved)
+
+        const review = await center.reviewSetting({ action: 'deny', path: '20 Library' })
+        expect(review).toMatchObject({ removes: [NOTE], affects: [] })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+
+        expect(center.state.error).toBeUndefined()
+        // The entry leaves from its path in the content store.
+        expect(center.state.queue?.toRemove).toEqual([NOTE])
     }, 120_000)
 })
 

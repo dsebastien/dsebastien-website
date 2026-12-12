@@ -24,7 +24,8 @@ import type {
 } from '../publishing/deploy.ts'
 import { PublicationCenter } from './center.ts'
 import type { CenterHost, FileStat } from './center.ts'
-import type { Device } from '../publishing/ports.ts'
+import type { FileTree, IndexStat } from './fact-index.ts'
+import type { Device, Vault, VaultEntry } from '../publishing/ports.ts'
 
 // The set-up of the tests of the controller of the publication center (issue
 // 39, R67), shared by its spec files (issue 247): `center-<topic>.spec.ts`.
@@ -533,3 +534,69 @@ export async function pending(later: { pending: (() => void) | undefined }): Pro
 
 export const mainOf = (stores: TestStores) =>
     git('--git-dir', stores.contentStore, 'rev-parse', 'main')
+
+/** The file tree of Obsidian for a test: the files and the folders of the vault as they are now, but the hidden ones. */
+export async function treeOf(vault: string): Promise<FileTree> {
+    const files = new Map<string, IndexStat>()
+    const folders = new Map<string, VaultEntry[]>()
+    const walk = async (folder: string): Promise<void> => {
+        const entries: VaultEntry[] = []
+        for (const entry of await readdir(join(vault, folder), { withFileTypes: true })) {
+            if (entry.name.startsWith('.')) {
+                continue
+            }
+            const path = folder === '' ? entry.name : `${folder}/${entry.name}`
+            if (entry.isDirectory()) {
+                entries.push({ name: entry.name, kind: 'folder' })
+                await walk(path)
+            } else {
+                const facts = await stat(join(vault, path))
+                entries.push({ name: entry.name, kind: 'file' })
+                files.set(path, { size: facts.size, mtime: facts.mtimeMs })
+            }
+        }
+        folders.set(folder, entries)
+    }
+    await walk('')
+    return { stat: (path) => files.get(path), list: (folder) => folders.get(folder) }
+}
+
+/** What the vault of a device asked of the disk (issue 220): the files read, the files whose stat it took, and the folders listed. */
+export interface DiskUse {
+    readonly reads: string[]
+    readonly stats: string[]
+    readonly lists: string[]
+}
+
+/** A vault that records in `use` each read of a file, each stat of a file and each listing of a folder. */
+export function usingDisk(vault: Vault, use: DiskUse): Vault {
+    const stat = vault.stat?.bind(vault)
+    return {
+        ...vault,
+        read: async (path) => {
+            use.reads.push(path)
+            return await vault.read(path)
+        },
+        readBytes: async (path) => {
+            use.reads.push(path)
+            return await vault.readBytes(path)
+        },
+        list: async (folder) => {
+            use.lists.push(folder)
+            return await vault.list(folder)
+        },
+        listNames: async (folder) => {
+            use.lists.push(folder)
+            return await vault.listNames(folder)
+        },
+        ...(stat === undefined
+            ? {}
+            : {
+                  stat: async (path: string) => {
+                      use.stats.push(path)
+                      return await stat(path)
+                  }
+              }),
+        forRun: () => usingDisk(vault.forRun(), use)
+    }
+}
