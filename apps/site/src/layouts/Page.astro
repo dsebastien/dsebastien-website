@@ -176,7 +176,11 @@ const pageParts = partsAttribute([
         <a class='skip-link' href={`#${MAIN_ID}`}>
             Skip to the content
         </a>
-        <Header modeSwitch={!scriptless} reader={reader} here={here} />
+        <Header
+            modeSwitch={!scriptless}
+            reader={reader}
+            {...(here === undefined ? {} : { here })}
+        />
         <main
             id={MAIN_ID}
             class:list={['flex-1', !bare && 'mx-auto w-full max-w-7xl px-4 py-10 sm:px-6']}
