@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { errorFormat, errorText } from './errors.ts'
+import { errorFormat, errorText, suffixFormat } from './errors.ts'
 
 // The form of an error answer (NAV-21, decision R64): an agent that asks for
 // the Markdown form gets a short text, a browser gets the page.
@@ -126,6 +126,28 @@ describe('form of an error answer', () => {
         ['a Markdown path, asked as HTML', '/-/md/Nothing.md', 'text/html', 'markdown']
     ] as const)('%s', (_name, path, accept, format) => {
         expect(errorFormat(path, accept)).toBe(format)
+    })
+})
+
+// Issue 217: the form at the address of a note with `.md` at its end. The
+// suffix is the wish for Markdown: only a request that asks for HTML first
+// (HTML with a weight at least the weight of Markdown) keeps the redirect.
+describe('form at an address with .md at its end', () => {
+    test.each([
+        ['no Accept header', null, 'markdown'],
+        ['any type', '*/*', 'markdown'],
+        ['any text', 'text/*', 'markdown'],
+        ['Markdown alone', 'text/markdown', 'markdown'],
+        ['an unreadable weight on HTML', 'text/html;q=2', 'markdown'],
+        ['HTML refused', 'text/html;q=0', 'markdown'],
+        ['the header of a browser', 'text/html,application/xhtml+xml,*/*;q=0.8', 'html'],
+        ['XHTML alone', 'application/xhtml+xml', 'html'],
+        ['HTML before Markdown', 'text/html, text/markdown;q=0.5', 'html'],
+        ['HTML and Markdown with the same weight', 'text/html, text/markdown', 'html'],
+        ['Markdown before HTML', 'text/html;q=0.8, text/markdown;q=0.9', 'markdown'],
+        ['Markdown refused', 'text/markdown;q=0, */*', 'html']
+    ] as const)('is %s: %s', (_name, accept, form) => {
+        expect(suffixFormat(accept)).toBe(form)
     })
 })
 

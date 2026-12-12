@@ -326,8 +326,22 @@
             "cacheControl": "public, max-age=3600"
         },
         {
-            "name": "a Markdown suffix",
+            "name": "a Markdown suffix with no Accept header gets the cleaned note (issue 217)",
             "request": "/Welcome.md",
+            "status": 200,
+            "file": "markdown:Welcome.md"
+        },
+        {
+            "name": "a Markdown suffix asked with any type gets the cleaned note",
+            "request": "/Welcome.md",
+            "accept": "*/*",
+            "status": 200,
+            "file": "markdown:Welcome.md"
+        },
+        {
+            "name": "a Markdown suffix asked with HTML and Markdown of one weight stays a redirect",
+            "request": "/Welcome.md",
+            "accept": "text/html, text/markdown",
             "status": 301,
             "location": "/Welcome",
             "cacheControl": "public, max-age=3600"

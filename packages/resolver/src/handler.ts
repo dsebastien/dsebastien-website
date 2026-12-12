@@ -1,4 +1,4 @@
-import { errorFormat, errorText, type ErrorStatus } from './errors.ts'
+import { errorFormat, errorText, suffixFormat, type ErrorStatus } from './errors.ts'
 import {
     CANVAS_EXTENSION,
     contentDisposition,
@@ -728,13 +728,13 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
             }
             case 'redirect': {
                 // `<address>.md` of a note or a canvas (issue 217): the
-                // Markdown of the note for a request that asks for Markdown
-                // (the rules of URL-11), else the redirect to its page (R47), which
+                // Markdown of the note for a request that does not ask for
+                // HTML first (`suffixFormat()`), else the redirect to its page (R47), which
                 // varies with the header too (URL-11).
                 const base = noteAddressOf(pathname)
                 const note = base === undefined ? undefined : await lookup(base, '')
                 if (base !== undefined && note?.kind === 'page' && note.note === true) {
-                    if (format === 'markdown') {
+                    if (suffixFormat(request.headers.get('accept')) === 'markdown') {
                         return await answer(request, base, '', origin, 'markdown')
                     }
                     return new Response(null, {

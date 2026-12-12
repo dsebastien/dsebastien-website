@@ -143,6 +143,36 @@ export function errorFormat(path: string, accept: string | null): 'html' | 'mark
 }
 
 /**
+ * The form of the answer at a note address with `.md` at its end (issue 217):
+ * `html` (the redirect to the page, R47) only when the request asks for HTML
+ * first, `markdown` for any other request, also with no `Accept` header or
+ * with `*` as its only wish: the suffix is the wish for Markdown, as in the
+ * llms.txt convention. A request asks for HTML first when its header names
+ * `text/html` or `application/xhtml+xml` with a weight above 0 and not below
+ * the weight of the Markdown that it names (0 when it names none), or when it
+ * refuses Markdown (weight 0). A tie goes to HTML here, unlike `errorFormat()`.
+ */
+export function suffixFormat(accept: string | null): 'html' | 'markdown' {
+    if (accept === null) {
+        return 'markdown'
+    }
+    const ranges = rangesOf(accept)
+    const named = MARKDOWN_TYPES.map((type) => rangeOf(ranges, type)).find(
+        (range) => range?.exact === true
+    )
+    if (named?.weight === 0) {
+        return 'html'
+    }
+    const html = Math.max(
+        ...['text/html', 'application/xhtml+xml'].map((type) => {
+            const range = rangeOf(ranges, type)
+            return range?.exact === true ? range.weight : 0
+        })
+    )
+    return html > 0 && html >= (named?.weight ?? 0) ? 'html' : 'markdown'
+}
+
+/**
  * An absolute address of the site as a Markdown link: an agent that reads
  * the text has no base address. A canonical path keeps `(`, `)`, `*` and `_`
  * as they are (`canonicalPath()`), so the destination is written between

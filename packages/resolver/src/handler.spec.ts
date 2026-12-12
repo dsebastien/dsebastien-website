@@ -701,9 +701,9 @@ describe('the address of a note with .md at its end', () => {
     const ask = (path: string, headers: Record<string, string> = {}): Promise<Response> =>
         get(path, headers, { map: suffixMap })
 
-    test('gives the Markdown of the note to a client that asks for Markdown', async () => {
+    test('gives the Markdown of the note to a client that does not ask for HTML first', async () => {
         const plain = await (await ask('/-/md/10+Garden/Compost+basics.md')).text()
-        for (const headers of [MARKDOWN, { accept: 'text/markdown, text/html;q=0.9' }]) {
+        for (const headers of [MARKDOWN, { accept: '*/*' }, {}, { accept: 'text/*' }]) {
             const response = await ask('/10+Garden/Compost+basics.md', headers)
             expect(response.status).toBe(200)
             expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
@@ -730,9 +730,10 @@ describe('the address of a note with .md at its end', () => {
         expect(await statusOf('text/html;q=0.8, text/markdown;q=0.9')).toBe(200)
         expect(await statusOf('text/markdown;q=0.5, text/html')).toBe(301)
         expect(await statusOf('text/markdown;q=0, */*')).toBe(301)
-        // The rules of the canonical URL (URL-11): no Accept header and `*/*` ask for no Markdown.
-        expect(await statusOf('*/*')).toBe(301)
-        expect((await ask('/Welcome.md')).status).toBe(301)
+        // Only HTML first keeps the redirect: a tie goes to HTML, `*/*` and no header do not.
+        expect(await statusOf('text/html, text/markdown')).toBe(301)
+        expect(await statusOf('*/*')).toBe(200)
+        expect((await ask('/Welcome.md')).status).toBe(200)
     })
 
     test('gives the Markdown of a canvas', async () => {
