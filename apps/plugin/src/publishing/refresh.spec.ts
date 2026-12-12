@@ -5,11 +5,12 @@ import {
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    memoryGit,
     sealHead,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import type { Device, ListRefresh, RefreshResult, Vault } from './ports.ts'
 import { outcomeOfPlan } from './mcp.ts'
 import { plan, publish, unpublish } from './tool.ts'
@@ -37,9 +38,12 @@ async function denyAlso(copy: string, folder: string): Promise<void> {
         ['commit', '--quiet', '--message', 'Deny one more folder'],
         ['push', '--quiet', 'origin', 'HEAD:main']
     ]) {
-        const child = Bun.spawn(['git', ...args], { cwd: copy, env: gitEnvironment() })
-        if ((await child.exited) !== 0) {
-            throw new Error(`git ${args.join(' ')} failed`)
+        // A copy in memory answers as git (issue 247).
+        if ((await memoryGit(['-C', copy, ...args])) === undefined) {
+            const child = Bun.spawn(['git', ...args], { cwd: copy, env: gitEnvironment() })
+            if ((await child.exited) !== 0) {
+                throw new Error(`git ${args.join(' ')} failed`)
+            }
         }
         if (args[0] === 'commit') {
             // Sealed, as a commit of the tool of that device (R104).
@@ -114,7 +118,7 @@ async function setUp(
         }
     }
     const device = {
-        ...nodeDevice({ vault, contentStore: copy, attachmentStorage: stores.attachmentStorage }),
+        ...testDevice({ vault, contentStore: copy, attachmentStorage: stores.attachmentStorage }),
         lists
     }
     return { vault, copy, device, calls }
@@ -122,7 +126,7 @@ async function setUp(
 
 describe('the refresh of the frozen lists before a plan', () => {
     test('asks the serializer for the notes of the plan with a list to refresh only', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
 
         await plan(device, { include: [PLAIN, FROZEN, LIVE] })
@@ -131,7 +135,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('the plan holds the refreshed text, and the publication publishes it (TEST-22)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, copy } = await setUp(stores)
 
         const planned = await plan(device, { include: [FROZEN] })
@@ -143,7 +147,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('the publication does not refresh again: the plan is not stale', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
 
         const planned = await plan(device, { include: [FROZEN] })
@@ -153,7 +157,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('a refresh that wrote nothing gives the plan of the same id', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores, () => 'unchanged')
 
         // The reads of the vault tell that the plan was not computed again
@@ -171,7 +175,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('a note that the serializer did not refresh is marked, with the reason', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores, (path) => (path === FROZEN ? 'failed' : 'updated'))
 
         const planned = await plan(device, { include: [FROZEN, LIVE] })
@@ -200,7 +204,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('a device without a serializer says that this face refreshes no list', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const { lists: _lists, ...withoutLists } = device
 
@@ -212,7 +216,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('a plan with no note to publish or update asks no refresh', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
 
         await plan(device, { include: [] })
@@ -221,7 +225,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('an unpublish asks no refresh', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
         const first = await plan(device, { include: [PLAIN] })
         await publish(device, first.id, RUN)
@@ -233,7 +237,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('a published note that comes under a guard is never asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, vault, calls } = await setUp(stores)
         const first = await plan(device, { include: [FROZEN] })
         await publish(device, first.id, RUN)
@@ -248,7 +252,7 @@ describe('the refresh of the frozen lists before a plan', () => {
     })
 
     test('without a serializer, every note with a list to refresh is marked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const { lists: _lists, ...withoutLists } = device
 
@@ -261,7 +265,7 @@ describe('the refresh of the frozen lists before a plan', () => {
 
 describe('the refresh before a plan and the files of the deny list (R72)', () => {
     test('a note whose path Obsidian gives to a file of the deny list is never asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, vault, copy, calls } = await setUp(stores)
         const twin = 'My Private/Frozen copy.md'
         const text = await readFile(join(vault, FROZEN), 'utf8')

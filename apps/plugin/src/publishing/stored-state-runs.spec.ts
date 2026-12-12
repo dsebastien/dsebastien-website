@@ -16,13 +16,15 @@ import {
     FIXTURE_NOTE_TYPES,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    memoryGit,
     sealHead,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
 import { toCanonicalJson } from './canonical.ts'
 import type { CanonicalValue } from './canonical.ts'
-import { fileNoteTypes, nodeDevice } from './node/device.ts'
+import { fileNoteTypes } from './node/device.ts'
 import { compareCodePoints } from './order.ts'
 import type { Device, FileStat, LocalStore, Vault } from './ports.ts'
 import type { Progress } from './queue.ts'
@@ -84,6 +86,10 @@ interface World {
 }
 
 async function git(...args: string[]): Promise<void> {
+    // A copy or a content store in memory answers as git (issue 247).
+    if ((await memoryGit(args)) !== undefined) {
+        return
+    }
     const child = Bun.spawn(['git', ...args], { env: gitEnvironment(), stdout: 'ignore' })
     expect(await child.exited).toBe(0)
 }
@@ -98,7 +104,7 @@ function withoutState(local: LocalStore): LocalStore {
 async function worldOf(stores: TestStores): Promise<World> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
-    const device = nodeDevice({
+    const device = testDevice({
         vault,
         contentStore: copy,
         attachmentStorage: stores.attachmentStorage,
@@ -447,8 +453,8 @@ describe('the stored state of a check (issue 151, R121)', () => {
     test.each([1, 2, 3, 4])(
         'seed %d: status, plan and publish are the same with the stored state and without',
         async (seed) => {
-            await using storesOne = await makeTestStores()
-            await using storesTwo = await makeTestStores()
+            await using storesOne = await makeMemoryStores()
+            await using storesTwo = await makeMemoryStores()
             const one = await worldOf(storesOne)
             const two = await worldOf(storesTwo)
             await pastTheMargin()
@@ -495,7 +501,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
         const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
         const CANVAS = '50 Field guide/Bed layout.canvas'
         const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         await pastTheMargin()
         await check(world.stored)
@@ -589,7 +595,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
     }, 120_000)
 
     test('an edit that keeps the size and the time of a published note and adds the ignore property is a forced removal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Compost basics.md'
         await pastTheMargin()
@@ -615,7 +621,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
     }, 120_000)
 
     test('a swap of two notes of one size and one time, and a copy that keeps the times, are read again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const [one, two, three] = [
             '10 Garden/Twin A.md',
@@ -655,7 +661,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
     }, 120_000)
 
     test('a plan takes the guard of a note from its full read, also when a file record says otherwise: a new note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Compost basics.md'
         await pastTheMargin()
@@ -677,7 +683,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
     }, 120_000)
 
     test('a plan takes the guard of a note from its full read, also when a file record says otherwise: a published note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Compost basics.md'
         await pastTheMargin()
@@ -711,7 +717,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
 
     // A change of updated alone is no change (issue 230): the note is in no list.
     test('a change of updated alone reads one note and lists it as unchanged; a change of the list of the fingerprint reads every note (R108)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Frost dates explained.md'
         await pastTheMargin()
@@ -757,7 +763,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
     // Issue 239: the correction after a push writes a note only when its text
     // changes, also when a file record says that the property is not set.
     test('the correction after a push does not write a published note whose text it would not change', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Frost dates explained.md'
         const other = '10 Garden/Compost basics.md'
