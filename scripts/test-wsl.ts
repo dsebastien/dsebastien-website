@@ -15,7 +15,9 @@ import { changedFiles, selectSpecs, workingTree } from './affected-specs.ts'
 //     bun run test:wsl --affected [<base>]       (the specs of `bun run test:affected`)
 //     bun run test:wsl --setup                   (the set-up alone)
 //
-// Other arguments that start with `-` go to `bun test`. The first run sets up
+// Other arguments that start with `-` go to the runner of `bun run test`
+// (`scripts/test.ts`): `--jobs N`, `--shard i/n`, the flags of `bun test`. The
+// specs run in several processes at the same time. The first run sets up
 // the folder `~/.dsebastien-website-tests` of WSL: the Bun of `packageManager`
 // and the Node of `.nvmrc`, in that folder (no sudo, the Bun of the WSL user
 // stays as it is), and the clone. A run installs the dependencies again only
@@ -78,6 +80,9 @@ function request(args: readonly string[]): Request {
             )
             if (!selection.everything)
                 testArgs.push(...[...selection.specs.keys()].map((s) => `./${s}`))
+        } else if (arg === '--jobs' || arg === '--shard') {
+            testArgs.push(arg, args[at + 1] ?? '')
+            at += 1
         } else if (arg.startsWith('-')) {
             testArgs.push(arg)
         } else {
@@ -252,7 +257,7 @@ async function main(): Promise<number> {
     if (process.platform !== 'win32') {
         if (setup) return 0
         process.stdout.write('test:wsl: not Windows, the specs run on this machine.\n')
-        const child = Bun.spawn([process.execPath, 'test', '--isolate', ...testArgs], {
+        const child = Bun.spawn([process.execPath, 'scripts/test.ts', ...testArgs], {
             cwd: ROOT,
             stdio: ['inherit', 'inherit', 'inherit']
         })

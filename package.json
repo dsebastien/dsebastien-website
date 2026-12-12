@@ -25,7 +25,7 @@
         "lint:fix": "eslint . --fix",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
-        "test": "bun test --isolate",
+        "test": "bun scripts/test.ts",
         "test:watch": "bun test --isolate --watch",
         "test:affected": "bun scripts/test-affected.ts",
         "test:wsl": "bun scripts/test-wsl.ts",
