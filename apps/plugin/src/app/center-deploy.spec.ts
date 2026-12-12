@@ -3,11 +3,12 @@ import {
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     makeContentStoreCopy,
-    makeTestStores
+    makeMemoryStores,
+    testDevice
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { NO_CHOICES, toggleRow, REMOVAL_FAILED } from '../publishing/center.ts'
-import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
+import { fileNoteTypes } from '../publishing/node/device.ts'
 import {
     deploymentText,
     lastText,
@@ -55,13 +56,13 @@ import {
 
 // The controller of the publication center (issue 39, R67): the deploy after a push, its progress,
 // its queue and its Stop, and its plain lines. It runs the operations of the logic on a device
-// with a real git content store (`makeTestStores()`): a copy of the fixture vault, a copy of the
-// content store and an attachment storage made for the test. The set-up is in `center-test-
-// setup.ts`.
+// with the content store in memory (`makeMemoryStores()`, issue 247): a copy of the fixture vault,
+// a copy of the content store and an attachment storage made for the test. The set-up is in
+// `center-test-setup.ts`.
 
 describe('the deploy starts at the push (issue 231)', () => {
     test('a publication deploys at its push, while the check after the run still runs', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const hold = holdingAfterPush()
@@ -84,7 +85,7 @@ describe('the deploy starts at the push (issue 231)', () => {
     }, 60_000)
 
     test('a takedown deploys at its push, with --takedown', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const hold = holdingAfterPush()
         const { center } = await setUp(stores, true, fake.deploy, undefined, hold.wrap)
@@ -108,7 +109,7 @@ describe('the deploy starts at the push (issue 231)', () => {
     }, 60_000)
 
     test('an agent publication deploys at its push, and gets the report of a deploy that started', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const hold = holdingAfterPush()
@@ -152,7 +153,7 @@ describe('the progress of a deploy in the center (issue 231)', () => {
         record: ReturnType<typeof memoryRecord>
         timer: ReturnType<typeof timers>
     }> {
-        const stores = await makeTestStores()
+        const stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const record = memoryRecord()
@@ -230,7 +231,7 @@ describe('the progress of a deploy in the center (issue 231)', () => {
     }, 60_000)
 
     test('the deploy of a removal stops as any deploy (decision of the author, issue 224)', async () => {
-        const stores = await makeTestStores()
+        const stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const record = memoryRecord()
@@ -267,7 +268,7 @@ describe('the progress of a deploy in the center (issue 231)', () => {
     }, 60_000)
 
     test('after a reload the center follows the deploy that still runs from the progress file, and Stop works', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const record = memoryRecord()
         record.alive = true
         record.text = building(100)
@@ -301,7 +302,7 @@ describe('the progress of a deploy in the center (issue 231)', () => {
     }, 60_000)
 
     test('a deploy that is not asked again after a reload leaves the center as it was when none runs', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const record = memoryRecord()
         const { center } = await setUp(stores, true, undefined, undefined, undefined, {
             record: () => record,
@@ -332,7 +333,7 @@ describe('the render of the progress of a deploy (issue 231)', () => {
 
 describe('"This publication" and the write timings (issue 231)', () => {
     test('one row per ticked note: waiting, then saved at the push, then online together at the end of the deploy', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const hold = holdingAfterPush()
@@ -359,7 +360,7 @@ describe('"This publication" and the write timings (issue 231)', () => {
     }, 60_000)
 
     test('a failed deploy leaves the rows saved, and the status asks for attention until the center is opened', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy((kind) => reportOfRun(1, 'broken\n', kind))
         const { center } = await setUp(stores, true, fake.deploy)
         await center.check()
@@ -374,7 +375,7 @@ describe('"This publication" and the write timings (issue 231)', () => {
     }, 60_000)
 
     test('the timing table of a write goes to the console with the git steps and the steps of the center', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
             const { center } = await setUp(stores, true, undefined, undefined, undefined, {
@@ -406,7 +407,7 @@ describe('"This publication" and the write timings (issue 231)', () => {
 
 describe('a push during a deploy (issue 231)', () => {
     test('an edit of the guards that pushes during the deploy of a takedown gets one more deploy, and the first one shows no failure', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let calls = -1
         // The first deploy after the publication fails when it ends: the copy moved under it.
         const fake = fakeDeploy((kind) => {
@@ -493,7 +494,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }
 
     test('a publication while a deploy of an earlier load runs waits for its end, then one deploy follows', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, fake, record, timer } = await following(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -513,7 +514,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }, 60_000)
 
     test('an edit of the guards while a deploy of an earlier load runs gets one deploy after it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, fake, record, timer } = await following(stores)
         await center.check()
 
@@ -528,7 +529,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }, 60_000)
 
     test('a deploy of an earlier load that fails asks for attention, with its line', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, record, timer } = await following(stores)
 
         const console = spyOn(globalThis.console, 'warn').mockImplementation(() => undefined)
@@ -561,7 +562,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }, 60_000)
 
     test('a deploy of an earlier load that the author stopped keeps the Stop line', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, record, timer } = await following(stores)
 
         expect(center.stopDeploy()).toBe(true)
@@ -574,7 +575,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }, 60_000)
 
     test('the late force of a Stop never reaches the deploy that follows the stopped one', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const signals: AbortSignal[] = []
         const ends: ((deployment: Deployment) => void)[] = []
         const deploy = (_kind: DeployKind, signal: AbortSignal): Promise<Deployment> => {
@@ -612,7 +613,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }, 60_000)
 
     test('Stop also drops the deploy that waits, when it holds no takedown, and its line stays', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const runs: DeployKind[] = []
         const deploy = (kind: DeployKind, signal: AbortSignal): Promise<Deployment> => {
             runs.push(kind)
@@ -638,7 +639,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
     }, 60_000)
 
     test('the rows of a publication turn online only with the deploy that holds their push', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const { center } = await setUp(stores, true, fake.deploy)
@@ -666,7 +667,7 @@ describe('the queue of the deploys, the Stop and the rows (review of issue 231)'
 
 describe('the deploy after a push (issue 32, PUB-42)', () => {
     test('a publication deploys after its push, and the center stays usable while it runs', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const { center } = await setUp(stores, true, fake.deploy)
@@ -695,7 +696,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a failed deploy never turns the publication into a failure', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy((push) => reportOfRun(1, 'error: the build broke\n', push))
         const { center } = await setUp(stores, true, fake.deploy)
         await center.check()
@@ -717,7 +718,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a missing setting deploys nothing and says which one, after the push', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy((kind) =>
             reportOfNothing('nothing was deployed: the folder of the site code is not set', kind)
         )
@@ -736,7 +737,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a takedown never waits for a deploy, and its deploy follows with --takedown', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const { center } = await setUp(stores, true, fake.deploy)
@@ -761,7 +762,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a takedown writes its entry before its push, holds its commit after it, and shows that it waits', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const marker = memoryMarker()
@@ -786,7 +787,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a takedown that pushed nothing removes its entry', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const marker = memoryMarker()
         const { center, copy } = await setUp(stores, true, fakeDeploy(live).deploy, () => marker)
         await center.check()
@@ -801,7 +802,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('the author stops a deploy, and the deploy of a removal that waits goes too (issue 224)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const runs: DeployKind[] = []
         // A deploy that runs until it is stopped, then one that ends at once.
         const deploy = (kind: DeployKind, signal: AbortSignal): Promise<Deployment> => {
@@ -833,7 +834,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('the deploy tool asks for --takedown when the agent does', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { center } = await setUp(stores, true, fake.deploy)
 
@@ -843,13 +844,13 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a run that fails after its push still deploys, and says that the push happened', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const vault = await copyFixtureVault(stores)
         const copy = await makeContentStoreCopy(stores)
         const fake = fakeDeploy(live)
         // The end of the run fails: the journal of a run that pushed stays.
         const broken = (): Device => {
-            const device = nodeDevice({
+            const device = testDevice({
                 vault,
                 contentStore: copy,
                 attachmentStorage: stores.attachmentStorage,
@@ -884,7 +885,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('a publication that stops before its push deploys nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { center } = await setUp(stores, true, fake.deploy)
 
@@ -896,7 +897,7 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
     }, 60_000)
 
     test('an agent gets the report of a deploy that started with its publication, and never waits for the build', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const { center } = await setUp(stores, true, fake.deploy)
@@ -1013,7 +1014,7 @@ describe('rule 23: no internal term in the deploy lines of the center (issue 224
     })
 
     test('the log of the center gets the plain line of a failed deploy, and the console its detail', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const raw = 'bun run build:site ended with the code 1'
         const fake = fakeDeploy((kind) => reportOfStartError(raw, kind))
         const { center } = await setUp(stores, true, fake.deploy)
@@ -1060,7 +1061,7 @@ describe('rule 23: no internal term in the deploy lines of the center (issue 224
     })
 
     test('a pull that fails with a technical message shows one plain line, and the console the detail', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const raw = 'git pull --ff-only origin main failed: fatal: refusing to merge'
         const { center } = await setUp(stores, true, undefined, undefined, undefined, {
             pull: () => Promise.reject(new Error(raw))

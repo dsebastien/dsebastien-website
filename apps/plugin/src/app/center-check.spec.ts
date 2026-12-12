@@ -1,10 +1,15 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { mkdir, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { FIXTURE_NOTE_TYPES, makeTestStores, rejectionOf } from '@dsebastien-website/testing'
+import {
+    FIXTURE_NOTE_TYPES,
+    rejectionOf,
+    makeMemoryStores,
+    testDevice
+} from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { NO_CHOICES, toggleRow } from '../publishing/center.ts'
-import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
+import { fileNoteTypes } from '../publishing/node/device.ts'
 import { onlyProgressChanged, NOT_READY_RETRY } from './center.ts'
 import type { CenterHost, CheckProgress, PublicationCenter } from './center.ts'
 import { LONG_WAIT_MINUTES, PUBLICATION_WAITS } from './messages.ts'
@@ -15,13 +20,13 @@ import { NOTE, planOfAgent, setUp, countsOf } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): a check: its steps, its pace, its
 // lists, the lock, the settings of the device, and the wait while Obsidian indexes the notes. It
-// runs the operations of the logic on a device with a real git content store (`makeTestStores()`):
-// a copy of the fixture vault, a copy of the content store and an attachment storage made for the
-// test. The set-up is in `center-test-setup.ts`.
+// runs the operations of the logic on a device with the content store in memory
+// (`makeMemoryStores()`, issue 247): a copy of the fixture vault, a copy of the content store and
+// an attachment storage made for the test. The set-up is in `center-test-setup.ts`.
 
 describe('the publication center', () => {
     test('a check fills the four lists and says when it ran', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
 
         await center.check()
@@ -39,7 +44,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check keeps the Obsidian paths of the notes: the changed ones and the twins (issue 114)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         const alone = '10 Garden/Rain\u00a0barrels.md'
         const twin = '10 Garden/Seed\u00a0trays.md'
@@ -60,7 +65,7 @@ describe('the publication center', () => {
     // The view opens again, the command runs, or the button is clicked while a
     // check runs: each one waits for that check and gets its result (issue 149).
     test('a check asked while a check runs joins it and gets its result', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores, false)
 
         const first = center.check()
@@ -76,7 +81,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check asked while a check runs adds no check of its own', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
 
         await Promise.all([center.check(), center.check(), center.check()])
@@ -89,7 +94,7 @@ describe('the publication center', () => {
     // A check of 20,000 notes takes minutes: the view shows where it is,
     // also when it opens again during the check (issue 149).
     test('a check shows its steps, the count of the notes read and when it started', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         const seen: CheckProgress[] = []
         center.subscribe(() => {
@@ -124,7 +129,7 @@ describe('the publication center', () => {
     // check makes one, with its fetch, before it reads a file of the copy
     // (issue 151).
     test('a check checks the copy once, with its fetch, before it reads the copy', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const calls: string[] = []
         const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
             ...device,
@@ -150,8 +155,8 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check gives the view at most 4 counts per second', async () => {
-        await using still = await makeTestStores()
-        await using moving = await makeTestStores()
+        await using still = await makeMemoryStores()
+        await using moving = await makeMemoryStores()
 
         // A clock that stands still: only the change of step reaches the view.
         expect(await countsOf(still, () => 0)).toEqual([0])
@@ -181,7 +186,7 @@ describe('the publication center', () => {
     })
 
     test('a check without the Starter Kit stops before it reads the vault, with its message', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const touched: string[] = []
         const counting = (vault: Vault): Vault => ({
             ...vault,
@@ -366,7 +371,7 @@ describe('the publication center', () => {
         }
 
         test('a busy answer then a good one: the check ends with no message', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, true, { readyAfterWait: true })
 
             const warnings = await quietly(() => busy.center.check())
@@ -380,7 +385,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('busy answers until the bound: the plain line with no call to action, no failure in the log, and a retry', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, later, waits } = await setUpBusy(stores, true)
 
             const warnings = await quietly(() => center.check())
@@ -399,7 +404,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('the background retry removes the line as soon as the answer comes', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, true)
             const { center, kit, later } = busy
             await quietly(() => center.check())
@@ -422,7 +427,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('a check that succeeds cancels the retry that waits', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, kit, later } = await setUpBusy(stores, true)
             await quietly(() => center.check())
             expect(later.pending).toBeDefined()
@@ -436,7 +441,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('the unload of the plugin cancels the retry that waits, and nothing is scheduled after it', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, later } = await setUpBusy(stores, true)
             await quietly(() => center.check())
 
@@ -450,7 +455,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('a check that runs while the plugin unloads schedules nothing', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, later } = await setUpBusy(stores, true)
 
             await quietly(async () => {
@@ -463,7 +468,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('a retry while another activity runs waits for its end', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, kit, later } = await setUpBusy(stores, true)
             await quietly(() => center.check())
             kit.busy = false
@@ -478,7 +483,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('no background retry while the publication center is closed', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, kit, later } = await setUpBusy(stores, true)
             await quietly(() => center.check())
             const asked = kit.asked
@@ -493,7 +498,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('a background retry keeps the error of an earlier run', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, false, {
                 pull: () => Promise.reject(new Error('the network is down'))
             })
@@ -513,7 +518,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('after a long wait, the line names the note, and the retries go on', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, true)
             const { center, later, time } = busy
             await quietly(() => center.check())
@@ -527,7 +532,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('the check after a publication that succeeded says that the publication is done', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, false)
             const { center, kit } = busy
             await center.check()
@@ -547,7 +552,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('the check after a change of the settings says that the change is done, until a new run', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, kit } = await setUpBusy(stores, false)
             await center.check()
             const review = await center.reviewSetting({ action: 'noindex', path: '10 Garden' })
@@ -565,7 +570,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('a publication waits by itself while Obsidian indexes the notes, then goes on', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, kit, later } = await setUpBusy(stores, false)
             await center.check()
             center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -591,7 +596,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('a publication that waits too long stops, names the note, and says that nothing was published', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center, kit, later, time } = await setUpBusy(stores, false)
             await center.check()
             center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -614,7 +619,7 @@ describe('the publication center', () => {
         }, 60_000)
 
         test('an agent gets the plain text and the technical details', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { center } = await setUpBusy(stores, true)
 
             let message = ''
@@ -629,7 +634,7 @@ describe('the publication center', () => {
     })
 
     test('a check whose attachment storage is missing stops before it reads the vault, and names the setting', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const missing = join(stores.root, 'no-storage')
         const touched: string[] = []
         const counting = (vault: Vault): Vault => ({
@@ -647,7 +652,7 @@ describe('the publication center', () => {
         const { center } = await setUp(stores, true, undefined, undefined, (device, vault) => ({
             ...device,
             vault: counting(device.vault),
-            attachments: nodeDevice({
+            attachments: testDevice({
                 vault,
                 contentStore: stores.contentStore,
                 attachmentStorage: missing
@@ -668,7 +673,7 @@ describe('the publication center', () => {
     // The settings tab asks for a check with the settings of now: a check
     // that runs took the device before the change (review of issue 149).
     test('a fresh check asked while a check runs waits for it, then checks again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
 
         const first = center.check()
@@ -682,7 +687,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('the end of a check tells the listeners that its progress is gone', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         // The outcome of the check comes after the end of its progress.
         const told: { activity: string; progress: boolean; outcome: boolean }[] = []
@@ -705,7 +710,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check asked when the last one is idle again is a new check', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         let next: Promise<unknown> | undefined
         center.subscribe(() => {
@@ -722,7 +727,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check while a run holds the lock fetches nothing and says why', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await setUp(stores)
         await mkdir(join(copy, '.git', 'vault-publish'), { recursive: true })
         await writeFile(join(copy, '.git', 'vault-publish', 'lock'), '{"command":"plan"}\n')
@@ -735,7 +740,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check that another activity refuses says so in its result, and leaves the error as it was', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -748,7 +753,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check that fails keeps the marks of the edits', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await setUp(stores)
         await center.check()
         center.noteChanged(NOTE)
@@ -762,7 +767,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('removes the lock that a stopped run left, then checks again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await setUp(stores)
         const lock = join(copy, '.git', 'vault-publish', 'lock')
         await mkdir(join(lock, '..'), { recursive: true })
@@ -778,7 +783,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('says what is missing when the device has no settings', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores, false)
 
         await center.check()
@@ -788,7 +793,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('marks a note that changed after the check', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -802,7 +807,7 @@ describe('the publication center', () => {
 
 describe('the size limit of an attachment in the publication center (issue 72)', () => {
     test('a plan logs one line for each note that it holds, with the file and its size', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault } = await setUp(stores)
         const VIDEO = 'Attachments/field-walk.mp4'
         const SIZE = 101 * 1024 * 1024

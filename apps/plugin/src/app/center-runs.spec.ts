@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeTestStores } from '@dsebastien-website/testing'
+import { makeMemoryStores } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { setTicks, toggleRow, REMOVAL_FAILED, toggleRemoval } from '../publishing/center.ts'
 import { deployCommandOf, reportOfNothing } from '../publishing/deploy.ts'
@@ -26,13 +26,13 @@ import type { Setup } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): one Publish for add, update and
 // remove, Cancel, the ticks made during a run, and the rows. It runs the operations of the logic
-// on a device with a real git content store (`makeTestStores()`): a copy of the fixture vault, a
-// copy of the content store and an attachment storage made for the test. The set-up is in `center-
-// test-setup.ts`.
+// on a device with the content store in memory (`makeMemoryStores()`, issue 247): a copy of the
+// fixture vault, a copy of the content store and an attachment storage made for the test. The set-
+// up is in `center-test-setup.ts`.
 
 describe('one Publish for add, update and remove (issue 224)', () => {
     test('a removal ticked from the row menu goes with the ticked notes at the click, and one deploy with the removal follows', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { copy, center } = await setUp(stores, true, fake.deploy)
         await center.check()
@@ -62,7 +62,7 @@ describe('one Publish for add, update and remove (issue 224)', () => {
     }, 60_000)
 
     test('a click with removals only removes the notes, and deploys once with the removal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { copy, center } = await setUp(stores, true, fake.deploy)
         await center.check()
@@ -84,7 +84,7 @@ describe('one Publish for add, update and remove (issue 224)', () => {
     }, 60_000)
 
     test('a changed note ticked for a removal is not updated: it leaves the site', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -107,7 +107,7 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
     const MOVED_BROKEN = '10 Garden/Frost dates moved.md'
 
     test('a check shows the note with its line, its box cannot be ticked, and a fix gives the box back', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await writeFile(join(vault, NOTE), BROKEN)
         await center.check()
@@ -128,7 +128,7 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
     }, 60_000)
 
     test('a ticked note broken and renamed after the check is left out at its new path', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -143,7 +143,7 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
     }, 60_000)
 
     test('a ticked note broken after the check is left out at the click with one plain line, and the others go', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -163,7 +163,7 @@ describe('a note whose properties the site cannot read (issue 224)', () => {
 
 describe('Cancel until the push (issue 224)', () => {
     test('a Cancel before the push leaves the copy and the site as they were, with no message, and the ticks stay', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const holder: { center?: PublicationCenter; cancels: number } = { cancels: 1 }
         const { copy, center } = await setUp(stores, true, undefined, undefined, (device) => ({
             ...device,
@@ -203,7 +203,7 @@ describe('Cancel until the push (issue 224)', () => {
     }, 60_000)
 
     test('a Cancel after the removals of the click pushed still keeps the publication part in the vault', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const holder: { center?: PublicationCenter; armed: boolean; answer?: boolean | undefined } =
             {
                 armed: false
@@ -240,7 +240,7 @@ describe('Cancel until the push (issue 224)', () => {
     }, 60_000)
 
     test('a Cancel while the push is on its way stops the deploy that follows it, with one plain line', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const holder: { center?: PublicationCenter; answer?: boolean | undefined } = {}
@@ -269,7 +269,7 @@ describe('Cancel until the push (issue 224)', () => {
     }, 60_000)
 
     test('a Cancel after the push stops the deploy', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
         const record = memoryRecord()
@@ -291,7 +291,7 @@ describe('Cancel until the push (issue 224)', () => {
 
 describe('the lists never lock (issue 224)', () => {
     test('a tick made while a publication runs goes out in a publication that follows by itself', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -314,7 +314,7 @@ describe('the lists never lock (issue 224)', () => {
     }, 60_000)
 
     test('a publication with no tick made during it is followed by nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -376,7 +376,7 @@ describe('the publication that follows a run takes only the ticks made during it
     }
 
     test('a tick during the run publishes only that note; the changed notes stay ticked for later', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center, started, during } = await duringRun(stores)
         during.act = async () => {
             await edit(vault, center)
@@ -402,7 +402,7 @@ describe('the publication that follows a run takes only the ticks made during it
     }, 60_000)
 
     test('an untick during the run starts no publication', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center, started, during } = await duringRun(stores)
         during.act = async () => {
             await edit(vault, center)
@@ -418,7 +418,7 @@ describe('the publication that follows a run takes only the ticks made during it
     }, 60_000)
 
     test('a failed run starts no publication for the ticks made during it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center, started, during } = await duringRun(stores)
         during.fails = true
         during.act = () => {
@@ -435,7 +435,7 @@ describe('the publication that follows a run takes only the ticks made during it
     }, 60_000)
 
     test('a cancelled run starts no publication for the ticks made during it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const holder: { center?: PublicationCenter; armed: boolean } = { armed: false }
         const { vault, copy, center, started } = await setUp(
             stores,
@@ -476,7 +476,7 @@ describe('the publication that follows a run takes only the ticks made during it
 
 describe('the rows show each action at once (issue 224)', () => {
     test('a ticked removal shows among the new notes while it runs, and the check confirms it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const holder: { center?: PublicationCenter; seen: string[][] } = { seen: [] }
         const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
             ...device,
@@ -503,7 +503,7 @@ describe('the rows show each action at once (issue 224)', () => {
     }, 60_000)
 
     test('with no deployment set, the in-progress mark of the published rows goes when the run ends', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const command = deployCommandOf(
             {
                 siteCode: '',
@@ -530,7 +530,7 @@ describe('the rows show each action at once (issue 224)', () => {
     }, 60_000)
 
     test('with no deploy at all, the in-progress mark of the published rows goes when the run ends', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -541,7 +541,7 @@ describe('the rows show each action at once (issue 224)', () => {
     }, 60_000)
 
     test('a removal that fails goes back to its row with one plain line, and its tick stays', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fails = { armed: false }
         const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
             ...device,

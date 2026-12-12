@@ -5,11 +5,14 @@ import {
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     gitEnvironment,
-    makeContentStoreCopy
+    makeContentStoreCopy,
+    memoryGit,
+    testDevice,
+    testPull
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
-import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
+import { fileNoteTypes } from '../publishing/node/device.ts'
 import { reportOfRun } from '../publishing/deploy.ts'
 import type {
     DeployKind,
@@ -25,6 +28,9 @@ import type { Device } from '../publishing/ports.ts'
 
 // The set-up of the tests of the controller of the publication center (issue
 // 39, R67), shared by its spec files (issue 247): `center-<topic>.spec.ts`.
+// A test makes its stores with `makeMemoryStores()` (the content store in
+// memory of packages/testing) or with `makeTestStores()` (real git, only in
+// `center-git.spec.ts`); `setUp`, `testDevice` and `git` work on both.
 
 export const NOTE = '10 Garden/Frost dates explained.md'
 export const SECOND = '10 Garden/Compost basics.md'
@@ -33,6 +39,11 @@ export const PLAN = '10 Garden/Garden plan.md'
 export const RAIN = '10 Garden/Rain barrel.md'
 
 export async function git(...args: string[]): Promise<string> {
+    // A copy or a content store in memory answers as git (issue 247).
+    const memory = await memoryGit(args)
+    if (memory !== undefined) {
+        return memory.trim()
+    }
     const child = Bun.spawn(['git', ...args], { env: gitEnvironment(), stdout: 'pipe' })
     const out = await new Response(child.stdout).text()
     if ((await child.exited) !== 0) {
@@ -103,7 +114,7 @@ export async function setUp(
                 throw new Error('Set the folder of the copy of the content store in the settings')
             }
             return wrap(
-                nodeDevice({
+                testDevice({
                     vault,
                     contentStore: copy,
                     attachmentStorage: stores.attachmentStorage,
@@ -112,7 +123,7 @@ export async function setUp(
                 vault
             )
         },
-        pull: () => pullContentStore({ contentStore: copy }),
+        pull: () => testPull({ contentStore: copy }),
         // A clock that the test drives: one minute per question.
         now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
         deviceName: 'garden-shed',
@@ -413,13 +424,13 @@ export async function countsOf(stores: TestStores, ticks: () => number): Promise
     const copy = await makeContentStoreCopy(stores)
     const center = new PublicationCenter({
         device: () =>
-            nodeDevice({
+            testDevice({
                 vault,
                 contentStore: copy,
                 attachmentStorage: stores.attachmentStorage,
                 noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
             }),
-        pull: () => pullContentStore({ contentStore: copy }),
+        pull: () => testPull({ contentStore: copy }),
         now: () => new Date(Date.UTC(2031, 3, 1, 8, 0)),
         ticks,
         deviceName: 'garden-shed'

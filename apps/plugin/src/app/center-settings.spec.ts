@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeTestStores, sealHead } from '@dsebastien-website/testing'
+import { sealHead, makeMemoryStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
 import {
     configurationChangeText,
@@ -15,9 +15,9 @@ import { NOTE, SECOND, git, setUp } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the edits of the guards, the settings
 // of the content store, and the folders of a right click. It runs the operations of the logic on a
-// device with a real git content store (`makeTestStores()`): a copy of the fixture vault, a copy
-// of the content store and an attachment storage made for the test. The set-up is in `center-test-
-// setup.ts`.
+// device with the content store in memory (`makeMemoryStores()`, issue 247): a copy of the fixture
+// vault, a copy of the content store and an attachment storage made for the test. The set-up is in
+// `center-test-setup.ts`.
 
 describe('the edits of the guards in the publication center (issue 42)', () => {
     const PEOPLE = '30 People'
@@ -25,7 +25,7 @@ describe('the edits of the guards in the publication center (issue 42)', () => {
     const GARDEN = '10 Garden'
 
     test('an edit of an agent shows in the plan of the label, and the publication marks it as shown', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -48,7 +48,7 @@ describe('the edits of the guards in the publication center (issue 42)', () => {
     }, 120_000)
 
     test('the author rejects a proposal, and it leaves the open proposals', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUp(stores)
         await center.serve({ tool: 'allow', path: LOCKED })
         const [proposal] = center.state.queue?.proposals ?? []
@@ -65,7 +65,7 @@ describe('the edits of the guards in the publication center (issue 42)', () => {
     }, 120_000)
 
     test('the author confirms a proposal that takes notes off the site, with the notes that the view showed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -103,7 +103,7 @@ describe('the edits of the guards in the publication center (issue 42)', () => {
     }, 120_000)
 
     test('a confirmation from a dialog that showed other entries stops, and a new dialog shows the entries of now', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -131,7 +131,7 @@ describe('the edits of the guards in the publication center (issue 42)', () => {
     }, 120_000)
 
     test('the review of a looser proposal gives no entry, and its confirmation makes the folder notes candidates', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.serve({ tool: 'allow', path: LOCKED })
         const [proposal] = center.state.queue?.proposals ?? []
@@ -153,7 +153,7 @@ describe('the settings of the content store in the publication center (R114)', (
     const GARDEN = '10 Garden'
 
     test('a check shows the deny list, the noindex folders and the ignored paths', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
 
         await center.check()
@@ -166,7 +166,7 @@ describe('the settings of the content store in the publication center (R114)', (
     }, 120_000)
 
     test('the author adds a noindex folder and removes it, each in one commit, and the view shows the lists of now', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUp(stores)
         await center.check()
 
@@ -204,7 +204,7 @@ describe('the settings of the content store in the publication center (R114)', (
     }, 120_000)
 
     test('a deny of the author names the published notes that leave before the confirmation', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -223,7 +223,7 @@ describe('the settings of the content store in the publication center (R114)', (
     }, 120_000)
 
     test('a review that the edit refuses gives no dialog, and the error says why', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -232,7 +232,7 @@ describe('the settings of the content store in the publication center (R114)', (
     }, 120_000)
 
     test('an agent marks a folder noindex at once, and its index waits for the author', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
 
         const added = await center.serve({ tool: 'noindex', path: GARDEN })
@@ -249,7 +249,7 @@ describe('the settings of the content store in the publication center (R114)', (
     // A check that stops before it reads the configuration (issue 151) still
     // shows the settings, read as the guards read them.
     test('a check that stops before it reads the configuration still shows the settings', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUp(stores)
         // A run journal that cannot be read: a check settles a run that
         // stopped halfway first (issue 224), and this journal stops it.
@@ -267,7 +267,7 @@ describe('the settings of the content store in the publication center (R114)', (
     }, 120_000)
 
     test('a check that a deny list entry with no folder stops still shows the settings, and the author corrects it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUp(stores)
         const configuration = join(copy, 'configuration.json')
         const { denyList } = JSON.parse(await readFile(configuration, 'utf8')) as {
@@ -315,7 +315,7 @@ describe('never publish a folder with a right click (issue 207)', () => {
     })
 
     test('a row offers the folder of its note and each parent, but none that the deny list covers', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -328,7 +328,7 @@ describe('never publish a folder with a right click (issue 207)', () => {
     }, 120_000)
 
     test('from a row of New, the deny of a parent folder opens its review, and after the confirmation its notes leave New', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         expect(center.state.queue?.new).toContain(MINT)
@@ -347,7 +347,7 @@ describe('never publish a folder with a right click (issue 207)', () => {
     }, 120_000)
 
     test('the file explorer offers a deny for a folder, an allow for an entry, and nothing inside an entry', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -376,7 +376,7 @@ describe('never publish a folder with a right click (issue 207)', () => {
     }, 120_000)
 
     test('no action while another activity runs, as the buttons of the settings', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -392,7 +392,7 @@ describe('never publish a folder with a right click (issue 207)', () => {
     }, 120_000)
 
     test('before a check, a choice reads the settings first and refuses a folder that the deny list covers', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
 
         expect(center.state.settings).toBeUndefined()
@@ -411,7 +411,7 @@ describe('never publish a folder with a right click (issue 207)', () => {
     }, 120_000)
 
     test('the items of a row and the button of the folder filter (issue 207)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 

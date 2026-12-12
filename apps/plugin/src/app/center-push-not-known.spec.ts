@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { makeTestStores, rejectionOf, setNetwork } from '@dsebastien-website/testing'
+import { rejectionOf, setNetwork, makeMemoryStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
 import {
     CONFIRMATION_NOT_KNOWN,
@@ -24,13 +24,14 @@ import {
 } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): a push whose answer was lost (issue
-// 224). It runs the operations of the logic on a device with a real git content store
-// (`makeTestStores()`): a copy of the fixture vault, a copy of the content store and an attachment
-// storage made for the test. The set-up is in `center-test-setup.ts`.
+// 224), on a network of the content store in memory. It runs the operations of the logic on a
+// device with the content store in memory (`makeMemoryStores()`, issue 247): a copy of the fixture
+// vault, a copy of the content store and an attachment storage made for the test. The set-up is in
+// `center-test-setup.ts`.
 
 describe('a push whose answer was lost, in the publication center (issue 224)', () => {
     test('a content store that stops answering after the push: the center waits, then finishes the publication', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const later = scheduler()
         const { center, copy, vault } = await setUp(
@@ -70,7 +71,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
     }, 60_000)
 
     test('a click after a push whose result was not known settles it first: the deploy starts, and the vault is corrected', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { center, copy, vault } = await setUp(stores, true, fake.deploy)
         await center.check()
@@ -93,7 +94,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
     }, 60_000)
 
     test('a takedown whose result is not known keeps its marker, and the next check settles it and deploys it as a takedown', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const marker = memoryMarker()
         const { center, copy, vault } = await setUp(stores, true, fake.deploy, () => marker)
@@ -122,7 +123,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
     }, 60_000)
 
     test('a confirmation of the state whose result is not known shows one plain line', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         // Under another key, no commit of the store has a valid seal: the
         // author must confirm the state (R104).
         const { center, copy } = await setUp(stores, true, undefined, undefined, (device) => ({
@@ -138,7 +139,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
     }, 60_000)
 
     test('an agent unpublish whose result is not known gets the plain line of an unpublish', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { center, copy } = await setUp(stores, true, fake.deploy)
         await center.check()
@@ -158,7 +159,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
     }, 60_000)
 
     test('with no way to wait, a push whose result is not known shows one plain line', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         const { center, copy } = await setUp(stores, true, fake.deploy)
         await center.check()

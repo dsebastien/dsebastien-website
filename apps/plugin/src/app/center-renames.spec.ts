@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import { appendFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeTestStores } from '@dsebastien-website/testing'
+import { makeMemoryStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
 import { NOTE, SECOND, statOf, setUp, renameNote, tickedMovedNote } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the renames: a ticked note that moves
 // after the check, and the ticks that follow a note. It runs the operations of the logic on a
-// device with a real git content store (`makeTestStores()`): a copy of the fixture vault, a copy
-// of the content store and an attachment storage made for the test. The set-up is in `center-test-
-// setup.ts`.
+// device with the content store in memory (`makeMemoryStores()`, issue 247): a copy of the fixture
+// vault, a copy of the content store and an attachment storage made for the test. The set-up is in
+// `center-test-setup.ts`.
 
 describe('the publication center', () => {
     test('publishes a ticked moved note edited after the check with its new text (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         const moved = await tickedMovedNote(vault, center)
         await writeFile(join(vault, moved), 'Yet another text at the new path.\n')
@@ -29,7 +29,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked new note renamed after the check is published at its new path (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -49,7 +49,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('the tick of a renamed note follows it through a check (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -63,7 +63,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked note moved into a folder that is never published is left out with one plain line (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -87,7 +87,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('attack: a rename moves no tick to a note made after it at the old path (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         const draft = '10 Garden/Drafts/Private draft.md'
@@ -108,7 +108,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('attack: a tick given after a rename stays on its path, and the tick of before follows the note (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -129,7 +129,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('attack: a rename and a rename back move no tick to an unticked note (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
@@ -148,7 +148,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('many ticked notes moved into a folder that is never published are all left out, and the others are published (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         const texts = (center.state.queue?.new ?? [])
@@ -181,7 +181,7 @@ describe('the publication center', () => {
     }, 120_000)
 
     test('a published note renamed after the check moves, and its ticked update follows it (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))

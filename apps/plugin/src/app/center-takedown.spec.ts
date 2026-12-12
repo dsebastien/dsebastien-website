@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeTestStores, sealHead } from '@dsebastien-website/testing'
+import { sealHead, makeMemoryStores } from '@dsebastien-website/testing'
 import { toggleRow, markUnpublish } from '../publishing/center.ts'
 import { NOTE, SECOND, git, setUp, JOURNAL } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the unpublish and the takedown, also
 // of a moved note, and an activity that another one refuses. It runs the operations of the logic
-// on a device with a real git content store (`makeTestStores()`): a copy of the fixture vault, a
-// copy of the content store and an attachment storage made for the test. The set-up is in `center-
-// test-setup.ts`.
+// on a device with the content store in memory (`makeMemoryStores()`, issue 247): a copy of the
+// fixture vault, a copy of the content store and an attachment storage made for the test. The set-
+// up is in `center-test-setup.ts`.
 
 describe('the publication center', () => {
     test('unpublishes a marked note with the next publication', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -31,7 +31,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('takes a note down at once, and checks again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -48,7 +48,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a refused takedown changes nothing and says why', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 
@@ -59,7 +59,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('takes a moved note down by its new path, before the move is published', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -87,7 +87,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a takedown asked during a publication that moves the note finds it at its new path', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -116,7 +116,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a takedown after a rename with no check finds the note where the content store has it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -141,7 +141,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a check that fails never stops a takedown (PUB-99)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -168,7 +168,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a takedown whose note moved since its dialog stops, and says so', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -181,7 +181,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a takedown asked during a check runs after it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -198,7 +198,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('an activity that another one refuses says why', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
 

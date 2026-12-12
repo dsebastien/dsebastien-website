@@ -1,16 +1,18 @@
 import { describe, expect, test } from 'bun:test'
 import { appendFile, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ageVault, FIXTURE_NOTE_TYPES, makeTestStores, sealHead } from '@dsebastien-website/testing'
+import {
+    ageVault,
+    FIXTURE_NOTE_TYPES,
+    sealHead,
+    makeMemoryStores,
+    testDevice,
+    testPull
+} from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
 import { reviewProposal as reviewProposalOf, reviewStoreSetting } from '../publishing/tool.ts'
-import {
-    fileNoteTypes,
-    fileNoteTypesWithMatchingRules,
-    nodeDevice,
-    pullContentStore
-} from '../publishing/node/device.ts'
+import { fileNoteTypes, fileNoteTypesWithMatchingRules } from '../publishing/node/device.ts'
 import { contentHash, sha256Hex } from '../publishing/hash.ts'
 import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import { PublicationCenter, STALE_LISTS } from './center.ts'
@@ -33,9 +35,10 @@ import {
 import type { Setup } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the stored state of a check, a check
-// with no change, and the index of facts. It runs the operations of the logic on a device with a
-// real git content store (`makeTestStores()`): a copy of the fixture vault, a copy of the content
-// store and an attachment storage made for the test. The set-up is in `center-test-setup.ts`.
+// with no change, and the index of facts. It runs the operations of the logic on a device with the
+// content store in memory (`makeMemoryStores()`, issue 247): a copy of the fixture vault, a copy
+// of the content store and an attachment storage made for the test. The set-up is in `center-test-
+// setup.ts`.
 
 describe('the stored state of a check in the publication center (issue 151, R121)', () => {
     /** A second center on the same folders: the plugin after a restart of Obsidian. */
@@ -46,13 +49,13 @@ describe('the stored state of a check in the publication center (issue 151, R121
             // Every count reaches the state: a clock of ticks a second apart.
             ticks: () => (tick += 1000),
             device: () =>
-                nodeDevice({
+                testDevice({
                     vault,
                     contentStore: copy,
                     attachmentStorage: stores.attachmentStorage,
                     noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
                 }),
-            pull: () => pullContentStore({ contentStore: copy }),
+            pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 2, 8, minute++)),
             deviceName: 'garden-shed'
         })
@@ -71,7 +74,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
     }
 
     test('a second check reads only the files that changed, with its counts, and a full check reads them all again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy } = await setUp(stores)
         const center = restarted(stores, vault, copy)
         await ageVault(vault)
@@ -124,7 +127,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
     }
 
     test('an ignore of an agent on a published note with a file record names it in removes, and waits for the author (issue 207)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await publishedAndRecorded(stores)
 
         const outcome = await center.serve({ tool: 'ignore', path: NOTE })
@@ -137,9 +140,9 @@ describe('the stored state of a check in the publication center (issue 151, R121
     }, 120_000)
 
     test('the scans of an edit with the stored state give what a full read gives (issue 207)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await publishedAndRecorded(stores)
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage,
@@ -188,7 +191,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
     }, 180_000)
 
     test('a deny and an allow of the author take the notes from the stored state, show their progress, and the check after reads only what changed (issue 207)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy } = await setUp(stores)
         const center = restarted(stores, vault, copy)
         await ageVault(vault)
@@ -236,7 +239,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
     }, 120_000)
 
     test('after a restart, the view gets the last known lists at once, marked, and the ticks made on them are kept by the check', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await setUp(stores)
         await center.check()
         const lists = center.state.queue
@@ -266,12 +269,12 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
     }, 120_000)
 
     test('a publication never runs from the last known lists', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await setUp(stores)
         await center.check()
 
         // Another run holds the lock: the check of the restarted plugin fails.
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -306,7 +309,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         copy: string,
         change: { form?: string; lists?: (lists: Record<string, unknown>) => unknown } = {}
     ): Promise<void> {
-        const { local } = nodeDevice({
+        const { local } = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -331,7 +334,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
     }
 
     test('after a new build, the view gets the last known lists at once, marked, and the check reads every note again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await setUp(stores)
         await ageVault(vault)
         // Past the margin of a racy time: the files get records (R121).
@@ -364,13 +367,13 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
     }, 120_000)
 
     test('a publication refuses the last known lists of another build', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await setUp(stores)
         await center.check()
         await asOtherBuild(stores, vault, copy)
 
         // Another run holds the lock: the check of the new build fails.
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -395,10 +398,10 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
     }, 120_000)
 
     test('the lists of a stored state of another form, or with lists of another form, are no lists', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await setUp(stores)
         await center.check()
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -509,7 +512,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
         let minute = 0
         const center = new PublicationCenter({
             device: () =>
-                nodeDevice({
+                testDevice({
                     vault,
                     contentStore: copy,
                     attachmentStorage: stores.attachmentStorage,
@@ -520,7 +523,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
                         }
                     }
                 }),
-            pull: () => pullContentStore({ contentStore: copy }),
+            pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 2, 8, minute++)),
             deviceName: 'garden-shed'
         })
@@ -554,7 +557,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
     }
 
     test('a check with no change asks no note type and runs no fetch', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, questions, fetches } = await watched(stores)
 
         await center.check()
@@ -568,7 +571,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
     }, 120_000)
 
     test('a note whose text changed is asked again, and only it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, questions } = await watched(stores)
         await appendFile(join(vault, NOTE), '\nOne more line.\n')
 
@@ -580,7 +583,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
     }, 120_000)
 
     test('a change of the matching rules asks every published note again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, matchingRules, questions } = await watched(stores)
         const answers = JSON.parse(await readFile(matchingRules, 'utf8')) as {
             noteTypes: { name: string; displayName: string }[]
@@ -603,7 +606,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
     }, 120_000)
 
     test('a content store that moved since the last check is fetched', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy, fetches } = await watched(stores)
         const other = `${copy}-other`
         await git('clone', '--quiet', stores.contentStore, other)
@@ -634,13 +637,13 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }
 
     test('a check fills the index of facts of the device, which a restart reads', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await aged(vault)
 
         await center.check()
 
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -795,7 +798,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }
 
     test('a click with 3 ticks reads the 3 ticked notes and no other note, and fetches nothing, before its push (S2)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, beforePush, clear } = await counted(stores)
         await center.check()
         const ticked = [NOTE, SECOND, RAIN]
@@ -816,7 +819,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }, 60_000)
 
     test('with the file tree of Obsidian, a click with 3 ticks lists no folder and reads no canvas from the disk', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const tree: { now?: FileTree } = {}
         const { vault, center, beforePush, clear } = await counted(stores, {
             files: {
@@ -840,7 +843,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }, 60_000)
 
     test('a note edited after the check with its event is not read again at the click (S2)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center, beforePush, clear } = await counted(stores)
         await center.check()
         await appendFile(join(vault, PLAN), 'A line written after the check.\n')
@@ -857,7 +860,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }, 60_000)
 
     test('a rename with its events keeps the entry of the note: the click does not read it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center, beforePush, clear } = await counted(stores)
         await center.check()
         const moved = '10 Garden/Worm farm.md'
@@ -873,7 +876,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }, 60_000)
 
     test('a note that gets the ignore property with no event stays on the site at the click, and leaves at the publication after the next check (rule 4, decision of 2026-12-11)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withSecondPublished(stores)
         // Obsidian drops the event of the edit.
         await writeFile(join(vault, SECOND), await withIgnore(vault, SECOND))
@@ -895,7 +898,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     }, 120_000)
 
     test('a record that is not the note any more reads that note only, and the plan follows its bytes', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center, beforePush, clear } = await withSecondPublished(stores)
         // The index learns the ignore property from an event, then the edit
         // that takes it back gives no event: the record is wrong.

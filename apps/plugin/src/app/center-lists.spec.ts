@@ -5,12 +5,14 @@ import {
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     makeContentStoreCopy,
-    makeTestStores,
-    rejectionOf
+    rejectionOf,
+    makeMemoryStores,
+    testDevice,
+    testPull
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
-import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
+import { fileNoteTypes } from '../publishing/node/device.ts'
 import { reportOfRun } from '../publishing/deploy.ts'
 import type { DeployKind } from '../publishing/deploy.ts'
 import {
@@ -29,9 +31,9 @@ import type {
 import { NOTE, SECOND, NEW_BED, PLAN, statOf, planOfAgent, LIVE_LINE } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the refresh of the frozen lists before
-// a plan and after a run. It runs the operations of the logic on a device with a real git content
-// store (`makeTestStores()`): a copy of the fixture vault, a copy of the content store and an
-// attachment storage made for the test. The set-up is in `center-test-setup.ts`.
+// a plan and after a run. It runs the operations of the logic on a device with the content store
+// in memory (`makeMemoryStores()`, issue 247): a copy of the fixture vault, a copy of the content
+// store and an attachment storage made for the test. The set-up is in `center-test-setup.ts`.
 
 describe('the refresh of the frozen lists in the publication center (PUB-35, R71)', () => {
     const FROZEN = '50 Field guide/Queries/Frozen table.md'
@@ -80,7 +82,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
         let minute = 0
         const center: PublicationCenter = new PublicationCenter({
             device: () => ({
-                ...nodeDevice({
+                ...testDevice({
                     vault,
                     contentStore: copy,
                     attachmentStorage: stores.attachmentStorage,
@@ -132,7 +134,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
                     }
                 }
             }),
-            pull: () => pullContentStore({ contentStore: copy }),
+            pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
             deviceName: 'garden-shed',
             stat: (path) => statOf(vault, path)
@@ -141,7 +143,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }
 
     test('a plan refreshes the lists and names the notes whose lists were not refreshed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, asked } = await setUpWithLists(stores, { refreshes: false })
         await center.check()
 
@@ -159,7 +161,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('the write of the refresh is no edit: a new note with a list is published, with the refreshed text', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUpWithLists(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
@@ -172,7 +174,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('an edit during the refresh of a ticked note that the refresh did not write is published with it (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUpWithLists(stores, { editedDuring: NOTE })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, FROZEN), NOTE))
@@ -185,7 +187,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('the log names the notes that the refresh wrote', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUpWithLists(stores)
         await center.check()
 
@@ -197,7 +199,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('a write whose event comes after the refresh returned is no edit either', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy, vault, late } = await setUpWithLists(stores, { lateEvent: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
@@ -213,7 +215,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('a second edit of a note that the refresh wrote is published with it (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUpWithLists(stores, { editedDuring: FROZEN })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
@@ -225,7 +227,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('every event of a refresh that throws is an edit', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUpWithLists(stores, { throws: true })
         await center.check()
 
@@ -238,7 +240,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('a note that the serializer wrote in three passes is no edit', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUpWithLists(stores, { writes: 3 })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
@@ -250,7 +252,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('an edit after the write of the serializer whose event never comes is published with it (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, copy } = await setUpWithLists(stores, { silentEdit: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
@@ -264,7 +266,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('an edit before the refresh is published with the refreshed text (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, copy } = await setUpWithLists(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, FROZEN))
@@ -283,7 +285,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 60_000)
 
     test('a takedown during the refresh leaves the ticks of the publication as the author made them (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const gate: { held: Promise<void> | undefined } = { held: undefined }
         const { center, vault, asked, copy } = await setUpWithLists(stores, { gate })
         await center.check()
@@ -321,7 +323,7 @@ describe('the refresh of the frozen lists in the publication center (PUB-35, R71
     }, 90_000)
 
     test('the late events of a note written in two passes are no edit either', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault, late } = await setUpWithLists(stores, {
             writes: 2,
             lateEvent: true
@@ -490,7 +492,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
                     throw new Error('EACCES: permission denied, open .obsidian/data.json')
                 }
                 return {
-                    ...nodeDevice({
+                    ...testDevice({
                         vault,
                         contentStore: copy,
                         attachmentStorage: stores.attachmentStorage,
@@ -499,7 +501,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
                     ...(options.noSerializer === true ? {} : { lists: serializer })
                 }
             },
-            pull: () => pullContentStore({ contentStore: copy }),
+            pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
             ...(options.owed === undefined
                 ? {}
@@ -550,7 +552,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }
 
     test('after a publication, the notes whose query reads public_note are refreshed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, asked } = await setUpAfter(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -567,7 +569,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('a published note that the refresh after a run wrote shows in the changed list, ticked, and the next click publishes it (R140, issue 224)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, vault } = await setUpAfter(stores)
         await center.check()
         center.choose((queue, choices) =>
@@ -589,7 +591,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('after an unpublish, the notes whose query reads public_note are refreshed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, asked } = await setUpAfter(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -606,7 +608,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('after a takedown, the notes whose query reads public_note are refreshed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, asked } = await setUpAfter(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -623,7 +625,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('the report and the log of the run come before the refresh, which waits for Obsidian first', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, events } = await setUpAfter(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -642,7 +644,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('the refresh shows its notes and its time limit while it runs, and always ends with its result (issue 154)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let release = (): void => {}
         const hold = new Promise<void>((resolve) => {
             release = resolve
@@ -676,7 +678,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
     // Issue 231: the center shows the count of the serializer in plain words.
     test('the refresh shows the notes done against the notes found, and never a count that goes backwards', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let release = (): void => {}
         const hold = new Promise<void>((resolve) => {
             release = resolve
@@ -712,7 +714,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('Stop stops the refresh: the notes not reached stay in the mark, and the log says it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const owed: { value: boolean | readonly string[] } = { value: false }
         const { center, asked } = await setUpAfter(stores, [], { untilStopped: true, owed })
         await center.check()
@@ -735,7 +737,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('the Stop of the deploy stops the refresh of the lists too', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const owed: { value: boolean | readonly string[] } = { value: false }
         const { center, asked } = await setUpAfter(stores, [], { untilStopped: true, owed })
         await center.check()
@@ -753,7 +755,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
     // Review of issue 231: no test read the mark while the serializer works.
     test('while the serializer works, the mark holds the notes that the refresh asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const owed: { value: boolean | readonly string[] } = { value: false }
         let release = (): void => {}
         const hold = new Promise<void>((resolve) => {
@@ -776,7 +778,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
     // Review of issue 231: the wait for Obsidian ignored the Stop.
     test('Stop during the wait for Obsidian ends the refresh at once: nothing is asked, the mark stays', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const owed: { value: boolean | readonly string[] } = { value: false }
         let release = (): void => {}
         const indexHold = new Promise<void>((resolve) => {
@@ -812,7 +814,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     // Review of issue 231: a takedown during the refresh wrote the state
     // property, and the end of the refresh then cleared the mark.
     test('a takedown during the refresh leaves the mark set: the refresh does not cover it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         // Every value that the center saves in the mark, in order.
         const saved: (boolean | readonly string[])[] = []
         let mark: boolean | readonly string[] = false
@@ -862,7 +864,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
 
     // Rule 23: a device that cannot be made shows a plain line; the detail goes to the console.
     test('a device that cannot be made for the refresh gives a plain line, and the detail to the console', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
             const setup: { center?: PublicationCenter } = {}
@@ -915,7 +917,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         ]
         const plain = (text: string): string => text.replaceAll(/"[^"]*"/gu, '')
         // The messages of a refresh that runs through the center.
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUpAfter(stores, [NOTE], { untilStopped: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -980,7 +982,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     })
 
     test('a note that Obsidian has not read in time is reported, and the refresh still runs', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, asked } = await setUpAfter(stores, [NOTE])
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -1000,7 +1002,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('a published note that the refresh wrote is a changed note at the next check', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUpAfter(stores)
         await center.check()
         center.choose((queue, choices) =>
@@ -1019,7 +1021,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('the deploy and the answer of an agent do not wait for the refresh after the run', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let release = (): void => undefined
         const hold = new Promise<void>((resolve) => {
             release = resolve
@@ -1046,7 +1048,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('only the notes whose list can change are asked, and the report and the log count them (R131)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
         const FROST_LIST = '50 Field guide/Queries/Frost notes.md'
         const SEEDS = '10 Garden/Seed library.md'
@@ -1121,7 +1123,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }
 
         test('a whole refresh clears the mark and asks only the notes whose list can change', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: false }
             const { center, asked } = await setUpOwed(stores, owed)
 
@@ -1134,7 +1136,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }, 60_000)
 
         test('a refresh that the time limit ended leaves the notes that it asked in the mark, not every note', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: false }
             const timesOut = { value: true }
             const { center, asked } = await setUpOwed(stores, owed, { timesOut })
@@ -1154,7 +1156,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }, 60_000)
 
         test('a mark set at the start (a restart in between) makes the refresh ask every note', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: true }
             const { center, asked } = await setUpOwed(stores, owed)
 
@@ -1171,7 +1173,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         // Issue 231: a refresh that stopped at its limit left the mark, and the mark made
         // every note asked again, so the next run ran 11 minutes again.
         test('a refresh that stops at its limit keeps the notes still to do, and the next run asks only those', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: true }
             const stops = { value: [SEED_LIST] as readonly string[] | undefined }
             const { center, asked, vault } = await setUpOwed(stores, owed, { stops })
@@ -1195,7 +1197,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }, 60_000)
 
         test('the rest of an earlier refresh is asked with the notes of the rule, and the mark is cleared only when all are refreshed', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed = { value: [SEED_LIST] as boolean | readonly string[] }
             const stops = { value: [SEED_LIST] as readonly string[] | undefined }
             const { center, asked } = await setUpOwed(stores, owed, { stops })
@@ -1211,7 +1213,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         // Review of issue 186: the mark says that a refresh did not run to its
         // end, not that a note had a problem.
         test('a note whose query always fails clears the mark, and the next refresh asks only the notes of the rule', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: true }
             const { center, asked } = await setUpOwed(stores, owed, { broken: SEED_LIST })
 
@@ -1234,7 +1236,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }, 60_000)
 
         test('a refresh that throws leaves the mark', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: false }
             const setup = await setUpAfter(stores, [], { links, owed, indexThrows: true })
             await setup.center.check()
@@ -1247,7 +1249,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }, 60_000)
 
         test('a written note that Obsidian has not read in time leaves the mark', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: false }
             const setup = await setUpAfter(stores, [NOTE], { links, owed })
             await setup.center.check()
@@ -1260,7 +1262,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
         }, 60_000)
 
         test('a run with no serializer leaves the mark', async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const owed: { value: boolean | readonly string[] } = { value: false }
             const { center } = await setUpOwed(stores, owed, { noSerializer: true })
 
@@ -1273,7 +1275,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     })
 
     test('when Obsidian does not know the links of a written note, every note is asked, and the log says why (R131)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
         const links: NoteLinks = {
             resolve: () => '10 Garden/Other.md',
@@ -1300,7 +1302,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
     }, 60_000)
 
     test('a refresh that throws is reported, and the deploy starts', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, deploys } = await setUpAfter(stores, [], { indexThrows: true })
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))

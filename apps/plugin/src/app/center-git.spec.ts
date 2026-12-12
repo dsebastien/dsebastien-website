@@ -24,12 +24,12 @@ import {
     mainOf
 } from './center-test-setup.ts'
 
-// The controller of the publication center (issue 39, R67): the cases of git itself: a copy that
-// is behind and its pull, a push that another device made first and the quiet retries, a state
-// that the tool did not seal, and a push whose answer was lost with the recovery of the run. It
-// runs the operations of the logic on a device with a real git content store (`makeTestStores()`):
-// a copy of the fixture vault, a copy of the content store and an attachment storage made for the
-// test. The set-up is in `center-test-setup.ts`.
+// The controller of the publication center (issue 39, R67): the cases of git itself, on real git:
+// a copy that is behind and its pull, a push that another device made first and the quiet retries,
+// a state that the tool did not seal, and a push whose answer was lost with the recovery of the
+// run. It runs the operations of the logic on a device with a real git content store
+// (`makeTestStores()`): a copy of the fixture vault, a copy of the content store and an attachment
+// storage made for the test. The set-up is in `center-test-setup.ts`.
 
 describe('the publication center', () => {
     test('pulls a copy that is behind, then checks again', async () => {

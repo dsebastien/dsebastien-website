@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import { appendFile, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { makeTestStores } from '@dsebastien-website/testing'
+import { makeMemoryStores } from '@dsebastien-website/testing'
 import {
     bulkScope,
     bulkText,
@@ -42,13 +42,13 @@ import {
 
 // The controller of the publication center (issue 39, R67): the click on Publish: what it writes,
 // the edits and the events of Obsidian around it, the guards of the click. It runs the operations
-// of the logic on a device with a real git content store (`makeTestStores()`): a copy of the
-// fixture vault, a copy of the content store and an attachment storage made for the test. The set-
-// up is in `center-test-setup.ts`.
+// of the logic on a device with the content store in memory (`makeMemoryStores()`, issue 247): a
+// copy of the fixture vault, a copy of the content store and an attachment storage made for the
+// test. The set-up is in `center-test-setup.ts`.
 
 describe('the publication center', () => {
     test('publishes the ticked notes, reports them with their addresses, and checks again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -79,7 +79,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('publishes the ticked notes when the vault changed after the check, and leaves the rest for the next publication (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -110,7 +110,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked note that is gone from the vault is not published, and the message names it in plain words (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -130,7 +130,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked note that is gone is left out, and the other ticked notes are published (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -150,7 +150,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('the plan of the view reads the open users of guardedAttachments after the plan: an update that drops the open file', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await sameBytes(vault, center, true)
         // The update of the other note no longer lists the same bytes.
@@ -166,7 +166,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('the plan of the view reads the open users of guardedAttachments after the plan: a new note that publishes the same bytes', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await sameBytes(vault, center, false)
         await center.check()
@@ -183,7 +183,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('publishes a ticked changed note edited after the check with its new text, and names no skip (R140, issue 224)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -208,7 +208,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('lists a note that is older than the published version apart, unticked, and publishes a ticked one edited after the check with its new text (R108, issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -237,7 +237,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('keeps the choices that the author made while a publication ran, and publishes them next by itself (issue 224)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
@@ -257,7 +257,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked new note that another note replaced is published as it is at the click (decision of the author, issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -279,7 +279,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked published note deleted after the check is left out with one plain line, and stays on the site (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -304,7 +304,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('publishes a ticked new note edited after the check with its new text, with no message (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -327,7 +327,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a note edited between the preparation and the write is published with its text at the click, and the next check lists it changed (issue 232)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const edits = { left: 0 }
         const { copy, center, started } = await setUpWithEditsAfterPreparation(stores, edits)
         await center.check()
@@ -351,7 +351,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked new note whose address is the address of another note is left out with what to do, and the others are published (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         // A folder that differs from a note only in letter case: one URL.
         const rows = '10 Garden/garden plan/Rows.md'
@@ -376,7 +376,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('publishes a ticked new note edited after the check whose event never comes, with its new text (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -391,7 +391,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked new note that a guard refuses after its edit is left out with one plain line, and the others are published (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -417,7 +417,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('a ticked new note that a guard refuses after its edit is not published, alone (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -437,7 +437,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('an event of a new note whose text did not change is no reason to refuse it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -451,7 +451,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('the failure of a publication stays after a check, until the author closes it or the next publication starts', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -487,7 +487,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('says that a publication started only when its plan is the plan of the label', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center, started } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -498,7 +498,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('the corrections of the property after a publication are no edits, however many events they give', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -522,7 +522,7 @@ describe('the publication center', () => {
     // returns: the event comes before the run records the write (review of
     // issue 106). A run of an agent keeps the marks of the new notes.
     test('an event that Obsidian reports during the write of a run is no edit', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const MISTAKE = '10 Garden/Carried by mistake.md'
         const ref: { center?: PublicationCenter } = {}
         const reporting = (vault: Vault, folder: string): Vault => ({
@@ -561,7 +561,7 @@ describe('the publication center', () => {
     }, 60_000)
 
     test('an event of a note written by a run whose size and time cannot be read is an edit', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
@@ -575,7 +575,7 @@ describe('the publication center', () => {
 
 describe('the findings of the first real pass in the publication center (issue 154)', () => {
     test('select shown and unselect shown act on every shown row of Changed, each time, and name the rows that they leave (R132)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) =>
@@ -766,7 +766,7 @@ describe('the findings of the first real pass in the publication center (issue 1
     })
 
     test('the publication report says why each skipped note stays as it is live', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await setUp(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
@@ -788,7 +788,7 @@ describe('the findings of the first real pass in the publication center (issue 1
     }, 60_000)
 
     test('a publication reads where it goes at its click, and the report names it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let host = 'first.example.org'
         const { center } = await setUp(stores, true, undefined, undefined, undefined, {
             destination: () =>
@@ -816,7 +816,7 @@ describe('the findings of the first real pass in the publication center (issue 1
     }, 60_000)
 
     test('each check reads where a publication goes, and keeps the last one when it cannot', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const where: Destination[] = [
             {
                 copy: '/stores/copy',
@@ -853,7 +853,7 @@ describe('the findings of the first real pass in the publication center (issue 1
 
 describe('the push is the conditional write of a click (issue 232, item 4b)', () => {
     test('a ticked note that gets the ignore property between the preparation and the write is not published (rule 4)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let vaultFolder = ''
         const { vault, copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
             // The author adds the ignore property while the click prepares.
@@ -882,7 +882,7 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
     }, 120_000)
 
     test('a ticked note moved into a folder of the deny list between the preparation and the write is not published (rule 4)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         let vaultFolder = ''
         const { vault, copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
             // The author moves the note under a guard while the click prepares.

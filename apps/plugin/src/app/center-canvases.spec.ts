@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { FIXTURE_NOTE_TYPES, makeTestStores } from '@dsebastien-website/testing'
+import {
+    FIXTURE_NOTE_TYPES,
+    makeMemoryStores,
+    testDevice,
+    testPull
+} from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import {
     rowsOf,
@@ -13,7 +18,7 @@ import {
 } from '../publishing/center.ts'
 import type { Row } from '../publishing/center.ts'
 import { edit as editOf, plan as planOf, publish as publishOf } from '../publishing/tool.ts'
-import { fileNoteTypes, nodeDevice, pullContentStore } from '../publishing/node/device.ts'
+import { fileNoteTypes } from '../publishing/node/device.ts'
 import { PublicationCenter } from './center.ts'
 import {
     NOTE,
@@ -28,9 +33,9 @@ import {
 import type { Setup } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the canvases. It runs the operations
-// of the logic on a device with a real git content store (`makeTestStores()`): a copy of the
-// fixture vault, a copy of the content store and an attachment storage made for the test. The set-
-// up is in `center-test-setup.ts`.
+// of the logic on a device with the content store in memory (`makeMemoryStores()`, issue 247): a
+// copy of the fixture vault, a copy of the content store and an attachment storage made for the
+// test. The set-up is in `center-test-setup.ts`.
 
 describe('the canvases in the publication center (issues 163 and 164)', () => {
     const BOARD = 'Boards/One.canvas'
@@ -61,7 +66,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
                 board([{ id: 't', type: 'text', text: 'two', ...box }])
             )
         }
-        const device = nodeDevice({
+        const device = testDevice({
             vault: setup.vault,
             contentStore: setup.copy,
             attachmentStorage: stores.attachmentStorage,
@@ -137,7 +142,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }
 
     test('a check lists the canvases in the lists of their state, with the defaults of a note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await withNewCanvas(stores)
 
         await center.check()
@@ -161,7 +166,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('publishes a ticked canvas and the changed ones, and reports their addresses', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
@@ -190,7 +195,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('an unticked edited canvas and an unticked technical update stay as they are live', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await withCanvases(stores, false)
         const before = await canvasesOf(copy)
         await center.check()
@@ -210,7 +215,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('unpublishes a marked canvas with the next publication, and takes a canvas down at once', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await withCanvases(stores, false)
         await center.check()
         center.choose((queue, choices) => markUnpublish(queue, choices, BOARD))
@@ -243,7 +248,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('a publication gives one line per canvas with withheld cards, in the view only', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
@@ -271,7 +276,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('a canvas on the ignored paths or in a folder of the deny list is never selectable, and shows no card', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, center } = await withNewCanvas(stores)
         await writeFile(
             join(vault, NEW_BOARD),
@@ -307,7 +312,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('an unignore of a canvas is refused without its confirmation, and applied with it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await withNewCanvas(stores)
         await center.check()
         const ignore = await center.reviewSetting({ action: 'ignore', path: NEW_BOARD })
@@ -355,7 +360,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 180_000)
 
     test('an unignore of a canvas that is still published holds its edit until the author ticks it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await withCanvases(stores, false)
         await center.check()
         const ignore = await center.reviewSetting({ action: 'ignore', path: BOARD })
@@ -382,7 +387,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 180_000)
 
     test('a moved canvas and a new note go out in one publication from the center', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, center } = await withCanvases(stores, true)
         const before = (await canvasesOf(copy)).get(`canvases/${MOVED_BOARD}`)
         await center.check()
@@ -410,7 +415,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('a moved and edited canvas moves, and its edit stays out of the store', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withCanvases(stores, true)
         await writeFile(
             join(vault, 'Elsewhere/Two.canvas'),
@@ -433,7 +438,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('a canvas moved into a folder of the deny list goes out from the center', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withCanvases(stores, true)
         const locked = '90 Locked Shed/Two.canvas'
         await rename(join(vault, 'Elsewhere/Two.canvas'), join(vault, locked))
@@ -454,7 +459,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('a canvas that moved does not stop the forced removal of a note under a guard', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withCanvases(stores, true)
         const locked = '90 Locked Shed/Compost basics.md'
         await rename(join(vault, SECOND), join(vault, locked))
@@ -480,13 +485,13 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         let minute = 30
         return new PublicationCenter({
             device: () =>
-                nodeDevice({
+                testDevice({
                     vault,
                     contentStore: copy,
                     attachmentStorage: stores.attachmentStorage,
                     noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
                 }),
-            pull: () => pullContentStore({ contentStore: copy }),
+            pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 1, 9, minute++)),
             deviceName: 'garden-shed',
             stat: (path) => statOf(vault, path)
@@ -494,7 +499,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }
 
     test('attack: the hold of an unignored published canvas survives Obsidian opened again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withCanvases(stores, false)
         await center.check()
         const ignore = await center.reviewSetting({ action: 'ignore', path: BOARD })
@@ -535,7 +540,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     // What the author ticked is published as it is at the click (decision
     // of the author, issue 223): the ticked path, also with another canvas.
     test('a ticked new canvas that changed after the check is published as it is at the click (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
@@ -553,11 +558,11 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('attack: a ticked new canvas that a run ignored after the check is not published', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage,
@@ -576,7 +581,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('attack: a note that takes the address of a ticked new canvas is not published with it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withNewCanvas(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NEW_BOARD))
@@ -593,7 +598,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 120_000)
 
     test('attack: publish, unpublish a note of a card, ignore, unignore: no card text stays', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await withCanvases(stores, false)
         const MARK = 'Shed card words'
         await writeFile(
@@ -674,7 +679,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }
 
     test('the hold of an unignored canvas is stored: a check, another window and the logic keep it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await unignoredWithSecret(stores)
         expect((await entryOf(copy, BOARD))['updateHeld']).toBe(true)
         // A check of the same center (its choices reconciled with the new lists).
@@ -687,7 +692,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         await other.check()
         expect(changedRow(other, BOARD)?.ticked).toBe(false)
         // A plan without paths of the logic (the command line, an agent) holds it too.
-        const device = nodeDevice({
+        const device = testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage,
@@ -699,7 +704,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 180_000)
 
     test('a publication of other notes keeps the hold of an unignored canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await unignoredWithSecret(stores)
         await center.check()
         await center.publish()
@@ -717,7 +722,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 240_000)
 
     test('a rename of an unignored canvas keeps its hold', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await unignoredWithSecret(stores)
         const to = 'Elsewhere/One.canvas'
         await mkdir(join(vault, 'Elsewhere'), { recursive: true })
@@ -742,7 +747,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 240_000)
 
     test('the hold of an unignored canvas ends when the author ticks it and publishes it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, center } = await unignoredWithSecret(stores)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, BOARD))
@@ -764,7 +769,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 240_000)
 
     test('an unignored canvas with its published text is a technical update, which carries no new text', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         // The canvas of the technical update, ignored and taken off with its text as published.
         const nodes = [{ id: 'f', type: 'file', file: SECOND, ...box }]
         const { copy, center } = await unignoredWithSecret(stores, OTHER, nodes)
@@ -783,7 +788,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     }, 240_000)
 
     test('a private card in an unignored canvas of a technical update is held, not carried by the technical line', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const nodes = [
             { id: 'f', type: 'file', file: SECOND, ...box },
             { id: 't', type: 'text', text: SECRET, ...box, y: 200 }
