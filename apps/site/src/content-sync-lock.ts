@@ -35,8 +35,10 @@ import type { AstroIntegration } from 'astro'
 // build that decided on an old view and created a number that a newer owner
 // had removed finds the higher file, removes its own and waits. A lower file
 // that Windows does not let a build remove (a reader holds it) stays: only
-// the highest file counts. A build of real notes (no SITE_CACHE_FOLDER)
-// takes no lock.
+// the highest file counts. A holder can hand its lock to a token instead of
+// a release (`handed <pid> <token>`): only a build with that token takes it
+// next, unless the holder releases it or ends. A build of real notes (no
+// SITE_CACHE_FOLDER) takes no lock.
 
 /** The folder of the lock of the content sync of the site in a folder (`apps/site`). */
 export function syncLockFolder(site: string): string {
@@ -58,9 +60,36 @@ const LOCK_FILE = /^lock\.(\d+)$/u
 /** The text of a released lock file. */
 const RELEASED = 'released'
 
-/** A held lock: release it once. */
+/**
+ * A held lock. `release` frees it, once. `handOff` ends the hold instead: it
+ * keeps the lock for the builds that carry a token (SITE_SYNC_LOCK_TOKEN in
+ * their environment) until one of them takes it, or until the holder ends,
+ * so a test that removes the generated files makes its own builds meet them
+ * missing, and no build of another test file writes them back first. After a
+ * handoff, `release` frees the lock only while no build of the token took it
+ * (a test whose builds all failed early); else it does nothing.
+ */
 export interface Lock {
     release(): void
+    handOff(token: string): void
+}
+
+/** The variable of the token of a build, for a lock handed to its test (`Lock.handOff`). */
+export const SYNC_TOKEN_VARIABLE = 'SITE_SYNC_LOCK_TOKEN'
+
+/** A lock file handed to the builds of a token by its holder. */
+interface Handed {
+    readonly pid: number
+    readonly token: string
+}
+
+const HANDED = /^handed (\d+) ([\w-]+)\n$/u
+const TOKEN = /^[\w-]+$/u
+
+/** The process that holds a lock file, also after a handoff; none when it is free, written, or gone. */
+function holderOf(owner: ReturnType<typeof ownerOf>): number | undefined {
+    if (typeof owner === 'number') return owner
+    return typeof owner === 'object' ? owner.pid : undefined
 }
 
 /** True when a process runs: only ESRCH says that it ended. */
@@ -83,11 +112,11 @@ function numbersOf(folder: string): number[] {
 }
 
 /**
- * The owner of a lock file: its process id, `released` after a release,
- * `writing` while its owner has not written it yet, or `gone` when the file
- * was removed or cannot be read.
+ * The owner of a lock file: its process id, its holder and token after a
+ * handoff, `released` after a release, `writing` while its owner has not
+ * written it yet, or `gone` when the file was removed or cannot be read.
  */
-function ownerOf(file: string): number | 'released' | 'writing' | 'gone' {
+function ownerOf(file: string): number | Handed | 'released' | 'writing' | 'gone' {
     let text: string
     try {
         text = readFileSync(file, 'utf8')
@@ -95,9 +124,32 @@ function ownerOf(file: string): number | 'released' | 'writing' | 'gone' {
         return 'gone'
     }
     if (text === RELEASED) return RELEASED
+    const handed = HANDED.exec(text)
+    if (handed !== null) return { pid: Number(handed[1]), token: handed[2] ?? '' }
     if (!text.endsWith('\n')) return 'writing'
     const pid = Number(text.slice(0, -1))
     return Number.isSafeInteger(pid) && pid > 0 ? pid : 'writing'
+}
+
+/**
+ * Writes the text of an own lock file; `r+` never creates again a file that a
+ * new owner removed. A file that a new owner removed after the check of the
+ * owner is no longer the own one: nothing to write.
+ */
+function rewrite(file: string, text: string): void {
+    let descriptor: number
+    try {
+        descriptor = openSync(file, 'r+')
+    } catch (error) {
+        if ((error as { code?: unknown }).code === 'ENOENT') return
+        throw error
+    }
+    try {
+        ftruncateSync(descriptor, 0)
+        writeSync(descriptor, text)
+    } finally {
+        closeSync(descriptor)
+    }
 }
 
 /** Removes a lock file; a file that Windows keeps (a reader holds it) stays. */
@@ -112,7 +164,15 @@ function removeLockFile(file: string): void {
 /** Takes the lock of a folder, waiting while another running process holds it. */
 export async function takeLock(
     folder: string,
-    options: { pid?: number; waitMs?: number; runs?: (pid: number) => boolean } = {}
+    options: {
+        pid?: number
+        waitMs?: number
+        runs?: (pid: number) => boolean
+        /** The token of the build: it takes a lock handed to that token. */
+        token?: string | undefined
+        /** Runs between the check of the owner and the write of the own lock file (a test acts there). */
+        beforeRewrite?: (file: string) => void
+    } = {}
 ): Promise<Lock> {
     const pid = options.pid ?? process.pid
     const runs = options.runs ?? processRuns
@@ -125,10 +185,12 @@ export async function takeLock(
         const owner = top === undefined ? 'gone' : ownerOf(join(folder, `lock.${String(top)}`))
         if (owner !== 'gone' || top === undefined) {
             const next = (top ?? 0) + 1
+            const holder = holderOf(owner)
             const free =
                 top === undefined ||
                 owner === RELEASED ||
-                (typeof owner === 'number' && !runs(owner))
+                (holder !== undefined && !runs(holder)) ||
+                (typeof owner === 'object' && owner.token === options.token)
             if (free) {
                 const mine = join(folder, `lock.${String(next)}`)
                 try {
@@ -147,27 +209,32 @@ export async function takeLock(
                 for (const number of numbers) {
                     removeLockFile(join(folder, `lock.${String(number)}`))
                 }
+                // `held` until a release or a handoff; `released` once, by either.
                 let held = true
+                let released = false
+                const own = (): boolean => holderOf(ownerOf(mine)) === pid
                 return {
                     release: () => {
-                        if (!held) return
+                        if (released) return
                         held = false
-                        if (ownerOf(mine) !== pid) return
-                        // The file stays, so the highest number never goes down;
-                        // `r+` never creates again a file that a new owner removed.
-                        const descriptor = openSync(mine, 'r+')
-                        try {
-                            ftruncateSync(descriptor, 0)
-                            writeSync(descriptor, RELEASED)
-                        } finally {
-                            closeSync(descriptor)
-                        }
+                        released = true
+                        // The file stays, so the highest number never goes down.
+                        if (!own()) return
+                        options.beforeRewrite?.(mine)
+                        rewrite(mine, RELEASED)
+                    },
+                    handOff: (token) => {
+                        if (!held) throw new Error('a lock that is not held cannot be handed off')
+                        if (!TOKEN.test(token)) throw new Error(`not a token of a lock: ${token}`)
+                        held = false
+                        if (own()) rewrite(mine, `handed ${String(pid)} ${token}\n`)
                     }
                 }
             }
         }
         if (Date.now() > until) {
-            const by = typeof owner === 'number' ? `process ${String(owner)}` : 'a process'
+            const holder = holderOf(owner)
+            const by = holder === undefined ? 'a process' : `process ${String(holder)}`
             throw new Error(
                 `the content sync waited ${String(Math.round(waitMs / 1000))} s for the lock ${folder}, held by ${by}: ` +
                     'stop that build, or remove the lock file of a process that no longer runs'
@@ -190,7 +257,7 @@ export function contentSyncLock(folder: string, enabled: boolean): AstroIntegrat
         hooks: {
             'astro:config:done': async ({ config, logger }) => {
                 if (!enabled) return
-                lock = await takeLock(folder)
+                lock = await takeLock(folder, { token: process.env[SYNC_TOKEN_VARIABLE] })
                 process.once('exit', release)
                 if (!existsSync(new URL('.astro/content-modules.mjs', config.root))) {
                     logger.info(GENERATED_FILES_MISSING)

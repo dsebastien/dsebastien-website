@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -32,6 +33,16 @@ async function inProcess(script: string): Promise<void> {
     const child = Bun.spawn([process.execPath, '-e', code], { stdout: 'pipe', stderr: 'pipe' })
     const [err, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited])
     if (exitCode !== 0) throw new Error(`the process failed: ${err}`)
+}
+
+/** The message of a take of the lock that must fail; a take that succeeds is released and gives ''. */
+async function lockError(taking: Promise<Lock>): Promise<string> {
+    try {
+        ;(await taking).release()
+        return ''
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+    }
 }
 
 /**
@@ -208,6 +219,72 @@ describe('the lock of the content sync', () => {
         }
         expect(message).toContain('process 107')
         theirs.release()
+    })
+
+    // A test that removes the generated files hands the lock to its own builds
+    // (`parallel-builds.spec.ts`): a build of another test file must not take
+    // it first and write the files back before them.
+    test('a lock handed to a token goes to a build of that token, never to another build', async () => {
+        const lock = join(folder, 'handed')
+        const runs = (pid: number): boolean => pid === 109
+        const held = await takeLock(lock, { pid: 109, runs })
+        held.handOff('round-1')
+        // A build with no token, and a build of another round, wait for the holder.
+        expect(await lockError(takeLock(lock, { pid: 110, waitMs: 200, runs }))).toContain(
+            'process 109'
+        )
+        expect(
+            await lockError(takeLock(lock, { pid: 120, token: 'round-9', waitMs: 200, runs }))
+        ).toContain('process 109')
+        const ours = await takeLock(lock, { pid: 111, token: 'round-1', waitMs: 200, runs })
+        held.release()
+        // Taken, the lock is a plain lock again: another build of the token waits too.
+        expect(
+            await lockError(
+                takeLock(lock, { pid: 112, token: 'round-1', waitMs: 200, runs: () => true })
+            )
+        ).toContain('process 111')
+        ours.release()
+    })
+
+    test('a release after a handoff does nothing when a build of the token took the lock meanwhile', async () => {
+        const lock = join(folder, 'handed-taken')
+        const runs = (pid: number): boolean => pid === 117 || pid === 118
+        let takeOver = false
+        const held = await takeLock(lock, {
+            pid: 117,
+            runs,
+            // A build of the token takes the lock between the check and the write
+            // of the release: it creates the next number and removes the lower ones.
+            beforeRewrite: (file) => {
+                if (!takeOver) return
+                writeFileSync(join(lock, 'lock.2'), '118\n', { flag: 'wx' })
+                rmSync(file)
+            }
+        })
+        held.handOff('round-4')
+        takeOver = true
+        expect(() => {
+            held.release()
+        }).not.toThrow()
+        expect(await lockError(takeLock(lock, { pid: 119, waitMs: 200, runs }))).toContain(
+            'process 118'
+        )
+    })
+
+    test('a handed lock is free for every build when its holder releases it or ends', async () => {
+        const lock = join(folder, 'handed-free')
+        const held = await takeLock(lock, { pid: 113, runs: () => true })
+        held.handOff('round-2')
+        // A handoff ends the hold: no second one.
+        expect(() => {
+            held.handOff('round-2')
+        }).toThrow('not held')
+        held.release()
+        ;(await takeLock(lock, { pid: 114, waitMs: 200, runs: () => true })).release()
+        const ended = await takeLock(lock, { pid: 115, runs: () => true })
+        ended.handOff('round-3')
+        ;(await takeLock(lock, { pid: 116, waitMs: 200, runs: (pid) => pid !== 115 })).release()
     })
 
     test('only ESRCH says that a process ended', () => {
