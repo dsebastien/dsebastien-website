@@ -23,6 +23,8 @@ import {
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
+import { chipLabel, parsePropertyChip, sameChip, tagsOf } from '../publishing/chips.ts'
+import type { Chip, ChipFacts } from '../publishing/chips.ts'
 import {
     flatLines,
     folderKeepTitle,
@@ -33,6 +35,7 @@ import {
     folderTree,
     isRemovableRow,
     rowsOfFolder,
+    shownRemovalTitle,
     tickFolder,
     treeLines
 } from '../publishing/folder-tree.ts'
@@ -279,7 +282,7 @@ let views = 0
 
 export class PublicationCenterView extends ItemView {
     #list: ViewList = 'changed'
-    #filter: Filter = { text: '', folder: '' }
+    #filter: Filter = { text: '', folder: '', chips: [] }
     #unsubscribe: (() => void) | undefined
     /** The state of the last full render: a change of the progress alone renders the header only (issue 149). */
     #rendered: CenterState | undefined
@@ -327,6 +330,11 @@ export class PublicationCenterView extends ItemView {
     #publication!: HTMLElement
     #tabs!: HTMLElement
     #filters!: HTMLElement
+    /** The filter chips (issue 248): the three fields, and the chips that are on, above the list. */
+    #chips!: HTMLElement
+    #chipList!: HTMLElement
+    /** The facts of the notes for the chips, made again at each render: the cache can change. */
+    readonly #chipFacts = new Map<string, ChipFacts | undefined>()
     /** The button of the folder filter that never publishes its folder (issue 207). */
     #denyFilter: HTMLButtonElement | undefined
     #summary!: HTMLElement
@@ -503,6 +511,8 @@ export class PublicationCenterView extends ItemView {
         this.#tabs = publish.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
         this.#filters = publish.createDiv({ cls: 'vault-publish-filters' })
         this.#makeFilters()
+        this.#chips = publish.createDiv({ cls: 'vault-publish-chips' })
+        this.#makeChips()
         this.#summary = publish.createDiv({ cls: 'vault-publish-summary' })
         this.#scroller = publish.createDiv({ cls: 'vault-publish-scroller' })
         this.#spacer = this.#scroller.createDiv({ cls: 'vault-publish-spacer' })
@@ -566,7 +576,7 @@ export class PublicationCenterView extends ItemView {
         if (found !== undefined) {
             this.#list = found.list
         }
-        this.#filter = { text: path, folder: '' }
+        this.#filter = { text: path, folder: '', chips: [] }
         this.#makeFilters()
         this.#render()
     }
@@ -689,7 +699,7 @@ export class PublicationCenterView extends ItemView {
         const clear = this.#filters.createEl('button', { text: 'Clear' })
         clear.addEventListener('click', () => {
             this.#changed()
-            this.#filter = { text: '', folder: '' }
+            this.#filter = { text: '', folder: '', chips: [] }
             this.#makeFilters()
             this.#render()
         })
@@ -705,6 +715,143 @@ export class PublicationCenterView extends ItemView {
             }
         })
         this.#renderDenyFilter()
+    }
+
+    /** The three fields of the filter chips, made one time (issue 248): they wrap on a phone. */
+    #makeChips(): void {
+        this.#chips.empty()
+        const inputs = this.#chips.createDiv({ cls: 'vault-publish-chip-inputs' })
+        const fields: readonly {
+            label: string
+            placeholder: string
+            make: (text: string) => Chip | undefined
+            suggestions: () => string[]
+        }[] = [
+            {
+                label: 'Filter by note type',
+                placeholder: 'Note type',
+                make: (text) => (text === '' ? undefined : { kind: 'type', value: text }),
+                suggestions: () => this.host.center.noteTypeList().map((type) => type.displayName)
+            },
+            {
+                label: 'Filter by tag',
+                placeholder: 'Tag',
+                make: (text) =>
+                    text.replace(/^#+/u, '') === ''
+                        ? undefined
+                        : { kind: 'tag', value: text.replace(/^#+/u, '') },
+                suggestions: () => this.#cacheNames('tags')
+            },
+            {
+                label: 'Filter by property',
+                placeholder: 'Property or property = value',
+                make: parsePropertyChip,
+                suggestions: () => this.#cacheNames('properties')
+            }
+        ]
+        for (const field of fields) {
+            const list = inputs.createEl('datalist', {
+                attr: { id: `vault-publish-chip-${field.label.replace(/\W+/gu, '-')}-${this.#ids}` }
+            })
+            const input = inputs.createEl('input', {
+                type: 'text',
+                placeholder: field.placeholder,
+                attr: { 'aria-label': field.label, 'list': list.id }
+            })
+            // The choices are made when the author goes to the field: the lists can be long.
+            input.addEventListener('focus', () => {
+                list.empty()
+                for (const name of field.suggestions().slice(0, 300)) {
+                    list.createEl('option', { attr: { value: name } })
+                }
+            })
+            input.addEventListener('change', () => {
+                const chip = field.make(input.value.trim())
+                input.value = ''
+                if (chip !== undefined) {
+                    this.#addChip(chip)
+                }
+            })
+        }
+        this.#chipList = this.#chips.createDiv({ cls: 'vault-publish-chip-list' })
+        this.#renderChips()
+    }
+
+    /** The tags, or the property keys, of the notes of the list, from the metadata cache: sorted, no file read. */
+    #cacheNames(kind: 'tags' | 'properties'): string[] {
+        const names = new Set<string>()
+        for (const row of this.#rows) {
+            const facts = this.#factsOf(row.path)
+            for (const name of kind === 'tags'
+                ? (facts?.tags ?? [])
+                : Object.keys(facts?.properties ?? {})) {
+                names.add(name)
+            }
+        }
+        return sortByCodePoint([...names])
+    }
+
+    #addChip(chip: Chip): void {
+        const chips = this.#filter.chips ?? []
+        if (chips.some((one) => sameChip(one, chip))) {
+            return
+        }
+        this.#changed()
+        this.#filter = { ...this.#filter, chips: [...chips, chip] }
+        this.#folderNote = undefined
+        this.#render()
+    }
+
+    /** The chips that are on, one button each: a click takes the chip away (issue 248). */
+    #renderChips(): void {
+        this.#chipList.empty()
+        for (const chip of this.#filter.chips ?? []) {
+            const text = chipLabel(chip)
+            const button = this.#chipList.createEl('button', {
+                cls: `vault-publish-chip vault-publish-chip-${chip.kind}`,
+                attr: {
+                    'aria-label': `Remove the filter ${isolated(text)}`,
+                    'title': 'Remove this filter'
+                }
+            })
+            button.createSpan({ cls: 'vault-publish-name', text, attr: { dir: 'auto' } })
+            button.createSpan({ cls: 'vault-publish-chip-close', text: ' ×' })
+            button.addEventListener('click', () => {
+                this.#changed()
+                this.#filter = {
+                    ...this.#filter,
+                    chips: (this.#filter.chips ?? []).filter((one) => one !== chip)
+                }
+                this.#folderNote = undefined
+                this.#render()
+            })
+        }
+    }
+
+    /**
+     * What the chips know of a note (issue 248): its note type from the index
+     * of facts, its tags and properties from the metadata cache of Obsidian.
+     * No file is read.
+     */
+    #factsOf(path: string): ChipFacts | undefined {
+        if (this.#chipFacts.has(path)) {
+            return this.#chipFacts.get(path)
+        }
+        const file = this.app.vault.getFileByPath(path)
+        const cache = file === null ? undefined : this.app.metadataCache.getFileCache(file)
+        const type = this.host.center.noteTypeOf(path)
+        const facts: ChipFacts | undefined =
+            cache === undefined || cache === null
+                ? type === undefined
+                    ? undefined
+                    : { type, tags: [], properties: {} }
+                : {
+                      ...(type === undefined ? {} : { type }),
+                      tags: tagsOf(cache),
+                      properties: cache.frontmatter ?? {}
+                  }
+        this.#chipFacts.set(path, facts)
+        return facts
     }
 
     /** The deny that the folder filter offers: a folder of the vault that the deny list does not cover. */
@@ -848,10 +995,15 @@ export class PublicationCenterView extends ItemView {
         }
         this.#renderDenyFilter()
         this.#rows = rows?.[this.#list] ?? []
-        this.#shown = filterRows(this.#rows, this.#filter)
+        this.#chipFacts.clear()
+        this.#shown = filterRows(this.#rows, this.#filter, (path) => this.#factsOf(path))
+        this.#renderChips()
         // A filter opens every folder, so a match shows; the folders that the
         // author opened or closed before take their default again.
-        const filtered = this.#filter.text.trim() !== '' || this.#filter.folder.trim() !== ''
+        const filtered =
+            this.#filter.text.trim() !== '' ||
+            this.#filter.folder.trim() !== '' ||
+            (this.#filter.chips ?? []).length > 0
         if (filtered !== this.#filtered) {
             this.#filtered = filtered
             this.#toggled.clear()
@@ -1005,6 +1157,7 @@ export class PublicationCenterView extends ItemView {
                 text: 'Older than the published version: each note has the text of an earlier publication, but for its dates. This vault may lag behind another device, and a publication would put an older text live. A publication takes a note of this list only when you tick it.'
             })
         }
+        this.#renderShownRemoval()
         if (queue === undefined || this.#list === 'unchanged' || this.#list === 'older') {
             return
         }
@@ -1036,6 +1189,31 @@ export class PublicationCenterView extends ItemView {
                 center.choose((_queue, choices) => toggleTechnical(choices))
             })
         }
+    }
+
+    /**
+     * "Remove shown from the site" (issue 248): on a filtered list, the
+     * published notes that the filters show and that carry no removal mark
+     * yet, with the confirmation of the removal of a folder (rule 19).
+     */
+    #renderShownRemoval(): void {
+        if (!this.#filtered) {
+            return
+        }
+        const paths = this.#shown
+            .filter((row) => isRemovableRow(row) && row.removal !== true)
+            .map((row) => row.path)
+        if (paths.length === 0) {
+            return
+        }
+        const button = this.#summary.createEl('button', {
+            cls: 'mod-warning',
+            text: shownRemovalTitle(paths.length),
+            attr: { 'data-focus': 'remove shown' }
+        })
+        button.addEventListener('click', () => {
+            confirmShownRemoval(this.app, this.host.center, paths)
+        })
     }
 
     #scheduleRows(): void {
@@ -2315,11 +2493,26 @@ export function confirmFolderRemoval(
     }).open()
 }
 
+/**
+ * The same confirmation for the published notes that a filtered list shows
+ * (issue 248): no folder, the filters stand for it.
+ */
+export function confirmShownRemoval(
+    app: App,
+    center: PublicationCenter,
+    paths: readonly string[]
+): void {
+    new FolderRemovalModal(app, undefined, sortByCodePoint(paths), () => {
+        center.choose((queue, choices) => setRemovals(queue, choices, paths, true))
+    }).open()
+}
+
 /** The confirmation of the removal of a folder from the site (issue 235). */
 class FolderRemovalModal extends Modal {
     constructor(
         app: App,
-        private readonly folder: string,
+        /** The folder, or `undefined` for the notes that a filtered list shows (issue 248). */
+        private readonly folder: string | undefined,
         private readonly paths: readonly string[],
         private readonly confirm: () => void
     ) {
@@ -2331,13 +2524,27 @@ class FolderRemovalModal extends Modal {
         const count = paths.length.toLocaleString()
         const notes = `${count} ${paths.length === 1 ? 'note' : 'notes'}`
         this.setTitle(`Remove ${notes} from the site?`)
-        const first = contentEl.createEl('p', { text: 'The folder ' })
-        first.createSpan({ cls: 'vault-publish-name', text: this.folder, attr: { dir: 'auto' } })
+        const published = paths.length === 1 ? '1 published note' : `${count} published notes`
+        const first = contentEl.createEl('p')
+        if (this.folder === undefined) {
+            first.appendText(`The filters show ${published} that you can remove.`)
+        } else {
+            first.appendText('The folder ')
+            first.createSpan({
+                cls: 'vault-publish-name',
+                text: this.folder,
+                attr: { dir: 'auto' }
+            })
+            first.appendText(` holds ${published} that you can remove.`)
+        }
         first.appendText(
-            ` holds ${paths.length === 1 ? '1 published note' : `${count} published notes`} that you can remove. Each one gets a removal mark. Nothing leaves the site before you click Publish: the button then says "Remove ${count}".`
+            ` Each one gets a removal mark. Nothing leaves the site before you click Publish: the button then says "Remove ${count}".`
         )
         contentEl.createEl('p', {
-            text: 'A mark is for one note: a note that you add to this folder later gets no mark. To clear the marks, use the menu of the folder or of a row.'
+            text:
+                this.folder === undefined
+                    ? 'A mark is for one note. To clear the marks, use the menu of a row.'
+                    : 'A mark is for one note: a note that you add to this folder later gets no mark. To clear the marks, use the menu of the folder or of a row.'
         })
         const list = contentEl.createDiv({ cls: 'vault-publish-moves vault-publish-dialog-list' })
         for (const path of paths.slice(0, FIRST_PATHS)) {

@@ -337,6 +337,11 @@ export function folderRemovalTitle(count: number): string {
     return `Remove this folder from the site (${notesText(count)})…`
 }
 
+/** The button of a filtered list that marks the removal of the published notes that it shows (issue 248). */
+export function shownRemovalTitle(count: number): string {
+    return `Remove shown from the site (${notesText(count)})…`
+}
+
 /** The menu item of a folder that takes the removal marks of its notes away (issue 235). */
 export function folderKeepTitle(count: number): string {
     return `Keep this folder on the site (${notesText(count)})`

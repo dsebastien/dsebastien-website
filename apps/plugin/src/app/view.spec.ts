@@ -116,7 +116,18 @@ class ItemView {
                 layoutSaves += 1
             }
         },
+        metadataCache: {
+            getFileCache: (file: { path: string }) => {
+                cacheLookups += 1
+                return CHIP_CACHE.get(file.path)
+            }
+        },
         vault: {
+            // Every way to read the text of a note: a filter never calls one (issue 248).
+            read: () => countRead(),
+            cachedRead: () => countRead(),
+            readBinary: () => countRead(),
+            getFileByPath: (path: string) => (CHIP_CACHE.has(path) ? { path } : null),
             getAllFolders: () => [{ path: 'Garden' }, { path: 'Garden/Herbs' }, { path: 'Shed' }],
             getFiles: () => [{ path: 'Garden/Plan.canvas' }, { path: 'Garden/Alpha.md' }],
             getFolderByPath: (path: string) => ({ path })
@@ -143,6 +154,21 @@ class ItemView {
     registerInterval(id: number): number {
         return id
     }
+}
+
+/** What the metadata cache of the fake Obsidian holds, by path: set by the tests of the filter chips. */
+const CHIP_CACHE = new Map<
+    string,
+    { tags?: { tag: string }[]; frontmatter?: Record<string, unknown> }
+>()
+/** The lookups of the metadata cache, and the reads of a note, since the start of the test. */
+const CHIP_TYPES = new Map<string, { name: string; displayName: string }>()
+let cacheLookups = 0
+let fileReads = 0
+
+function countRead(): never {
+    fileReads += 1
+    throw new Error('a filter must read no file')
 }
 
 /** The local storage of Obsidian on this device: the layout of the lists (issue 235). */
@@ -250,6 +276,10 @@ let clipboard: FakeClipboard
 
 beforeEach(() => {
     layoutSaves = 0
+    cacheLookups = 0
+    fileReads = 0
+    CHIP_CACHE.clear()
+    CHIP_TYPES.clear()
     localValues.clear()
     shownMenu = undefined
     openedModal = undefined
@@ -338,6 +368,12 @@ class FakeCenter {
     }
     filterChoice(): undefined {
         return undefined
+    }
+    noteTypeOf(path: string): { name: string; displayName: string } | undefined {
+        return CHIP_TYPES.get(path)
+    }
+    noteTypeList(): { name: string; displayName: string }[] {
+        return [...new Map([...CHIP_TYPES.values()].map((type) => [type.name, type])).values()]
     }
     folderChoice(folder: string): { action: 'deny'; folder: string; enabled: boolean } {
         return { action: 'deny', folder, enabled: true }
@@ -1126,6 +1162,289 @@ describe('the tree of folders of the lists (issue 235)', () => {
         expect(more?.textContent).toBe('and 3 more')
         expect(list?.contains(more ?? null)).toBe(false)
         expect(list?.nextElementSibling).toBe(more)
+    })
+})
+
+describe('the filter chips of the lists (issue 248)', () => {
+    const ARTICLES = { name: 'articles', displayName: 'Articles' }
+    const MAPS = { name: 'maps', displayName: 'Maps' }
+
+    /** Invented facts for the notes of TREE_QUEUE. */
+    function describeNotes(): void {
+        const tags = (...names: string[]): { tag: string }[] => names.map((tag) => ({ tag }))
+        CHIP_CACHE.set('Garden/Herbs/Basil.md', {
+            tags: tags('#herbs'),
+            frontmatter: { status: 'draft' }
+        })
+        CHIP_CACHE.set('Garden/Herbs/Mint.md', {
+            tags: tags('#herbs/mint'),
+            frontmatter: { status: 'done' }
+        })
+        CHIP_CACHE.set('Garden/Alpha.md', {
+            tags: tags('#garden'),
+            frontmatter: { status: 'draft', kind: ['plant', 'tool'] }
+        })
+        CHIP_CACHE.set('Garden/Edited.md', { tags: tags('#garden'), frontmatter: {} })
+        CHIP_CACHE.set('Garden/Linked.md', { tags: tags('#garden'), frontmatter: {} })
+        CHIP_CACHE.set('Barn/Hay.md', { frontmatter: { status: 'draft', tags: ['farm'] } })
+        CHIP_CACHE.set('Barn/Straw.md', { frontmatter: { status: 'done', tags: ['farm/old'] } })
+        CHIP_CACHE.set('Barn/Loft/Old.md', { frontmatter: { status: 'draft' } })
+        CHIP_TYPES.set('Barn/Hay.md', ARTICLES)
+        CHIP_TYPES.set('Barn/Straw.md', ARTICLES)
+        CHIP_TYPES.set('Barn/Loft/Old.md', MAPS)
+    }
+
+    function chipInput(label: string): HTMLInputElement {
+        return one(
+            `.vault-publish-chips input[aria-label="${label}"]`
+        ) as unknown as HTMLInputElement
+    }
+
+    /** Types in one of the three fields and commits, as the author does. */
+    function addChip(kind: 'type' | 'tag' | 'property', text: string): void {
+        const input = chipInput(
+            { type: 'Filter by note type', tag: 'Filter by tag', property: 'Filter by property' }[
+                kind
+            ]
+        )
+        input.value = text
+        input.dispatchEvent(new window.Event('change', { bubbles: true }) as unknown as Event)
+    }
+
+    function chipLabels(): string[] {
+        return Array.from(
+            document.querySelectorAll('.vault-publish-chip-list .vault-publish-chip')
+        ).map((chip) => chip.textContent.replace(/\s*×$/u, ''))
+    }
+
+    test('a note type chip shows the published notes of that type; a note with no type is hidden', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        listTab('Unchanged').click()
+        addChip('type', 'articles')
+        await nextFrame()
+        expect(chipLabels()).toEqual(['Type: articles'])
+        expect(shownLines()).toEqual(['v Barn [2]', '  Hay', '  Straw'])
+        expect(one('.vault-publish-summary').textContent).toContain('Shown 2 of 4')
+    })
+
+    test('a tag chip also shows the nested tags, from the tags of the text and of the property', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('tag', '#herbs')
+        await nextFrame()
+        expect(shownLines()).toEqual(['v Garden / Herbs [0 / 2]', '  Basil', '  Mint'])
+        listTab('Unchanged').click()
+        expect(shownLines()).toEqual([])
+        document
+            .querySelector('.vault-publish-chip')
+            ?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }) as unknown as Event)
+        addChip('tag', 'farm')
+        await nextFrame()
+        expect(shownLines()).toEqual(['v Barn [2]', '  Hay', '  Straw'])
+    })
+
+    test('a property chip is a key alone, or a key and a value, in a value or in a list', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('property', 'status = draft')
+        await nextFrame()
+        expect(chipLabels()).toEqual(['Property: status = draft'])
+        expect(shownLines()).toEqual(['v Garden [0 / 2]', 'v Herbs [0 / 1]', '  Basil', '  Alpha'])
+        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        addChip('property', 'kind = tool')
+        await nextFrame()
+        expect(shownLines()).toEqual(['v Garden [0 / 1]', '  Alpha'])
+        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        addChip('property', 'kind')
+        await nextFrame()
+        expect(shownLines()).toEqual(['v Garden [0 / 1]', '  Alpha'])
+    })
+
+    test('chips of different kinds must all match, chips of one kind match any of them', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        listTab('Unchanged').click()
+        addChip('type', 'articles')
+        addChip('type', 'maps')
+        await nextFrame()
+        // OR inside the kind.
+        expect(shownLines()).toEqual(['v Barn [3]', 'v Loft [1]', '  Old', '  Hay', '  Straw'])
+        addChip('property', 'status = draft')
+        await nextFrame()
+        // AND across the kinds.
+        expect(chipLabels()).toEqual(['Type: articles', 'Type: maps', 'Property: status = draft'])
+        expect(shownLines()).toEqual(['v Barn [2]', 'v Loft [1]', '  Old', '  Hay'])
+        addChip('tag', 'nothing')
+        await nextFrame()
+        expect(shownLines()).toEqual([])
+    })
+
+    test('the chips stay above the list on every list, work with the path and folder filters, and Clear takes them away', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        addChip('tag', 'garden')
+        await nextFrame()
+        const chips = one('.vault-publish-chips')
+        const summary = one('.vault-publish-summary')
+        expect(chips.compareDocumentPosition(summary) & 4).toBe(4)
+        listTab('Changed').click()
+        expect(chipLabels()).toEqual(['Tag: #garden'])
+        expect(shownLines()).toEqual(['v Garden [2 / 2]', '  Edited', '  Linked'])
+        // The path filter works with the chips.
+        const path = one('.vault-publish-filters input[aria-label="Filter by path"]')
+        ;(path as unknown as HTMLInputElement).value = 'linked'
+        path.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(shownLines()).toEqual(['v Garden [1 / 1]', '  Linked'])
+        Array.from(document.querySelectorAll<HTMLElement>('.vault-publish-filters button'))
+            .find((button) => button.textContent === 'Clear')
+            ?.click()
+        expect(chipLabels()).toEqual([])
+    })
+
+    test('the chips are empty after a restart: nothing of them is kept on the device', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        addChip('type', 'articles')
+        addChip('tag', 'garden')
+        await nextFrame()
+        expect(chipLabels()).toEqual(['Type: articles', 'Tag: #garden'])
+        expect(localValues.size).toBe(0)
+        expect(layoutSaves).toBe(0)
+        document.body.replaceChildren()
+        await openView({ queue: TREE_QUEUE })
+        expect(chipLabels()).toEqual([])
+        expect(document.querySelector('.vault-publish-chips')).not.toBeNull()
+    })
+
+    test('a click on a chip takes it away; the same chip is added once', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        addChip('tag', 'garden')
+        addChip('tag', '#Garden')
+        addChip('tag', '  ')
+        expect(chipLabels()).toEqual(['Tag: #garden'])
+        const chip = one('.vault-publish-chip')
+        expect(chip.getAttribute('aria-label')).toBe('Remove the filter ⁨Tag: #garden⁩')
+        chip.click()
+        expect(chipLabels()).toEqual([])
+    })
+
+    test('Select shown and the tick of a folder act on the notes that the chips show, with the same rules', async () => {
+        describeNotes()
+        const { center } = await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('tag', 'herbs')
+        await nextFrame()
+        const button = (label: string): HTMLElement =>
+            Array.from(
+                document.querySelectorAll<HTMLElement>('.vault-publish-summary button')
+            ).find((one) => one.textContent === label) as HTMLElement
+        button('Select shown').click()
+        await nextFrame()
+        expect([...center.state.choices.include].sort()).toEqual([
+            'Garden/Herbs/Basil.md',
+            'Garden/Herbs/Mint.md'
+        ])
+        button('Unselect shown').click()
+        await nextFrame()
+        expect(center.state.choices.include).toEqual([])
+        // The folder tick takes the shown notes of the folder only.
+        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        addChip('property', 'status = draft')
+        await nextFrame()
+        folderRow('Garden').querySelector<HTMLElement>('input')?.click()
+        await nextFrame()
+        expect([...center.state.choices.include].sort()).toEqual([
+            'Garden/Alpha.md',
+            'Garden/Herbs/Basil.md'
+        ])
+        // On Changed the same rules hold: the untick leaves what the chips hide.
+        listTab('Changed').click()
+        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        addChip('tag', 'garden')
+        await nextFrame()
+        button('Unselect shown').click()
+        await nextFrame()
+        expect(center.state.choices.hold).toEqual(['Garden/Edited.md'])
+    })
+
+    test('"Remove shown from the site" opens the confirmation of the folder removal, on the published notes that the chips show', async () => {
+        describeNotes()
+        const { center } = await openView({ queue: TREE_QUEUE })
+        const removal = (): HTMLElement | undefined =>
+            Array.from(
+                document.querySelectorAll<HTMLElement>('.vault-publish-summary button')
+            ).find((one) => one.textContent.startsWith('Remove shown'))
+        listTab('Unchanged').click()
+        // No filter: the whole list is not a thing to remove with one click.
+        expect(removal()).toBeUndefined()
+        addChip('type', 'articles')
+        await nextFrame()
+        expect(removal()?.textContent).toBe('Remove shown from the site (2 notes)…')
+        removal()?.click()
+        expect(openedModal?.title).toBe('Remove 2 notes from the site?')
+        const dialog = openedModal?.contentEl
+        expect(dialog?.textContent).toContain('Nothing leaves the site before you click Publish')
+        expect(
+            Array.from(
+                dialog?.querySelectorAll('.vault-publish-dialog-list .vault-publish-name') ?? []
+            ).map((line) => line.textContent)
+        ).toEqual(['Barn/Hay.md', 'Barn/Straw.md'])
+        expect(center.state.choices.takeDown ?? []).toEqual([])
+        Array.from(dialog?.querySelectorAll('button') ?? [])
+            .find((one) => one.textContent === 'Mark 2 notes for removal')
+            ?.click()
+        await nextFrame()
+        expect([...(center.state.choices.takeDown ?? [])].sort()).toEqual([
+            'Barn/Hay.md',
+            'Barn/Straw.md'
+        ])
+        // The notes that are marked are not offered again.
+        expect(removal()).toBeUndefined()
+        // A list of new notes has no removal.
+        listTab('New').click()
+        expect(removal()).toBeUndefined()
+    })
+
+    test('a filter reads no file: the facts come from the metadata cache and the index of facts', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        for (const name of ['New', 'Changed', 'Unchanged']) {
+            listTab(name).click()
+            addChip('type', 'articles')
+            addChip('tag', 'garden')
+            addChip('property', 'status = draft')
+            await nextFrame()
+        }
+        expect(cacheLookups).toBeGreaterThan(0)
+        expect(fileReads).toBe(0)
+    })
+
+    test('the chips wrap on a narrow pane (a phone)', async () => {
+        const plugin = document.createElement('style')
+        plugin.textContent = await readFile(STYLES, 'utf8')
+        document.head.append(plugin)
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        addChip('tag', 'garden')
+        const style = (selector: string): CSSStyleDeclaration =>
+            window.getComputedStyle(one(selector) as never) as unknown as CSSStyleDeclaration
+        expect(style('.vault-publish-chips').flexWrap).toBe('wrap')
+        expect(style('.vault-publish-chip-list').flexWrap).toBe('wrap')
+        expect(style('.vault-publish-chip-inputs').flexWrap).toBe('wrap')
+    })
+
+    test('a note that the cache does not know matches no chip, and no message shows (rule 23)', async () => {
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('tag', 'garden')
+        await nextFrame()
+        expect(shownLines()).toEqual([])
+        expect(document.querySelector('.vault-publish-error')).toBeNull()
     })
 })
 

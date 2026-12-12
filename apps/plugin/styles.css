@@ -48,6 +48,41 @@
     min-width: 0;
 }
 
+/* The filter chips (issue 248): three fields and the chips that are on; both wrap, so a phone keeps its list. */
+.vault-publish-chips,
+.vault-publish-chip-inputs,
+.vault-publish-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+}
+
+.vault-publish-chips {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.vault-publish-chip-inputs input {
+    flex: 1 1 9em;
+    min-width: 0;
+}
+
+.vault-publish-chip {
+    max-width: 100%;
+    height: auto;
+    padding: var(--size-2-1) var(--size-4-2);
+    border-radius: var(--radius-l);
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+
+.vault-publish-chip-close {
+    opacity: 0.8;
+}
+
 .vault-publish-summary {
     color: var(--text-muted);
     font-size: var(--font-ui-small);
