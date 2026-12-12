@@ -12,13 +12,16 @@ import { searchIndex } from './src/search/search-index.ts'
 import { selfContainedPages } from './src/self-contained.ts'
 import { siteChecks } from './src/site-checks.ts'
 
+// A build that a test starts has a cache folder of its own (SITE_CACHE_FOLDER,
+// set by `scripts/test-environment.ts`): test files run at the same time, and
+// two builds that share the data store or the dependencies of Vite break.
+// Without it, the cache of Astro is the default one.
+const cacheFolder = process.env['SITE_CACHE_FOLDER'] ?? ''
+
 export default defineConfig({
     // The canonical host of the site: the canonical link of each page names it.
     site: SITE_ORIGIN,
-    // A build that a test starts has a cache folder of its own (SITE_CACHE_FOLDER,
-    // set by `scripts/test-environment.ts`): test files run at the same time, and
-    // two builds that share the data store or the dependencies of Vite break.
-    cacheDir: process.env['SITE_CACHE_FOLDER'] || undefined,
+    ...(cacheFolder === '' ? {} : { cacheDir: cacheFolder }),
     // One file per page, with no folder and no slash at the end: the resolver
     // decides which URL leads to which file, not the layout of the output.
     build: { format: 'file' },
