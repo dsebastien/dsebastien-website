@@ -78,7 +78,7 @@ function runsEverything(path: string): string | undefined {
 }
 
 /** The name of a test helper: its change runs every spec of its workspace. */
-const HELPER_NAME = /(?:^|[-_.])(?:test|tests|fixture|fixtures|harness|setup|support)(?:[-_.]|$)/u
+const HELPER_NAME = /(?:^|[-_.])(?:fixture|fixtures|harness|setup|support)(?:[-_.]|$)/u
 
 /** Files that the tests never read: documentation, editor and assistant settings. */
 function neverRead(path: string): boolean {
@@ -456,7 +456,11 @@ export function selectSpecs(repository: Repository, changed: readonly string[]):
                 })
             } else {
                 select(found)
-                changes.push({ file, rule: 'graph', why: `${String(found.size)} specs reach it` })
+                changes.push({
+                    file,
+                    rule: 'graph',
+                    why: `specs that reach it: ${String(found.size)}`
+                })
             }
             continue
         }
