@@ -52,8 +52,8 @@ A change is done only when all of these hold:
 - `bun run tsc` passes with zero errors.
 - `bun run check` passes with zero errors and zero warnings (the Astro check of the site).
 - `bun run lint` passes with zero warnings.
-- `bun run test` passes. New logic has `.spec.ts` coverage next to the file it tests.
-- The short run of the random parity test passes (`parity/random.spec.ts`, part of `bun run test`). After a change of the publishing logic, also run the long run on more seeds: `bun run parity:random --count 1000`.
+- `bun run test:affected` passes: the specs that the change can affect (on Windows, `bun run test:wsl --affected` when WSL is set up). CI runs every spec. New logic has `.spec.ts` coverage next to the file it tests.
+- The short run of the random parity test passes (`parity/random.spec.ts`, part of `bun run test`, chosen by `test:affected` when the publishing logic changes). After a change of the publishing logic, also run the long run on more seeds: `bun run parity:random --count 1000`.
 - `bun run format:check` passes.
 - `bun run build` completes.
 - When Rust code changed: `bun run rust:format:check`, `bun run rust:lint` and `bun run rust:test` pass.
@@ -192,7 +192,7 @@ After code changes:
 bun run format
 bun run lint
 bun run check
-bun run test
+bun run test:affected
 ```
 
 After changes of Rust code:
@@ -206,6 +206,10 @@ bun run rust:test
 ## Testing
 
 - Run tests with `bun run test`, never bare `bun test`. The script adds `--isolate`.
+- `bun run test:affected [<base>]` runs only the specs that a change can affect (the commits since the base, default `origin/main`, and the changes not committed); `--list` prints them with the reason for each. It follows the imports backwards, and runs more where they cannot tell: the install, the test configuration, `fixtures/` and `packages/testing` run the whole suite; a test helper, a file that is not TypeScript and a source that no spec imports run every spec of their workspace. The rules: `scripts/affected-specs.ts`.
+- `bun run test:wsl [<spec or folder>...]` runs specs on Linux in WSL from Windows (none: the whole suite; `--affected [<base>]`: the specs of `test:affected`). No Windows-only failure, no antivirus cost. It runs in a clone in the WSL home, synced to the worktree (its commit and its changes not committed), and removes its temp folders at the end. Set-up, one time:
+    1. Install Ubuntu in WSL (`wsl --install -d Ubuntu`), with `git`, `curl`, `unzip`, Google Chrome for the browser tests, and `rustup` in the WSL home for the parity tests.
+    2. Run `bun run test:wsl --setup` from Windows. It puts the Bun of `packageManager` and the Node of `.nvmrc` into `~/.dsebastien-website-tests` (no sudo) and clones the repository there. Another distribution: set `TEST_WSL_DISTRO`.
 - Test files end in `.spec.ts` and sit next to the file they test.
 - Test external behavior through the interface of a module. Do not test internals.
 - The tooling has guard tests in `scripts/`: the strict compiler options, the lint script, the commit hooks, the CI workflow, the container files and the check of private files. The build of the site has a test next to its source.
