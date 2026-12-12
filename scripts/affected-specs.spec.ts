@@ -93,7 +93,7 @@ describe('choice of the affected specs', () => {
             ...ALWAYS
         ])
         expect(selection.specs.get('apps/tool/src/top.spec.ts')).toBe(
-            'imports packages/shared/src/slug.ts (through packages/shared/src/index.ts)'
+            'imports apps/tool/src/top.ts, which depends on packages/shared/src/slug.ts'
         )
         expect(selection.everything).toBe(false)
     })
@@ -163,7 +163,7 @@ describe('choice of the affected specs', () => {
         const selection = selectSpecs(repository(), ['apps/tool/src/tools.json'])
         expect(selection.changes[0]?.rule).toBe('workspace')
         expect(selection.specs.get('apps/tool/src/tools.spec.ts')).toBe(
-            'imports apps/tool/src/tools.json (through apps/tool/src/tools.ts)'
+            'imports apps/tool/src/tools.ts, which depends on apps/tool/src/tools.json'
         )
         expect(selection.specs.size).toBe(4 + ALWAYS.length)
     })

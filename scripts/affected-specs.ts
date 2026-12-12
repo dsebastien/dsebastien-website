@@ -338,11 +338,11 @@ const EDGE_WORDS: Record<EdgeKind, string> = {
 export function specsReaching(graph: Graph, file: string): Map<string, string> {
     const found = new Map<string, string>()
     const seen = new Set<string>([file])
-    // The first step from the changed file, to name it in the reason.
-    let queue: { file: string; via: string | undefined; kind: EdgeKind }[] = []
+    // Each step keeps the file that it depends on, to name it in the reason.
+    let queue: { file: string; to: string; kind: EdgeKind }[] = []
     if (isSpec(file)) found.set(file, `changed: ${file}`)
     for (const one of graph.dependents(file)) {
-        queue.push({ file: one.file, via: undefined, kind: one.kind })
+        queue.push({ file: one.file, to: file, kind: one.kind })
     }
     while (queue.length > 0) {
         const next: typeof queue = []
@@ -350,12 +350,12 @@ export function specsReaching(graph: Graph, file: string): Map<string, string> {
             if (seen.has(step.file)) continue
             seen.add(step.file)
             if (isSpec(step.file) && !found.has(step.file)) {
-                const through = step.via === undefined ? '' : ` (through ${step.via})`
-                found.set(step.file, `${EDGE_WORDS[step.kind]} ${file}${through}`)
+                const through = step.to === file ? '' : `, which depends on ${file}`
+                found.set(step.file, `${EDGE_WORDS[step.kind]} ${step.to}${through}`)
             }
             for (const one of graph.dependents(step.file)) {
                 if (!seen.has(one.file)) {
-                    next.push({ file: one.file, via: step.via ?? step.file, kind: one.kind })
+                    next.push({ file: one.file, to: step.file, kind: one.kind })
                 }
             }
         }
