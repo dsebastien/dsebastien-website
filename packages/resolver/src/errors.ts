@@ -111,6 +111,29 @@ function rangeOf(
 }
 
 /**
+ * The weights that an `Accept` header gives to the two forms of a note.
+ * Markdown counts only when a range of Markdown itself matches: a group or
+ * any type is no wish for Markdown. `text/x-markdown` is the name of Markdown
+ * before RFC 7763: it counts only when the header does not name
+ * `text/markdown`, so a refusal of `text/markdown` stays a refusal. The weight
+ * of Markdown is `undefined` when the header does not name it. HTML is
+ * `text/html` or XHTML, whichever the header weighs more; with `named`, only
+ * a range of that type itself counts, not a group or any type. Each caller
+ * keeps its own rule for a tie.
+ */
+function weightsOf(accept: string, named: boolean): { markdown: number | undefined; html: number } {
+    const ranges = rangesOf(accept)
+    const markdown = MARKDOWN_TYPES.map((type) => rangeOf(ranges, type)).find(
+        (range) => range?.exact === true
+    )?.weight
+    const html = ['text/html', 'application/xhtml+xml'].map((type) => {
+        const range = rangeOf(ranges, type)
+        return range === undefined || (named && !range.exact) ? 0 : range.weight
+    })
+    return { markdown, html: Math.max(...html) }
+}
+
+/**
  * The form of an answer that has two: of an error answer (NAV-21), and of a
  * note at its canonical URL (URL-11, its page or its cleaned note). It is
  * `markdown` for a path of the Markdown of a
@@ -126,20 +149,9 @@ export function errorFormat(path: string, accept: string | null): 'html' | 'mark
     if (accept === null) {
         return 'html'
     }
-    const ranges = rangesOf(accept)
-    // Markdown only when a range of Markdown itself matches: a group or any
-    // type is no wish for Markdown. `text/x-markdown` is the name of Markdown
-    // before RFC 7763: it counts only when the header does not name
-    // `text/markdown`, so a refusal of `text/markdown` stays a refusal.
-    const markdown =
-        MARKDOWN_TYPES.map((type) => rangeOf(ranges, type)).find((range) => range?.exact === true)
-            ?.weight ?? 0
-    // HTML is `text/html` or XHTML, whichever the header weighs more.
-    const html = Math.max(
-        rangeOf(ranges, 'text/html')?.weight ?? 0,
-        rangeOf(ranges, 'application/xhtml+xml')?.weight ?? 0
-    )
-    return markdown > 0 && markdown >= html ? 'markdown' : 'html'
+    // HTML counts also through a group or any type.
+    const { markdown, html } = weightsOf(accept, false)
+    return (markdown ?? 0) > 0 && (markdown ?? 0) >= html ? 'markdown' : 'html'
 }
 
 /**
@@ -156,20 +168,12 @@ export function suffixFormat(accept: string | null): 'html' | 'markdown' {
     if (accept === null) {
         return 'markdown'
     }
-    const ranges = rangesOf(accept)
-    const named = MARKDOWN_TYPES.map((type) => rangeOf(ranges, type)).find(
-        (range) => range?.exact === true
-    )
-    if (named?.weight === 0) {
+    // HTML counts only when the header names it.
+    const { markdown, html } = weightsOf(accept, true)
+    if (markdown === 0) {
         return 'html'
     }
-    const html = Math.max(
-        ...['text/html', 'application/xhtml+xml'].map((type) => {
-            const range = rangeOf(ranges, type)
-            return range?.exact === true ? range.weight : 0
-        })
-    )
-    return html > 0 && html >= (named?.weight ?? 0) ? 'html' : 'markdown'
+    return html > 0 && html >= (markdown ?? 0) ? 'html' : 'markdown'
 }
 
 /**

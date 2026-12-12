@@ -5,7 +5,13 @@ import {
     DOWNLOAD_PARAMETER,
     downloadNameOf
 } from './download.ts'
-import { resolve, type Resolution, type ResolverMap, type SiteFile } from './resolver.ts'
+import {
+    resolve,
+    withoutMarkdownSuffix,
+    type Resolution,
+    type ResolverMap,
+    type SiteFile
+} from './resolver.ts'
 import {
     FILE_POLICY,
     FRAME_ONLY_POLICY,
@@ -608,15 +614,13 @@ async function siteFileResponse(
 
 /**
  * The address of the note that a path with `.md` at its end names (issue
- * 217): the path without that suffix. `undefined` for a path that does not
- * end with `.md`, and for a path under the prefix of the generated files.
+ * 217): the path without that suffix, by the rule of the resolver. `undefined`
+ * for a path without the suffix, with nothing before it, or under the prefix
+ * of the generated files.
  */
 function noteAddressOf(pathname: string): string | undefined {
-    return pathname.endsWith('.md') &&
-        pathname.length > '/.md'.length &&
-        !pathname.startsWith('/-/')
-        ? pathname.slice(0, -'.md'.length)
-        : undefined
+    const bare = pathname.startsWith('/-/') ? undefined : withoutMarkdownSuffix(pathname)
+    return bare === undefined || bare === '/' || bare === '' ? undefined : bare
 }
 
 /**
@@ -729,28 +733,27 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
             case 'redirect': {
                 // `<address>.md` of a note or a canvas (issue 217): the
                 // Markdown of the note for a request that does not ask for
-                // HTML first (`suffixFormat()`), else the redirect to its page (R47), which
-                // varies with the header too (URL-11).
+                // HTML first (`suffixFormat()`), else the redirect to its
+                // page (R47), which varies with the header too (URL-11). Only
+                // the variant that the resolver made by removing `.md` counts:
+                // a redirect that the map holds for the address itself, which
+                // leads elsewhere, stays as it is.
                 const base = noteAddressOf(pathname)
                 const note = base === undefined ? undefined : await lookup(base, '')
-                if (base !== undefined && note?.kind === 'page' && note.note === true) {
-                    if (suffixFormat(request.headers.get('accept')) === 'markdown') {
-                        return await answer(request, base, '', origin, 'markdown')
-                    }
-                    return new Response(null, {
-                        status: resolution.status,
-                        headers: {
-                            'location': resolution.location,
-                            'cache-control': resolution.cacheControl,
-                            ...NOTE_VARY
-                        }
-                    })
+                const variant =
+                    base !== undefined &&
+                    note?.kind === 'page' &&
+                    note.note === true &&
+                    resolution.location.split('?')[0] === base
+                if (variant && suffixFormat(request.headers.get('accept')) === 'markdown') {
+                    return await answer(request, base, '', origin, 'markdown')
                 }
                 return new Response(null, {
                     status: resolution.status,
                     headers: {
                         'location': resolution.location,
-                        'cache-control': resolution.cacheControl
+                        'cache-control': resolution.cacheControl,
+                        ...(variant ? NOTE_VARY : {})
                     }
                 })
             }

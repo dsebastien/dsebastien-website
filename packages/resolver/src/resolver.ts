@@ -248,6 +248,15 @@ export function readingsOf(path: string): string[] {
     return [...new Set(readings.filter((text) => text !== undefined))].map((text) => text.slice(1))
 }
 
+/**
+ * The text without its `.md` suffix, in any letter case (URL-04): the one
+ * rule of the suffix, for the resolver and for the handler (issue 217).
+ * `undefined` when the text does not end with `.md`.
+ */
+export function withoutMarkdownSuffix(text: string): string | undefined {
+    return smallLetters(text).endsWith('.md') ? text.slice(0, -'.md'.length) : undefined
+}
+
 /** The forms of a text without a slash at its end and without a `.md` suffix, in this order, each one time. */
 function formsOf(text: string): string[] {
     const forms = [text]
@@ -256,8 +265,9 @@ function formsOf(text: string): string[] {
         form = form.slice(0, -1)
         forms.push(form)
     }
-    if (smallLetters(form).endsWith('.md')) {
-        forms.push(form.slice(0, -'.md'.length))
+    const bare = withoutMarkdownSuffix(form)
+    if (bare !== undefined) {
+        forms.push(bare)
     }
     return [...new Set(forms)]
 }

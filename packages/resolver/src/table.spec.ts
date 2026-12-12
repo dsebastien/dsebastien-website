@@ -114,7 +114,7 @@ function expected(entry: Case): Resolution {
         if (kind === 'markdown' && !entry.request.startsWith('/-/md/')) {
             // The address of a note with `.md` at its end (issue 217): the resolver
             // still leads it to the page; the handler gives the Markdown on request.
-            if (entry.request.endsWith('.md')) {
+            if (/\.md$/iu.test(entry.request)) {
                 return {
                     kind: 'redirect',
                     status: 301,

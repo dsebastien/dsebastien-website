@@ -771,6 +771,28 @@ describe('the address of a note with .md at its end', () => {
         expect((await ask('/10+Garden/Rain+barrel.md', MARKDOWN)).status).not.toBe(200)
     })
 
+    test('keeps a redirect that the map holds for the address itself, whatever the header', async () => {
+        // A manual redirect or a former path whose key is `/Welcome.md`: not the variant that the
+        // resolver makes by removing `.md`, so no Markdown answer, though `/Welcome` is a note.
+        const own: Release['map'] = (path, query) =>
+            Promise.resolve(
+                path === '/Welcome.md'
+                    ? {
+                          kind: 'redirect',
+                          status: 301,
+                          location: '/10+Garden/Compost+basics',
+                          cacheControl: 'public, max-age=3600'
+                      }
+                    : resolve(path, suffixMap, query)
+            )
+        for (const headers of [MARKDOWN, { accept: '*/*' }, {}]) {
+            const response = await get('/Welcome.md', headers, { map: own })
+            expect(response.status).toBe(301)
+            expect(response.headers.get('location')).toBe('/10+Garden/Compost+basics')
+            expect(response.headers.get('vary')).toBeNull()
+        }
+    })
+
     test('keeps the redirect of a variant that is not the exact address of the note', async () => {
         // Another letter case is a variant: the Markdown is at the canonical address only.
         const response = await ask('/welcome.md', MARKDOWN)

@@ -347,8 +347,15 @@
             "cacheControl": "public, max-age=3600"
         },
         {
-            "name": "a Markdown suffix in capital letters",
+            "name": "a Markdown suffix in capital letters, the suffix of the resolver, gives the note",
             "request": "/Welcome.MD",
+            "status": 200,
+            "file": "markdown:Welcome.md"
+        },
+        {
+            "name": "a Markdown suffix in capital letters asked by a browser",
+            "request": "/Welcome.MD",
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "status": 301,
             "location": "/Welcome",
             "cacheControl": "public, max-age=3600"
