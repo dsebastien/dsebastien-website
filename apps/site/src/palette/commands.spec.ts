@@ -37,6 +37,7 @@ function recorder(): { actions: PageActions; done: string[] } {
             chooseDesign: (design) => done.push(`design ${design}`),
             toggleProperties: () => done.push('properties'),
             toggleReader: () => done.push('reader'),
+            openFolders: () => done.push('folders'),
             toggleLocalGraph: () => done.push('local graph'),
             graph: (action) => done.push(`graph ${action}`),
             randomNote: () => Promise.resolve('/20+Library/Seed+catalogue'),
@@ -172,7 +173,7 @@ describe('the commands of a page', () => {
             'go /-/recent/added',
             'go /-/recent/updated',
             'go /-/library',
-            'go /-/folders',
+            'folders',
             'go /-/graph',
             'go /20+Library/Seed+catalogue',
             'mode',
@@ -197,12 +198,20 @@ describe('the commands of a page', () => {
         expect(done).toEqual(['go /-/library (new tab)'])
     })
 
-    test('the folders command opens the folder tree (issue 205): a phone has no button for it', async () => {
+    test('the folders command opens the drawer of the folders (issue 211): a phone has no button for it', async () => {
+        const { actions, done } = recorder()
+        const command = commandsOf(PLAIN).find((one) => one.id === 'folders')
+        expect(command?.title).toBe('Open the folders')
+        await command?.run(actions, { newTab: false })
+        expect(done).toEqual(['folders'])
+    })
+
+    test('the folders command opens the folders page in a new tab, as the other pages', async () => {
         const { actions, done } = recorder()
         await commandsOf(PLAIN)
             .find((command) => command.id === 'folders')
-            ?.run(actions, { newTab: false })
-        expect(done).toEqual(['go /-/folders'])
+            ?.run(actions, { newTab: true })
+        expect(done).toEqual(['go /-/folders (new tab)'])
     })
 
     test('a random note that cannot be found and a copy that fails give a message', async () => {

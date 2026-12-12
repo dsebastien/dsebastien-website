@@ -216,6 +216,13 @@ function pageActions(document: Document, sources: Parameters<typeof randomNote>[
                 }
             })
         },
+        // The button of the header (hidden on a phone): its click opens the drawer. It opens
+        // after the palette closed, which gives the focus back to the control that had it.
+        openFolders: () => {
+            setTimeout(() => {
+                document.querySelector<HTMLElement>('[data-folders-link]')?.click()
+            })
+        },
         // The toggle of the title band: its click runs the one function of the reader mode.
         toggleReader: () => {
             document.querySelector<HTMLElement>('[data-reader-toggle="band"]')?.click()
