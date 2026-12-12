@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { SITE_ORIGIN } from '@dsebastien-website/resolver'
 import { defineConfig } from 'astro/config'
@@ -11,6 +12,7 @@ import { markdownProcessor } from './src/rendering/markup.ts'
 import { searchIndex } from './src/search/search-index.ts'
 import { selfContainedPages } from './src/self-contained.ts'
 import { siteChecks } from './src/site-checks.ts'
+import { contentSyncLock } from './src/content-sync-lock.ts'
 
 // A build that a test starts has a cache folder of its own (SITE_CACHE_FOLDER,
 // set by `scripts/test-environment.ts`): test files run at the same time, and
@@ -45,6 +47,11 @@ export default defineConfig({
     // and the files of the offline page (issue 109). The instrument files of
     // the music go into the output (REN-07, PERF-21).
     integrations: [
+        // A build that a test starts syncs the content alone: the syncs share `.astro/`.
+        contentSyncLock(
+            fileURLToPath(new URL('./node_modules/.astro-sync-lock', import.meta.url)),
+            cacheFolder !== ''
+        ),
         // The shared script of the pages comes first: the steps after it read the output (issue 232).
         pageScriptFile(),
         linkPreviewFiles(),
