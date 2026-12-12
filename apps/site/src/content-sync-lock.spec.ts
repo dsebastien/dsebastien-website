@@ -84,6 +84,65 @@ describe('the lock of the content sync', () => {
         }
     }, 60_000)
 
+    // A build decides that the owner of the old lock ended, and other builds
+    // take and leave the lock while it decides (inside its check of the
+    // owner): the lock that it then takes must not join the lock of another.
+    test('a build that decided on an old view of the lock never holds it beside another', async () => {
+        const lock = join(folder, 'old-view')
+        await takeLock(lock, { pid: 900, runs: () => true })
+        const state: { third: Promise<Lock> | undefined } = { third: undefined }
+        let decided = false
+        const late = takeLock(lock, {
+            pid: 203,
+            waitMs: 300,
+            runs: (pid) => {
+                if (pid === 900 && !decided) {
+                    decided = true
+                    void takeLock(lock, { pid: 201, runs: (other) => other !== 900 })
+                    state.third = takeLock(lock, { pid: 202, runs: (other) => other === 202 })
+                    return false
+                }
+                return pid === 202
+            }
+        })
+        let message = ''
+        try {
+            ;(await late).release()
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error)
+        }
+        expect(message).toContain('process 202')
+        ;(await state.third)?.release()
+    })
+
+    test('a build that decided before a release never holds the lock beside the next owner', async () => {
+        const lock = join(folder, 'released-view')
+        const first = await takeLock(lock, { pid: 301, runs: () => true })
+        const state: { third: Promise<Lock> | undefined } = { third: undefined }
+        let decided = false
+        const late = takeLock(lock, {
+            pid: 303,
+            waitMs: 300,
+            runs: (pid) => {
+                if (pid === 301 && !decided) {
+                    decided = true
+                    first.release()
+                    state.third = takeLock(lock, { pid: 302, runs: (other) => other === 302 })
+                    return false
+                }
+                return pid === 302
+            }
+        })
+        let message = ''
+        try {
+            ;(await late).release()
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error)
+        }
+        expect(message).toContain('process 302')
+        ;(await state.third)?.release()
+    })
+
     test('a build that waits past the longest wait fails, and names the owner', async () => {
         const lock = join(folder, 'held')
         const held = await takeLock(lock, { pid: 104, runs: () => true })

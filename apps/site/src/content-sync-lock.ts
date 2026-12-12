@@ -1,4 +1,14 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+    closeSync,
+    ftruncateSync,
+    mkdirSync,
+    openSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+    writeSync
+} from 'node:fs'
 import { join } from 'node:path'
 import type { AstroIntegration } from 'astro'
 
@@ -14,16 +24,23 @@ import type { AstroIntegration } from 'astro'
 //
 // The lock is the file `lock.<n>` of the highest number in its folder,
 // created with the exclusive flag and the process id of its owner. A build
-// takes the lock when there is none, or when the owner of the highest one
-// ended, by creating `lock.<n + 1>`: only one creation of a number succeeds,
-// so two builds that find the same old lock never both take it over. A
-// release removes the own file. A build of real notes (no SITE_CACHE_FOLDER)
-// takes no lock.
+// takes the lock when there is none, or when the highest one is free (its
+// owner released it or ended), by creating `lock.<n + 1>`: only one creation
+// of a number succeeds, so two builds that find the same old lock never both
+// take it over. A release writes `released` into the own file and leaves it,
+// so the highest number never goes down. Only a new owner removes the files
+// below its own, and only after it checked that its own is the highest: a
+// build that decided on an old view and created a number that a newer owner
+// had removed finds the higher file, removes its own and waits. A build of
+// real notes (no SITE_CACHE_FOLDER) takes no lock.
 
 /** How long a build waits for the lock before it fails. */
 const LOCK_WAIT_MS = 300_000
 
 const LOCK_FILE = /^lock\.(\d+)$/u
+
+/** The text of a released lock file. */
+const RELEASED = 'released'
 
 /** A held lock: release it once. */
 export interface Lock {
@@ -50,16 +67,18 @@ function numbersOf(folder: string): number[] {
 }
 
 /**
- * The owner of a lock file: its process id, `writing` while its owner has
- * not written it yet, or `gone` when the file was removed.
+ * The owner of a lock file: its process id, `released` after a release,
+ * `writing` while its owner has not written it yet, or `gone` when the file
+ * was removed.
  */
-function ownerOf(file: string): number | 'writing' | 'gone' {
+function ownerOf(file: string): number | 'released' | 'writing' | 'gone' {
     let text: string
     try {
         text = readFileSync(file, 'utf8')
     } catch {
         return 'gone'
     }
+    if (text === RELEASED) return RELEASED
     const pid = Number(text)
     return text !== '' && Number.isSafeInteger(pid) && pid > 0 ? pid : 'writing'
 }
@@ -79,7 +98,10 @@ export async function takeLock(
         const top = numbers[0]
         const owner = top === undefined ? 'gone' : ownerOf(join(folder, `lock.${String(top)}`))
         if (owner !== 'gone' || top === undefined) {
-            const free = top === undefined || (typeof owner === 'number' && !runs(owner))
+            const free =
+                top === undefined ||
+                owner === RELEASED ||
+                (typeof owner === 'number' && !runs(owner))
             if (free) {
                 const mine = join(folder, `lock.${String((top ?? 0) + 1)}`)
                 try {
@@ -88,7 +110,12 @@ export async function takeLock(
                     if ((error as { code?: unknown }).code !== 'EEXIST') throw error
                     continue
                 }
-                // The lock files of processes that ended, below the own one.
+                // A newer owner removed the number after this view: wait for it.
+                if ((numbersOf(folder)[0] ?? 0) > (top ?? 0) + 1) {
+                    rmSync(mine, { force: true })
+                    continue
+                }
+                // The released files and those of processes that ended, below the own one.
                 for (const number of numbers) {
                     rmSync(join(folder, `lock.${String(number)}`), { force: true })
                 }
@@ -97,7 +124,15 @@ export async function takeLock(
                     release: () => {
                         if (!held) return
                         held = false
-                        if (ownerOf(mine) === pid) rmSync(mine, { force: true })
+                        if (ownerOf(mine) !== pid) return
+                        // The file stays, so the highest number never goes down.
+                        const descriptor = openSync(mine, 'r+')
+                        try {
+                            ftruncateSync(descriptor, 0)
+                            writeSync(descriptor, RELEASED)
+                        } finally {
+                            closeSync(descriptor)
+                        }
                     }
                 }
             }
