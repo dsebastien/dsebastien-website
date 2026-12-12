@@ -1,9 +1,13 @@
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { BUDGET_SAMPLE, BUDGET_SAMPLE_CANVAS, FIXTURE_CANVASES } from '@dsebastien-website/testing'
+import {
+    BUDGET_SAMPLE,
+    BUDGET_SAMPLE_CANVAS,
+    FIXTURE_CANVASES,
+    GONE_NOTE
+} from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import {
-    GONE_NOTE,
     GROUP_IMAGE_CANVAS,
     MOVED_NOTE,
     TAKEN_DOWN_NOTE,

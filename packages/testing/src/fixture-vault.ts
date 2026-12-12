@@ -20,6 +20,13 @@ export const FIXTURE_VAULT = join(FIXTURES, 'vault')
 export const FIXTURE_CANVASES: readonly string[] = ['50 Field guide/Garden board.canvas']
 
 /**
+ * The invented note that a site test unpublishes after its first
+ * publication, so that the server answers its address with the gone page
+ * (410, URL-27): the site of the fixture vault and the mobile rules.
+ */
+export const GONE_NOTE = '10 Garden/Bean trellis.md'
+
+/**
  * A folder note of the fixture vault whose folder holds canvases (issue 241):
  * a canvas in its folder and a canvas in a folder inside it, which a test
  * selects by their paths, and a canvas in its folder that no test selects.

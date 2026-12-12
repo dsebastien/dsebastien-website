@@ -5,6 +5,7 @@ import {
     BUDGET_SAMPLE_CANVAS,
     FIXTURE_CANVASES,
     FIXTURE_NOTE_TYPES,
+    GONE_NOTE,
     copyFixtureVault,
     makeContentStoreCopy,
     makeTestStores,
@@ -33,9 +34,6 @@ import { writeReleaseVariants } from '../apps/site/worker/image-variants.ts'
 // file that only it uses: its address answers 410 too (issue 224).
 
 const SITE = fileURLToPath(new URL('../apps/site', import.meta.url))
-
-/** The invented note that the second publication unpublishes (URL-27). */
-export const GONE_NOTE = '10 Garden/Bean trellis.md'
 
 /** The invented note that the second publication moves, and its new path (URL-21, R66). */
 export const MOVED_NOTE = { from: '10 Garden/Wormery.md', to: '10 Garden/Compost/Wormery.md' }

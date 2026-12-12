@@ -9,6 +9,7 @@ import {
     FIXTURE_CANVASES,
     FIXTURE_NOTE_TYPES,
     FIXTURE_STORE_CATALOG,
+    GONE_NOTE,
     copyFixtureVault,
     launchChrome,
     makeContentStoreCopy,
@@ -59,13 +60,7 @@ const MODES = ['dark', 'light'] as const
 const SCREEN_HEIGHT = 740
 const KEYBOARD_HEIGHT = 420
 const SCREENSHOTS = process.env['MOBILE_SCREENSHOTS']
-/**
- * The invented note that a second publication unpublishes, so that the
- * server answers its address with the gone page (410), as the site of the
- * fixture vault does (`GONE_NOTE` of `scripts/fixture-site.ts`).
- */
-const GONE_NOTE = '10 Garden/Bean trellis.md'
-/** The address of the gone page (410). */
+/** The address of the gone page (410): `GONE_NOTE`, which a second publication unpublishes. */
 const GONE = canonicalPath(GONE_NOTE)
 
 let stores: TestStores | undefined
@@ -349,7 +344,7 @@ async function useFolderTree(page: Page): Promise<void> {
 /** The pages of every page type, found from the home page and from the notes. */
 async function pagesToCheck(
     page: Page
-): Promise<{ name: string; path: string; use?: (page: Page) => Promise<void> }[]> {
+): Promise<{ name: string; path: string; status?: number; use?: (page: Page) => Promise<void> }[]> {
     const hrefOf = async (path: string, selector: string): Promise<string> => {
         await page.goto(path)
         const href = await page.locator(selector).first().getAttribute('href')
@@ -405,7 +400,7 @@ async function pagesToCheck(
             use: useBoard
         },
         { name: 'not found (404)', path: '/no/such/page' },
-        { name: 'gone (410)', path: GONE }
+        { name: 'gone (410)', path: GONE, status: 410 }
     ]
 }
 
@@ -481,21 +476,20 @@ async function still(page: Page): Promise<void> {
 }
 
 /**
- * Opens a page as a visitor gets it: for a reader who accepts motion, once
- * the late style sheet of the motion is there (issue 153), so the rules see
- * it too; then once nothing moves.
+ * Opens a page as a visitor gets it and gives the status of its answer: for
+ * a reader who accepts motion, it waits until the late style sheet of the
+ * motion is there (issue 153), so the rules see it too; then until nothing
+ * moves. It checks nothing itself: a test that expects a status asserts it.
  */
-async function visit(page: Page, path: string): Promise<void> {
+async function visit(page: Page, path: string): Promise<number | undefined> {
     const response = await page.goto(path)
-    if (path === GONE) {
-        expect(response?.status(), 'the answer of the gone page').toBe(410)
-    }
     await page.waitForFunction(
         () =>
             matchMedia('(prefers-reduced-motion: reduce)').matches ||
             document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
     )
     await still(page)
+    return response?.status()
 }
 
 async function check(page: Page): Promise<string[]> {
@@ -534,8 +528,9 @@ describe('the mobile rules (issue 91)', () => {
                     await everyPageType(),
                     namedPhone(width, mode),
                     ({ path }) => path,
-                    async (page, { name, path, use }) => {
-                        await visit(page, path)
+                    async (page, { name, path, status, use }) => {
+                        const answer = await visit(page, path)
+                        if (status !== undefined) expect(answer, name).toBe(status)
                         await use?.(page)
                         expect(
                             await page.evaluate(() => document.documentElement.dataset['theme'])
@@ -559,8 +554,9 @@ describe('the mobile rules (issue 91)', () => {
             await everyPageType(),
             namedPhone(390, 'dark', true),
             ({ path }) => path,
-            async (page, { name, path, use }) => {
-                await visit(page, path)
+            async (page, { name, path, status, use }) => {
+                const answer = await visit(page, path)
+                if (status !== undefined) expect(answer, name).toBe(status)
                 await use?.(page)
                 expect(await page.locator('link[data-motion]').count(), name).toBe(0)
                 await openFolds(page)
