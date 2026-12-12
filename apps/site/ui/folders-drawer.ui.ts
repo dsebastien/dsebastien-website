@@ -76,7 +76,7 @@ test.describe('the drawer of the folders from the header', () => {
         const drawer = page.locator(DRAWER)
         await expect(drawer).toHaveAttribute('open', '')
         const width = page.viewportSize()?.width ?? 0
-        await page.mouse.click(width - 8, 300)
+        await page.mouse.click(Math.round(width / 2), 300)
         await expect(drawer).toBeHidden()
         await button.click()
         const other = drawer.locator('a.folder-note:not([aria-current])').first()
