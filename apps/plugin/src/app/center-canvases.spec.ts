@@ -311,6 +311,45 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(stateText(center)).not.toContain(LOCKED_BOARD)
     }, 120_000)
 
+    test('a canvas is excluded and published again like a note: the ignored paths, no file of the vault', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await withNewCanvas(stores)
+        await center.check()
+        const before = await readFile(join(vault, NEW_BOARD), 'utf8')
+
+        const never = await center.reviewExclusion('ignore', [NEW_BOARD])
+        if (never === undefined) throw new Error(center.state.error)
+        expect(never.published).toEqual([])
+        await center.applyExclusion(never)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.ignoredPaths).toEqual([NEW_BOARD])
+        expect(center.isExcluded(NEW_BOARD)).toBe(true)
+        expect(center.state.queue?.new).not.toContain(NEW_BOARD)
+        expect(await readFile(join(vault, NEW_BOARD), 'utf8')).toBe(before)
+
+        const again = await center.reviewExclusion('unignore', [NEW_BOARD])
+        if (again === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(again)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.ignoredPaths).toEqual([])
+        expect(center.isExcluded(NEW_BOARD)).toBe(false)
+        // Listed again, and not ticked (rule 2).
+        expect(center.state.queue?.new).toContain(NEW_BOARD)
+        expect(center.state.choices.include).not.toContain(NEW_BOARD)
+    }, 180_000)
+
+    test('a published canvas that is excluded shows in the review of the published ones', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await withCanvases(stores, true)
+        await center.check()
+
+        const review = await center.reviewExclusion('ignore', [BOARD])
+
+        expect(review?.published).toEqual([BOARD])
+    }, 180_000)
+
     test('an unignore of a canvas is refused without its confirmation, and applied with it', async () => {
         await using stores = await makeMemoryStores()
         const { copy, center } = await withNewCanvas(stores)

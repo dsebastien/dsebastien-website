@@ -27,7 +27,6 @@ import {
     editsText,
     eventsSince,
     isAlwaysProposed,
-    isNoteEdit,
     makeEvent,
     openProposals,
     configurationChanged,
@@ -947,6 +946,12 @@ export type Status = {
      * publication (R84): the refresh after a run asks for them. Sorted by path.
      */
     readonly publicationReaders: readonly string[]
+    /**
+     * The notes that the ignore property excludes and the canvases on the
+     * ignored paths, sorted by path (issue 225). The last known lists of the
+     * stored state have none: the view does not know them until a check.
+     */
+    readonly ignored?: readonly string[]
 }
 
 /** What `statusWithEdits` gives, from the state that it read. */
@@ -973,7 +978,8 @@ async function statusOf(device: Device, state: State): Promise<Status> {
         openHashes: await openHashesOf(device, state.scan),
         twins: state.scan.twins,
         changedByObsidian: [...state.scan.notes.keys()].filter((path) => isChangedByObsidian(path)),
-        publicationReaders: state.scan.publicationReaders
+        publicationReaders: state.scan.publicationReaders,
+        ignored: sortByCodePoint([...state.scan.ignored])
     }
 }
 
@@ -5121,12 +5127,6 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
             `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index) and the ignored paths of the canvases (ignore, unignore)`
         )
     }
-    // The ignore property of a note is an edit of the note, not a setting.
-    if (isNoteEdit(request.action) && !isCanvasFile(request.path)) {
-        throw new Error(
-            `"${request.path}" is not a canvas, so its ${request.action} is not a setting of the content store: the ignored paths hold canvases only, and a note is guarded by its property publish_ignore`
-        )
-    }
 }
 
 /**
@@ -5162,7 +5162,8 @@ async function settingOpens(
     if (request.action === 'allow') {
         return await allowOpens(device, context, request.path)
     }
-    if (request.action === 'unignore') {
+    // The ignore property of a note opens nothing: its note is as any note again.
+    if (request.action === 'unignore' && isCanvasFile(request.path)) {
         return {
             opens: [],
             linkingCandidates: [],
@@ -5209,7 +5210,7 @@ export async function reviewStoreSetting(
 
 /**
  * The author changes a setting of the content store in the publication
- * center (R114). It is an edit of the guards from the face `plugin`, with the
+ * center (R114), or the ignore property of a note (issue 225). It is an edit of the guards from the face `plugin`, with the
  * lock, the fetch, the refusal of a copy that is behind, and the check of the
  * seal (rule 21). An edit that would apply alone (a `deny` that takes nothing
  * away, a `noindex`, an `index`) applies. Else (an `allow`, a `deny` that

@@ -519,6 +519,21 @@ function refreshedText(lists: ListsAfterRun, count: (value: number) => string): 
         : `Lists refreshed: ${count(lists.listsRefreshed.length)} written by the Dataview Serializer. Lists not refreshed: ${why}.`
 }
 
+/** The action of a menu that excludes a note or a canvas, or lets it be published again (issue 225). */
+export type ExclusionAction = 'ignore' | 'unignore'
+
+/** The review of an exclusion of notes and canvases (issue 225): the edits, and the published ones that leave the site at the next publication. */
+export interface ExclusionReview {
+    readonly action: ExclusionAction
+    readonly reviews: readonly StoreSettingReview[]
+    readonly published: readonly string[]
+}
+
+/** The set of the excluded notes and canvases of a status, as the field of the state; no field when the status has none (issue 225). */
+function ignoredOf(ignored: readonly string[] | undefined): { ignored?: ReadonlySet<string> } {
+    return ignored === undefined ? {} : { ignored: new Set(ignored) }
+}
+
 /** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
@@ -597,6 +612,8 @@ export interface CenterState {
     readonly configurationChanged?: boolean
     /** The folders of that change, at the last check (R117). */
     readonly configurationFolders?: ConfigurationFolders | undefined
+    /** The notes that the ignore property excludes and the canvases on the ignored paths, after the last check or change of the lists (issue 225). */
+    readonly ignored?: ReadonlySet<string>
     /** The hashes that each candidate and each changed note lists from a file under no guard, at the last check (issue 108). */
     readonly openHashes?: ReadonlyMap<string, ReadonlySet<string>>
     /** The Obsidian paths of the notes at the last check: the twins and the paths that Obsidian changes (issue 114). */
@@ -1629,16 +1646,7 @@ export class PublicationCenter {
         // The index of facts reads the note again (issue 232).
         // Its file record comes from the disk, as a check records it (R121);
         // an event with no stat (a rename) is read the same way.
-        this.#indexEvent(async (index) => {
-            const vault = this.host.device().vault
-            const recorded = (await vault.stat?.(path)) ?? stat
-            const text = recorded === undefined ? undefined : await vault.read(path)
-            if (recorded === undefined || text === undefined) {
-                index.deleted(path)
-            } else {
-                index.changed(path, recorded, text)
-            }
-        })
+        this.#reread(path, stat)
         // While the lists are refreshed, the events wait: after the refresh,
         // one event of each write that it reports is that write.
         if (this.#duringRefresh !== undefined) {
@@ -1654,6 +1662,20 @@ export class PublicationCenter {
         if (!this.#isOwnWrite(path, stat)) {
             this.#changed.add(path)
         }
+    }
+
+    /** The index of facts reads the note again, from the disk, after the events before it. */
+    #reread(path: string, stat?: FileStat): void {
+        this.#indexEvent(async (index) => {
+            const vault = this.host.device().vault
+            const recorded = (await vault.stat?.(path)) ?? stat
+            const text = recorded === undefined ? undefined : await vault.read(path)
+            if (recorded === undefined || text === undefined) {
+                index.deleted(path)
+            } else {
+                index.changed(path, recorded, text)
+            }
+        })
     }
 
     /**
@@ -3757,6 +3779,7 @@ export class PublicationCenter {
             configurationChanged,
             configurationFolders,
             openHashes,
+            ...ignoredOf(status.ignored),
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
             // The choices that the author made on the last known lists too.
@@ -4748,7 +4771,11 @@ export class PublicationCenter {
                     ...recordsOfClick(click)
                 })
             )
-            click?.learn()
+            // The review of a note edit reads the note with its new text: the
+            // index must not learn the facts of a text that is not on the disk.
+            if (!isNoteEdit(request.action) || isCanvasFile(request.path)) {
+                click?.learn()
+            }
         })
         return review
     }
@@ -4761,7 +4788,7 @@ export class PublicationCenter {
      * check of this load made the lists: the scans then take the stored
      * state, with a stat of each note.
      */
-    async #settingClick(): Promise<Click | undefined> {
+    async #settingClick(fresh: Iterable<string> = []): Promise<Click | undefined> {
         if (this.#state.queue === undefined || this.#state.listsAsOf !== undefined) {
             return undefined
         }
@@ -4770,7 +4797,7 @@ export class PublicationCenter {
             return undefined
         }
         await this.#indexEvents
-        return index.click(this.#device(), this.host.files, [])
+        return index.click(this.#device(), this.host.files, fresh)
     }
 
     /**
@@ -4852,6 +4879,7 @@ export class PublicationCenter {
             configurationChanged: status.configurationChanged,
             configurationFolders: status.configurationFolders,
             openHashes: status.openHashes,
+            ...ignoredOf(status.ignored),
             obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
             choices: withBlocked(reconcile(queue, this.#state.choices), blocked)
         })
@@ -4959,6 +4987,51 @@ export class PublicationCenter {
     }
 
     /**
+     * True when a guard of the author excludes the note (the property
+     * `publish_ignore`) or the canvas (the ignored paths), as the last check
+     * or change of the lists read it (issue 225).
+     */
+    isExcluded(path: string): boolean {
+        const { settings, ignored } = this.#state
+        return isCanvasFile(path)
+            ? settings?.ignoredPaths.includes(path) === true
+            : ignored?.has(path) === true
+    }
+
+    /**
+     * What the review of the exclusion of notes and canvases says (issue 225):
+     * one review of the edit for each path, and the published ones among them,
+     * which leave the site at the next publication.
+     */
+    async reviewExclusion(
+        action: ExclusionAction,
+        paths: readonly string[]
+    ): Promise<ExclusionReview | undefined> {
+        const reviews: StoreSettingReview[] = []
+        for (const path of sortByCodePoint(paths)) {
+            // A path that is as the action wants it needs no edit.
+            if (this.isExcluded(path) === (action === 'ignore')) {
+                continue
+            }
+            const review = await this.reviewSetting({ action, path })
+            if (review === undefined) {
+                return undefined
+            }
+            reviews.push(review)
+        }
+        return {
+            action,
+            reviews,
+            published: sortByCodePoint([...new Set(reviews.flatMap((one) => one.removes))])
+        }
+    }
+
+    /** Applies a reviewed exclusion, after the author confirmed what it takes away (issue 225). Nothing leaves the site before Publish (rule 19). */
+    async applyExclusion(review: ExclusionReview): Promise<void> {
+        await this.changeSettings(review.reviews)
+    }
+
+    /**
      * The author changes a setting of the content store with the review that
      * the dialog showed (R114): when the change would do something else now,
      * nothing is applied. The lists then follow the change, from the index of
@@ -4966,32 +5039,54 @@ export class PublicationCenter {
      * when they cannot be made so, the quiet check makes them (issue 232, S4).
      */
     async changeSetting(review: StoreSettingReview): Promise<void> {
+        await this.changeSettings([review])
+    }
+
+    /**
+     * Several changes of settings in one activity, one after the other, each
+     * with its own review (issue 225: the batch of the notes that the author
+     * excludes). A change that fails stops the rest; the lists follow what
+     * was done. A note that a change wrote is read again by the index of
+     * facts before the lists follow, so they show it at once (issue 220).
+     */
+    async changeSettings(reviews: readonly StoreSettingReview[]): Promise<void> {
         await this.#run('editing', 'Settings', async () => {
-            const click = await this.#settingClick()
-            const device = click?.device ?? this.#device()
-            this.#log(`Settings started: ${review.action} "${review.path}"`)
-            this.#fresh = false
-            const run = {
-                time: canonicalTime(this.host.now()),
-                device: this.host.deviceName,
-                face: 'plugin'
-            } as const
+            const wrote: string[] = []
+            let click: Click | undefined
             let done = false
             try {
-                const events = await this.#scanning((options) =>
-                    changeStoreSetting(device, review, run, {
-                        ...options,
-                        ...recordsOfClick(click)
-                    })
-                )
+                for (const review of reviews) {
+                    click = (await this.#settingClick()) ?? click
+                    const device = click?.device ?? this.#device()
+                    this.#log(`Settings started: ${review.action} "${review.path}"`)
+                    this.#fresh = false
+                    const run = {
+                        time: canonicalTime(this.host.now()),
+                        device: this.host.deviceName,
+                        face: 'plugin'
+                    } as const
+                    const events = await this.#scanning((options) =>
+                        changeStoreSetting(device, review, run, {
+                            ...options,
+                            ...recordsOfClick(click)
+                        })
+                    )
+                    // A note of the vault was written: its own write, no edit.
+                    if (isNoteEdit(review.action) && !isCanvasFile(review.path)) {
+                        wrote.push(review.path)
+                        await this.#wrote([review.path])
+                        this.#reread(review.path)
+                    }
+                    const last = events.at(-1)
+                    this.#log(
+                        `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
+                    )
+                }
                 done = true
-                const last = events.at(-1)
-                this.#log(
-                    `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
-                )
             } finally {
                 // Also after a refusal: the copy is as the change left it.
-                await this.#listsAfterSetting(click, done)
+                // The notes that were written are read from their text.
+                await this.#listsAfterSetting((await this.#settingClick(wrote)) ?? click, done)
             }
         })
     }
