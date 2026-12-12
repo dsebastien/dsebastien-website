@@ -72,7 +72,7 @@ function numbersOf(folder: string): number[] {
 /**
  * The owner of a lock file: its process id, `released` after a release,
  * `writing` while its owner has not written it yet, or `gone` when the file
- * was removed.
+ * was removed or cannot be read.
  */
 function ownerOf(file: string): number | 'released' | 'writing' | 'gone' {
     let text: string
@@ -129,7 +129,8 @@ export async function takeLock(
                     removeLockFile(mine)
                     continue
                 }
-                // The released files and those of processes that ended, below the own one.
+                // Every file of the view, below the own one: released, of a process
+                // that ended, or left by a build that decided on an old view.
                 for (const number of numbers) {
                     removeLockFile(join(folder, `lock.${String(number)}`))
                 }

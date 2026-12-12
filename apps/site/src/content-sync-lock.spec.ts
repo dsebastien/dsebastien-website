@@ -152,6 +152,15 @@ describe('the lock of the content sync', () => {
         expect(message).toContain('waited')
     })
 
+    // Windows does not let a build remove a file that another process reads.
+    test('a lower lock file that cannot be removed never stops a takeover', async () => {
+        const lock = join(folder, 'kept')
+        await mkdir(join(lock, 'lock.1'), { recursive: true })
+        await writeFile(join(lock, 'lock.2'), 'released')
+        const taken = await takeLock(lock, { pid: 403, waitMs: 200, runs: () => true })
+        taken.release()
+    })
+
     // Another process reads the file of a new lock while its owner writes it.
     test('a lock file with part of a process id is never taken over', async () => {
         const lock = join(folder, 'part')
