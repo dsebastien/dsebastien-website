@@ -2,7 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GENERATED_FILES_MISSING, syncLockFolder, takeLock } from './content-sync-lock.ts'
+import {
+    GENERATED_FILES_MISSING,
+    SYNC_TOKEN_VARIABLE,
+    syncLockFolder,
+    takeLock
+} from './content-sync-lock.ts'
 import { TEST_CACHE_VARIABLE } from './test-cache.ts'
 
 // Builds of the site that tests start at the same time (`bun run test` runs
@@ -24,16 +29,18 @@ import { TEST_CACHE_VARIABLE } from './test-cache.ts'
 // one file, in the same step of the bundle, would fail such a build: removals
 // every 5 ms under the lock during 24 builds never did.
 //
-// A build of another file can take the lock first after the removal and
-// write the files back: then no build of the round meets them missing. Each
-// build says when its sync finds them missing (GENERATED_FILES_MISSING); a
-// round where none does starts again, so each counted round starts from the
-// missing files.
+// The check that exactly one build of a round finds the files missing rests
+// on Astro: its content sync writes `.astro/content-modules.mjs` before the
+// hook `astro:build:start`, where a build releases the lock, so the next
+// build of the round finds the file (the runs of the test confirm it).
+//
+// After the removal, the test hands the lock to its own builds (a token in
+// their environment, `Lock.handOff`): no build of another file takes it
+// first and writes the files back, so the first sync of each round is a build
+// of the test, and it finds the files missing (GENERATED_FILES_MISSING).
 const SITE = fileURLToPath(new URL('..', import.meta.url))
 const BUILDS = 8
 const ROUNDS = 2
-/** The most starts of a round. */
-const ATTEMPTS = 3
 
 interface Result {
     readonly name: string
@@ -44,16 +51,18 @@ interface Result {
 }
 
 const results: Result[] = []
+/** The builds of each round. */
+const rounds: Result[][] = []
 const caches: string[] = []
 let folder: string | undefined
 
-async function build(name: string): Promise<Result> {
+async function build(name: string, token: string): Promise<Result> {
     if (folder === undefined) throw new Error('no folder')
     const cache = join(SITE, 'node_modules', `.astro-${String(process.pid)}-${name}`)
     caches.push(cache)
     const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(folder, name)], {
         cwd: SITE,
-        env: { ...process.env, [TEST_CACHE_VARIABLE]: cache },
+        env: { ...process.env, [TEST_CACHE_VARIABLE]: cache, [SYNC_TOKEN_VARIABLE]: token },
         stdout: 'pipe',
         stderr: 'pipe'
     })
@@ -76,31 +85,21 @@ beforeAll(async () => {
     await mkdir(cache, { recursive: true })
     folder = await mkdtemp(join(cache, 'parallel-builds-'))
     for (let round = 1; round <= ROUNDS; round += 1) {
-        for (let attempt = 1; ; attempt += 1) {
-            const lock = await takeLock(syncLockFolder(SITE))
-            try {
-                await rm(join(SITE, '.astro'), { recursive: true, force: true })
-            } finally {
-                lock.release()
-            }
+        const token = `parallel-builds-${String(process.pid)}-${String(round)}`
+        const lock = await takeLock(syncLockFolder(SITE))
+        try {
+            await rm(join(SITE, '.astro'), { recursive: true, force: true })
+            lock.handOff(token)
             const names = Array.from(
                 { length: BUILDS },
-                (_, at) => `${String(round)}-${String(attempt)}-${String(at)}`
+                (_, at) => `${String(round)}-${String(at)}`
             )
-            const started = await Promise.all(names.map(build))
-            if (started.some((result) => result.missing)) {
-                results.push(...started)
-                break
-            }
-            // A failed build of a round that starts again still fails the test.
-            results.push(
-                ...started.filter((result) => result.exitCode !== 0 || result.error !== '')
-            )
-            if (attempt === ATTEMPTS) {
-                throw new Error(
-                    `round ${String(round)}: in ${String(ATTEMPTS)} starts, a build of another file wrote the generated files first`
-                )
-            }
+            const started = await Promise.all(names.map((name) => build(name, token)))
+            rounds.push(started)
+            results.push(...started)
+        } finally {
+            // Free also when no build of the round took the lock.
+            lock.release()
         }
     }
 }, 600_000)
@@ -121,5 +120,11 @@ describe('builds of the site at the same time', () => {
                 error: ''
             })
         }
+    })
+
+    test('each round starts from the missing files: its first sync is one of its builds', () => {
+        expect(rounds.map((round) => round.filter((result) => result.missing).length)).toEqual(
+            Array.from({ length: ROUNDS }, () => 1)
+        )
     })
 })
