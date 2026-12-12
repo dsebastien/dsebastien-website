@@ -175,6 +175,61 @@ async function phone(
 }
 
 /**
+ * The number of phones that a pass over many pages drives at the same time,
+ * each a context of its own in the one Chrome: Chrome draws each phone in a
+ * process of its own, so a pass runs on several cores, and this file no
+ * longer ends the workers of the run last.
+ */
+const LANES = 4
+
+/** Runs `work` for each item at the same time; throws the first failure once every run has ended. */
+async function atOnce<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
+    const ends = await Promise.allSettled(items.map(work))
+    for (const end of ends) {
+        if (end.status === 'rejected') throw end.reason
+    }
+}
+
+/**
+ * Runs `work` for each item on `LANES` phones at the same time, each a new
+ * context from `open` with one page that takes the next item, and gives the
+ * results in the order of the items. After a failure no phone takes another
+ * item; every phone is closed at the end.
+ */
+async function onPhones<T, R>(
+    items: readonly T[],
+    open: () => Promise<BrowserContext>,
+    work: (page: Page, item: T) => Promise<R>
+): Promise<R[]> {
+    const results: R[] = []
+    const contexts: BrowserContext[] = []
+    let next = 0
+    let failed = false
+    const lane = async (): Promise<void> => {
+        const context = await open()
+        contexts.push(context)
+        const page = await context.newPage()
+        while (!failed && next < items.length) {
+            const index = next
+            next += 1
+            try {
+                results[index] = await work(page, items[index] as T)
+            } catch (error) {
+                failed = true
+                throw error
+            }
+        }
+    }
+    try {
+        const lanes = Array.from({ length: Math.min(LANES, items.length) }, (_, index) => index)
+        await atOnce(lanes, lane)
+    } finally {
+        await Promise.all(contexts.map((context) => context.close()))
+    }
+    return results
+}
+
+/**
  * Uses the board of a canvas as a phone does (issue 176, R95): chooses the
  * board, taps a card, and waits until the module of the board and the module
  * of the selection run, so that the watch of the hover listeners sees them.
@@ -265,6 +320,23 @@ async function pagesToCheck(
         { name: 'not found (404)', path: '/no/such/page' },
         { name: 'gone (410)', path: GONE }
     ]
+}
+
+type PageType = Awaited<ReturnType<typeof pagesToCheck>>[number]
+
+let pageTypes: Promise<PageType[]> | undefined
+
+/** The pages of every page type, found one time for the file, on a phone of their own. */
+function everyPageType(): Promise<PageType[]> {
+    pageTypes ??= (async () => {
+        const context = await phone(390, 'dark')
+        try {
+            return await pagesToCheck(await context.newPage())
+        } finally {
+            await context.close()
+        }
+    })()
+    return pageTypes
 }
 
 /**
@@ -377,26 +449,24 @@ describe('the mobile rules (issue 91)', () => {
     for (const mode of MODES) {
         for (const width of WIDTHS) {
             test(`every page type passes at ${String(width)} px in the ${mode} mode`, async () => {
-                const context = await phone(width, mode)
-                try {
-                    const page = await context.newPage()
-                    const failures: string[] = []
-                    for (const { name, path, use } of await pagesToCheck(page)) {
+                const failures = await onPhones(
+                    await everyPageType(),
+                    () => phone(width, mode),
+                    async (page, { name, path, use }) => {
                         await visit(page, path)
                         await use?.(page)
                         expect(
                             await page.evaluate(() => document.documentElement.dataset['theme'])
                         ).toBe(mode)
                         await openFolds(page)
-                        for (const finding of await check(page)) {
-                            failures.push(`${name} (${path}): ${finding}`)
-                        }
+                        const found = (await check(page)).map(
+                            (finding) => `${name} (${path}): ${finding}`
+                        )
                         await screenshot(page, `${String(width)}-${mode}-${name}`)
+                        return found
                     }
-                    expect(failures).toEqual([])
-                } finally {
-                    await context.close()
-                }
+                )
+                expect(failures.flat()).toEqual([])
             }, 300_000)
         }
     }
@@ -405,23 +475,18 @@ describe('the mobile rules (issue 91)', () => {
     // the motion and its late style sheet. A reader who asks for less motion
     // gets no late style sheet: one pass for that reader.
     test('every page type passes at 390 px for a reader who asks for less motion', async () => {
-        const context = await phone(390, 'dark', true)
-        try {
-            const page = await context.newPage()
-            const failures: string[] = []
-            for (const { name, path, use } of await pagesToCheck(page)) {
+        const failures = await onPhones(
+            await everyPageType(),
+            () => phone(390, 'dark', true),
+            async (page, { name, path, use }) => {
                 await visit(page, path)
                 await use?.(page)
                 expect(await page.locator('link[data-motion]').count(), name).toBe(0)
                 await openFolds(page)
-                for (const finding of await check(page)) {
-                    failures.push(`${name} (${path}): ${finding}`)
-                }
+                return (await check(page)).map((finding) => `${name} (${path}): ${finding}`)
             }
-            expect(failures).toEqual([])
-        } finally {
-            await context.close()
-        }
+        )
+        expect(failures.flat()).toEqual([])
     }, 300_000)
 
     // Issue 227: the list view of the list pages and of the type index (issue
@@ -432,60 +497,58 @@ describe('the mobile rules (issue 91)', () => {
         test(`the list view of the list pages passes at 320 and 390 px in the ${mode} mode`, async () => {
             const failures: string[] = []
             for (const width of [320, 390]) {
-                const context = await phone(width, mode)
-                try {
+                // A page of the tag index (issue 236) lists tags, not notes; the
+                // type index has the switch too.
+                const lists = (await everyPageType()).filter(({ path }) =>
+                    /^\/-\/(types$|(types|tags|other|recent)\/(?!letter\/))/u.test(path)
+                )
+                expect(lists.map(({ path }) => path)).toContain(TYPES_PATH)
+                expect(lists.length).toBeGreaterThanOrEqual(6)
+                const listPhone = async (): Promise<BrowserContext> => {
+                    const context = await phone(width, mode)
                     await context.addInitScript(() => {
                         localStorage.setItem('list-view', 'list')
                     })
-                    const page = await context.newPage()
-                    // A page of the tag index (issue 236) lists tags, not notes; the
-                    // type index has the switch too.
-                    const lists = (await pagesToCheck(page)).filter(({ path }) =>
-                        /^\/-\/(types$|(types|tags|other|recent)\/(?!letter\/))/u.test(path)
-                    )
-                    expect(lists.map(({ path }) => path)).toContain(TYPES_PATH)
-                    expect(lists.length).toBeGreaterThanOrEqual(6)
-                    for (const { name, path } of lists) {
-                        await visit(page, path)
-                        const where = `${name} (${path}) at ${String(width)} px`
-                        const shown = await page.evaluate(() => {
-                            const rows = [...document.querySelectorAll('[data-listed-note]')]
-                            return {
-                                view: document.documentElement.dataset['listView'],
-                                display: getComputedStyle(
-                                    document.querySelector('[data-list]') ?? document.body
-                                ).display,
-                                buttons: [
-                                    ...document.querySelectorAll('[data-list-view-choice]')
-                                ].map((button) => button.getBoundingClientRect().height),
-                                under: rows.every((row) => {
-                                    const title = row.firstElementChild
-                                    const meta = row.lastElementChild
-                                    if (title === null || meta === null || title === meta) {
-                                        return true
-                                    }
-                                    return (
-                                        meta.getBoundingClientRect().top >=
-                                        title.getBoundingClientRect().bottom - 1
-                                    )
-                                })
-                            }
-                        })
-                        expect(shown.view, where).toBe('list')
-                        expect(shown.display, where).toBe('block')
-                        expect(shown.buttons, where).toHaveLength(2)
-                        for (const height of shown.buttons) {
-                            expect(height, where).toBeGreaterThanOrEqual(44)
-                        }
-                        expect(shown.under, where).toBe(true)
-                        for (const finding of await check(page)) {
-                            failures.push(`${where}: ${finding}`)
-                        }
-                        await screenshot(page, `${String(width)}-${mode}-list-view-${name}`)
-                    }
-                } finally {
-                    await context.close()
+                    return context
                 }
+                const found = await onPhones(lists, listPhone, async (page, { name, path }) => {
+                    await visit(page, path)
+                    const where = `${name} (${path}) at ${String(width)} px`
+                    const shown = await page.evaluate(() => {
+                        const rows = [...document.querySelectorAll('[data-listed-note]')]
+                        return {
+                            view: document.documentElement.dataset['listView'],
+                            display: getComputedStyle(
+                                document.querySelector('[data-list]') ?? document.body
+                            ).display,
+                            buttons: [...document.querySelectorAll('[data-list-view-choice]')].map(
+                                (button) => button.getBoundingClientRect().height
+                            ),
+                            under: rows.every((row) => {
+                                const title = row.firstElementChild
+                                const meta = row.lastElementChild
+                                if (title === null || meta === null || title === meta) {
+                                    return true
+                                }
+                                return (
+                                    meta.getBoundingClientRect().top >=
+                                    title.getBoundingClientRect().bottom - 1
+                                )
+                            })
+                        }
+                    })
+                    expect(shown.view, where).toBe('list')
+                    expect(shown.display, where).toBe('block')
+                    expect(shown.buttons, where).toHaveLength(2)
+                    for (const height of shown.buttons) {
+                        expect(height, where).toBeGreaterThanOrEqual(44)
+                    }
+                    expect(shown.under, where).toBe(true)
+                    const findings = (await check(page)).map((finding) => `${where}: ${finding}`)
+                    await screenshot(page, `${String(width)}-${mode}-list-view-${name}`)
+                    return findings
+                })
+                failures.push(...found.flat())
             }
             expect(failures).toEqual([])
         }, 300_000)
@@ -731,10 +794,11 @@ describe('the mobile rules (issue 91)', () => {
         const wide: string[] = []
         for (const width of [320, 360, 390]) {
             for (const reduced of [false, true]) {
-                const context = await phone(width, 'dark', reduced)
-                try {
-                    const page = await context.newPage()
-                    for (const list of lists) {
+                const found = await onPhones(
+                    lists,
+                    () => phone(width, 'dark', reduced),
+                    async (page, list) => {
+                        const problems: string[] = []
                         const label = `${list.name} at ${String(width)} px${reduced ? ', less motion' : ''}`
                         await visit(page, await list.path(page))
                         await list.open?.(page)
@@ -788,11 +852,13 @@ describe('the mobile rules (issue 91)', () => {
                             },
                             [list.titles, word] as const
                         )
-                        wide.push(...cut.map((text) => `${label}: the first title: ${text}`))
+                        problems.push(...cut.map((text) => `${label}: the first title: ${text}`))
                         const findings = (await page.evaluate(MOBILE_RULES, width)).filter(
                             (finding) => finding.rule === 'width'
                         )
-                        wide.push(...describeFindings(findings).map((text) => `${label}: ${text}`))
+                        problems.push(
+                            ...describeFindings(findings).map((text) => `${label}: ${text}`)
+                        )
                         expect(
                             await page.evaluate(
                                 (selector) => document.querySelector(selector)?.textContent,
@@ -800,10 +866,10 @@ describe('the mobile rules (issue 91)', () => {
                             ),
                             `${label}: the first title still holds the long word`
                         ).toBe(word)
+                        return problems
                     }
-                } finally {
-                    await context.close()
-                }
+                )
+                wide.push(...found.flat())
             }
         }
         expect(wide).toEqual([])
@@ -812,27 +878,24 @@ describe('the mobile rules (issue 91)', () => {
     // Every note page of the fixture site, at the smallest width: a form of
     // Markdown that is wider than a phone shows here.
     test('no note page scrolls sideways at 320 px', async () => {
-        const context = await phone(320, 'dark')
-        try {
-            const page = await context.newPage()
-            const wide: string[] = []
-            expect(notePaths.length).toBeGreaterThan(50)
-            for (const path of notePaths) {
+        expect(notePaths.length).toBeGreaterThan(50)
+        const wide = await onPhones(
+            notePaths,
+            () => phone(320, 'dark'),
+            async (page, path) => {
                 await visit(page, path)
                 await openFolds(page)
                 const findings = (await page.evaluate(MOBILE_RULES, 320)).filter(
                     (finding) => finding.rule === 'width'
                 )
-                wide.push(...describeFindings(findings).map((text) => `${path}: ${text}`))
+                return describeFindings(findings).map((text) => `${path}: ${text}`)
             }
-            expect(wide).toEqual([])
-        } finally {
-            await context.close()
-        }
+        )
+        expect(wide.flat()).toEqual([])
     }, 600_000)
 
     test('the command palette passes, also with the keyboard open', async () => {
-        for (const width of WIDTHS) {
+        await atOnce(WIDTHS, async (width) => {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
@@ -855,13 +918,13 @@ describe('the mobile rules (issue 91)', () => {
             } finally {
                 await context.close()
             }
-        }
+        })
     }, 300_000)
 
     // Story 8 (PAGE-04): on a screen without the left rail, a bar under the
     // header names the current section; a tap on it opens the outline.
     test('a long note shows the current section in a bar under the header', async () => {
-        for (const width of WIDTHS) {
+        await atOnce(WIDTHS, async (width) => {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
@@ -930,7 +993,7 @@ describe('the mobile rules (issue 91)', () => {
             } finally {
                 await context.close()
             }
-        }
+        })
     }, 300_000)
 
     // Issue 240: on a note page the strip of the header shows the reading
@@ -1006,26 +1069,25 @@ describe('the mobile rules (issue 91)', () => {
     // The newsletter bar (NEWS-01) is hidden when the page loads: the rules
     // run again once it shows, after 30 percent of the note.
     test('the newsletter bar passes once it shows', async () => {
-        for (const width of WIDTHS) {
-            for (const mode of MODES) {
-                const context = await phone(width, mode)
-                try {
-                    const page = await context.newPage()
-                    await visit(page, canonicalPath(BUDGET_SAMPLE.long))
-                    await page.evaluate(() => {
-                        const note = document.querySelector('[data-note-body]')
-                        if (note === null) throw new Error('no note body')
-                        const box = note.getBoundingClientRect()
-                        const top = box.top + scrollY + box.height * 0.5 - innerHeight
-                        scrollTo({ top, behavior: 'instant' })
-                    })
-                    await page.locator('[data-newsletter]').waitFor({ state: 'visible' })
-                    expect(await check(page), `${String(width)} px, ${mode}`).toEqual([])
-                } finally {
-                    await context.close()
-                }
+        const phones = WIDTHS.flatMap((width) => MODES.map((mode) => ({ width, mode })))
+        await atOnce(phones, async ({ width, mode }) => {
+            const context = await phone(width, mode)
+            try {
+                const page = await context.newPage()
+                await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                await page.evaluate(() => {
+                    const note = document.querySelector('[data-note-body]')
+                    if (note === null) throw new Error('no note body')
+                    const box = note.getBoundingClientRect()
+                    const top = box.top + scrollY + box.height * 0.5 - innerHeight
+                    scrollTo({ top, behavior: 'instant' })
+                })
+                await page.locator('[data-newsletter]').waitFor({ state: 'visible' })
+                expect(await check(page), `${String(width)} px, ${mode}`).toEqual([])
+            } finally {
+                await context.close()
             }
-        }
+        })
     }, 60_000)
 
     test('the bar goes away when the screen becomes wide', async () => {
