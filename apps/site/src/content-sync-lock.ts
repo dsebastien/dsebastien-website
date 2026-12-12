@@ -23,7 +23,8 @@ import type { AstroIntegration } from 'astro'
 // `astro:build:start`, after the content sync.
 //
 // The lock is the file `lock.<n>` of the highest number in its folder,
-// created with the exclusive flag and the process id of its owner. A build
+// created with the exclusive flag and the process id of its owner, ended by
+// a line end (a read during the write never takes part of an id). A build
 // takes the lock when there is none, or when the highest one is free (its
 // owner released it or ended), by creating `lock.<n + 1>`: only one creation
 // of a number succeeds, so two builds that find the same old lock never both
@@ -31,7 +32,9 @@ import type { AstroIntegration } from 'astro'
 // so the highest number never goes down. Only a new owner removes the files
 // below its own, and only after it checked that its own is the highest: a
 // build that decided on an old view and created a number that a newer owner
-// had removed finds the higher file, removes its own and waits. A build of
+// had removed finds the higher file, removes its own and waits. A lower file
+// that Windows does not let a build remove (a reader holds it) stays: only
+// the highest file counts. A build of
 // real notes (no SITE_CACHE_FOLDER) takes no lock.
 
 /** How long a build waits for the lock before it fails. */
@@ -79,8 +82,18 @@ function ownerOf(file: string): number | 'released' | 'writing' | 'gone' {
         return 'gone'
     }
     if (text === RELEASED) return RELEASED
-    const pid = Number(text)
-    return text !== '' && Number.isSafeInteger(pid) && pid > 0 ? pid : 'writing'
+    if (!text.endsWith('\n')) return 'writing'
+    const pid = Number(text.slice(0, -1))
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : 'writing'
+}
+
+/** Removes a lock file; a file that Windows keeps (a reader holds it) stays. */
+function removeLockFile(file: string): void {
+    try {
+        rmSync(file, { force: true })
+    } catch {
+        // Harmless: a file below the highest one is never read as the lock.
+    }
 }
 
 /** Takes the lock of a folder, waiting while another running process holds it. */
@@ -98,26 +111,27 @@ export async function takeLock(
         const top = numbers[0]
         const owner = top === undefined ? 'gone' : ownerOf(join(folder, `lock.${String(top)}`))
         if (owner !== 'gone' || top === undefined) {
+            const next = (top ?? 0) + 1
             const free =
                 top === undefined ||
                 owner === RELEASED ||
                 (typeof owner === 'number' && !runs(owner))
             if (free) {
-                const mine = join(folder, `lock.${String((top ?? 0) + 1)}`)
+                const mine = join(folder, `lock.${String(next)}`)
                 try {
-                    writeFileSync(mine, String(pid), { flag: 'wx' })
+                    writeFileSync(mine, `${String(pid)}\n`, { flag: 'wx' })
                 } catch (error) {
                     if ((error as { code?: unknown }).code !== 'EEXIST') throw error
                     continue
                 }
                 // A newer owner removed the number after this view: wait for it.
-                if ((numbersOf(folder)[0] ?? 0) > (top ?? 0) + 1) {
-                    rmSync(mine, { force: true })
+                if ((numbersOf(folder)[0] ?? 0) > next) {
+                    removeLockFile(mine)
                     continue
                 }
                 // The released files and those of processes that ended, below the own one.
                 for (const number of numbers) {
-                    rmSync(join(folder, `lock.${String(number)}`), { force: true })
+                    removeLockFile(join(folder, `lock.${String(number)}`))
                 }
                 let held = true
                 return {
@@ -125,7 +139,8 @@ export async function takeLock(
                         if (!held) return
                         held = false
                         if (ownerOf(mine) !== pid) return
-                        // The file stays, so the highest number never goes down.
+                        // The file stays, so the highest number never goes down;
+                        // `r+` never creates again a file that a new owner removed.
                         const descriptor = openSync(mine, 'r+')
                         try {
                             ftruncateSync(descriptor, 0)
@@ -136,13 +151,13 @@ export async function takeLock(
                     }
                 }
             }
-            if (Date.now() > until) {
-                const by = typeof owner === 'number' ? `process ${String(owner)}` : 'a process'
-                throw new Error(
-                    `the content sync waited ${String(Math.round(waitMs / 1000))} s for the lock ${folder}, held by ${by}: ` +
-                        'stop that build, or remove the lock file of a process that no longer runs'
-                )
-            }
+        }
+        if (Date.now() > until) {
+            const by = typeof owner === 'number' ? `process ${String(owner)}` : 'a process'
+            throw new Error(
+                `the content sync waited ${String(Math.round(waitMs / 1000))} s for the lock ${folder}, held by ${by}: ` +
+                    'stop that build, or remove the lock file of a process that no longer runs'
+            )
         }
         // The build runs in Node: no Bun.sleep.
         await new Promise((done) => setTimeout(done, 50))

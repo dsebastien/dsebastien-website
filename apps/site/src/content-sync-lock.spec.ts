@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { processRuns, takeLock, type Lock } from './content-sync-lock.ts'
@@ -25,6 +25,40 @@ async function inProcess(script: string): Promise<void> {
     const child = Bun.spawn([process.execPath, '-e', code], { stdout: 'pipe', stderr: 'pipe' })
     const [err, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited])
     if (exitCode !== 0) throw new Error(`the process failed: ${err}`)
+}
+
+/**
+ * The error of a build that decides that `decidedOn` ended while, inside its
+ * check of that owner, other builds act: `whileDeciding` starts them and
+ * gives the lock of `holder`, the owner after them. The late build must wait
+ * for that owner past its longest wait, never hold the lock beside it.
+ */
+async function lateTakeError(
+    lock: string,
+    decidedOn: number,
+    holder: number,
+    whileDeciding: () => Promise<Lock>
+): Promise<string> {
+    let held: Promise<Lock> | undefined
+    const late = takeLock(lock, {
+        pid: 999,
+        waitMs: 300,
+        runs: (pid) => {
+            if (pid === decidedOn && held === undefined) {
+                held = whileDeciding()
+                return false
+            }
+            return pid === holder
+        }
+    })
+    let message = ''
+    try {
+        ;(await late).release()
+    } catch (error) {
+        message = error instanceof Error ? error.message : String(error)
+    }
+    ;(await held)?.release()
+    return message
 }
 
 describe('the lock of the content sync', () => {
@@ -84,63 +118,52 @@ describe('the lock of the content sync', () => {
         }
     }, 60_000)
 
-    // A build decides that the owner of the old lock ended, and other builds
-    // take and leave the lock while it decides (inside its check of the
-    // owner): the lock that it then takes must not join the lock of another.
-    test('a build that decided on an old view of the lock never holds it beside another', async () => {
+    test('a build that decided on an old view of the lock waits for the newer owner', async () => {
         const lock = join(folder, 'old-view')
         await takeLock(lock, { pid: 900, runs: () => true })
-        const state: { third: Promise<Lock> | undefined } = { third: undefined }
-        let decided = false
-        const late = takeLock(lock, {
-            pid: 203,
-            waitMs: 300,
-            runs: (pid) => {
-                if (pid === 900 && !decided) {
-                    decided = true
-                    void takeLock(lock, { pid: 201, runs: (other) => other !== 900 })
-                    state.third = takeLock(lock, { pid: 202, runs: (other) => other === 202 })
-                    return false
-                }
-                return pid === 202
-            }
+        const message = await lateTakeError(lock, 900, 202, async () => {
+            const between = takeLock(lock, { pid: 201, runs: (other) => other !== 900 })
+            const holder = takeLock(lock, { pid: 202, runs: (other) => other === 202 })
+            ;(await between).release()
+            return holder
         })
-        let message = ''
-        try {
-            ;(await late).release()
-        } catch (error) {
-            message = error instanceof Error ? error.message : String(error)
-        }
         expect(message).toContain('process 202')
-        ;(await state.third)?.release()
     })
 
-    test('a build that decided before a release never holds the lock beside the next owner', async () => {
+    test('a build that decided before a release waits for the next owner', async () => {
         const lock = join(folder, 'released-view')
         const first = await takeLock(lock, { pid: 301, runs: () => true })
-        const state: { third: Promise<Lock> | undefined } = { third: undefined }
-        let decided = false
-        const late = takeLock(lock, {
-            pid: 303,
-            waitMs: 300,
-            runs: (pid) => {
-                if (pid === 301 && !decided) {
-                    decided = true
-                    first.release()
-                    state.third = takeLock(lock, { pid: 302, runs: (other) => other === 302 })
-                    return false
-                }
-                return pid === 302
-            }
+        const message = await lateTakeError(lock, 301, 302, () => {
+            first.release()
+            return takeLock(lock, { pid: 302, runs: (other) => other === 302 })
         })
+        expect(message).toContain('process 302')
+    })
+
+    test('a lock that cannot be read still ends the wait after the longest wait', async () => {
+        const lock = join(folder, 'unreadable')
+        await mkdir(join(lock, 'lock.3'), { recursive: true })
         let message = ''
         try {
-            ;(await late).release()
+            ;(await takeLock(lock, { pid: 401, waitMs: 200, runs: () => true })).release()
         } catch (error) {
             message = error instanceof Error ? error.message : String(error)
         }
-        expect(message).toContain('process 302')
-        ;(await state.third)?.release()
+        expect(message).toContain('waited')
+    })
+
+    // Another process reads the file of a new lock while its owner writes it.
+    test('a lock file with part of a process id is never taken over', async () => {
+        const lock = join(folder, 'part')
+        await mkdir(lock, { recursive: true })
+        await writeFile(join(lock, 'lock.1'), '12')
+        let message = ''
+        try {
+            ;(await takeLock(lock, { pid: 402, waitMs: 200, runs: (pid) => pid !== 12 })).release()
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error)
+        }
+        expect(message).toContain('a process')
     })
 
     test('a build that waits past the longest wait fails, and names the owner', async () => {
