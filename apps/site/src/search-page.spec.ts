@@ -253,7 +253,7 @@ describe('the search page (SRCH-01)', () => {
         expect(announcer?.properties['className']).toContain('sr-only')
     })
 
-    test('loads its own script and the loader of the palette only, within the script budget of a page', async () => {
+    test('loads its own script and the loaders of the palette and of the folders only, within the script budget of a page', async () => {
         const { dir } = built()
         const page = await served('/-/search')
         // The shared script of the pages (issue 232) has a budget of its own (R141).
@@ -267,8 +267,10 @@ describe('the search page (SRCH-01)', () => {
         expect(brotliSize(await readFile(join(dir, shared[0] ?? '-')))).toBeLessThanOrEqual(
             PAGE_BUDGET.sharedScriptBrotli
         )
-        expect(scripts).toHaveLength(2)
+        expect(scripts).toHaveLength(3)
         expect(scripts.filter((src) => src.includes('PaletteLoader'))).toHaveLength(1)
+        // The loader of the folder drawer (issue 211) is the third: its code loads at its first opening.
+        expect(scripts.filter((src) => src.includes('FoldersLoader'))).toHaveLength(1)
         let bytes = 0
         for (const src of scripts) {
             bytes += brotliSize(await readFile(join(dir, src)))

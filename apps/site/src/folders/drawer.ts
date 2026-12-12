@@ -1,0 +1,252 @@
+import { mountFolderTree, type FolderTreeHere } from './folder-view.ts'
+import type { DrawerHandle } from './loader.ts'
+import { PIN_KEY, WIDE_QUERY } from './pin.ts'
+
+// The drawer of the folders (issue 211, slice 2, R138): the folder tree in
+// one native dialog that slides in from the left over the page, with the
+// filter on the names of the folders and a link to the folders page at its
+// foot. It opens at the folder of the current page, with the folders of its
+// path open and its note marked (`data-folders-folder` and `data-folders-note`
+// of the button of the header). It closes with Escape, with a tap on the
+// backdrop, with its close button and with a tap on a note, and the focus
+// goes into it and back to its control. A phone shows no keyboard for it: the
+// focus goes to the close button, not to the filter. Never a swipe from the
+// edge.
+//
+// On a wide screen the drawer has a Pin button: a pinned drawer stands beside
+// the text on every page, as a non-modal dialog, and the choice stays on the
+// device. The page keeps its place from the first paint (`pin.ts`, the style
+// sheet), so nothing moves when the drawer shows.
+
+/** The path of the folder list (`FOLDERS_DATA_PATH` of the resolver). */
+export const FOLDERS_LIST = '/-/folders/data.json'
+
+/** The path of the folders page (`FOLDERS_PATH` of the resolver). */
+const FOLDERS_PAGE = '/-/folders'
+
+/** What the drawer reads of the media query of the wide screens. */
+export interface DrawerWide {
+    readonly matches: boolean
+    addEventListener(type: 'change', listener: () => void): void
+}
+
+/** What the tests give in place of the site and the browser. */
+export interface DrawerOptions {
+    readonly load?: (path: string) => Promise<Response>
+    readonly wide?: DrawerWide
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+    document: Document,
+    tag: K,
+    className: string,
+    text?: string
+): HTMLElementTagNameMap[K] {
+    const made = document.createElement(tag)
+    made.className = className
+    if (text !== undefined) made.textContent = text
+    return made
+}
+
+/** Makes the drawer of a page. Nothing shows until its first opening, or its showing when pinned. */
+export function createDrawer(document: Document, options: DrawerOptions = {}): DrawerHandle {
+    const view = document.defaultView
+    const root = document.documentElement
+    const wide: DrawerWide = options.wide ??
+        view?.matchMedia(WIDE_QUERY) ?? { matches: false, addEventListener: () => undefined }
+    const stored = (): Storage | null => {
+        try {
+            return view?.localStorage ?? null
+        } catch {
+            return null
+        }
+    }
+
+    const dialog = element(document, 'dialog', 'folders-drawer')
+    dialog.setAttribute('aria-label', 'Folders')
+    const panel = element(document, 'div', 'folders-panel')
+    const bar = element(document, 'div', 'folders-bar')
+    const title = element(document, 'h2', 'folders-title', 'Folders')
+    const pin = element(document, 'button', 'button-quiet folders-pin', 'Pin')
+    pin.type = 'button'
+    pin.setAttribute('aria-pressed', 'false')
+    pin.setAttribute('data-folders-pin', '')
+    pin.title = 'Keep the folders open beside the text'
+    pin.hidden = !wide.matches
+    const close = element(document, 'button', 'button-quiet folders-close', 'Close')
+    close.type = 'button'
+    close.setAttribute('data-folders-close', '')
+    close.setAttribute('aria-label', 'Close the folders')
+    bar.append(title, pin, close)
+    const body = element(document, 'div', 'folders-body')
+    const ready = element(document, 'div', 'folders-ready')
+    const label = element(document, 'label', 'sr-only', 'Filter the folders')
+    const filter = element(document, 'input', 'field')
+    filter.id = 'folders-drawer-filter'
+    label.htmlFor = filter.id
+    filter.type = 'search'
+    filter.placeholder = 'Filter the folders'
+    filter.setAttribute('enterkeyhint', 'search')
+    filter.autocomplete = 'off'
+    filter.spellcheck = false
+    ready.append(label, filter)
+    const status = element(document, 'p', 'folders-status')
+    status.setAttribute('role', 'status')
+    status.setAttribute('aria-live', 'polite')
+    const tree = element(document, 'ul', 'folder-tree')
+    tree.setAttribute('role', 'tree')
+    tree.setAttribute('aria-label', 'Folders')
+    body.append(ready, status, tree)
+    const foot = element(document, 'p', 'folders-foot')
+    const more = element(document, 'a', 'link', 'Open the folders page')
+    more.href = FOLDERS_PAGE
+    foot.append(more)
+    panel.append(bar, body, foot)
+    dialog.append(panel)
+
+    let mounted = false
+    /** The element that gets the focus back when the overlay closes. */
+    let opener: HTMLElement | null = null
+    let overlay = false
+    /** True while the drawer changes from the overlay to the pinned drawer and back: no close ends it. */
+    let switching = false
+
+    const control = (): HTMLElement | null => document.querySelector('[data-folders-link]')
+    const pinned = (): boolean => dialog.open && dialog.hasAttribute('data-pinned')
+
+    /** Puts the drawer in the page and writes its tree, at the first showing. */
+    const mount = (): void => {
+        if (mounted) return
+        mounted = true
+        document.body.append(dialog)
+        const link = control()
+        const note = link?.dataset['foldersNote']
+        const here: FolderTreeHere | undefined =
+            note === undefined ? undefined : { folder: link?.dataset['foldersFolder'] ?? '', note }
+        void mountFolderTree(
+            document,
+            { tree, ready, filter, status },
+            {
+                listPath: FOLDERS_LIST,
+                ...(options.load === undefined ? {} : { load: options.load }),
+                ...(here === undefined ? {} : { here })
+            }
+        )
+    }
+
+    /** Ends the overlay: the page scrolls again and the focus goes back. */
+    const ended = (): void => {
+        if (!overlay || dialog.open) return
+        overlay = false
+        root.classList.remove('folders-open')
+        if (opener?.isConnected === true) opener.focus()
+        else if (dialog.contains(document.activeElement)) close.blur()
+        opener = null
+    }
+
+    const closeOverlay = (): void => {
+        if (!overlay || !dialog.open) return
+        dialog.close()
+        ended()
+    }
+
+    const markPin = (): void => {
+        const on = pinned()
+        pin.setAttribute('aria-pressed', String(on))
+    }
+
+    const showPinned = (): void => {
+        mount()
+        if (dialog.open) {
+            switching = true
+            dialog.close()
+            switching = false
+            overlay = false
+            root.classList.remove('folders-open')
+        }
+        dialog.setAttribute('data-pinned', '')
+        dialog.show()
+        markPin()
+    }
+
+    const hidePinned = (): void => {
+        if (!pinned()) return
+        switching = true
+        dialog.close()
+        switching = false
+        dialog.removeAttribute('data-pinned')
+        markPin()
+    }
+
+    pin.addEventListener('click', () => {
+        if (pinned()) {
+            try {
+                stored()?.removeItem(PIN_KEY)
+            } catch {
+                // The choice cannot be kept: the drawer still closes.
+            }
+            root.removeAttribute('data-folders-pinned')
+            hidePinned()
+            control()?.focus()
+            return
+        }
+        try {
+            stored()?.setItem(PIN_KEY, '1')
+        } catch {
+            // The choice cannot be kept: the drawer stays pinned for this page.
+        }
+        root.setAttribute('data-folders-pinned', '')
+        showPinned()
+        pin.focus()
+    })
+
+    close.addEventListener('click', closeOverlay)
+    let pressedBackdrop = false
+    dialog.addEventListener('pointerdown', (event) => {
+        pressedBackdrop = event.target === dialog
+    })
+    dialog.addEventListener('click', (event) => {
+        if (event.target === dialog && pressedBackdrop) {
+            closeOverlay()
+            return
+        }
+        // A tap on a note opens it: the link keeps its default, and the overlay goes.
+        if (event.target instanceof Element && event.target.closest('a.folder-note') !== null) {
+            closeOverlay()
+        }
+    })
+    dialog.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || !overlay) return
+        event.preventDefault()
+        closeOverlay()
+    })
+    // The browser can close the dialog itself (the back gesture of a phone).
+    dialog.addEventListener('close', () => {
+        if (!switching) ended()
+    })
+
+    wide.addEventListener('change', () => {
+        pin.hidden = !wide.matches
+        if (!wide.matches) hidePinned()
+        else if (stored()?.getItem(PIN_KEY) != null && !dialog.open) showPinned()
+    })
+
+    return {
+        open(from) {
+            if (pinned()) {
+                filter.focus()
+                return
+            }
+            if (dialog.open) return
+            mount()
+            opener = from
+            overlay = true
+            root.classList.add('folders-open')
+            dialog.removeAttribute('data-pinned')
+            markPin()
+            dialog.showModal()
+            close.focus()
+        },
+        showPinned
+    }
+}

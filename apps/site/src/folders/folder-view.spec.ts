@@ -74,17 +74,14 @@ async function settle(): Promise<void> {
 }
 
 function parts(): Parameters<typeof mountFolderTree>[1] {
-    const get = <T extends Element>(selector: string): T => {
-        const found = document.querySelector<T>(selector)
-        if (found === null) throw new Error(selector)
-        return found
+    const tree = document.querySelector<HTMLUListElement>('[data-tree]')
+    const ready = document.querySelector<HTMLElement>('[data-ready]')
+    const filter = document.querySelector<HTMLInputElement>('[data-filter]')
+    const status = document.querySelector<HTMLElement>('[data-status]')
+    if (tree === null || ready === null || filter === null || status === null) {
+        throw new Error('the page of the test is incomplete')
     }
-    return {
-        tree: get<HTMLUListElement>('[data-tree]'),
-        ready: get('[data-ready]'),
-        filter: get<HTMLInputElement>('[data-filter]'),
-        status: get('[data-status]')
-    }
+    return { tree, ready, filter, status }
 }
 
 async function mount(here?: FolderTreeHere): Promise<void> {

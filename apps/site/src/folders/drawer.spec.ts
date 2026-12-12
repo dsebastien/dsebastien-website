@@ -1,0 +1,325 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { canonicalPath } from '@dsebastien-website/resolver'
+import { Window } from 'happy-dom'
+import { createDrawer, type DrawerWide } from './drawer.ts'
+import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
+import type { DrawerHandle } from './loader.ts'
+import { PIN_KEY } from './pin.ts'
+
+// The folder drawer (issue 211, slice 2): an overlay from the left, opened at
+// the folder of the current page, closed by Escape, the backdrop or a note;
+// on a wide screen it can be pinned beside the text. DOM tests with the real
+// tree and fake files.
+
+function note(vaultPath: string): { vaultPath: string; path: string; title: string } {
+    const name = vaultPath.slice(vaultPath.lastIndexOf('/') + 1).replace(/\.md$/u, '')
+    return { vaultPath, path: canonicalPath(vaultPath), title: name }
+}
+
+const BED_9 = '10 Garden/Beds/Bed 9.md'
+const NOTES = [
+    note('Welcome.md'),
+    note('10 Garden/Rain barrel.md'),
+    note(BED_9),
+    note('2 Kitchen/Drafts/Bread.md')
+]
+
+let window: Window
+let document: Document
+let loaded: string[]
+let files: Map<string, string>
+const GLOBALS = ['Element', 'HTMLElement', 'HTMLAnchorElement'] as const
+
+/** A media query of the test: the test says when it matches. */
+function wideQuery(matches: boolean): DrawerWide & { set(value: boolean): void } {
+    const listeners: (() => void)[] = []
+    const query = {
+        matches,
+        addEventListener: (_type: 'change', listener: () => void) => {
+            listeners.push(listener)
+        },
+        set(value: boolean) {
+            query.matches = value
+            for (const listener of listeners) listener()
+        }
+    }
+    return query
+}
+
+beforeEach(() => {
+    window = new Window({ url: 'https://notes.dsebastien.net/10+Garden/Beds/Bed+9' })
+    document = window.document as unknown as Document
+    document.body.innerHTML = `
+        <header><a href="/-/folders" id="folders" data-folders-link
+            data-folders-folder="10 Garden/Beds" data-folders-note="${canonicalPath(BED_9)}">Folders</a></header>
+        <main><p>Text</p></main>`
+    for (const name of GLOBALS) Object.assign(globalThis, { [name]: window[name] })
+    const built = folderFilesOf(folderTreeOf(NOTES))
+    files = new Map([
+        ['/-/folders/data.json', built.listText],
+        ...built.notes.map((one): [string, string] => [
+            `/-/folders/${String(one.file)}.json`,
+            one.text
+        ])
+    ])
+    loaded = []
+})
+
+afterEach(async () => {
+    for (const name of GLOBALS) Reflect.deleteProperty(globalThis, name)
+    await window.happyDOM.close()
+})
+
+function load(path: string): Promise<Response> {
+    loaded.push(path)
+    const text = files.get(path)
+    return Promise.resolve(
+        text === undefined ? new Response('', { status: 404 }) : new Response(text)
+    )
+}
+
+async function settle(): Promise<void> {
+    for (let turn = 0; turn < 5; turn += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+}
+
+function made(wide = wideQuery(false)): {
+    drawer: DrawerHandle
+    wide: ReturnType<typeof wideQuery>
+} {
+    return { drawer: createDrawer(document, { load, wide }), wide }
+}
+
+function dialog(): HTMLDialogElement {
+    const found = document.querySelector<HTMLDialogElement>('dialog.folders-drawer')
+    if (found === null) throw new Error('no drawer')
+    return found
+}
+
+function control(): HTMLElement {
+    const found = document.querySelector<HTMLElement>('#folders')
+    if (found === null) throw new Error('no control')
+    return found
+}
+
+function pinButton(): HTMLButtonElement {
+    const found = dialog().querySelector<HTMLButtonElement>('[data-folders-pin]')
+    if (found === null) throw new Error('no pin button')
+    return found
+}
+
+function key(target: Element, name: string): void {
+    target.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: name, bubbles: true }) as unknown as Event
+    )
+}
+
+describe('the drawer of the folders as an overlay (issue 211, slice 2)', () => {
+    test('loads nothing and writes nothing before its first opening', () => {
+        made()
+        expect(loaded).toEqual([])
+        expect(document.querySelector('dialog')).toBeNull()
+    })
+
+    test('opens as a modal dialog at the folder of the current page, with its path open and its note marked', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        expect(dialog().open).toBe(true)
+        expect(dialog().getAttribute('aria-label')).toBe('Folders')
+        expect(document.documentElement.classList.contains('folders-open')).toBe(true)
+        const current = dialog().querySelector('[aria-current="page"]')
+        expect(current?.getAttribute('href')).toBe(canonicalPath(BED_9))
+        expect(loaded).toContain('/-/folders/data.json')
+        expect(dialog().querySelector('li[aria-expanded="true"]')).not.toBeNull()
+    })
+
+    test('puts the focus into the drawer, never into the filter (a phone would show its keyboard)', async () => {
+        const { drawer } = made()
+        control().focus()
+        drawer.open(control())
+        await settle()
+        expect(dialog().contains(document.activeElement)).toBe(true)
+        expect(document.activeElement?.tagName).not.toBe('INPUT')
+    })
+
+    test('closes with Escape and gives the focus back to its control', async () => {
+        const { drawer } = made()
+        control().focus()
+        drawer.open(control())
+        await settle()
+        key(dialog(), 'Escape')
+        await settle()
+        expect(dialog().open).toBe(false)
+        expect(document.documentElement.classList.contains('folders-open')).toBe(false)
+        expect(document.activeElement).toBe(control())
+    })
+
+    test('closes with a tap on the backdrop, and not with a tap inside the panel', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        const panel = dialog().querySelector('.folders-panel')
+        panel?.dispatchEvent(
+            new window.MouseEvent('pointerdown', { bubbles: true }) as unknown as Event
+        )
+        panel?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }) as unknown as Event)
+        expect(dialog().open).toBe(true)
+        dialog().dispatchEvent(new window.MouseEvent('pointerdown') as unknown as Event)
+        dialog().dispatchEvent(new window.MouseEvent('click') as unknown as Event)
+        expect(dialog().open).toBe(false)
+        expect(document.activeElement).not.toBe(dialog())
+    })
+
+    test('closes with the close button, and with a tap on a note, which keeps its link', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        expect(dialog().open).toBe(false)
+        drawer.open(control())
+        await settle()
+        const link = dialog().querySelector<HTMLAnchorElement>('a.folder-note')
+        if (link === null) throw new Error('no note')
+        const event = new window.MouseEvent('click', { bubbles: true, cancelable: true })
+        link.dispatchEvent(event as unknown as Event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(dialog().open).toBe(false)
+        expect(link.getAttribute('href')).not.toBe('')
+    })
+
+    test('opens again with the same tree, and loads the folder list one time', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        drawer.open(control())
+        await settle()
+        expect(loaded.filter((path) => path === '/-/folders/data.json')).toHaveLength(1)
+    })
+
+    test('filters the names of the folders and loads no note for it', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        const before = loaded.length
+        const field = dialog().querySelector<HTMLInputElement>('input[type="search"]')
+        if (field === null) throw new Error('no filter')
+        expect(field.labels?.[0]?.textContent).toBe('Filter the folders')
+        field.value = 'kitchen'
+        field.dispatchEvent(new window.Event('input') as unknown as Event)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await settle()
+        const names = [...dialog().querySelectorAll('.folder-name')].map((one) => one.textContent)
+        expect(names).toEqual(['2 Kitchen'])
+        expect(loaded).toHaveLength(before)
+    })
+
+    test('has a link to the folders page at its foot', () => {
+        const { drawer } = made()
+        drawer.open(control())
+        const foot = dialog().querySelector('.folders-foot a')
+        expect(foot?.getAttribute('href')).toBe('/-/folders')
+        expect(foot?.textContent).toBe('Open the folders page')
+    })
+
+    test('opens at the top level on a page with no folder', async () => {
+        control().removeAttribute('data-folders-folder')
+        control().removeAttribute('data-folders-note')
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        expect(dialog().querySelector('[aria-current="page"]')).toBeNull()
+        expect(dialog().querySelector('li[aria-expanded="true"]')).toBeNull()
+    })
+})
+
+describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
+    test('offers the Pin button only on a wide screen, off by default', async () => {
+        const { drawer, wide } = made(wideQuery(false))
+        drawer.open(control())
+        await settle()
+        expect(pinButton().hidden).toBe(true)
+        wide.set(true)
+        expect(pinButton().hidden).toBe(false)
+        expect(pinButton().getAttribute('aria-pressed')).toBe('false')
+    })
+
+    test('pins the drawer beside the text: stored on the device, kept in the head, open with no backdrop', async () => {
+        const { drawer } = made(wideQuery(true))
+        drawer.open(control())
+        await settle()
+        pinButton().click()
+        expect(window.localStorage.getItem(PIN_KEY)).toBe('1')
+        expect(document.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        expect(document.documentElement.classList.contains('folders-open')).toBe(false)
+        expect(pinButton().getAttribute('aria-pressed')).toBe('true')
+        expect(dialog().contains(document.activeElement)).toBe(true)
+    })
+
+    test('stays open on Escape and on a tap on a note, as a pinned drawer', async () => {
+        const { drawer } = made(wideQuery(true))
+        drawer.open(control())
+        await settle()
+        pinButton().click()
+        key(dialog(), 'Escape')
+        dialog().querySelector<HTMLElement>('a.folder-note')?.click()
+        expect(dialog().open).toBe(true)
+    })
+
+    test('unpins: forgets the choice, closes the drawer and gives the focus back to its control', async () => {
+        const { drawer } = made(wideQuery(true))
+        drawer.open(control())
+        await settle()
+        pinButton().click()
+        pinButton().click()
+        expect(window.localStorage.getItem(PIN_KEY)).toBeNull()
+        expect(document.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
+        expect(dialog().open).toBe(false)
+        expect(document.activeElement).toBe(control())
+    })
+
+    test('shows the pinned drawer when the page loads, with no opening and no focus taken', async () => {
+        window.localStorage.setItem(PIN_KEY, '1')
+        const { drawer } = made(wideQuery(true))
+        control().focus()
+        drawer.showPinned()
+        await settle()
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        expect(dialog().querySelector('[aria-current="page"]')).not.toBeNull()
+        expect(document.activeElement).toBe(control())
+    })
+
+    test('a click on the Folders button of a pinned drawer takes the focus to it, with no overlay', async () => {
+        window.localStorage.setItem(PIN_KEY, '1')
+        const { drawer } = made(wideQuery(true))
+        drawer.showPinned()
+        await settle()
+        drawer.open(control())
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        expect(dialog().contains(document.activeElement)).toBe(true)
+        expect(document.documentElement.classList.contains('folders-open')).toBe(false)
+    })
+
+    test('hides a pinned drawer on a screen that is not wide any more, and shows it again when it is', async () => {
+        window.localStorage.setItem(PIN_KEY, '1')
+        const { drawer, wide } = made(wideQuery(true))
+        drawer.showPinned()
+        await settle()
+        wide.set(false)
+        expect(dialog().open).toBe(false)
+        // The overlay still opens, as on any narrow screen.
+        drawer.open(control())
+        await settle()
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(false)
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        wide.set(true)
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+    })
+})

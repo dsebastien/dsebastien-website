@@ -27,6 +27,7 @@ export const NOTE_ICONS = {
     settings: line(
         "<path d='M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4'></path>"
     ),
+    folders: line("<path d='M3 6h6l2 2h10v11H3z'></path>"),
     download: line("<path d='M12 3v12M7 10l5 5 5-5M5 21h14'></path>"),
     share: line(
         "<circle cx='18' cy='5' r='3'></circle><circle cx='6' cy='12' r='3'></circle><circle cx='18' cy='19' r='3'></circle><path d='M8.6 13.5l6.8 4M15.4 6.5l-6.8 4'></path>"

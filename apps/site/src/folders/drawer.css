@@ -1,0 +1,77 @@
+/* The drawer of the folders (issue 211, slice 2). It loads with the drawer, at
+   its first opening, not with the page (R57). The overlay is a modal dialog
+   that fills the screen: its panel slides in from the left over a dimmed
+   backdrop, and a tap outside the panel closes it. The pinned drawer is the
+   same dialog, not modal, fixed at the left of the screen beside the text; the
+   page reserves its place from the first paint (`components.css`). Every
+   control is 44 px high, for a finger; smaller with a mouse (R95). */
+@reference '../styles/global.css';
+
+/* The page under the open overlay does not scroll. */
+html.folders-open {
+    overflow: hidden;
+}
+
+.folders-drawer {
+    @apply m-0 h-dvh max-h-none w-full max-w-none border-0 bg-transparent p-0 text-primary;
+}
+
+.folders-drawer::backdrop {
+    @apply bg-overlay;
+}
+
+.folders-panel {
+    @apply flex h-full w-80 max-w-[88vw] flex-col border-r border-border bg-surface;
+}
+
+.folders-drawer[data-pinned] {
+    @apply fixed top-0 left-0 z-30 w-72;
+}
+
+.folders-drawer[data-pinned] .folders-panel {
+    @apply w-full max-w-none;
+}
+
+.folders-drawer:not([data-pinned]) .folders-panel {
+    @apply motion-safe:transition-transform;
+}
+
+@starting-style {
+    .folders-drawer[open]:not([data-pinned]) .folders-panel {
+        translate: -100% 0;
+    }
+}
+
+.folders-bar {
+    @apply flex shrink-0 items-center gap-2 border-b border-border py-2 pr-3 pl-4;
+}
+
+.folders-title {
+    @apply display mr-auto text-lg font-bold;
+}
+
+.folders-pin,
+.folders-close {
+    @apply h-11 px-3 sm:not-any-pointer-coarse:h-9;
+}
+
+.folders-pin[aria-pressed='true'] {
+    @apply bg-well text-primary;
+}
+
+.folders-body {
+    @apply flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-2;
+}
+
+.folders-status {
+    @apply px-1 text-sm text-muted empty:hidden;
+}
+
+/* The tree has the drawer for its box: no frame of its own. */
+.folders-panel .folder-tree {
+    @apply rounded-none border-0 bg-transparent p-0;
+}
+
+.folders-foot {
+    @apply shrink-0 border-t border-border px-4 py-3 text-sm pb-[max(0.75rem,env(safe-area-inset-bottom))];
+}

@@ -2,6 +2,7 @@
 import { FOLDERS_PATH, GRAPH_PATH, SEARCH_PATH } from '@dsebastien-website/resolver'
 import AppearanceSwitch from './AppearanceSwitch.astro'
 import DesignSwitch from './DesignSwitch.astro'
+import FoldersLoader from './FoldersLoader.astro'
 import ModeSwitch from './ModeSwitch.astro'
 import PaletteLoader from './PaletteLoader.astro'
 import ReaderToggle from './ReaderToggle.astro'
@@ -35,8 +36,12 @@ import { SITE_NAME } from '../site.ts'
 // link, before the search control; `g` then `g` opens it too. The folders
 // button before it leads to the folder tree (NAV-15, issue 205), a plain link
 // with the classes of the graph button, so the style sheet stays the same. A
-// phone has no folders button, so the site name keeps its place: the palette
-// and the home page lead there.
+// phone has no folders button, so the site name keeps its place: the palette,
+// the More sheet of a note and the home page lead there. With its script
+// (`FoldersLoader`), the button opens the drawer of the folders on the same
+// page (issue 211): on a note page it names the folder and the path of the
+// note, so that the drawer opens at the note.
+
 interface Props {
     /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
     modeSwitch?: boolean
@@ -46,9 +51,11 @@ interface Props {
      * progress on the strip (issue 240).
      */
     reader?: boolean
+    /** On a note page: the vault folder and the canonical path of the note, for the drawer of the folders (issue 211). */
+    here?: { folder: string; note: string }
 }
 
-const { modeSwitch = true, reader = false } = Astro.props
+const { modeSwitch = true, reader = false, here } = Astro.props
 const mark = logo.replace(
     '<svg ',
     '<svg width="32" height="32" aria-hidden="true" focusable="false" class="block" '
@@ -76,6 +83,8 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
                 title='Folders'
                 aria-current={browsing ? 'page' : undefined}
                 data-folders-link
+                data-folders-folder={here?.folder}
+                data-folders-note={here?.note}
             >
                 <svg
                     class='h-5 w-5'
@@ -136,4 +145,5 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
         </div>
     </div>
     {modeSwitch && <PaletteLoader />}
+    {modeSwitch && <FoldersLoader />}
 </header>
