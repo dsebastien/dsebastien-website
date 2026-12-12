@@ -151,7 +151,17 @@ async function phone(
         reducedMotion: reduced ? 'reduce' : 'no-preference',
         baseURL: server.url
     })
-    // A listener of a hover event is an action that a finger cannot start.
+    try {
+        await watchHovers(context)
+    } catch (error) {
+        await context.close()
+        throw error
+    }
+    return context
+}
+
+/** Records each listener of a hover event: an action that a finger cannot start. */
+async function watchHovers(context: BrowserContext): Promise<void> {
     await context.addInitScript(() => {
         const hover = /^(mouse(over|out|enter|leave)|pointer(over|out|enter|leave))$/u
         const record = (type: string): void => {
@@ -171,7 +181,6 @@ async function phone(
             }
         )
     })
-    return context
 }
 
 /**
@@ -180,25 +189,71 @@ async function phone(
  * process of its own, so a pass runs on several cores, and this file no
  * longer ends the workers of the run last.
  */
-const LANES = 4
+const PHONES_AT_ONCE = 4
 
-/** Runs `work` for each item at the same time; throws the first failure once every run has ended. */
-async function atOnce<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
-    const ends = await Promise.allSettled(items.map(work))
-    for (const end of ends) {
-        if (end.status === 'rejected') throw end.reason
+/** A phone of `phone()` with the words that name it in a failure. */
+interface NamedPhone {
+    name: string
+    open: () => Promise<BrowserContext>
+}
+
+/** A phone of this width and mode, named for a failure. */
+function namedPhone(width: number, mode: (typeof MODES)[number], reduced = false): NamedPhone {
+    return {
+        name: `${String(width)} px, ${mode}${reduced ? ', less motion' : ''}`,
+        open: () => phone(width, mode, reduced)
+    }
+}
+
+/** An error whose message starts with what failed. */
+function labelled(label: string, error: unknown): Error {
+    const message = error instanceof Error ? error.message : String(error)
+    return new Error(`${label}: ${message}`, { cause: error })
+}
+
+/**
+ * Runs `work` for each item at the same time and waits until every run has
+ * ended. When runs fail, it throws one `AggregateError` with every failure,
+ * each labelled with `labelOf` of its item, and a message that lists them all.
+ */
+async function atOnce<T>(
+    items: readonly T[],
+    labelOf: (item: T) => string,
+    work: (item: T) => Promise<void>
+): Promise<void> {
+    const ends = await Promise.allSettled(
+        items.map(async (item) => {
+            try {
+                await work(item)
+            } catch (error) {
+                throw labelled(labelOf(item), error)
+            }
+        })
+    )
+    const errors = ends.flatMap((end) => (end.status === 'rejected' ? [end.reason as Error] : []))
+    if (errors.length > 0) {
+        throw new AggregateError(
+            errors,
+            [`${String(errors.length)} failure(s):`, ...errors.map((error) => error.message)].join(
+                '\n'
+            )
+        )
     }
 }
 
 /**
- * Runs `work` for each item on `LANES` phones at the same time, each a new
- * context from `open` with one page that takes the next item, and gives the
- * results in the order of the items. After a failure no phone takes another
- * item; every phone is closed at the end.
+ * Runs `work` for each item on `PHONES_AT_ONCE` phones at the same time, each
+ * a new context of `phone.open()` with one page that takes the next item, and
+ * gives the results in the order of the items. A failure, also of the opening
+ * of a phone or of its page, stops every phone before its next item; each
+ * failure is labelled with the phone and with `labelOf` of its item (its page
+ * path), and `atOnce()` throws them all together. Every phone that opened is
+ * closed at the end.
  */
 async function onPhones<T, R>(
     items: readonly T[],
-    open: () => Promise<BrowserContext>,
+    phone: NamedPhone,
+    labelOf: (item: T) => string,
     work: (page: Page, item: T) => Promise<R>
 ): Promise<R[]> {
     const results: R[] = []
@@ -206,27 +261,53 @@ async function onPhones<T, R>(
     let next = 0
     let failed = false
     const lane = async (): Promise<void> => {
-        const context = await open()
-        contexts.push(context)
-        const page = await context.newPage()
-        while (!failed && next < items.length) {
-            const index = next
-            next += 1
-            try {
+        let current: number | undefined
+        try {
+            const context = await phone.open()
+            contexts.push(context)
+            const page = await context.newPage()
+            while (!failed && next < items.length) {
+                const index = next
+                next += 1
+                current = index
                 results[index] = await work(page, items[index] as T)
-            } catch (error) {
-                failed = true
-                throw error
+                current = undefined
             }
+        } catch (error) {
+            failed = true
+            const where = current === undefined ? 'opening the phone' : labelOf(items[current] as T)
+            throw labelled(where, error)
         }
     }
     try {
-        const lanes = Array.from({ length: Math.min(LANES, items.length) }, (_, index) => index)
-        await atOnce(lanes, lane)
+        const lanes = Array.from(
+            { length: Math.min(PHONES_AT_ONCE, items.length) },
+            (_, index) => index
+        )
+        await atOnce(lanes, (lane) => `${phone.name}, phone ${String(lane + 1)}`, lane)
     } finally {
         await Promise.all(contexts.map((context) => context.close()))
     }
     return results
+}
+
+/** Opens a phone with one page for `work`, and closes it at the end. */
+async function withPhone(
+    width: number,
+    mode: (typeof MODES)[number],
+    work: (page: Page) => Promise<void>
+): Promise<void> {
+    const context = await phone(width, mode)
+    try {
+        await work(await context.newPage())
+    } finally {
+        await context.close()
+    }
+}
+
+/** The findings of the rules on one page, each named with the page. */
+function pageFindings(name: string, path: string, findings: readonly string[]): string[] {
+    return findings.map((finding) => `${name} (${path}): ${finding}`)
 }
 
 /**
@@ -472,9 +553,10 @@ describe('the mobile rules (issue 91)', () => {
     for (const mode of MODES) {
         for (const width of WIDTHS) {
             test(`every page type passes at ${String(width)} px in the ${mode} mode`, async () => {
-                const failures = await onPhones(
+                const findingsPerPage = await onPhones(
                     await everyPageType(),
-                    () => phone(width, mode),
+                    namedPhone(width, mode),
+                    ({ path }) => path,
                     async (page, { name, path, use }) => {
                         await visit(page, path)
                         await use?.(page)
@@ -482,14 +564,12 @@ describe('the mobile rules (issue 91)', () => {
                             await page.evaluate(() => document.documentElement.dataset['theme'])
                         ).toBe(mode)
                         await openFolds(page)
-                        const found = (await check(page)).map(
-                            (finding) => `${name} (${path}): ${finding}`
-                        )
+                        const findings = pageFindings(name, path, await check(page))
                         await screenshot(page, `${String(width)}-${mode}-${name}`)
-                        return found
+                        return findings
                     }
                 )
-                expect(failures.flat()).toEqual([])
+                expect(findingsPerPage.flat()).toEqual([])
             }, 300_000)
         }
     }
@@ -498,18 +578,19 @@ describe('the mobile rules (issue 91)', () => {
     // the motion and its late style sheet. A reader who asks for less motion
     // gets no late style sheet: one pass for that reader.
     test('every page type passes at 390 px for a reader who asks for less motion', async () => {
-        const failures = await onPhones(
+        const findingsPerPage = await onPhones(
             await everyPageType(),
-            () => phone(390, 'dark', true),
+            namedPhone(390, 'dark', true),
+            ({ path }) => path,
             async (page, { name, path, use }) => {
                 await visit(page, path)
                 await use?.(page)
                 expect(await page.locator('link[data-motion]').count(), name).toBe(0)
                 await openFolds(page)
-                return (await check(page)).map((finding) => `${name} (${path}): ${finding}`)
+                return pageFindings(name, path, await check(page))
             }
         )
-        expect(failures.flat()).toEqual([])
+        expect(findingsPerPage.flat()).toEqual([])
     }, 300_000)
 
     // Issue 227: the list view of the list pages and of the type index (issue
@@ -519,59 +600,75 @@ describe('the mobile rules (issue 91)', () => {
     for (const mode of MODES) {
         test(`the list view of the list pages passes at 320 and 390 px in the ${mode} mode`, async () => {
             const failures: string[] = []
+            // A page of the tag index (issue 236) lists tags, not notes; the
+            // type index has the switch too.
+            const lists = (await everyPageType()).filter(({ path }) =>
+                /^\/-\/(types$|(types|tags|other|recent)\/(?!letter\/))/u.test(path)
+            )
             for (const width of [320, 390]) {
-                // A page of the tag index (issue 236) lists tags, not notes; the
-                // type index has the switch too.
-                const lists = (await everyPageType()).filter(({ path }) =>
-                    /^\/-\/(types$|(types|tags|other|recent)\/(?!letter\/))/u.test(path)
-                )
+                // Checked at each width, as when each width found its own lists.
                 expect(lists.map(({ path }) => path)).toContain(TYPES_PATH)
                 expect(lists.length).toBeGreaterThanOrEqual(6)
-                const listPhone = async (): Promise<BrowserContext> => {
-                    const context = await phone(width, mode)
-                    await context.addInitScript(() => {
-                        localStorage.setItem('list-view', 'list')
-                    })
-                    return context
-                }
-                const found = await onPhones(lists, listPhone, async (page, { name, path }) => {
-                    await visit(page, path)
-                    const where = `${name} (${path}) at ${String(width)} px`
-                    const shown = await page.evaluate(() => {
-                        const rows = [...document.querySelectorAll('[data-listed-note]')]
-                        return {
-                            view: document.documentElement.dataset['listView'],
-                            display: getComputedStyle(
-                                document.querySelector('[data-list]') ?? document.body
-                            ).display,
-                            buttons: [...document.querySelectorAll('[data-list-view-choice]')].map(
-                                (button) => button.getBoundingClientRect().height
-                            ),
-                            under: rows.every((row) => {
-                                const title = row.firstElementChild
-                                const meta = row.lastElementChild
-                                if (title === null || meta === null || title === meta) {
-                                    return true
-                                }
-                                return (
-                                    meta.getBoundingClientRect().top >=
-                                    title.getBoundingClientRect().bottom - 1
-                                )
+                const listPhone: NamedPhone = {
+                    name: `${String(width)} px, ${mode}, list view`,
+                    open: async () => {
+                        const context = await phone(width, mode)
+                        try {
+                            await context.addInitScript(() => {
+                                localStorage.setItem('list-view', 'list')
                             })
+                        } catch (error) {
+                            await context.close()
+                            throw error
                         }
-                    })
-                    expect(shown.view, where).toBe('list')
-                    expect(shown.display, where).toBe('block')
-                    expect(shown.buttons, where).toHaveLength(2)
-                    for (const height of shown.buttons) {
-                        expect(height, where).toBeGreaterThanOrEqual(44)
+                        return context
                     }
-                    expect(shown.under, where).toBe(true)
-                    const findings = (await check(page)).map((finding) => `${where}: ${finding}`)
-                    await screenshot(page, `${String(width)}-${mode}-list-view-${name}`)
-                    return findings
-                })
-                failures.push(...found.flat())
+                }
+                const findingsPerList = await onPhones(
+                    lists,
+                    listPhone,
+                    ({ path }) => path,
+                    async (page, { name, path }) => {
+                        await visit(page, path)
+                        const where = `${name} (${path}) at ${String(width)} px`
+                        const shown = await page.evaluate(() => {
+                            const rows = [...document.querySelectorAll('[data-listed-note]')]
+                            return {
+                                view: document.documentElement.dataset['listView'],
+                                display: getComputedStyle(
+                                    document.querySelector('[data-list]') ?? document.body
+                                ).display,
+                                buttons: [
+                                    ...document.querySelectorAll('[data-list-view-choice]')
+                                ].map((button) => button.getBoundingClientRect().height),
+                                under: rows.every((row) => {
+                                    const title = row.firstElementChild
+                                    const meta = row.lastElementChild
+                                    if (title === null || meta === null || title === meta) {
+                                        return true
+                                    }
+                                    return (
+                                        meta.getBoundingClientRect().top >=
+                                        title.getBoundingClientRect().bottom - 1
+                                    )
+                                })
+                            }
+                        })
+                        expect(shown.view, where).toBe('list')
+                        expect(shown.display, where).toBe('block')
+                        expect(shown.buttons, where).toHaveLength(2)
+                        for (const height of shown.buttons) {
+                            expect(height, where).toBeGreaterThanOrEqual(44)
+                        }
+                        expect(shown.under, where).toBe(true)
+                        const findings = (await check(page)).map(
+                            (finding) => `${where}: ${finding}`
+                        )
+                        await screenshot(page, `${String(width)}-${mode}-list-view-${name}`)
+                        return findings
+                    }
+                )
+                failures.push(...findingsPerList.flat())
             }
             expect(failures).toEqual([])
         }, 300_000)
@@ -817,9 +914,10 @@ describe('the mobile rules (issue 91)', () => {
         const wide: string[] = []
         for (const width of [320, 360, 390]) {
             for (const reduced of [false, true]) {
-                const found = await onPhones(
+                const problemsPerList = await onPhones(
                     lists,
-                    () => phone(width, 'dark', reduced),
+                    namedPhone(width, 'dark', reduced),
+                    ({ name }) => name,
                     async (page, list) => {
                         const problems: string[] = []
                         const label = `${list.name} at ${String(width)} px${reduced ? ', less motion' : ''}`
@@ -892,7 +990,7 @@ describe('the mobile rules (issue 91)', () => {
                         return problems
                     }
                 )
-                wide.push(...found.flat())
+                wide.push(...problemsPerList.flat())
             }
         }
         expect(wide).toEqual([])
@@ -902,9 +1000,10 @@ describe('the mobile rules (issue 91)', () => {
     // Markdown that is wider than a phone shows here.
     test('no note page scrolls sideways at 320 px', async () => {
         expect(notePaths.length).toBeGreaterThan(50)
-        const wide = await onPhones(
+        const widePerNote = await onPhones(
             notePaths,
-            () => phone(320, 'dark'),
+            namedPhone(320, 'dark'),
+            (path) => path,
             async (page, path) => {
                 await visit(page, path)
                 await openFolds(page)
@@ -914,109 +1013,111 @@ describe('the mobile rules (issue 91)', () => {
                 return describeFindings(findings).map((text) => `${path}: ${text}`)
             }
         )
-        expect(wide.flat()).toEqual([])
+        expect(widePerNote.flat()).toEqual([])
     }, 600_000)
 
     test('the command palette passes, also with the keyboard open', async () => {
-        await atOnce(WIDTHS, async (width) => {
-            const context = await phone(width, 'dark')
-            try {
-                const page = await context.newPage()
-                await visit(page, canonicalPath(WIDE))
-                await page.locator('[data-palette]').first().tap()
-                const field = page.getByRole('dialog').getByRole('combobox')
-                await field.waitFor()
-                await field.fill('gar')
-                await page.getByRole('dialog').getByRole('option').first().waitFor()
-                expect(await check(page)).toEqual([])
-                await screenshot(page, `${String(width)}-palette`, false)
-                // The keyboard of a phone takes the bottom of the screen; with
-                // `interactive-widget=resizes-content`, the page gets the rest.
-                await page.setViewportSize({ width, height: KEYBOARD_HEIGHT })
-                const box = await field.boundingBox()
-                expect(box).not.toBeNull()
-                expect(box?.y ?? -1).toBeGreaterThanOrEqual(0)
-                expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(KEYBOARD_HEIGHT)
-                expect(await check(page)).toEqual([])
-            } finally {
-                await context.close()
-            }
-        })
+        await atOnce(
+            WIDTHS,
+            (width) => `${String(width)} px, dark`,
+            (width) =>
+                withPhone(width, 'dark', async (page) => {
+                    await visit(page, canonicalPath(WIDE))
+                    await page.locator('[data-palette]').first().tap()
+                    const field = page.getByRole('dialog').getByRole('combobox')
+                    await field.waitFor()
+                    await field.fill('gar')
+                    await page.getByRole('dialog').getByRole('option').first().waitFor()
+                    expect(await check(page)).toEqual([])
+                    await screenshot(page, `${String(width)}-palette`, false)
+                    // The keyboard of a phone takes the bottom of the screen; with
+                    // `interactive-widget=resizes-content`, the page gets the rest.
+                    await page.setViewportSize({ width, height: KEYBOARD_HEIGHT })
+                    const box = await field.boundingBox()
+                    expect(box).not.toBeNull()
+                    expect(box?.y ?? -1).toBeGreaterThanOrEqual(0)
+                    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(KEYBOARD_HEIGHT)
+                    expect(await check(page)).toEqual([])
+                })
+        )
     }, 300_000)
 
     // Story 8 (PAGE-04): on a screen without the left rail, a bar under the
     // header names the current section; a tap on it opens the outline.
     test('a long note shows the current section in a bar under the header', async () => {
-        await atOnce(WIDTHS, async (width) => {
-            const context = await phone(width, 'dark')
-            try {
-                const page = await context.newPage()
-                await visit(page, canonicalPath(BUDGET_SAMPLE.long))
-                const bar = page.locator('[data-section-bar]')
-                expect(await bar.isVisible()).toBe(false)
-                // The bar comes before the parts of the note in the order of the keyboard.
-                expect(
+        await atOnce(
+            WIDTHS,
+            (width) => `${String(width)} px, dark`,
+            (width) =>
+                withPhone(width, 'dark', async (page) => {
+                    await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                    const bar = page.locator('[data-section-bar]')
+                    expect(await bar.isVisible()).toBe(false)
+                    // The bar comes before the parts of the note in the order of the keyboard.
+                    expect(
+                        await page.evaluate(() => {
+                            const button = document.querySelector('[data-section-bar]')
+                            const layout = document.querySelector('.note-layout')
+                            return (
+                                button !== null &&
+                                layout !== null &&
+                                (button.compareDocumentPosition(layout) &
+                                    Node.DOCUMENT_POSITION_FOLLOWING) !==
+                                    0
+                            )
+                        })
+                    ).toBe(true)
+                    // A link of the outline leads to a heading that neither the
+                    // header nor the bar hides.
+                    // On a phone the outline is a sheet that an item of the More sheet opens (issues 141 and 187).
+                    const fold = page.locator('[data-outline="fold"]')
+                    if (width < 640) await openSheet(page, 'outline')
+                    else await fold.locator('summary').tap()
+                    const link = fold.locator('a[href^="#"]').nth(3)
+                    const text = (await link.textContent())?.trim() ?? ''
+                    const id = decodeURIComponent((await link.getAttribute('href'))?.slice(1) ?? '')
+                    await link.tap()
+                    await page.waitForFunction(
+                        (wanted) =>
+                            document
+                                .querySelector('[data-section-bar]')
+                                ?.textContent.includes(wanted),
+                        text
+                    )
+                    expect(await bar.isVisible()).toBe(true)
+                    const barBox = await bar.boundingBox()
+                    const heading = await page.locator(`[id="${id}"]`).boundingBox()
+                    expect(barBox?.height ?? 0).toBeGreaterThanOrEqual(44)
+                    expect(heading?.y ?? 0).toBeGreaterThanOrEqual(
+                        (barBox?.y ?? 0) + (barBox?.height ?? 0)
+                    )
+                    expect(await check(page)).toEqual([])
+                    await screenshot(page, `${String(width)}-section-bar`, false)
+                    // A tap on the bar opens the outline and shows it: the sheet on a phone.
                     await page.evaluate(() => {
-                        const button = document.querySelector('[data-section-bar]')
-                        const layout = document.querySelector('.note-layout')
-                        return (
-                            button !== null &&
-                            layout !== null &&
-                            (button.compareDocumentPosition(layout) &
-                                Node.DOCUMENT_POSITION_FOLLOWING) !==
-                                0
-                        )
+                        const outline = document.querySelector('[data-outline="fold"]')
+                        if (outline instanceof HTMLDetailsElement) outline.open = false
                     })
-                ).toBe(true)
-                // A link of the outline leads to a heading that neither the
-                // header nor the bar hides.
-                // On a phone the outline is a sheet that an item of the More sheet opens (issues 141 and 187).
-                const fold = page.locator('[data-outline="fold"]')
-                if (width < 640) await openSheet(page, 'outline')
-                else await fold.locator('summary').tap()
-                const link = fold.locator('a[href^="#"]').nth(3)
-                const text = (await link.textContent())?.trim() ?? ''
-                const id = decodeURIComponent((await link.getAttribute('href'))?.slice(1) ?? '')
-                await link.tap()
-                await page.waitForFunction(
-                    (wanted) =>
-                        document.querySelector('[data-section-bar]')?.textContent.includes(wanted),
-                    text
-                )
-                expect(await bar.isVisible()).toBe(true)
-                const barBox = await bar.boundingBox()
-                const heading = await page.locator(`[id="${id}"]`).boundingBox()
-                expect(barBox?.height ?? 0).toBeGreaterThanOrEqual(44)
-                expect(heading?.y ?? 0).toBeGreaterThanOrEqual(
-                    (barBox?.y ?? 0) + (barBox?.height ?? 0)
-                )
-                expect(await check(page)).toEqual([])
-                await screenshot(page, `${String(width)}-section-bar`, false)
-                // A tap on the bar opens the outline and shows it: the sheet on a phone.
-                await page.evaluate(() => {
-                    const outline = document.querySelector('[data-outline="fold"]')
-                    if (outline instanceof HTMLDetailsElement) outline.open = false
+                    await bar.tap()
+                    expect(
+                        await fold.evaluate((element) => (element as HTMLDetailsElement).open)
+                    ).toBe(true)
+                    await page.waitForFunction(() => {
+                        const outline = document.querySelector('[data-outline="fold"]')
+                        const top = outline?.getBoundingClientRect().top ?? -1
+                        return top >= 0 && top < innerHeight
+                    })
+                    // Back at the top of the page, the bar goes away.
+                    await page.evaluate(() => {
+                        scrollTo({ top: 0, behavior: 'instant' })
+                    })
+                    await page.waitForFunction(
+                        () =>
+                            document.querySelector<HTMLElement>('[data-section-bar]')?.hidden ===
+                            true
+                    )
                 })
-                await bar.tap()
-                expect(await fold.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(
-                    true
-                )
-                await page.waitForFunction(() => {
-                    const outline = document.querySelector('[data-outline="fold"]')
-                    const top = outline?.getBoundingClientRect().top ?? -1
-                    return top >= 0 && top < innerHeight
-                })
-                // Back at the top of the page, the bar goes away.
-                await page.evaluate(() => {
-                    scrollTo({ top: 0, behavior: 'instant' })
-                })
-                await page.waitForFunction(
-                    () => document.querySelector<HTMLElement>('[data-section-bar]')?.hidden === true
-                )
-            } finally {
-                await context.close()
-            }
-        })
+        )
     }, 300_000)
 
     // Issue 240: on a note page the strip of the header shows the reading
@@ -1093,24 +1194,23 @@ describe('the mobile rules (issue 91)', () => {
     // run again once it shows, after 30 percent of the note.
     test('the newsletter bar passes once it shows', async () => {
         const phones = WIDTHS.flatMap((width) => MODES.map((mode) => ({ width, mode })))
-        await atOnce(phones, async ({ width, mode }) => {
-            const context = await phone(width, mode)
-            try {
-                const page = await context.newPage()
-                await visit(page, canonicalPath(BUDGET_SAMPLE.long))
-                await page.evaluate(() => {
-                    const note = document.querySelector('[data-note-body]')
-                    if (note === null) throw new Error('no note body')
-                    const box = note.getBoundingClientRect()
-                    const top = box.top + scrollY + box.height * 0.5 - innerHeight
-                    scrollTo({ top, behavior: 'instant' })
+        await atOnce(
+            phones,
+            ({ width, mode }) => `${String(width)} px, ${mode}`,
+            ({ width, mode }) =>
+                withPhone(width, mode, async (page) => {
+                    await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                    await page.evaluate(() => {
+                        const note = document.querySelector('[data-note-body]')
+                        if (note === null) throw new Error('no note body')
+                        const box = note.getBoundingClientRect()
+                        const top = box.top + scrollY + box.height * 0.5 - innerHeight
+                        scrollTo({ top, behavior: 'instant' })
+                    })
+                    await page.locator('[data-newsletter]').waitFor({ state: 'visible' })
+                    expect(await check(page), `${String(width)} px, ${mode}`).toEqual([])
                 })
-                await page.locator('[data-newsletter]').waitFor({ state: 'visible' })
-                expect(await check(page), `${String(width)} px, ${mode}`).toEqual([])
-            } finally {
-                await context.close()
-            }
-        })
+        )
     }, 60_000)
 
     test('the bar goes away when the screen becomes wide', async () => {
