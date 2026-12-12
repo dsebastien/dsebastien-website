@@ -64,6 +64,9 @@ function scriptsOf(html: string): string[] {
 /** The loader of the command palette of the header (issue 122): a module file, deferred. */
 const PALETTE_LOADER = /^<script type="module" src="\/_astro\/PaletteLoader[^"]*\.js"><\/script>$/u
 
+/** The loader of the folder drawer of the header (issue 211): a module file, deferred. */
+const FOLDERS_LOADER = /^<script type="module" src="\/_astro\/FoldersLoader[^"]*\.js"><\/script>$/u
+
 /**
  * The shared script of the pages (issue 232, R141): a deferred file of the
  * build, named with the hash of its text, with the parts of the page.
@@ -90,7 +93,7 @@ describe('build of the empty site', () => {
         expect(exitCode).toBe(0)
     })
 
-    test('writes the home page as plain HTML, with the scripts of the mode, of the palette and of the network', async () => {
+    test('writes the home page as plain HTML, with the scripts of the mode, of the palette, of the folders and of the network', async () => {
         const html = await readOutput('index.html')
         expect(html).toContain('<html lang="en"')
         expect(html).toContain('<h1')
@@ -99,11 +102,13 @@ describe('build of the empty site', () => {
         // script file (issue 232), in the head, deferred. The loader of the
         // palette and the script of the network are module files: deferred,
         // after the first paint.
-        const [head = '', shared = '', palette = '', network = '', ...rest] = scriptsOf(html)
+        const [head = '', shared = '', palette = '', folders = '', network = '', ...rest] =
+            scriptsOf(html)
         const sharedTag = SHARED_SCRIPT.exec(shared)
         expect(sharedTag?.[2]).toBe('mode-switch')
         expect(await readOutput(sharedTag?.[1] ?? '-')).toContain(modeSwitchScript)
         expect(palette).toMatch(PALETTE_LOADER)
+        expect(folders).toMatch(FOLDERS_LOADER)
         expect(network).toMatch(
             /^<script type="module" src="\/_astro\/NetworkBackground[^"]+\.js"><\/script>$/u
         )
@@ -332,16 +337,17 @@ describe('error pages', () => {
         expect(html).toMatch(/<title>[^<]*Sébastien’s Notes<\/title>/u)
     })
 
-    test('the gone page offers the search with an empty field, and runs only the scripts of the mode and of the palette', async () => {
+    test('the gone page offers the search with an empty field, and runs only the scripts of the mode, of the palette and of the folders', async () => {
         const html = await readOutput('410.html')
         const form = /<form role="search"[^>]*action="\/-\/search"[\s\S]*?<\/form>/u.exec(html)
         expect(form).not.toBeNull()
         expect(form?.[0] ?? '').toMatch(/<input[^>]*name="q"/u)
         expect(form?.[0] ?? '').not.toMatch(/<input[^>]*\svalue=/u)
         // The loader of the palette names nothing of a note (issue 122).
-        const [shared = '', palette = '', ...rest] = scriptsOf(html).slice(1)
+        const [shared = '', palette = '', folders = '', ...rest] = scriptsOf(html).slice(1)
         expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('mode-switch')
         expect(palette).toMatch(PALETTE_LOADER)
+        expect(folders).toMatch(FOLDERS_LOADER)
         expect(rest).toEqual([])
     })
 

@@ -1260,6 +1260,28 @@
     }
 }
 
+/* The place of the pinned drawer of the folders (issue 211, slice 2). On a screen
+   that is wide enough (`WIDE_QUERY` of `folders/pin.ts`: the text column and two
+   rails of 18rem, with a drawer of 18rem beside them), a page of a reader who
+   pinned it keeps 18rem free at its left from the first paint: the head sets
+   `data-folders-pinned` before any style. A column with the colors of the
+   drawer holds the place until its code has loaded, so nothing moves when it
+   shows (CLS, R57). The wide rail counts the screen without the drawer. */
+@media (width >= 104rem) {
+    :root[data-folders-pinned] body {
+        padding-left: 18rem;
+    }
+
+    :root[data-folders-pinned] body::before {
+        content: '';
+        @apply fixed inset-y-0 left-0 w-72 border-r border-border bg-surface;
+    }
+
+    :root[data-folders-pinned]:not([data-reader]) .note-layout {
+        --rail: clamp(18rem, 18rem + (100vw - 108rem) * 0.4, 30rem);
+    }
+}
+
 :root[data-reader] .note-text {
     font-size: var(--reader-size);
     line-height: var(--reader-leading);

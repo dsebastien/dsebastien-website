@@ -42,6 +42,10 @@ import {
 import { STORE_CATALOG_URL } from '../../../site.ts'
 import { typeFamilyOf } from '../../../type-labels.ts'
 
+/** The vault folder of a note: `''` for a note at the root. */
+const folderOf = (vaultPath: string): string =>
+    vaultPath.slice(0, Math.max(0, vaultPath.lastIndexOf('/')))
+
 // The page of a published note, in variant B of the mockups (R49): a title
 // band with the title, the type badge and the dates (issue 47), then three
 // columns on a wide screen: the outline in the left rail, the text and the
@@ -138,6 +142,7 @@ const parts: PagePart[] = [
     markdown={markdownPath(note.vaultPath)}
     bare
     reader
+    here={{ folder: folderOf(note.vaultPath), note: note.path }}
     parts={parts}
 >
     {/* `data-heading` keeps the text of the H1 of the note, which an old hash names (URL-14). */}

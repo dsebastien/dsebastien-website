@@ -63,6 +63,8 @@ interface Props {
     pageView?: PageViewKind
     /** True on a note page: the header holds the toggle of the reader mode of a phone (issue 4). */
     reader?: boolean
+    /** On a note page: the vault folder and the canonical path of the note, for the drawer of the folders (issue 211). */
+    here?: { folder: string; note: string }
     /** The path of the Markdown form of a note page: the head names it for agents (issue 212). */
     markdown?: string
     /**
@@ -90,6 +92,7 @@ const {
     scriptless = false,
     pageView = 'page',
     reader = false,
+    here,
     markdown,
     safeAreas = false,
     parts = []
@@ -173,7 +176,7 @@ const pageParts = partsAttribute([
         <a class='skip-link' href={`#${MAIN_ID}`}>
             Skip to the content
         </a>
-        <Header modeSwitch={!scriptless} reader={reader} />
+        <Header modeSwitch={!scriptless} reader={reader} here={here} />
         <main
             id={MAIN_ID}
             class:list={['flex-1', !bare && 'mx-auto w-full max-w-7xl px-4 py-10 sm:px-6']}

@@ -27,7 +27,8 @@ import {
 } from './folders/folder-format.ts'
 import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
-import { brotliSize, FIRST_FOLDERS_BROTLI } from './budgets.ts'
+import { brotliSize, FIRST_FOLDERS_BROTLI, withFixedHashes } from './budgets.ts'
+import { pinnedHeadScript } from './folders/pin.ts'
 
 // The parts of a note page that come from data (issue 48, PAGE-02 to PAGE-04,
 // R59): the properties panel, the backlinks with the sentence around each
@@ -906,6 +907,117 @@ describe('folder tree', () => {
     })
 })
 
+/** The files that a module file imports with a static import: they load with it. */
+function staticImports(code: string): string[] {
+    return [...code.matchAll(/\b(?:from|import)\s*"\.\/([^"]+\.js)"/gu)].map(
+        ([, file = '']) => file
+    )
+}
+
+/**
+ * The folder list of the real site with the Brotli of its host, measured on
+ * 2026-12-12 (16,308 bytes, issue 211 slice 1): the fixture vault is far
+ * smaller, so the budget of the first opening is also checked against it.
+ */
+const REAL_LIST_BROTLI = 16_308
+
+// Issue 211, slice 2 (R138): the drawer of the folders. A page holds its
+// loader only; the drawer, its style and the rows of the tree load at the
+// first opening, with the folder list, within 30,000 bytes with Brotli.
+describe('the drawer of the folders', () => {
+    const loaderOf = async (page: Root): Promise<{ file: string; code: string }> => {
+        const files = selectAll('script[src]', page)
+            .map((script) => String(script.properties['src']))
+            .filter((src) => src.includes('FoldersLoader'))
+        expect(files).toHaveLength(1)
+        const file = (files[0] ?? '').replace(/^\//u, '')
+        return { file, code: await readFile(join(outDir ?? '', file), 'utf8') }
+    }
+
+    test('has the Folders button name the folder and the path of the note on a note page, and nothing on the home page', async () => {
+        const link = select('header a[data-folders-link]', pageOf(BARREL))
+        expect(link?.properties['dataFoldersFolder']).toBe('10 Garden')
+        expect(link?.properties['dataFoldersNote']).toBe(canonicalPath(BARREL))
+        const home = fromHtml(await readFile(join(outDir ?? '', 'index.html'), 'utf8'))
+        const plain = select('header a[data-folders-link]', home)
+        expect(plain?.properties['href']).toBe('/-/folders')
+        expect(plain?.properties['dataFoldersFolder']).toBeUndefined()
+        expect(plain?.properties['dataFoldersNote']).toBeUndefined()
+    })
+
+    test('names the folder of a note at the root as an empty folder', () => {
+        const root = [...pages.keys()].find((path) => !path.includes('/'))
+        expect(root).toBeDefined()
+        const link = select('header a[data-folders-link]', pageOf(root ?? ''))
+        expect(link?.properties['dataFoldersFolder']).toBe('')
+    })
+
+    test('has a Folders entry in the More sheet of a note that clicks the button, and only a script shows it', () => {
+        const entry = select(
+            '[data-menu].note-more button[data-proxy="[data-folders-link]"]',
+            pageOf(BARREL)
+        )
+        expect(textOf(entry ?? undefined)).toBe('Folders')
+        expect(classOf(entry ?? ({ properties: {} } as Element))).toContain('note-menu-script')
+    })
+
+    test('loads its loader alone with the page: nothing of the tree, the drawer or the folder list', async () => {
+        const page = pageOf(BARREL)
+        expect(sources.get(BARREL)).not.toContain('folders-drawer')
+        const { code } = await loaderOf(page)
+        expect(code).not.toContain('folder-chevron')
+        expect(code).not.toContain('Loading the folders')
+        expect(code).not.toContain('/-/folders/data.json')
+        for (const file of staticImports(code)) {
+            const imported = await readFile(join(outDir ?? '', '_astro', file), 'utf8')
+            expect(imported, file).not.toContain('folder-chevron')
+            expect(imported, file).not.toContain('/-/folders/data.json')
+        }
+        // The one script that loads for the drawer is a few hundred bytes (R57).
+        expect(brotliSize(new TextEncoder().encode(code))).toBeLessThan(900)
+        // No style sheet of the drawer links from the page: its style is text of its module.
+        expect(selectAll('link[rel="stylesheet"]', page)).toHaveLength(1)
+    })
+
+    test('loads at its first opening, with the folder list, within the budget of the first opening of the folder tree', async () => {
+        const dir = outDir ?? ''
+        const { code } = await loaderOf(pageOf(BARREL))
+        const listed = /m\.f=\[([^\]]*)\]/u.exec(code)?.[1] ?? ''
+        const withPage = new Set(staticImports(code).map((file) => `_astro/${file}`))
+        const files = [...listed.matchAll(/"([^"]+)"/gu)]
+            .map(([, file = '']) => file)
+            .filter((file) => !withPage.has(file))
+        const bundle = files.find((file) => file.includes('drawer-bundle')) ?? ''
+        expect(files.filter((file) => file.endsWith('.css'))).toEqual([])
+        const text = await readFile(join(dir, bundle), 'utf8')
+        expect(text).toContain('.folders-panel')
+        expect(text).toContain('.folder-row')
+        const chunks = new Set(await readdir(join(dir, '_astro')))
+        let bytes = 0
+        for (const file of files) {
+            const stable = withFixedHashes(await readFile(join(dir, file), 'utf8'), chunks)
+            bytes += brotliSize(new TextEncoder().encode(stable.text))
+        }
+        const list = brotliSize(
+            new TextEncoder().encode(await readFile(join(dir, '-', 'folders', 'data.json'), 'utf8'))
+        )
+        process.stdout.write(
+            `folders: ${String(bytes)} bytes of code and ${String(list)} of fixture list at the first opening with Brotli\n`
+        )
+        expect(bytes).toBeGreaterThan(2_000)
+        expect(bytes + list).toBeLessThanOrEqual(FIRST_FOLDERS_BROTLI)
+        // And with the folder list of the real site.
+        expect(bytes + REAL_LIST_BROTLI).toBeLessThanOrEqual(FIRST_FOLDERS_BROTLI)
+    })
+
+    test('keeps the place of a pinned drawer from the first paint: the head of every page marks the pin', async () => {
+        const home = await readFile(join(outDir ?? '', 'index.html'), 'utf8')
+        for (const source of [sources.get(BARREL) ?? '', home]) {
+            expect(source).toContain(pinnedHeadScript)
+        }
+    })
+})
+
 // Issue 137: a plain link in the title band saves the Markdown form of the
 // note, named after its title, with no script.
 describe('download of the Markdown of a note page', () => {
@@ -1107,6 +1219,7 @@ describe('the note header of a note page', () => {
         ).toEqual([
             'On this page',
             'Properties',
+            'Folders',
             'Reader mode',
             'Reader settings',
             'Download as Markdown'
