@@ -787,21 +787,22 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     test('the center gives the note types of the index of facts, with no read of a note (issue 248)', async () => {
         await using stores = await makeMemoryStores()
         const seen: Seen = { reads: [], lists: [], canvases: [], fetches: [], beforePush: {} }
-        const { vault, center } = await setUp(stores, true, undefined, undefined, (device) => ({
-            ...device,
+        const setup = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...withTestRacyMargin(device),
             vault: countingVault(device.vault, seen),
             noteTypes: fileNoteTypesWithMatchingRules(
                 FIXTURE_NOTE_TYPES,
                 join(stores.root, 'asked.jsonl')
             )
         }))
-        await aged(vault)
+        const { center } = setup
+        await aged(setup)
         await center.check()
         // Before a publication no note has a type: only a published note is asked.
         expect(center.noteTypeOf(SECOND)).toBeUndefined()
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
         await center.publish()
-        await aged(vault)
+        await aged(setup)
         await center.check()
         seen.reads.length = 0
         seen.canvases.length = 0
@@ -818,8 +819,8 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         const seen: Seen = { reads: [], lists: [], canvases: [], fetches: [], beforePush: {} }
         const questions: string[][] = []
         let present = true
-        const { vault, center } = await setUp(stores, true, undefined, undefined, (device) => ({
-            ...device,
+        const setup = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...withTestRacyMargin(device),
             vault: countingVault(device.vault, seen),
             noteTypes: {
                 ...device.noteTypes,
@@ -832,7 +833,8 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
                 }
             }
         }))
-        await aged(vault)
+        const { center } = setup
+        await aged(setup)
         await center.check()
         let changes = 0
         center.subscribe(() => {
@@ -875,11 +877,12 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
     async function gated(stores: TestStores): Promise<{
         center: PublicationCenter
         vault: string
+        device: () => Device
         gate: { on: boolean; present: boolean; held: (() => void)[] }
     }> {
         const gate = { on: false, present: true, held: [] as (() => void)[] }
-        const { vault, center } = await setUp(stores, true, undefined, undefined, (device) => ({
-            ...device,
+        const setup = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...withTestRacyMargin(device),
             noteTypes: {
                 ...device.noteTypes,
                 recognize: async (paths) => {
@@ -893,19 +896,20 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
                 }
             }
         }))
-        await aged(vault)
+        const { vault, center, device } = setup
+        await aged(setup)
         await center.check()
-        return { center, vault, gate }
+        return { center, vault, device, gate }
     }
 
     test('an answer of the Starter Kit that came after a new check is dropped (issue 248)', async () => {
         await using stores = await makeMemoryStores()
-        const { center, vault, gate } = await gated(stores)
+        const { center, vault, device, gate } = await gated(stores)
         gate.on = true
         const old = center.askNoteTypes([RAIN])
         await Bun.sleep(50)
         gate.on = false
-        await aged(vault)
+        await aged({ vault, device })
         await center.check()
         // A render of the new lists asks the same note again.
         gate.on = true
