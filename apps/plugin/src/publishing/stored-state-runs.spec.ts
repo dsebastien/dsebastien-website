@@ -18,8 +18,10 @@ import {
     makeContentStoreCopy,
     makeMemoryStores,
     memoryGit,
+    pastTestRacyMargin,
     sealHead,
     testDevice,
+    withTestRacyMargin,
     type TestStores
 } from '@dsebastien-website/testing'
 import { toCanonicalJson } from './canonical.ts'
@@ -28,7 +30,6 @@ import { fileNoteTypes } from './node/device.ts'
 import { compareCodePoints } from './order.ts'
 import type { Device, FileStat, LocalStore, Vault } from './ports.ts'
 import type { Progress } from './queue.ts'
-import { RACY_MARGIN } from './stored-state.ts'
 import { plan, publish, statusWithEdits } from './tool.ts'
 import type { Status } from './tool.ts'
 
@@ -47,7 +48,8 @@ import type { Status } from './tool.ts'
 // the margin of R121 gets no record, so each case waits past the margin
 // after its changes: the next check takes every file that it can from the
 // stored state, and must see the changes through the size, the times and the
-// file number alone.
+// file number alone. The devices have the short margin of a test
+// (`withTestRacyMargin`): the waits are short.
 
 const TIME = '2031-04-01T08:00:00Z'
 const RUN = { time: TIME, device: 'garden-shed', face: 'plugin' } as const
@@ -72,7 +74,7 @@ function randomOf(seed: number): () => number {
 
 /** Waits past the margin of a racy time: the files changed before it get records. */
 async function pastTheMargin(): Promise<void> {
-    await Bun.sleep(RACY_MARGIN + 200)
+    await pastTestRacyMargin()
 }
 
 interface World {
@@ -104,12 +106,14 @@ function withoutState(local: LocalStore): LocalStore {
 async function worldOf(stores: TestStores): Promise<World> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
-    const device = testDevice({
-        vault,
-        contentStore: copy,
-        attachmentStorage: stores.attachmentStorage,
-        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-    })
+    const device = withTestRacyMargin(
+        testDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+        })
+    )
     await setTimes(vault, BASE)
     return {
         stores,

@@ -8,13 +8,15 @@ import {
     FIXTURE_NOTE_TYPES,
     makeContentStoreCopy,
     makeMemoryStores,
-    testDevice
+    pastTestRacyMargin,
+    testDevice,
+    withTestRacyMargin
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { contentHash } from '../publishing/hash.ts'
 import { fileNoteTypes, fileNoteTypesWithMatchingRules } from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
-import { RACY_MARGIN, storedFileRecords } from '../publishing/stored-state.ts'
+import { storedFileRecords } from '../publishing/stored-state.ts'
 import { plan, prepare, publish, statusWithEdits } from '../publishing/tool.ts'
 import { FACT_INDEX_VERSION, FactIndex } from './fact-index.ts'
 import type { FileTree, IndexStat } from './fact-index.ts'
@@ -44,20 +46,23 @@ async function checked(
 ): Promise<{ vault: string; device: () => Device }> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
+    // The short margin of a racy time of a test: the waits are short.
     const device = (): Device =>
-        testDevice({
-            vault,
-            contentStore: copy,
-            attachmentStorage: stores.attachmentStorage,
-            noteTypes:
-                asked === undefined
-                    ? fileNoteTypes(FIXTURE_NOTE_TYPES)
-                    : fileNoteTypesWithMatchingRules(FIXTURE_NOTE_TYPES, asked)
-        })
+        withTestRacyMargin(
+            testDevice({
+                vault,
+                contentStore: copy,
+                attachmentStorage: stores.attachmentStorage,
+                noteTypes:
+                    asked === undefined
+                        ? fileNoteTypes(FIXTURE_NOTE_TYPES)
+                        : fileNoteTypesWithMatchingRules(FIXTURE_NOTE_TYPES, asked)
+            })
+        )
     await before(device())
     await ageVault(vault)
     // Past the margin of a racy time: the files get records (R121).
-    await Bun.sleep(RACY_MARGIN + 200)
+    await pastTestRacyMargin()
     await statusWithEdits(device(), { fetch: 'try' })
     return { vault, device }
 }
@@ -189,7 +194,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
             throw new Error(`no stat of ${NOTE}`)
         }
         index.changed(NOTE, now, await Bun.file(join(vault, NOTE)).text())
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const selection = { include: [RAIN], hold: [NOTE] }
         const clicked = async (from: FactIndex): Promise<string[][]> => {
             const click = from.click(device(), undefined, [RAIN])
@@ -338,7 +343,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
         await statusWithEdits(index.recording(device()), { fetch: 'try' })
         await guard()
         await index.fill()
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const selection = { include: [RAIN] }
         const click = index.click(device(), undefined, [RAIN])
 
@@ -354,14 +359,14 @@ describe('the index of facts (issue 232, item 4b)', () => {
     test('a click keeps the events that came in while it prepared: learn() does not write an older entry back', async () => {
         await using stores = await makeMemoryStores()
         const { device, index, guard } = await guardable(stores)
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const selection = { include: [RAIN] }
         const click = index.click(device(), undefined, [RAIN])
         await prepare(click.device, selection, RUN, { records: click.records })
         // The author edits another note while the click prepares.
         await guard()
         click.learn()
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const next = index.click(device(), undefined, [RAIN])
 
         const prepared = await prepare(next.device, selection, RUN, { records: next.records })
@@ -379,7 +384,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
         // An edit whose event Obsidian dropped, which the next check reads.
         const text = await Bun.file(join(vault, SECOND)).text()
         await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const given = device()
         const failing: Device = {
             ...given,
@@ -406,7 +411,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
         const { vault, device, index } = await guardable(stores)
         const text = await Bun.file(join(vault, SECOND)).text()
         await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const given = device()
         const failing: Device = {
             ...given,
@@ -456,7 +461,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
         bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 1
         await writeFile(image, bytes)
         await utimes(image, before.atime, before.mtime)
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         // The file tree of Obsidian gives the size and the time only.
         const tree = obsidianTree(vault)
         const selection = { include: [PLAN] }
@@ -496,7 +501,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
             ignored.replace('---\n', '---\npublish_ignore: true\n')
         )
         await recorded(SECOND)
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin()
         const selection = { include: [RAIN], hold: [NOTE] }
         const click = index.click(device(), undefined, [RAIN])
 

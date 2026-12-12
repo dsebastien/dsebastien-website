@@ -6,6 +6,7 @@ import { toCanonicalJson } from './canonical.ts'
 import type { CanonicalValue } from './canonical.ts'
 import { CLEANING_VERSION } from './clean.ts'
 import { sha256Hex } from './hash.ts'
+import { nodeDevice } from './node/device.ts'
 import type { CheckStateFile, FileStat, LocalStore } from './ports.ts'
 import {
     CheckRecords,
@@ -227,6 +228,44 @@ describe('the file records', () => {
             expect(records.note(NOTE, stat)).toBeUndefined()
             expect(records.file(IMAGE, stat)).toBeUndefined()
         }
+    })
+
+    test('the margin of a racy time is RACY_MARGIN when the local store gives none, else the margin of the store', async () => {
+        const start = 10_000
+        const stat = statAt(start - RACY_MARGIN + 100)
+        for (const [margin, facts] of [
+            [undefined, undefined],
+            [RACY_MARGIN - 200, FACTS]
+        ] as const) {
+            const clock = { now: start }
+            const local = {
+                ...memoryStore(clock),
+                ...(margin === undefined ? {} : { racyMargin: margin })
+            }
+            const first = await opened(local)
+            const written = first.records(PLACE.origin, LIST)
+            written.keepNote(NOTE, stat, FACTS, false)
+            await first.save(written, [], { lists: true }, false)
+            clock.now = start + 60_000
+            const records = (await opened(local)).records(PLACE.origin, LIST)
+            expect(records.note(NOTE, stat)).toEqual(facts)
+        }
+        // The records of a check with no margin given keep the real one.
+        const recordedAt = (time: number) =>
+            new CheckRecords(PLACE, LIST, start, {
+                notes: new Map([[NOTE, { stat: statAt(time), facts: FACTS }]]),
+                files: new Map(),
+                start
+            }).note(NOTE, statAt(time))
+        expect(recordedAt(start - RACY_MARGIN)).toBeUndefined()
+        expect(recordedAt(start - RACY_MARGIN - 1)).toEqual(FACTS)
+        // The device of the plugin and of the program gives no margin: the real one holds.
+        const device = nodeDevice({
+            vault: 'C:/vaults/garden',
+            contentStore: 'C:/vaults/copy',
+            attachmentStorage: 'C:/vaults/attachments'
+        })
+        expect(device.local.racyMargin).toBeUndefined()
     })
 
     test('a time in the future of the clock of now is never taken', async () => {

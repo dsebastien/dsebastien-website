@@ -173,6 +173,8 @@ export class CheckRecords {
     readonly #files: ReadonlyMap<string, FileRecord<StoredFileFacts>>
     /** The time before which a time of a file is not racy: the start of the stored check and of this one, less the margin. */
     readonly #settled: number
+    /** The margin of a racy time, in milliseconds: `RACY_MARGIN` but in a test. */
+    readonly #margin: number
     readonly #nextNotes = new Map<string, FileRecord<NoteFacts>>()
     readonly #nextFiles = new Map<string, FileRecord<StoredFileFacts>>()
     /** The note types of the stored check, with the hash of the matching rules that gave them (issue 232). */
@@ -192,15 +194,16 @@ export class CheckRecords {
             readonly noteTypes?: StoredNoteTypes
             /** The start of the check that wrote them. */
             readonly start: number
-        }
+        },
+        /** The margin of a racy time (`LocalStore.racyMargin`): `RACY_MARGIN` by default. */
+        margin: number = RACY_MARGIN
     ) {
+        this.#margin = margin
         this.#notes = stored?.notes ?? new Map()
         this.#files = stored?.files ?? new Map()
         this.#noteTypes = stored?.noteTypes
         this.#settled =
-            stored === undefined
-                ? Number.NEGATIVE_INFINITY
-                : Math.min(stored.start, start) - RACY_MARGIN
+            stored === undefined ? Number.NEGATIVE_INFINITY : Math.min(stored.start, start) - margin
     }
 
     /** True when the times of the file are older than the start of both checks by the margin: never a time of the future. */
@@ -297,7 +300,7 @@ export class CheckRecords {
 
     /** True when a record of this check can be kept: its times are older than the start of this check by the margin. */
     #keepable(stat: FileStat): boolean {
-        return stat.mtime < this.start - RACY_MARGIN && stat.ctime < this.start - RACY_MARGIN
+        return stat.mtime < this.start - this.#margin && stat.ctime < this.start - this.#margin
     }
 
     /**
@@ -740,7 +743,8 @@ export class StoredState {
             this.start,
             stored === undefined || this.header === undefined
                 ? undefined
-                : { ...stored, start: this.header.start }
+                : { ...stored, start: this.header.start },
+            this.local.racyMargin
         )
     }
 

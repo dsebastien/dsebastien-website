@@ -342,6 +342,12 @@ export interface LocalStore {
      * of a check, which the times of the files are compared with (R121).
      */
     fileClock?(): Promise<number>
+    /**
+     * The margin of a racy time against `fileClock`, in milliseconds (R121).
+     * None on a real device: the margin is `RACY_MARGIN`. A test gives a
+     * shorter one, and waits past it instead of past the real one.
+     */
+    readonly racyMargin?: number
     saveJournal(text: string): Promise<void>
     /** The text of the run journal, or `undefined` when there is none. */
     loadJournal(): Promise<string | undefined>
