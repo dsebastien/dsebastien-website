@@ -170,6 +170,25 @@ async function hasNoCommit(contentStore: string): Promise<boolean> {
     return branches?.length === 0 && !existsSync(join(contentStore, 'packed-refs'))
 }
 
+/** Waits until no file of git under the folder is a lock (`*.lock`, `gc.pid`): 10 s at most. */
+async function withoutGitLocks(folder: string): Promise<void> {
+    const end = Date.now() + 10_000
+    for (;;) {
+        const locks = (await readdir(folder, { recursive: true, withFileTypes: true })).filter(
+            (entry) => entry.isFile() && (entry.name.endsWith('.lock') || entry.name === 'gc.pid')
+        )
+        if (locks.length === 0) {
+            return
+        }
+        if (Date.now() > end) {
+            throw new Error(
+                `git still holds a lock in the template: ${locks.map((entry) => join(entry.parentPath, entry.name)).join(', ')}`
+            )
+        }
+        await Bun.sleep(20)
+    }
+}
+
 /** The templates of `makeFromTemplate()` of this test file, by name. */
 const templates = new Map<
     string,
@@ -207,6 +226,9 @@ export async function makeFromTemplate(
             await makeEmptyContentStore(contentStore)
             const made = join(root, 'copy')
             await make({ root, contentStore }, made)
+            // Git can run its upkeep in the background after a commit or a
+            // push (`git maintenance run --auto`): copy no folder while it holds a lock.
+            await withoutGitLocks(root)
             return { contentStore, copy: made }
         })()
         templates.set(name, template)
