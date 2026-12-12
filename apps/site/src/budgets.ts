@@ -231,23 +231,21 @@ export interface PageCheck {
 }
 
 /**
- * The sizes that `brotliSize()` measured, by the SHA-256 of the bytes. The
- * check of every note page of a build measures the same style sheet and
- * script files again on each page: quality 11 took 130 of the 138 s of the
- * check of the budget sample (7,090 measures of 674 different texts). Brotli
- * gives the same size for the same bytes.
+ * The sizes that `brotliSize()` remembers for the process, by the SHA-256 of
+ * the bytes: the check of the note pages measures the same style sheets and
+ * scripts on every page, and the same bytes have the same size.
  */
-const brotliSizes = new Map<string, number>()
+const rememberedBrotliSizes = new Map<string, number>()
 
-/** The size of these bytes with Brotli at quality 11. */
+/** The size of these bytes with Brotli at quality 11, remembered for the process. */
 export function brotliSize(bytes: Uint8Array): number {
     const key = createHash('sha256').update(bytes).digest('base64')
-    const known = brotliSizes.get(key)
+    const known = rememberedBrotliSizes.get(key)
     if (known !== undefined) return known
     const size = brotliCompressSync(bytes, {
         params: { [constants.BROTLI_PARAM_QUALITY]: 11 }
     }).byteLength
-    brotliSizes.set(key, size)
+    rememberedBrotliSizes.set(key, size)
     return size
 }
 
@@ -824,7 +822,12 @@ export interface PageBudgetReport {
     measured: number
 }
 
-/** The size of these bytes with Brotli at a quality, off the main thread. */
+/**
+ * The size of these bytes with Brotli at a quality, off the main thread. Not
+ * `brotliSize()`: the report of the HTML budget compresses many pages at once
+ * on the thread pool, at two qualities, and each page once, so nothing to
+ * remember.
+ */
 function brotliSizeAt(bytes: Uint8Array, quality: number): Promise<number> {
     return new Promise((resolve, reject) => {
         brotliCompress(

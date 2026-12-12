@@ -101,7 +101,7 @@ describe('the files of a run', () => {
     })
 
     test('the serial files run after the workers, and never in them', () => {
-        expect(planRun(run([]), FILES, new Map(), undefined, SERIAL_GROUP)).toEqual({
+        expect(planRun(run([]), FILES, new Map(), { serial: SERIAL_GROUP })).toEqual({
             workers: FILES.filter((file) => !(file in SERIAL_GROUP)),
             serial: SERIAL_FILES
         })
@@ -109,13 +109,15 @@ describe('the files of a run', () => {
 
     test('a path that names only a serial file runs it, also as an absolute Windows path', () => {
         expect(
-            planRun(run([`./${SERIAL_FILE}`]), FILES, new Map(), undefined, SERIAL_GROUP)
+            planRun(run([`./${SERIAL_FILE}`]), FILES, new Map(), { serial: SERIAL_GROUP })
         ).toEqual({
             workers: [],
             serial: [SERIAL_FILE]
         })
         const absolute = `C:\\repo\\${SERIAL_FILE.replaceAll('/', '\\')}`
-        expect(planRun(run([absolute]), FILES, new Map(), 'C:\\repo', SERIAL_GROUP)).toEqual({
+        expect(
+            planRun(run([absolute]), FILES, new Map(), { root: 'C:\\repo', serial: SERIAL_GROUP })
+        ).toEqual({
             workers: [],
             serial: [SERIAL_FILE]
         })
@@ -136,8 +138,7 @@ describe('the parts of the suite', () => {
                 run(['--shard', `${String(part)}/${String(parts)}`]),
                 FILES,
                 durations,
-                undefined,
-                SERIAL_GROUP
+                { serial: SERIAL_GROUP }
             )
             seen.push(...mine.workers, ...mine.serial)
             for (const file of mine.serial) expect(SERIAL_GROUP).toHaveProperty([file])

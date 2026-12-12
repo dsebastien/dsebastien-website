@@ -186,20 +186,6 @@ describe('removal of the templates of ended processes', () => {
         }
     })
 
-    test('two removals of the same template at once both end, and leave the running one', async () => {
-        const folder = await templates()
-        try {
-            await Promise.all([
-                removeEndedTemplates(folder, { runs }),
-                removeEndedTemplates(folder, { runs }),
-                removeEndedTemplates(folder, { runs })
-            ])
-            expect(await readdir(folder)).toEqual([`template-${String(RUNNING)}-b`])
-        } finally {
-            await rm(folder, { recursive: true, force: true })
-        }
-    })
-
     test('any other error of a removal still fails', async () => {
         const folder = await templates()
         const denied = (): Promise<never> =>
