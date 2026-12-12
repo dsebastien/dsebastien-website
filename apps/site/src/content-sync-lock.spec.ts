@@ -1,8 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { processRuns, takeLock, type Lock } from './content-sync-lock.ts'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+    contentSyncLock,
+    GENERATED_FILES_MISSING,
+    processRuns,
+    syncLockFolder,
+    takeLock,
+    type Lock
+} from './content-sync-lock.ts'
 
 // The lock of the content sync of the builds that tests start at the same
 // time (`content-sync-lock.ts`); `parallel-builds.spec.ts` runs real builds.
@@ -206,5 +213,38 @@ describe('the lock of the content sync', () => {
     test('only ESRCH says that a process ended', () => {
         expect(processRuns(process.pid)).toBe(true)
         expect(processRuns(2 ** 22 + 12_345)).toBe(false)
+    })
+})
+
+describe('the integration of the lock', () => {
+    /** Runs the hooks of one build of a site folder; gives the lines that it logs. */
+    async function syncOf(site: string): Promise<string[]> {
+        const lines: string[] = []
+        const integration = contentSyncLock(join(site, 'lock'), true)
+        const done = integration.hooks['astro:config:done'] as unknown as (options: {
+            config: { root: URL }
+            logger: { info: (line: string) => void }
+        }) => Promise<void>
+        await done({
+            config: { root: pathToFileURL(`${site}/`) },
+            logger: { info: (line) => lines.push(line) }
+        })
+        ;(integration.hooks['astro:build:start'] as unknown as () => void)()
+        return lines
+    }
+
+    test('a build says when its sync finds the generated files missing, and only then', async () => {
+        const site = join(folder, 'site')
+        await mkdir(site, { recursive: true })
+        expect(await syncOf(site)).toEqual([GENERATED_FILES_MISSING])
+        await mkdir(join(site, '.astro'), { recursive: true })
+        await writeFile(join(site, '.astro', 'content-modules.mjs'), 'export default new Map()')
+        expect(await syncOf(site)).toEqual([])
+    })
+
+    test('the folder of the lock is in the packages of the site', () => {
+        expect(syncLockFolder(join('repo', 'apps', 'site'))).toBe(
+            join('repo', 'apps', 'site', 'node_modules', '.astro-sync-lock')
+        )
     })
 })

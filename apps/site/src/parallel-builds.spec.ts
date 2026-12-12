@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { takeLock } from './content-sync-lock.ts'
+import { GENERATED_FILES_MISSING, syncLockFolder, takeLock } from './content-sync-lock.ts'
+import { TEST_CACHE_VARIABLE } from './test-cache.ts'
 
 // Builds of the site that tests start at the same time (`bun run test` runs
 // the spec files in several processes). Each process has its own cache of
@@ -13,24 +14,33 @@ import { takeLock } from './content-sync-lock.ts'
 // folder `.astro/` (the modules, the assets, the types), as on a fresh clone,
 // then starts eight builds at once, twice, each as a process of its own.
 //
-// The builds of other test files run meanwhile: the test removes the folder
+// The builds of other test files run meanwhile. The test removes the folder
 // while it holds the lock of the content sync, as a build holds it while it
-// writes there, so no sync writes the folder then. A build that is past its
-// sync reads the folder only when it finds its files, else it uses an empty
-// list: about 3,400 removals under the lock during 24 builds broke none, and
-// 13 of 16 builds failed when the removals took no lock. A build of another
-// file can take the lock first after a removal: then it writes the missing
-// files, next to the eight builds of the round.
+// writes there: no sync writes the folder during the removal. A build past
+// its sync reads only `content-modules.mjs` and `content-assets.mjs` from
+// it, when it resolves their modules: a file that is missing then gives an
+// empty list, as the file itself does here (the site has no content modules
+// and no content assets). Only a removal between the check and the read of
+// one file, in the same step of the bundle, would fail such a build: removals
+// every 5 ms under the lock during 24 builds never did.
+//
+// A build of another file can take the lock first after the removal and
+// write the files back: then no build of the round meets them missing. Each
+// build says when its sync finds them missing (GENERATED_FILES_MISSING); a
+// round where none does starts again, so each counted round starts from the
+// missing files.
 const SITE = fileURLToPath(new URL('..', import.meta.url))
-/** The folder of the lock of the content sync, as `astro.config.ts` names it. */
-const SYNC_LOCK = join(SITE, 'node_modules', '.astro-sync-lock')
 const BUILDS = 8
 const ROUNDS = 2
+/** The most starts of a round. */
+const ATTEMPTS = 3
 
 interface Result {
     readonly name: string
     readonly exitCode: number
     readonly error: string
+    /** True when the sync of the build found the generated files missing. */
+    readonly missing: boolean
 }
 
 const results: Result[] = []
@@ -43,7 +53,7 @@ async function build(name: string): Promise<Result> {
     caches.push(cache)
     const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(folder, name)], {
         cwd: SITE,
-        env: { ...process.env, SITE_CACHE_FOLDER: cache },
+        env: { ...process.env, [TEST_CACHE_VARIABLE]: cache },
         stdout: 'pipe',
         stderr: 'pipe'
     })
@@ -53,7 +63,12 @@ async function build(name: string): Promise<Result> {
         child.exited
     ])
     const error = `${out}\n${err}`.split('\n').find((line) => /ENOENT|EPERM|EBUSY/u.test(line))
-    return { name, exitCode, error: error?.trim() ?? '' }
+    return {
+        name,
+        exitCode,
+        error: error?.trim() ?? '',
+        missing: out.includes(GENERATED_FILES_MISSING)
+    }
 }
 
 beforeAll(async () => {
@@ -61,14 +76,32 @@ beforeAll(async () => {
     await mkdir(cache, { recursive: true })
     folder = await mkdtemp(join(cache, 'parallel-builds-'))
     for (let round = 1; round <= ROUNDS; round += 1) {
-        const lock = await takeLock(SYNC_LOCK)
-        try {
-            await rm(join(SITE, '.astro'), { recursive: true, force: true })
-        } finally {
-            lock.release()
+        for (let attempt = 1; ; attempt += 1) {
+            const lock = await takeLock(syncLockFolder(SITE))
+            try {
+                await rm(join(SITE, '.astro'), { recursive: true, force: true })
+            } finally {
+                lock.release()
+            }
+            const names = Array.from(
+                { length: BUILDS },
+                (_, at) => `${String(round)}-${String(attempt)}-${String(at)}`
+            )
+            const started = await Promise.all(names.map(build))
+            if (started.some((result) => result.missing)) {
+                results.push(...started)
+                break
+            }
+            // A failed build of a round that starts again still fails the test.
+            results.push(
+                ...started.filter((result) => result.exitCode !== 0 || result.error !== '')
+            )
+            if (attempt === ATTEMPTS) {
+                throw new Error(
+                    `round ${String(round)}: in ${String(ATTEMPTS)} starts, a build of another file wrote the generated files first`
+                )
+            }
         }
-        const names = Array.from({ length: BUILDS }, (_, at) => `${String(round)}-${String(at)}`)
-        results.push(...(await Promise.all(names.map(build))))
     }
 }, 600_000)
 

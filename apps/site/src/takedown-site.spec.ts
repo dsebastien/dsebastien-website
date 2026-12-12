@@ -16,6 +16,7 @@ import { plan, publish, status, takedown, unpublish } from '../../plugin/src/pub
 import { startServer, type Server } from '../server/serve.ts'
 import { createSearch, type Search } from './search/engine.ts'
 import { SITE_CHECKS_MODE } from './site-checks.ts'
+import { testCacheFolder } from './test-cache.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { partFileName, type TitleRow } from './search/titles.ts'
 
@@ -68,16 +69,15 @@ let soundBefore = 0
 let cachedBefore = false
 
 /**
- * The cache of the builds, where Astro keeps the markup of each note between
- * two builds (AGENTS.md): the cache folder of this test process
- * (SITE_CACHE_FOLDER of `scripts/test-environment.ts`, which both builds
- * inherit), else the default one of Astro, as `astro.config.ts` reads it.
+ * The data store of the cache of the builds, where Astro keeps the markup of
+ * each note between two builds (AGENTS.md): the cache folder of this test
+ * process, which both builds inherit.
  */
-const CACHE_FOLDER = process.env['SITE_CACHE_FOLDER'] ?? ''
-const DATA_STORE = join(
-    CACHE_FOLDER === '' ? join(SITE, 'node_modules', '.astro') : CACHE_FOLDER,
-    'data-store.json'
-)
+function dataStore(): string {
+    const folder = testCacheFolder()
+    if (folder === undefined) throw new Error('no cache folder: the preload of the tests sets it')
+    return join(folder, 'data-store.json')
+}
 
 /** The folder of the attachment storage of the test. */
 function storage(): string {
@@ -188,7 +188,7 @@ beforeAll(async () => {
     before = await build('before', process.env)
     // The two builds share the attachment storage, which the takedown changes.
     soundBefore = (await get(before, soundPath)).status
-    cachedBefore = (await readFile(DATA_STORE, 'utf8')).includes(COMPOST_TEXT)
+    cachedBefore = (await readFile(dataStore(), 'utf8')).includes(COMPOST_TEXT)
 
     await unpublish(device, [BARREL, TRELLIS], { ...RUN, time: '2031-05-02T00:00:00Z' })
     report = await takedown(device, [COMPOST, SOUND, BARREL], {
@@ -381,7 +381,7 @@ describe('a takedown on the built site', () => {
         // Astro keeps the markup of each note between two builds (AGENTS.md):
         // a cached copy that the site controls (PUB-82). The two builds of this
         // test share the cache of the process; no other build runs in it meanwhile.
-        const store = await readFile(DATA_STORE, 'utf8')
+        const store = await readFile(dataStore(), 'utf8')
         expect(store.includes(COMPOST_TEXT)).toBe(false)
     })
 })

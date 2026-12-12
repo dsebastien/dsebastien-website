@@ -12,18 +12,17 @@ import { markdownProcessor } from './src/rendering/markup.ts'
 import { searchIndex } from './src/search/search-index.ts'
 import { selfContainedPages } from './src/self-contained.ts'
 import { siteChecks } from './src/site-checks.ts'
-import { contentSyncLock } from './src/content-sync-lock.ts'
+import { contentSyncLock, syncLockFolder } from './src/content-sync-lock.ts'
+import { testCacheFolder } from './src/test-cache.ts'
 
-// A build that a test starts has a cache folder of its own (SITE_CACHE_FOLDER,
-// set by `scripts/test-environment.ts`): test files run at the same time, and
-// two builds that share the data store or the dependencies of Vite break.
-// Without it, the cache of Astro is the default one.
-const cacheFolder = process.env['SITE_CACHE_FOLDER'] ?? ''
+// A build that a test starts has a cache folder of its own; a build of real
+// notes has the default cache of Astro (`src/test-cache.ts`).
+const cacheFolder = testCacheFolder()
 
 export default defineConfig({
     // The canonical host of the site: the canonical link of each page names it.
     site: SITE_ORIGIN,
-    ...(cacheFolder === '' ? {} : { cacheDir: cacheFolder }),
+    ...(cacheFolder === undefined ? {} : { cacheDir: cacheFolder }),
     // One file per page, with no folder and no slash at the end: the resolver
     // decides which URL leads to which file, not the layout of the output.
     build: { format: 'file' },
@@ -49,8 +48,8 @@ export default defineConfig({
     integrations: [
         // A build that a test starts syncs the content alone: the syncs share `.astro/`.
         contentSyncLock(
-            fileURLToPath(new URL('./node_modules/.astro-sync-lock', import.meta.url)),
-            cacheFolder !== ''
+            syncLockFolder(fileURLToPath(new URL('.', import.meta.url))),
+            cacheFolder !== undefined
         ),
         // The shared script of the pages comes first: the steps after it read the output (issue 232).
         pageScriptFile(),

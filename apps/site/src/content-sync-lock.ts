@@ -1,5 +1,6 @@
 import {
     closeSync,
+    existsSync,
     ftruncateSync,
     mkdirSync,
     openSync,
@@ -36,6 +37,18 @@ import type { AstroIntegration } from 'astro'
 // that Windows does not let a build remove (a reader holds it) stays: only
 // the highest file counts. A build of
 // real notes (no SITE_CACHE_FOLDER) takes no lock.
+
+/** The folder of the lock of the content sync of the site in a folder (`apps/site`). */
+export function syncLockFolder(site: string): string {
+    return join(site, 'node_modules', '.astro-sync-lock')
+}
+
+/**
+ * The line of the log of a build whose content sync, under the lock, finds
+ * the generated files missing and writes them (`parallel-builds.spec.ts`).
+ */
+export const GENERATED_FILES_MISSING =
+    'the generated files of .astro/ are missing: this content sync writes them'
 
 /** How long a build waits for the lock before it fails. */
 const LOCK_WAIT_MS = 300_000
@@ -175,10 +188,13 @@ export function contentSyncLock(folder: string, enabled: boolean): AstroIntegrat
     return {
         name: 'content-sync-lock',
         hooks: {
-            'astro:config:done': async () => {
+            'astro:config:done': async ({ config, logger }) => {
                 if (!enabled) return
                 lock = await takeLock(folder)
                 process.once('exit', release)
+                if (!existsSync(new URL('.astro/content-modules.mjs', config.root))) {
+                    logger.info(GENERATED_FILES_MISSING)
+                }
             },
             'astro:build:start': () => {
                 release()
