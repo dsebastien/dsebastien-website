@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+
 // The preload of every test run (`bunfig.toml`). A build of the site that a
 // test starts inherits this environment: its checks run in the strict mode,
 // where a warning of NAV-07 or of a link to no page stops the build too
@@ -21,3 +23,14 @@ process.env['VAULT_PUBLISH_SEAL_KEY'] = '5e'.repeat(32)
 // none (CARD-06): a test that needs them gives its own cache. The name is
 // LINK_PREVIEWS of apps/site/src/link-previews/build-previews.ts.
 process.env['LINK_PREVIEWS'] = ''
+
+// The test files run in several processes at the same time (`scripts/test.ts`):
+// the builds of the site that the tests of one process start get a cache
+// folder of that process (`.cache/site-cache/<process id>`), so that two
+// builds never share the data store or the dependencies of Vite. The runner
+// removes the folder after the run. A value that is already set stays: the
+// runner sets it empty for its serial group, whose builds use the default
+// cache of Astro. The name is read by `apps/site/astro.config.ts`.
+process.env['SITE_CACHE_FOLDER'] ??= fileURLToPath(
+    new URL(`../.cache/site-cache/${String(process.pid)}`, import.meta.url)
+)
