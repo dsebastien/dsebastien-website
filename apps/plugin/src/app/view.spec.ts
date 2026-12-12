@@ -162,6 +162,8 @@ const CHIP_CACHE = new Map<
     { tags?: { tag: string }[]; frontmatter?: Record<string, unknown> }
 >()
 /** The lookups of the metadata cache, and the reads of a note, since the start of the test. */
+/** What the Starter Kit would answer for notes that the index has no type for. */
+const STARTER_KIT_TYPES = new Map<string, { name: string; displayName: string }>()
 const CHIP_TYPES = new Map<string, { name: string; displayName: string }>()
 let cacheLookups = 0
 let fileReads = 0
@@ -280,6 +282,7 @@ beforeEach(() => {
     fileReads = 0
     CHIP_CACHE.clear()
     CHIP_TYPES.clear()
+    STARTER_KIT_TYPES.clear()
     localValues.clear()
     shownMenu = undefined
     openedModal = undefined
@@ -371,6 +374,23 @@ class FakeCenter {
     }
     noteTypeOf(path: string): { name: string; displayName: string } | undefined {
         return CHIP_TYPES.get(path)
+    }
+    /** The questions to the Starter Kit: the types of unpublished notes arrive when they are asked. */
+    readonly asked: string[][] = []
+    askNoteTypes(paths: readonly string[]): Promise<void> {
+        this.asked.push([...paths])
+        let found = false
+        for (const path of paths) {
+            const type = STARTER_KIT_TYPES.get(path)
+            if (type !== undefined && !CHIP_TYPES.has(path)) {
+                CHIP_TYPES.set(path, type)
+                found = true
+            }
+        }
+        if (found) {
+            this.set({})
+        }
+        return Promise.resolve()
     }
     noteTypeList(): { name: string; displayName: string }[] {
         return [...new Map([...CHIP_TYPES.values()].map((type) => [type.name, type])).values()]
@@ -1408,6 +1428,55 @@ describe('the filter chips of the lists (issue 248)', () => {
         // A list of new notes has no removal.
         listTab('New').click()
         expect(removal()).toBeUndefined()
+    })
+
+    test('a type chip on New asks the Starter Kit for the unpublished notes and shows the new notes of that type (issue 248)', async () => {
+        describeNotes()
+        STARTER_KIT_TYPES.set('Garden/Herbs/Basil.md', ARTICLES)
+        STARTER_KIT_TYPES.set('Garden/Alpha.md', ARTICLES)
+        STARTER_KIT_TYPES.set('Garden/Herbs/Mint.md', MAPS)
+        const { center } = await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        expect(center.asked).toEqual([])
+        addChip('type', 'articles')
+        await nextFrame()
+        expect(center.asked[0]).toEqual([
+            'Garden/Herbs/Basil.md',
+            'Garden/Herbs/Mint.md',
+            'Garden/Alpha.md',
+            'Shed/Tools/Saws/Hand saw.md'
+        ])
+        expect(shownLines()).toEqual(['v Garden [0 / 2]', 'v Herbs [0 / 1]', '  Basil', '  Alpha'])
+        expect(fileReads).toBe(0)
+        expect(document.querySelector('.vault-publish-error')).toBeNull()
+    })
+
+    test('the suggestions of the Type field hold the types of unpublished notes too', async () => {
+        describeNotes()
+        STARTER_KIT_TYPES.set('Garden/Herbs/Mint.md', { name: 'recipes', displayName: 'Recipes' })
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        chipInput('Filter by note type').dispatchEvent(
+            new window.Event('focus', { bubbles: true }) as unknown as Event
+        )
+        await nextFrame()
+        const options = (): string[] =>
+            Array.from(
+                document.querySelectorAll('.vault-publish-filter-chip-inputs datalist')[0]
+                    ?.children ?? []
+            ).map((option) => option.getAttribute('value') ?? '')
+        expect(options()).toEqual(['Articles', 'Maps', 'Recipes'])
+    })
+
+    test('without the Starter Kit a type chip uses the published types only, with no message', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('type', 'articles')
+        await nextFrame()
+        expect(shownLines()).toEqual([])
+        expect(document.querySelector('.vault-publish-error')).toBeNull()
+        expect(document.querySelector('.vault-publish-info')).toBeNull()
     })
 
     test('a filter reads no file: the facts come from the metadata cache and the index of facts', async () => {

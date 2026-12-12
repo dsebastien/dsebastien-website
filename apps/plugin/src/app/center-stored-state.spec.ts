@@ -802,6 +802,64 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(seen.canvases).toEqual([])
     }, 60_000)
 
+    test('the center asks the Starter Kit for the type of a note that the index has no type for, once, with no read (issue 248)', async () => {
+        await using stores = await makeMemoryStores()
+        const seen: Seen = { reads: [], lists: [], canvases: [], fetches: [], beforePush: {} }
+        const questions: string[][] = []
+        let present = true
+        const { vault, center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            vault: countingVault(device.vault, seen),
+            noteTypes: {
+                ...device.noteTypes,
+                recognize: (paths) => {
+                    if (!present) {
+                        return Promise.reject(new Error('the Starter Kit is not enabled'))
+                    }
+                    questions.push([...paths])
+                    return device.noteTypes.recognize(paths)
+                }
+            }
+        }))
+        await aged(vault)
+        await center.check()
+        let changes = 0
+        center.subscribe(() => {
+            changes += 1
+        })
+        questions.length = 0
+        seen.reads.length = 0
+        seen.canvases.length = 0
+
+        await center.askNoteTypes([RAIN, SECOND])
+
+        expect(center.noteTypeOf(RAIN)?.name).toBe('permanent-notes')
+        expect(center.noteTypeOf(SECOND)?.name).toBe('maps-of-content')
+        expect(center.noteTypeList().map((type) => type.name)).toEqual([
+            'maps-of-content',
+            'permanent-notes'
+        ])
+        expect(changes).toBeGreaterThan(0)
+        expect(questions).toEqual([[RAIN, SECOND]])
+        // A note that was asked is not asked again.
+        await center.askNoteTypes([RAIN, SECOND])
+        expect(questions).toHaveLength(1)
+        expect(seen.reads).toEqual([])
+        expect(seen.canvases).toEqual([])
+        expect(center.state.error).toBeUndefined()
+
+        // Without the Starter Kit: no type, no throw, no message (rule 23).
+        present = false
+        await center.askNoteTypes([PLAN])
+        expect(center.noteTypeOf(PLAN)).toBeUndefined()
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.failure).toBeUndefined()
+        // The next check forgets the answers: the notes can have changed.
+        present = true
+        await center.check()
+        expect(center.noteTypeOf(RAIN)).toBeUndefined()
+    }, 60_000)
+
     test('a click with 3 ticks reads the 3 ticked notes and no other note, and fetches nothing, before its push (S2)', async () => {
         await using stores = await makeMemoryStores()
         const { center, beforePush, clear } = await counted(stores)

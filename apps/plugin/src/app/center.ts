@@ -82,7 +82,7 @@ import {
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
 import type { NoteType } from '../publishing/note-types.ts'
-import { noteTypesReady } from '../publishing/queue.ts'
+import { noteTypesOf, noteTypesReady } from '../publishing/queue.ts'
 import type {
     GuardedEntry,
     Move,
@@ -1529,6 +1529,12 @@ export class PublicationCenter {
     #index: Promise<FactIndex | undefined> | undefined
     /** The index of facts once it loaded, for the filter chips of the view (issue 248). */
     #loadedNow: FactIndex | undefined
+    /**
+     * The note types that the Starter Kit gave for notes that the index has no
+     * type for, in memory (issue 248); `null` for a note with no type or a
+     * question that failed. The next check forgets them.
+     */
+    readonly #askedTypes = new Map<string, NoteType | null>()
     /** The last change of the index from an event: the next one waits for it. */
     #indexEvents: Promise<void> = Promise.resolve()
 
@@ -1545,6 +1551,9 @@ export class PublicationCenter {
     }
 
     #set(change: Partial<CenterState>): void {
+        if (change.queue !== undefined) {
+            this.#askedTypes.clear()
+        }
         this.#state = { ...this.#state, ...change }
         for (const listener of this.#listeners) {
             listener()
@@ -1739,12 +1748,57 @@ export class PublicationCenter {
      * never published, or before the first check.
      */
     noteTypeOf(path: string): NoteType | undefined {
-        return this.#loadedNow?.noteType(path)
+        return this.#loadedNow?.noteType(path) ?? this.#askedTypes.get(path) ?? undefined
     }
 
     /** The note types that the index of facts holds, sorted by display name (issue 248). */
     noteTypeList(): NoteType[] {
-        return this.#loadedNow?.noteTypeList() ?? []
+        const types = new Map(
+            (this.#loadedNow?.noteTypeList() ?? []).map((type) => [type.name, type])
+        )
+        for (const type of this.#askedTypes.values()) {
+            if (type !== null && !types.has(type.name)) {
+                types.set(type.name, type)
+            }
+        }
+        return [...types.values()].sort((one, two) =>
+            compareCodePoints(one.displayName, two.displayName)
+        )
+    }
+
+    /**
+     * Asks the Starter Kit, in one question, for the type of the notes that
+     * the index has no type for and that were not asked since the last check
+     * (issue 248): the new notes. Memory only, no file read. Without the
+     * Starter Kit, or when it fails, the notes keep no type and nothing is
+     * said (rule 23). The view is told when answers arrive.
+     */
+    async askNoteTypes(paths: readonly string[]): Promise<void> {
+        const wanted = paths.filter(
+            (path) => !this.#askedTypes.has(path) && this.#loadedNow?.knowsNoteType(path) !== true
+        )
+        if (wanted.length === 0) {
+            return
+        }
+        // Marked first: a second call while the question runs does not ask again.
+        for (const path of wanted) {
+            this.#askedTypes.set(path, null)
+        }
+        let answered: Map<string, NoteType>
+        try {
+            answered = await noteTypesOf(this.host.device().noteTypes, wanted)
+        } catch (error) {
+            console.warn(`Vault Publish: no note types for the filter: ${messageOf(error)}`)
+            return
+        }
+        for (const [path, type] of answered) {
+            if (this.#askedTypes.has(path)) {
+                this.#askedTypes.set(path, type)
+            }
+        }
+        if (answered.size > 0) {
+            this.#set({})
+        }
     }
 
     /** The index of facts of the device, read once from the copy (issue 232), or `undefined` when the device keeps none. */

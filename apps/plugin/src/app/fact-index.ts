@@ -344,6 +344,11 @@ export class FactIndex {
         return this.#data?.noteTypes?.notes.get(path)?.noteType
     }
 
+    /** True when the index asked the Starter Kit for this note: with or without a type (issue 248). */
+    knowsNoteType(path: string): boolean {
+        return this.#data?.noteTypes?.notes.has(path) ?? false
+    }
+
     /** The distinct note types that the index holds, sorted by display name (issue 248). */
     noteTypeList(): NoteType[] {
         const types = new Map<string, NoteType>()

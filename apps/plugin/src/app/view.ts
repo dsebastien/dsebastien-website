@@ -761,10 +761,17 @@ export class PublicationCenterView extends ItemView {
                 attr: { 'aria-label': field.label, 'list': list.id }
             })
             // The choices are made when the author goes to the field: the lists can be long.
-            input.addEventListener('focus', () => {
+            const fill = (): void => {
                 list.empty()
                 for (const name of field.suggestions().slice(0, 300)) {
                     list.createEl('option', { attr: { value: name } })
+                }
+            }
+            input.addEventListener('focus', () => {
+                fill()
+                // The types of the unpublished notes come from the Starter Kit.
+                if (field.label === 'Filter by note type') {
+                    void this.host.center.askNoteTypes(this.#rows.map((row) => row.path)).then(fill)
                 }
             })
             input.addEventListener('change', () => {
@@ -997,6 +1004,11 @@ export class PublicationCenterView extends ItemView {
         }
         this.#renderDenyFilter()
         this.#rows = rows?.[this.#list] ?? []
+        // A type chip needs the type of the unpublished notes too: the
+        // Starter Kit gives it from memory, once per note (issue 248).
+        if ((this.#filter.chips ?? []).some((chip) => chip.kind === 'type')) {
+            void this.host.center.askNoteTypes(this.#rows.map((row) => row.path))
+        }
         this.#chipFacts.clear()
         this.#shown = filterRows(this.#rows, this.#filter, (path) => this.#factsOf(path))
         this.#renderChips()
