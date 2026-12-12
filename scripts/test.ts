@@ -19,18 +19,18 @@ import { fileURLToPath } from 'node:url'
 // machine, written after each run). `--record-durations` writes the measured
 // durations into the committed file instead.
 //
-// The files of SERIAL cannot run next to the others: they run in one more
-// process, one after the other, while the workers run the rest.
+// The files of SERIAL cannot run next to the others: they run after the
+// workers, one after the other, in one more process.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 export const COMMITTED_DURATIONS = 'scripts/test-durations.json'
 export const LOCAL_DURATIONS = '.cache/test-durations.json'
 
 /**
- * The spec files that share a resource with the other files, with the reason.
- * Each build of the site that a test starts has a cache of its process
- * (SITE_CACHE_FOLDER of `scripts/test-environment.ts`); these use the default
- * cache of Astro, that no other process uses.
+ * The spec files that need the machine for themselves, with the reason. Each
+ * build of the site that a test starts has a cache of its process
+ * (SITE_CACHE_FOLDER of `scripts/test-environment.ts`); these run when no
+ * other test runs, with the default cache of Astro.
  */
 export const SERIAL: Readonly<Record<string, string>> = {
     'apps/site/src/takedown-site.spec.ts':
@@ -163,13 +163,12 @@ export function testCommand(run: TestRun, bun = process.execPath): string[] | un
 
 /**
  * The command of `bun test` for the files of SERIAL that a run selects, one
- * after the other, or undefined when it selects none. Its durations are not
- * written: the workers write the file at the same time.
+ * after the other, or undefined when it selects none.
  */
 export function serialCommand(run: TestRun, bun = process.execPath): string[] | undefined {
     const files = serialFiles(run)
     if (files.length === 0) return undefined
-    const command = [bun, 'test', '--isolate', ...timings(run, false)]
+    const command = [bun, 'test', '--isolate', ...timings(run, true)]
     if (run.shard !== undefined) command.push(`--shard=${run.shard}`)
     command.push(...run.flags, ...files.map((file) => `./${file}`))
     return command
@@ -203,34 +202,14 @@ if (import.meta.main) {
     }
     const started = performance.now()
     const command = testCommand(run)
-    const workers =
-        command === undefined
-            ? undefined
-            : Bun.spawn(command, { cwd: ROOT, stdio: ['inherit', 'inherit', 'inherit'] })
-    // The output of the serial group comes after the one of the workers.
+    const stdio: ['inherit', 'inherit', 'inherit'] = ['inherit', 'inherit', 'inherit']
+    const code = command === undefined ? 0 : await Bun.spawn(command, { cwd: ROOT, stdio }).exited
     const serial = serialCommand(run)
-    const group =
-        serial === undefined
-            ? undefined
-            : Bun.spawn(serial, {
-                  cwd: ROOT,
-                  env: { ...process.env, SITE_CACHE_FOLDER: '' },
-                  stdin: 'ignore',
-                  stdout: 'pipe',
-                  stderr: 'pipe'
-              })
-    const groupOutput =
-        group === undefined
-            ? undefined
-            : Promise.all([new Response(group.stdout).text(), new Response(group.stderr).text()])
-    const code = (await workers?.exited) ?? 0
     let serialCode = 0
-    if (group !== undefined && groupOutput !== undefined) {
-        const [out, err] = await groupOutput
-        serialCode = await group.exited
-        process.stdout.write(`\ntest: the serial group (${serialFiles(run).join(', ')}):\n`)
-        process.stdout.write(out)
-        process.stderr.write(err)
+    if (serial !== undefined) {
+        process.stdout.write(`\ntest: then, alone: ${serialFiles(run).join(', ')}\n`)
+        const env = { ...process.env, SITE_CACHE_FOLDER: '' }
+        serialCode = await Bun.spawn(serial, { cwd: ROOT, env, stdio }).exited
     }
     removeEndedCaches()
     const seconds = Math.round((performance.now() - started) / 1000)

@@ -81,10 +81,10 @@ describe('the serial group', () => {
         }
     })
 
-    test('runs next to the whole suite, one file after the other', () => {
+    test('runs after the workers, one file after the other', () => {
         const command = serialCommand(parseArguments(['--shard', '1/4', '--bail'], {}, 8), 'bun')
         expect(command?.slice(0, 3)).toEqual(['bun', 'test', '--isolate'])
-        expect(command).not.toContain('--update-timings')
+        expect(command).toContain('--update-timings')
         expect(command).toContain('--shard=1/4')
         expect(command?.slice(-2)).toEqual(['--bail', `./${SERIAL_FILE}`])
     })

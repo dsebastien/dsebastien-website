@@ -11,3 +11,5 @@ target/
 Cargo.lock
 fixtures/vault/
 packages/testing/fixtures/
+# Written by `bun run test --record-durations`.
+scripts/test-durations.json
