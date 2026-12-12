@@ -1196,7 +1196,7 @@ describe('the filter chips of the lists (issue 248)', () => {
 
     function chipInput(label: string): HTMLInputElement {
         return one(
-            `.vault-publish-chips input[aria-label="${label}"]`
+            `.vault-publish-filter-chips input[aria-label="${label}"]`
         ) as unknown as HTMLInputElement
     }
 
@@ -1213,7 +1213,7 @@ describe('the filter chips of the lists (issue 248)', () => {
 
     function chipLabels(): string[] {
         return Array.from(
-            document.querySelectorAll('.vault-publish-chip-list .vault-publish-chip')
+            document.querySelectorAll('.vault-publish-filter-chip-list .vault-publish-filter-chip')
         ).map((chip) => chip.textContent.replace(/\s*×$/u, ''))
     }
 
@@ -1238,7 +1238,7 @@ describe('the filter chips of the lists (issue 248)', () => {
         listTab('Unchanged').click()
         expect(shownLines()).toEqual([])
         document
-            .querySelector('.vault-publish-chip')
+            .querySelector('.vault-publish-filter-chip')
             ?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }) as unknown as Event)
         addChip('tag', 'farm')
         await nextFrame()
@@ -1253,11 +1253,11 @@ describe('the filter chips of the lists (issue 248)', () => {
         await nextFrame()
         expect(chipLabels()).toEqual(['Property: status = draft'])
         expect(shownLines()).toEqual(['v Garden [0 / 2]', 'v Herbs [0 / 1]', '  Basil', '  Alpha'])
-        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        document.querySelector<HTMLElement>('.vault-publish-filter-chip')?.click()
         addChip('property', 'kind = tool')
         await nextFrame()
         expect(shownLines()).toEqual(['v Garden [0 / 1]', '  Alpha'])
-        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        document.querySelector<HTMLElement>('.vault-publish-filter-chip')?.click()
         addChip('property', 'kind')
         await nextFrame()
         expect(shownLines()).toEqual(['v Garden [0 / 1]', '  Alpha'])
@@ -1287,7 +1287,7 @@ describe('the filter chips of the lists (issue 248)', () => {
         await openView({ queue: TREE_QUEUE })
         addChip('tag', 'garden')
         await nextFrame()
-        const chips = one('.vault-publish-chips')
+        const chips = one('.vault-publish-filter-chips')
         const summary = one('.vault-publish-summary')
         expect(chips.compareDocumentPosition(summary) & 4).toBe(4)
         listTab('Changed').click()
@@ -1317,7 +1317,7 @@ describe('the filter chips of the lists (issue 248)', () => {
         document.body.replaceChildren()
         await openView({ queue: TREE_QUEUE })
         expect(chipLabels()).toEqual([])
-        expect(document.querySelector('.vault-publish-chips')).not.toBeNull()
+        expect(document.querySelector('.vault-publish-filter-chips')).not.toBeNull()
     })
 
     test('a click on a chip takes it away; the same chip is added once', async () => {
@@ -1327,7 +1327,7 @@ describe('the filter chips of the lists (issue 248)', () => {
         addChip('tag', '#Garden')
         addChip('tag', '  ')
         expect(chipLabels()).toEqual(['Tag: #garden'])
-        const chip = one('.vault-publish-chip')
+        const chip = one('.vault-publish-filter-chip')
         expect(chip.getAttribute('aria-label')).toBe('Remove the filter ⁨Tag: #garden⁩')
         chip.click()
         expect(chipLabels()).toEqual([])
@@ -1353,7 +1353,7 @@ describe('the filter chips of the lists (issue 248)', () => {
         await nextFrame()
         expect(center.state.choices.include).toEqual([])
         // The folder tick takes the shown notes of the folder only.
-        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        document.querySelector<HTMLElement>('.vault-publish-filter-chip')?.click()
         addChip('property', 'status = draft')
         await nextFrame()
         folderRow('Garden').querySelector<HTMLElement>('input')?.click()
@@ -1364,7 +1364,7 @@ describe('the filter chips of the lists (issue 248)', () => {
         ])
         // On Changed the same rules hold: the untick leaves what the chips hide.
         listTab('Changed').click()
-        document.querySelector<HTMLElement>('.vault-publish-chip')?.click()
+        document.querySelector<HTMLElement>('.vault-publish-filter-chip')?.click()
         addChip('tag', 'garden')
         await nextFrame()
         button('Unselect shown').click()
@@ -1433,9 +1433,9 @@ describe('the filter chips of the lists (issue 248)', () => {
         addChip('tag', 'garden')
         const style = (selector: string): CSSStyleDeclaration =>
             window.getComputedStyle(one(selector) as never) as unknown as CSSStyleDeclaration
-        expect(style('.vault-publish-chips').flexWrap).toBe('wrap')
-        expect(style('.vault-publish-chip-list').flexWrap).toBe('wrap')
-        expect(style('.vault-publish-chip-inputs').flexWrap).toBe('wrap')
+        expect(style('.vault-publish-filter-chips').flexWrap).toBe('wrap')
+        expect(style('.vault-publish-filter-chip-list').flexWrap).toBe('wrap')
+        expect(style('.vault-publish-filter-chip-inputs').flexWrap).toBe('wrap')
     })
 
     test('a note that the cache does not know matches no chip, and no message shows (rule 23)', async () => {

@@ -511,7 +511,7 @@ export class PublicationCenterView extends ItemView {
         this.#tabs = publish.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
         this.#filters = publish.createDiv({ cls: 'vault-publish-filters' })
         this.#makeFilters()
-        this.#chips = publish.createDiv({ cls: 'vault-publish-chips' })
+        this.#chips = publish.createDiv({ cls: 'vault-publish-filter-chips' })
         this.#makeChips()
         this.#summary = publish.createDiv({ cls: 'vault-publish-summary' })
         this.#scroller = publish.createDiv({ cls: 'vault-publish-scroller' })
@@ -720,7 +720,7 @@ export class PublicationCenterView extends ItemView {
     /** The three fields of the filter chips, made one time (issue 248): they wrap on a phone. */
     #makeChips(): void {
         this.#chips.empty()
-        const inputs = this.#chips.createDiv({ cls: 'vault-publish-chip-inputs' })
+        const inputs = this.#chips.createDiv({ cls: 'vault-publish-filter-chip-inputs' })
         const fields: readonly {
             label: string
             placeholder: string
@@ -751,7 +751,9 @@ export class PublicationCenterView extends ItemView {
         ]
         for (const field of fields) {
             const list = inputs.createEl('datalist', {
-                attr: { id: `vault-publish-chip-${field.label.replace(/\W+/gu, '-')}-${this.#ids}` }
+                attr: {
+                    id: `vault-publish-filter-chip-${field.label.replace(/\W+/gu, '-')}-${this.#ids}`
+                }
             })
             const input = inputs.createEl('input', {
                 type: 'text',
@@ -773,7 +775,7 @@ export class PublicationCenterView extends ItemView {
                 }
             })
         }
-        this.#chipList = this.#chips.createDiv({ cls: 'vault-publish-chip-list' })
+        this.#chipList = this.#chips.createDiv({ cls: 'vault-publish-filter-chip-list' })
         this.#renderChips()
     }
 
@@ -808,14 +810,14 @@ export class PublicationCenterView extends ItemView {
         for (const chip of this.#filter.chips ?? []) {
             const text = chipLabel(chip)
             const button = this.#chipList.createEl('button', {
-                cls: `vault-publish-chip vault-publish-chip-${chip.kind}`,
+                cls: `vault-publish-filter-chip vault-publish-filter-chip-${chip.kind}`,
                 attr: {
                     'aria-label': `Remove the filter ${isolated(text)}`,
                     'title': 'Remove this filter'
                 }
             })
             button.createSpan({ cls: 'vault-publish-name', text, attr: { dir: 'auto' } })
-            button.createSpan({ cls: 'vault-publish-chip-close', text: ' ×' })
+            button.createSpan({ cls: 'vault-publish-filter-chip-close', text: ' ×' })
             button.addEventListener('click', () => {
                 this.#changed()
                 this.#filter = {
