@@ -50,12 +50,15 @@ jobs:
 
             # The parity test builds the Rust program and compares its output
             # with the TypeScript implementation (ADR 0009). The version is the
-            # one of `rust-toolchain.toml`: a guard test checks it.
+            # one of `rust-toolchain.toml`: a guard test checks it. Its
+            # components come now: the test files that run at the same time
+            # would each install them, and break each other.
             - name: Setup Rust
               if: matrix.part != 'build'
               uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
               with:
                   toolchain: 1.100.0
+                  components: rustfmt, clippy
 
             - name: Install dependencies
               run: bun install --frozen-lockfile
