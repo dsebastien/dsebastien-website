@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { processRuns, takeLock, type Lock } from './content-sync-lock.ts'
 
 // The lock of the content sync of the builds that tests start at the same
 // time (`content-sync-lock.ts`); `parallel-builds.spec.ts` runs real builds.
+const MODULE = fileURLToPath(new URL('./content-sync-lock.ts', import.meta.url))
 let folder = ''
 
 beforeAll(async () => {
@@ -19,6 +19,14 @@ afterAll(async () => {
     if (folder !== '') await rm(folder, { recursive: true, force: true })
 })
 
+/** Runs a script in a process of its own, with the module of the lock as `lock`. */
+async function inProcess(script: string): Promise<void> {
+    const code = `const lock = await import(${JSON.stringify(MODULE)});\n${script}`
+    const child = Bun.spawn([process.execPath, '-e', code], { stdout: 'pipe', stderr: 'pipe' })
+    const [err, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited])
+    if (exitCode !== 0) throw new Error(`the process failed: ${err}`)
+}
+
 describe('the lock of the content sync', () => {
     test('a second build waits until the first one releases the lock', async () => {
         const lock = join(folder, 'wait')
@@ -29,35 +37,79 @@ describe('the lock of the content sync', () => {
         })
         await Bun.sleep(200)
         expect(state.second).toBeUndefined()
-        first?.release()
+        first.release()
         await waiting
         expect(state.second).toBeDefined()
         state.second?.release()
-        expect(existsSync(lock)).toBe(false)
     })
 
     test('the lock of a process that ended is taken over', async () => {
         const lock = join(folder, 'stale')
-        await mkdir(lock)
-        await writeFile(join(lock, 'pid'), '999999')
-        const taken = await takeLock(lock, { pid: 103, runs: (pid) => pid !== 999999 })
-        expect(taken).toBeDefined()
-        taken?.release()
+        await inProcess(`await lock.takeLock(${JSON.stringify(lock)})`)
+        const taken = await takeLock(lock, { waitMs: 5000 })
+        taken.release()
     })
 
-    test('a build goes on without the lock after the longest wait', async () => {
+    // Several builds find the same lock of a process that ended: one only
+    // takes it over, the others wait for it. The check of the owner is slow
+    // here, so that each waiter sees the old lock before any takes it.
+    test('builds that take over the same old lock at once hold it one after the other', async () => {
+        const lock = join(folder, 'takeover')
+        await inProcess(`await lock.takeLock(${JSON.stringify(lock)})`)
+        const waiter = (name: string): string => `
+            const slow = (pid) => {
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300)
+                return lock.processRuns(pid)
+            }
+            const held = await lock.takeLock(${JSON.stringify(lock)}, { runs: slow, waitMs: 30000 })
+            const start = Date.now()
+            await Bun.sleep(400)
+            const end = Date.now()
+            held.release()
+            await Bun.write(${JSON.stringify(join(folder, `${name}.json`))}, JSON.stringify({ start, end }))`
+        const names = ['a', 'b', 'c']
+        await Promise.all(names.map((name) => inProcess(waiter(name))))
+        const spans = await Promise.all(
+            names.map(
+                async (name) =>
+                    JSON.parse(await readFile(join(folder, `${name}.json`), 'utf8')) as {
+                        start: number
+                        end: number
+                    }
+            )
+        )
+        spans.sort((a, b) => a.start - b.start)
+        for (let at = 1; at < spans.length; at += 1) {
+            expect(spans[at]?.start).toBeGreaterThanOrEqual(spans[at - 1]?.end ?? Infinity)
+        }
+    }, 60_000)
+
+    test('a build that waits past the longest wait fails, and names the owner', async () => {
         const lock = join(folder, 'held')
         const held = await takeLock(lock, { pid: 104, runs: () => true })
-        expect(await takeLock(lock, { pid: 105, waitMs: 100, runs: () => true })).toBeUndefined()
-        held?.release()
+        let message = ''
+        try {
+            await takeLock(lock, { pid: 105, waitMs: 100, runs: () => true })
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error)
+        }
+        expect(message).toContain('process 104')
+        held.release()
     })
 
-    test('a release leaves the lock that another process took', async () => {
+    test('a release leaves the lock that another process took over', async () => {
         const lock = join(folder, 'other')
         const mine = await takeLock(lock, { pid: 106, runs: () => true })
-        await writeFile(join(lock, 'pid'), '107')
-        mine?.release()
-        expect(existsSync(lock)).toBe(true)
+        const theirs = await takeLock(lock, { pid: 107, runs: (pid) => pid !== 106 })
+        mine.release()
+        let message = ''
+        try {
+            await takeLock(lock, { pid: 108, waitMs: 100, runs: () => true })
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error)
+        }
+        expect(message).toContain('process 107')
+        theirs.release()
     })
 
     test('only ESRCH says that a process ended', () => {

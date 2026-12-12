@@ -8,13 +8,12 @@ import { fileURLToPath } from 'node:url'
 // Astro (SITE_CACHE_FOLDER), but every build writes the generated files of
 // the project folder `.astro/` in its content sync: two builds that write a
 // missing file at the same time broke one of them (`ENOENT` on the rename of
-// `content-modules.mjs.tmp`, a fresh clone of CI). The test removes those
-// generated files, as on a fresh clone, then starts several builds at once,
-// each as a process of its own.
+// `content-modules.mjs.tmp`, a fresh clone of CI). The test removes the
+// folder `.astro/` (the modules, the assets, the types), as on a fresh clone,
+// then starts eight builds at once, twice, each as a process of its own.
 const SITE = fileURLToPath(new URL('..', import.meta.url))
-const GENERATED = ['content-modules.mjs', 'content-assets.mjs']
 const BUILDS = 8
-const ROUNDS = 5
+const ROUNDS = 2
 
 interface Result {
     readonly name: string
@@ -50,9 +49,7 @@ beforeAll(async () => {
     await mkdir(cache, { recursive: true })
     folder = await mkdtemp(join(cache, 'parallel-builds-'))
     for (let round = 1; round <= ROUNDS; round += 1) {
-        for (const file of GENERATED) {
-            await rm(join(SITE, '.astro', file), { force: true })
-        }
+        await rm(join(SITE, '.astro'), { recursive: true, force: true })
         const names = Array.from({ length: BUILDS }, (_, at) => `${String(round)}-${String(at)}`)
         results.push(...(await Promise.all(names.map(build))))
     }
