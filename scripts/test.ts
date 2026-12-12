@@ -23,27 +23,28 @@ import { isSpec } from './affected-specs.ts'
 // durations of a whole run into the committed file instead.
 //
 // The files of SERIAL cannot run next to the others: they run after the
-// workers, one after the other, in one more process. A process that runs
-// longer than RUN_LIMIT_MS is stopped with its children, and fails the run.
+// workers, one after the other, in one more process (none today). A process
+// that runs longer than RUN_LIMIT_MS is stopped with its children, and fails
+// the run.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 export const COMMITTED_DURATIONS = 'scripts/test-durations.json'
 export const LOCAL_DURATIONS = '.cache/test-durations.json'
 
 /**
- * The spec files that need the machine for themselves, with the reason. Each
- * build of the site that a test starts has a cache of its process
- * (SITE_CACHE_FOLDER of `scripts/test-environment.ts`); these run when no
- * other test runs, with the default cache of Astro.
+ * The spec files that need the machine for themselves, with the reason: none
+ * today. Each build of the site that a test starts has a cache of its process
+ * (SITE_CACHE_FOLDER of `scripts/test-environment.ts`), and syncs its content
+ * under a lock (`apps/site/src/content-sync-lock.ts`). The three files that
+ * were here run in the workers since their causes went: `takedown-site.spec.ts`
+ * reads the cache of its process, not the default one of Astro;
+ * `parallel-builds.spec.ts` removes the generated files of `apps/site/.astro/`
+ * under the lock of the content sync; and the check of the pages of
+ * `page-budgets.spec.ts` measures each file once with Brotli (`brotliSize()`
+ * of `apps/site/src/budgets.ts`), which kept its build and check under its
+ * limit of 300 s next to 8 busy workers.
  */
-export const SERIAL: Readonly<Record<string, string>> = {
-    'apps/site/src/takedown-site.spec.ts':
-        'reads the default cache of the builds of the site (node_modules/.astro)',
-    'apps/site/src/page-budgets.spec.ts':
-        'its build of the budget sample passes its limit of 300 s next to other files',
-    'apps/site/src/parallel-builds.spec.ts':
-        'removes the generated files of apps/site/.astro that every build of the site reads'
-}
+export const SERIAL: Readonly<Record<string, string>> = {}
 
 /**
  * The most workers by default. The heavy files build the site and drive
@@ -298,14 +299,15 @@ export function planRun(
     run: TestRun,
     files: readonly string[],
     durations: ReadonlyMap<string, number>,
-    root = ROOT
+    root = ROOT,
+    serialFiles: Readonly<Record<string, string>> = SERIAL
 ): { workers: string[]; serial: string[] } {
     const selected = selectFiles(files, run.patterns, root)
     if (selected.length === 0) {
         throw new Error(`no spec file matches ${run.patterns.join(', ')}`)
     }
-    const workers = selected.filter((file) => !(file in SERIAL))
-    const serial = selected.filter((file) => file in SERIAL)
+    const workers = selected.filter((file) => !(file in serialFiles))
+    const serial = selected.filter((file) => file in serialFiles)
     return run.shard === undefined
         ? { workers, serial }
         : shardFiles(workers, serial, run.shard, durations)
@@ -446,7 +448,6 @@ async function main(): Promise<number> {
     if (plan.serial.length > 0) {
         process.stdout.write(`\ntest: then, alone: ${plan.serial.join(', ')}\n`)
         const serial = await runLimited(bunTest(run, plan.serial, false), {
-            env: { ...process.env, SITE_CACHE_FOLDER: '' },
             limitMs: RUN_LIMIT_MS
         })
         if (serial.stopped) {

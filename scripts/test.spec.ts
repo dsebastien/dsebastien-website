@@ -19,7 +19,13 @@ import {
 
 // The runner of `bun run test`: its arguments, the choice of the files, the
 // parts, the commands of `bun test` and the guard against a hung process.
-const SERIAL_FILES = Object.keys(SERIAL).sort()
+// SERIAL is empty today: the serial group holds an invented file, with SERIAL
+// added, so that a file that goes back into it keeps these rules.
+const SERIAL_GROUP: Readonly<Record<string, string>> = {
+    'apps/site/src/s.spec.ts': 'an invented file that needs the machine for itself',
+    ...SERIAL
+}
+const SERIAL_FILES = Object.keys(SERIAL_GROUP).sort()
 const [SERIAL_FILE = ''] = SERIAL_FILES
 const FILES = [
     'apps/plugin/src/a.spec.ts',
@@ -95,19 +101,21 @@ describe('the files of a run', () => {
     })
 
     test('the serial files run after the workers, and never in them', () => {
-        expect(planRun(run([]), FILES, new Map())).toEqual({
-            workers: FILES.filter((file) => !(file in SERIAL)),
+        expect(planRun(run([]), FILES, new Map(), undefined, SERIAL_GROUP)).toEqual({
+            workers: FILES.filter((file) => !(file in SERIAL_GROUP)),
             serial: SERIAL_FILES
         })
     })
 
     test('a path that names only a serial file runs it, also as an absolute Windows path', () => {
-        expect(planRun(run([`./${SERIAL_FILE}`]), FILES, new Map())).toEqual({
+        expect(
+            planRun(run([`./${SERIAL_FILE}`]), FILES, new Map(), undefined, SERIAL_GROUP)
+        ).toEqual({
             workers: [],
             serial: [SERIAL_FILE]
         })
         const absolute = `C:\\repo\\${SERIAL_FILE.replaceAll('/', '\\')}`
-        expect(planRun(run([absolute]), FILES, new Map(), 'C:\\repo')).toEqual({
+        expect(planRun(run([absolute]), FILES, new Map(), 'C:\\repo', SERIAL_GROUP)).toEqual({
             workers: [],
             serial: [SERIAL_FILE]
         })
@@ -127,10 +135,12 @@ describe('the parts of the suite', () => {
             const mine = planRun(
                 run(['--shard', `${String(part)}/${String(parts)}`]),
                 FILES,
-                durations
+                durations,
+                undefined,
+                SERIAL_GROUP
             )
             seen.push(...mine.workers, ...mine.serial)
-            for (const file of mine.serial) expect(SERIAL).toHaveProperty([file])
+            for (const file of mine.serial) expect(SERIAL_GROUP).toHaveProperty([file])
         }
         expect(seen.sort()).toEqual(FILES)
     })
