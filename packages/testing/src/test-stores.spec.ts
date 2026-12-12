@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { readdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gitEnvironment, makeTestStores } from './test-stores.ts'
+import { copyFolder, gitEnvironment, makeTestStores, rejectionOf } from './test-stores.ts'
 
 // Acceptance criterion 3 of issue 17: a test helper makes an empty content
 // store and an attachment storage for one test and removes them after it.
@@ -129,5 +129,40 @@ describe('stores of a test', () => {
             join(stores.root, 'note.md')
         )
         expect(ignored.exitCode).toBe(0)
+    })
+})
+
+describe('copy of a folder', () => {
+    test('copies a nested tree with its hidden files and a .git file, and refuses a file that exists', async () => {
+        await using stores = await makeTestStores()
+        const from = join(stores.root, 'from')
+        const files = {
+            'note.md': 'A note.\n',
+            '.hidden': 'Hidden.\n',
+            '.git': 'gitdir: ../elsewhere\n',
+            'a/b/c/deep.md': 'Deep.\n',
+            'a/.obsidian/app.json': '{}\n'
+        }
+        for (const [path, text] of Object.entries(files)) {
+            await mkdir(join(from, path, '..'), { recursive: true })
+            await writeFile(join(from, path), text)
+        }
+        await mkdir(join(from, 'empty/folder'), { recursive: true })
+        const to = join(stores.root, 'to')
+
+        await copyFolder(from, to)
+
+        for (const [path, text] of Object.entries(files)) {
+            expect(await readFile(join(to, path), 'utf8'), path).toBe(text)
+        }
+        expect(await readdir(join(to, 'empty/folder'))).toEqual([])
+        expect(await readdir(to, { recursive: true })).toHaveLength(
+            (await readdir(from, { recursive: true })).length
+        )
+
+        await writeFile(join(from, 'note.md'), 'Another note.\n')
+        expect(await rejectionOf(copyFolder(from, to))).toContain('EEXIST')
+        await copyFolder(from, to, { keepExisting: true })
+        expect(await readFile(join(to, 'note.md'), 'utf8')).toBe('A note.\n')
     })
 })

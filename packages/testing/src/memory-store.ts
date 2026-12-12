@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import {
     nodeDevice,
     pullContentStore,
@@ -19,12 +18,15 @@ import type {
     ContentStore,
     Device,
     Fetch,
+    LocalStore,
     Recovery,
     Sealer,
     Verified
 } from '../../../apps/plugin/src/publishing/ports.ts'
 import { sealedFiles, sealOf, withSeal } from '../../../apps/plugin/src/publishing/seal.ts'
+import { racyMarginOf } from '../../../apps/plugin/src/publishing/stored-state.ts'
 import type { Commit, SealedHistory, TreeFile } from '../../../apps/plugin/src/publishing/seal.ts'
+import { CACHE } from './test-stores.ts'
 import type { TestStores } from './test-stores.ts'
 
 // The content store in memory (issue 247): a fake of the git part of the port
@@ -37,8 +39,6 @@ import type { TestStores } from './test-stores.ts'
 //
 // `memory-store.spec.ts` runs the same scenarios on this fake and on the real
 // git device, and they must agree: the fake cannot drift from git.
-
-const CACHE = fileURLToPath(new URL('../../../.cache/test-stores', import.meta.url))
 
 /** The mode of git of a regular file: the only kind of file of the fake. */
 const REGULAR_FILE = '100644'
@@ -1183,8 +1183,15 @@ export async function memoryGit(args: readonly string[]): Promise<string | undef
  * The device of a test, as `nodeDevice` makes it: with the content store in
  * memory when the folder of the copy is a copy in memory, else with git.
  */
-export function testDevice(options: Parameters<typeof nodeDevice>[0]): Device {
-    const device = nodeDevice(options)
+export function testDevice(
+    options: Parameters<typeof nodeDevice>[0] & {
+        /** The margin of a racy time of the device (R121): by default the real one. */
+        readonly racyMargin?: number
+    }
+): Device {
+    const { racyMargin, ...given } = options
+    const made = nodeDevice(given)
+    const device = racyMargin === undefined ? made : withRacyMargin(made, racyMargin)
     const copy = memoryCopyAt(options.contentStore)
     if (copy === undefined) {
         return device
@@ -1197,22 +1204,40 @@ export function testDevice(options: Parameters<typeof nodeDevice>[0]): Device {
 
 /**
  * The margin of a racy time of a test device (R121): far below the real one
- * (`RACY_MARGIN`), and above the tick of the clock of a file system (about
- * 16 milliseconds on Windows), so that a test waits less.
+ * (`RACY_MARGIN`), and above the step of the times of the file systems of the
+ * tests (100 ns on NTFS, 1 ns on ext4; the clock that sets them moves by
+ * about 16 ms on Windows), so that a test waits less. A file system whose
+ * times move by 1 or 2 s (FAT, HFS+) is not supported for the tests.
  */
 export const TEST_RACY_MARGIN = 50
 
+/** The key that `racyMarginOf()` of the stored state reads: no port declares it. */
+const TEST_RACY_MARGIN_KEY = Symbol.for('vault-publish.test-racy-margin')
+
+function withRacyMargin(device: Device, margin: number): Device {
+    // A symbol of no port: the local store keeps its type.
+    const local: LocalStore = Object.assign({ ...device.local }, { [TEST_RACY_MARGIN_KEY]: margin })
+    return { ...device, local }
+}
+
 /** The device with the margin of a racy time of a test (`TEST_RACY_MARGIN`). */
 export function withTestRacyMargin(device: Device): Device {
-    return { ...device, local: { ...device.local, racyMargin: TEST_RACY_MARGIN } }
+    return withRacyMargin(device, TEST_RACY_MARGIN)
 }
 
 /**
  * Waits past `TEST_RACY_MARGIN`, with room for the tick of the clock: on a
  * device of `withTestRacyMargin`, the files changed before the call get file
- * records (R121).
+ * records (R121). It throws when the device has another margin: a wait of
+ * the test margin on the real one would test nothing.
  */
-export async function pastTestRacyMargin(): Promise<void> {
+export async function pastTestRacyMargin(device: Device): Promise<void> {
+    const margin = racyMarginOf(device.local)
+    if (margin !== TEST_RACY_MARGIN) {
+        throw new Error(
+            `the device has a margin of a racy time of ${String(margin)} ms, not the test margin: give it withTestRacyMargin()`
+        )
+    }
     await Bun.sleep(TEST_RACY_MARGIN + 100)
 }
 

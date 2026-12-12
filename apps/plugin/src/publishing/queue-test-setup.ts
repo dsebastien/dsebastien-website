@@ -6,9 +6,9 @@ import {
     copyFixtureVault,
     crashingStore,
     type CrashPoint,
-    fromTemplate,
     gitEnvironment,
     makeContentStoreCopy,
+    makeFromTemplate,
     memoryGit,
     rejectionOf,
     sealHead,
@@ -614,10 +614,7 @@ export function hashOf(text: string): string {
 /** A second clone of the content store: the copy of another device. */
 export async function makeContentStoreCopyOf(stores: TestStores, name: string): Promise<string> {
     const copy = join(stores.root, name)
-    // On an empty content store of git: a copy of the result, made one time.
-    if (!(await fromTemplate(stores, copy, 'empty-deny-list', copyOfEmptyDenyList))) {
-        await copyOfEmptyDenyList(stores, copy)
-    }
+    await makeFromTemplate(stores, copy, 'empty-deny-list', copyOfEmptyDenyList)
     return copy
 }
 

@@ -8,6 +8,7 @@ import {
     makeMemoryStores,
     pastTestRacyMargin,
     testDevice,
+    TEST_RACY_MARGIN,
     testPull,
     withTestRacyMargin
 } from '@dsebastien-website/testing'
@@ -43,6 +44,17 @@ import type { Setup } from './center-test-setup.ts'
 // setup.ts`.
 
 describe('the stored state of a check in the publication center (issue 151, R121)', () => {
+    /** The device of a restarted center, with the short margin of a racy time of a test: the waits are short. */
+    function restartedDevice(stores: TestStores, vault: string, copy: string): Device {
+        return testDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage,
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            racyMargin: TEST_RACY_MARGIN
+        })
+    }
+
     /** A second center on the same folders: the plugin after a restart of Obsidian. */
     function restarted(stores: TestStores, vault: string, copy: string): PublicationCenter {
         let minute = 0
@@ -50,16 +62,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
         return new PublicationCenter({
             // Every count reaches the state: a clock of ticks a second apart.
             ticks: () => (tick += 1000),
-            // The short margin of a racy time of a test: the waits are short.
-            device: () =>
-                withTestRacyMargin(
-                    testDevice({
-                        vault,
-                        contentStore: copy,
-                        attachmentStorage: stores.attachmentStorage,
-                        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-                    })
-                ),
+            device: () => restartedDevice(stores, vault, copy),
             pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 2, 8, minute++)),
             deviceName: 'garden-shed'
@@ -84,7 +87,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
         const center = restarted(stores, vault, copy)
         await ageVault(vault)
         // Past the margin of a racy time: the files get records (R121).
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(restartedDevice(stores, vault, copy))
         const seen = counts(center)
 
         await center.check()
@@ -125,7 +128,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
             await Bun.sleep(10)
         }
         await ageVault(vault)
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(restartedDevice(stores, vault, copy))
         await center.check()
         expect(center.state.queue?.unchanged).toEqual([SECOND, NOTE].sort())
         return { center, vault, copy }
@@ -147,14 +150,7 @@ describe('the stored state of a check in the publication center (issue 151, R121
     test('the scans of an edit with the stored state give what a full read gives (issue 207)', async () => {
         await using stores = await makeMemoryStores()
         const { center, vault, copy } = await publishedAndRecorded(stores)
-        const device = withTestRacyMargin(
-            testDevice({
-                vault,
-                contentStore: copy,
-                attachmentStorage: stores.attachmentStorage,
-                noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-            })
-        )
+        const device = restartedDevice(stores, vault, copy)
         // The same device with no stored state: every scan reads every file.
         const local: Device['local'] = { ...device.local }
         Reflect.deleteProperty(local, 'loadCheckState')
@@ -202,7 +198,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         const { vault, copy } = await setUp(stores)
         const center = restarted(stores, vault, copy)
         await ageVault(vault)
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(restartedDevice(stores, vault, copy))
         await center.check()
         /** The counts of the notes of each scan, with the activity that showed them. */
         const scans: { activity: string; progress: CheckProgress }[] = []
@@ -343,7 +339,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
 
     test('after a new build, the view gets the last known lists at once, marked, and the check reads every note again', async () => {
         await using stores = await makeMemoryStores()
-        const { center, vault, copy } = await setUp(
+        const { center, vault, copy, device } = await setUp(
             stores,
             true,
             undefined,
@@ -352,7 +348,7 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         )
         await ageVault(vault)
         // Past the margin of a racy time: the files get records (R121).
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(device())
         await center.check()
         const lists = center.state.queue
         await asOtherBuild(stores, vault, copy)
@@ -524,21 +520,21 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
         const asked = join(stores.root, 'asked.jsonl')
         let fetched = 0
         let minute = 0
+        const device = (): Device =>
+            testDevice({
+                vault,
+                contentStore: copy,
+                attachmentStorage: stores.attachmentStorage,
+                noteTypes: fileNoteTypesWithMatchingRules(matchingRules, asked),
+                timing: (step) => {
+                    if (step === 'fetch') {
+                        fetched += 1
+                    }
+                },
+                racyMargin: TEST_RACY_MARGIN
+            })
         const center = new PublicationCenter({
-            device: () =>
-                withTestRacyMargin(
-                    testDevice({
-                        vault,
-                        contentStore: copy,
-                        attachmentStorage: stores.attachmentStorage,
-                        noteTypes: fileNoteTypesWithMatchingRules(matchingRules, asked),
-                        timing: (step) => {
-                            if (step === 'fetch') {
-                                fetched += 1
-                            }
-                        }
-                    })
-                ),
+            device,
             pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 2, 8, minute++)),
             deviceName: 'garden-shed'
@@ -551,7 +547,7 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
             await Bun.sleep(10)
         }
         await ageVault(vault)
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(device())
         await center.check()
         expect(center.state.queue?.unchanged).toEqual([SECOND, NOTE].sort())
         const questions = async (): Promise<string[][]> => {
@@ -647,21 +643,16 @@ describe('a check with no change asks no note type and runs no fetch (issue 232,
 
 describe('the index of facts in the publication center (issue 232, item 4b)', () => {
     /** Ages the files of the vault past the margin of a racy time: they get file records (R121). */
-    async function aged(vault: string): Promise<void> {
+    async function aged({ vault, device }: Pick<Setup, 'vault' | 'device'>): Promise<void> {
         await ageVault(vault)
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(device())
     }
 
     test('a check fills the index of facts of the device, which a restart reads', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, copy, center } = await setUp(
-            stores,
-            true,
-            undefined,
-            undefined,
-            withTestRacyMargin
-        )
-        await aged(vault)
+        const setup = await setUp(stores, true, undefined, undefined, withTestRacyMargin)
+        const { vault, copy, center } = setup
+        await aged(setup)
 
         await center.check()
 
@@ -757,7 +748,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
             }),
             more
         )
-        await aged(setup.vault)
+        await aged(setup)
         return {
             ...setup,
             ...seen,
@@ -782,7 +773,7 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         await setup.center.check()
         setup.center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
         await setup.center.publish()
-        await aged(setup.vault)
+        await aged(setup)
         await setup.center.check()
         return setup
     }
@@ -840,12 +831,12 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
 
     test('a note edited after the check with its event is not read again at the click (S2)', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, center, beforePush, clear } = await counted(stores)
+        const { vault, center, beforePush, clear, device } = await counted(stores)
         await center.check()
         await appendFile(join(vault, PLAN), 'A line written after the check.\n')
         center.noteChanged(PLAN, await statOf(vault, PLAN))
         // Past the margin of a racy time: the edit is settled.
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(device())
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         clear()
 
@@ -857,11 +848,11 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
 
     test('a rename with its events keeps the entry of the note: the click does not read it', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, center, beforePush, clear } = await counted(stores)
+        const { vault, center, beforePush, clear, device } = await counted(stores)
         await center.check()
         const moved = '10 Garden/Worm farm.md'
         await renameNote(vault, center, '10 Garden/Wormery.md', moved)
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(device())
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         clear()
 
@@ -897,13 +888,13 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
 
     test('a record that is not the note any more reads that note only, and the plan follows its bytes', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, copy, center, beforePush, clear } = await withSecondPublished(stores)
+        const { vault, copy, center, beforePush, clear, device } = await withSecondPublished(stores)
         // The index learns the ignore property from an event, then the edit
         // that takes it back gives no event: the record is wrong.
         const text = await Bun.file(join(vault, SECOND)).text()
         await writeFile(join(vault, SECOND), await withIgnore(vault, SECOND))
         center.noteChanged(SECOND, await statOf(vault, SECOND))
-        await pastTestRacyMargin()
+        await pastTestRacyMargin(device())
         await writeFile(join(vault, SECOND), text)
         center.choose((queue, choices) => toggleRow(queue, choices, RAIN))
         clear()

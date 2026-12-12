@@ -7,13 +7,14 @@ import {
     makeContentStoreCopy,
     rejectionOf,
     makeMemoryStores,
+    pastTestRacyMargin,
+    TEST_RACY_MARGIN,
     testDevice,
     testPull
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
 import { sortByCodePoint } from '../publishing/order.ts'
-import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import { fileNoteTypes } from '../publishing/node/device.ts'
 import { reportOfRun } from '../publishing/deploy.ts'
 import type { DeployKind } from '../publishing/deploy.ts'
@@ -25,6 +26,7 @@ import {
 } from './center.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
 import type {
+    Device,
     ListRefresh,
     RefreshMoment,
     RefreshOptions,
@@ -393,8 +395,10 @@ describe('the refresh of the frozen lists after a run in the publication center 
             deviceThrows?: () => boolean
             /** Gets the notes that the device read since the start of the refresh after a run, at the call of the serializer (issue 186). */
             readsAtCall?: string[][]
+            /** The margin of a racy time of the device (R121): by default the real one. */
+            racyMargin?: number
         } = {}
-    ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string }> {
+    ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string; device: () => Device }> {
         const deploys: DeployKind[] = []
         const vault = await copyFixtureVault(stores)
         const copy = await makeContentStoreCopy(stores)
@@ -510,23 +514,25 @@ describe('the refresh of the frozen lists after a run in the publication center 
                 }
             }
         }
+        const deviceOf = (): Device => {
+            if (options.deviceThrows?.() === true) {
+                throw new Error('EACCES: permission denied, open .obsidian/data.json')
+            }
+            const device = testDevice({
+                vault,
+                contentStore: copy,
+                attachmentStorage: stores.attachmentStorage,
+                noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+                ...(options.racyMargin === undefined ? {} : { racyMargin: options.racyMargin })
+            })
+            return {
+                ...device,
+                ...(options.readsAtCall === undefined ? {} : { vault: counted(device.vault) }),
+                ...(options.noSerializer === true ? {} : { lists: serializer })
+            }
+        }
         const center: PublicationCenter = new PublicationCenter({
-            device: () => {
-                if (options.deviceThrows?.() === true) {
-                    throw new Error('EACCES: permission denied, open .obsidian/data.json')
-                }
-                const device = testDevice({
-                    vault,
-                    contentStore: copy,
-                    attachmentStorage: stores.attachmentStorage,
-                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-                })
-                return {
-                    ...device,
-                    ...(options.readsAtCall === undefined ? {} : { vault: counted(device.vault) }),
-                    ...(options.noSerializer === true ? {} : { lists: serializer })
-                }
-            },
+            device: deviceOf,
             pull: () => testPull({ contentStore: copy }),
             now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
             ...(options.owed === undefined
@@ -562,7 +568,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
             },
             ...(options.links === undefined ? {} : { links: () => options.links as NoteLinks })
         })
-        return { center, asked, events, deploys, vault }
+        return { center, asked, events, deploys, vault, device: deviceOf }
     }
 
     /** Waits for the end of the refresh after a run, its own activity. */
@@ -1133,11 +1139,15 @@ describe('the refresh of the frozen lists after a run in the publication center 
             tagsOf: () => new Set(['#garden'])
         }
         const readsAtCall: string[][] = []
-        const { center, asked, vault } = await setUpAfter(stores, [], { links, readsAtCall })
+        const { center, asked, vault, device } = await setUpAfter(stores, [], {
+            links,
+            readsAtCall,
+            racyMargin: TEST_RACY_MARGIN
+        })
         await writeFile(join(vault, SEED_LIST), query('Seed library'))
         await writeFile(join(vault, FROST_LIST), query('Other'))
         // Older than the racy margin of a check (R121): the check keeps their facts in the index.
-        await Bun.sleep(RACY_MARGIN + 500)
+        await pastTestRacyMargin(device())
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
 

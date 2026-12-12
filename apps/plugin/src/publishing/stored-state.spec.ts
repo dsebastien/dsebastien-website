@@ -12,6 +12,7 @@ import {
     CheckRecords,
     noteFactsOf,
     RACY_MARGIN,
+    racyMarginOf,
     SCAN_RULES_VERSION,
     StoredState,
     STORED_STATE_VERSION
@@ -238,9 +239,12 @@ describe('the file records', () => {
             [RACY_MARGIN - 200, FACTS]
         ] as const) {
             const clock = { now: start }
+            // The key of the margin of a test device (`testDevice()` of packages/testing).
             const local = {
                 ...memoryStore(clock),
-                ...(margin === undefined ? {} : { racyMargin: margin })
+                ...(margin === undefined
+                    ? {}
+                    : { [Symbol.for('vault-publish.test-racy-margin')]: margin })
             }
             const first = await opened(local)
             const written = first.records(PLACE.origin, LIST)
@@ -265,7 +269,7 @@ describe('the file records', () => {
             contentStore: 'C:/vaults/copy',
             attachmentStorage: 'C:/vaults/attachments'
         })
-        expect(device.local.racyMargin).toBeUndefined()
+        expect(racyMarginOf(device.local)).toBe(RACY_MARGIN)
     })
 
     test('a time in the future of the clock of now is never taken', async () => {

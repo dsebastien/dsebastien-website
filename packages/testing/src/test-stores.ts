@@ -1,12 +1,14 @@
 import { constants } from 'node:fs'
+import type { Dirent } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { eachInPool } from '../../../apps/plugin/src/publishing/pool.ts'
 
 // The stores of a test live in the `.cache` folder of the clone, which git
 // ignores: nothing that a test writes can enter a commit, and a tool that
 // moves files into a store stays on one file system.
-const CACHE = fileURLToPath(new URL('../../../.cache/test-stores', import.meta.url))
+export const CACHE = fileURLToPath(new URL('../../../.cache/test-stores', import.meta.url))
 
 /** A content store and an attachment storage that exist for one test. */
 export interface TestStores extends AsyncDisposable {
@@ -36,31 +38,52 @@ export function gitEnvironment(): Record<string, string> {
     return Object.fromEntries(entries)
 }
 
+/** The most files that `copyFolder()` copies at once: far below the limit of open files of a system. */
+const COPY_LIMIT = 32
+
 /**
  * Copies a folder with its files and folders, as `cp` with `errorOnExist`
- * does, but with the files copied side by side: many times faster than `cp`
- * on Windows. It refuses a file that exists already.
+ * does, but with up to `COPY_LIMIT` files copied side by side: many times
+ * faster than `cp` on Windows. It refuses a file that exists already, unless
+ * `keepExisting`: then it keeps that file as it is and copies the others. It
+ * refuses a symbolic link.
  */
-export async function copyFolder(from: string, to: string): Promise<void> {
-    const entries = await readdir(from, { recursive: true, withFileTypes: true })
-    const inside = (parent: string, name: string): string => join(parent.slice(from.length), name)
+export async function copyFolder(
+    from: string,
+    to: string,
+    options: { readonly keepExisting?: boolean } = {}
+): Promise<void> {
+    // The paths inside the folder, from resolved paths: one separator, and
+    // `relative` compares the letter of a drive with no regard to its case.
+    const root = resolve(from)
+    const entries = await readdir(root, { recursive: true, withFileTypes: true })
+    const inside = (entry: Dirent): string => relative(root, resolve(entry.parentPath, entry.name))
     await mkdir(to, { recursive: true })
     // Each folder before the files.
     for (const entry of entries.filter((one) => one.isDirectory())) {
-        await mkdir(join(to, inside(entry.parentPath, entry.name)), { recursive: true })
+        await mkdir(join(to, inside(entry)), { recursive: true })
     }
-    await Promise.all(
-        entries
-            .filter((entry) => !entry.isDirectory())
-            .map(async (entry) => {
-                const path = inside(entry.parentPath, entry.name)
-                if (!entry.isFile()) {
-                    throw new Error(
-                        `not a file or a folder, which copyFolder does not copy: ${path}`
-                    )
+    const files = entries.filter((entry) => !entry.isDirectory())
+    await eachInPool(
+        files,
+        async (entry) => {
+            const path = inside(entry)
+            if (!entry.isFile()) {
+                throw new Error(`not a file or a folder, which copyFolder does not copy: ${path}`)
+            }
+            try {
+                await copyFile(join(root, path), join(to, path), constants.COPYFILE_EXCL)
+            } catch (error) {
+                if (
+                    options.keepExisting !== true ||
+                    (error as NodeJS.ErrnoException).code !== 'EEXIST'
+                ) {
+                    throw error
                 }
-                await copyFile(join(from, path), join(to, path), constants.COPYFILE_EXCL)
-            })
+            }
+        },
+        () => {},
+        COPY_LIMIT
     )
 }
 

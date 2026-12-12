@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ageVault, sealHead, makeMemoryStores } from '@dsebastien-website/testing'
+import {
+    ageVault,
+    sealHead,
+    makeMemoryStores,
+    pastTestRacyMargin,
+    withTestRacyMargin
+} from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
-import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import {
     configurationChangeText,
     denyEntryOf,
@@ -23,7 +28,7 @@ import {
     treeOf,
     usingDisk
 } from './center-test-setup.ts'
-import type { DiskUse } from './center-test-setup.ts'
+import type { DiskUse, Setup } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the edits of the guards, the settings
 // of the content store, and the folders of a right click. It runs the operations of the logic on a
@@ -340,9 +345,13 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
     }
 
     /** Past the margin of a racy time (R121): every file gets a file record, and the check fills the index of facts. */
-    async function agedCheck(vault: string, center: { check(): Promise<unknown> }): Promise<void> {
+    async function agedCheck({
+        vault,
+        center,
+        device
+    }: Pick<Setup, 'vault' | 'center' | 'device'>): Promise<void> {
         await ageVault(vault)
-        await Bun.sleep(RACY_MARGIN + 200)
+        await pastTestRacyMargin(device())
         await center.check()
     }
 
@@ -357,12 +366,13 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
         await using stores = await makeMemoryStores()
         const use: DiskUse = { reads: [], stats: [], lists: [] }
         const tree: { now?: FileTree } = {}
-        const { vault, center } = await setUp(
+        const setup = await setUp(
             stores,
             true,
             undefined,
             undefined,
-            (device) => ({ ...device, vault: usingDisk(device.vault, use) }),
+            // The short margin of a racy time of a test: the wait is short.
+            (device) => ({ ...withTestRacyMargin(device), vault: usingDisk(device.vault, use) }),
             {
                 files: {
                     stat: (path) => tree.now?.stat(path),
@@ -370,6 +380,7 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
                 }
             }
         )
+        const { vault, center } = setup
         await plant(vault)
         await center.check()
         const published = [treeAt(1, 1), treeAt(1, 2)]
@@ -377,7 +388,7 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
             center.choose((queue, choices) => toggleRow(queue, choices, path))
         }
         await center.publish()
-        await agedCheck(vault, center)
+        await agedCheck(setup)
         tree.now = await treeOf(vault)
         const clear = (): void => {
             for (const list of [use.reads, use.stats, use.lists]) {
@@ -462,12 +473,13 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
 
     test('the notes of the entries that a deny covers are read from the disk: an edit whose event Obsidian dropped counts (rule 4)', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, center } = await setUp(stores)
+        const setup = await setUp(stores, true, undefined, undefined, withTestRacyMargin)
+        const { vault, center } = setup
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
         await center.publish()
-        await agedCheck(vault, center)
+        await agedCheck(setup)
         // Obsidian drops the event of the edit: the index still has the note without the property.
         const text = await Bun.file(join(vault, SECOND)).text()
         await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
