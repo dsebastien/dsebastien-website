@@ -1,21 +1,16 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
-    crashingStore,
-    gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
     refusePushes,
     rejectionOf,
-    sealHead,
     sealOfCommit,
-    type CrashPoint,
     type TestStores
 } from '@dsebastien-website/testing'
 import { makeEvent, parseEdits } from './edits.ts'
 import { contentHash } from './hash.ts'
-import { nodeDevice } from './node/device.ts'
 import type { Device } from './ports.ts'
 import {
     changeStoreSetting,
@@ -29,117 +24,41 @@ import {
     reviewStoreSetting,
     status,
     statusWithEdits,
-    unlock,
     unpublish
 } from './tool.ts'
 import type { Run } from './tool.ts'
+import type { Setup } from './guard-edits-test-setup.ts'
+import {
+    VAULT,
+    CONFIGURATION,
+    WITH_PRIVATE,
+    AGENT,
+    PROGRAM,
+    AUTHOR,
+    git,
+    writeFiles,
+    pushFiles,
+    setUp,
+    textOf,
+    inStore,
+    publishNotes,
+    JOURNAL,
+    journalLine
+} from './guard-edits-test-setup.ts'
 
 // The edits of the guards (issue 42, decisions R69): the operations `guards`,
 // `edit`, `confirmProposal` and `rejectProposal` of `tool.ts`, which every
-// face calls, on a small invented vault and a content store made for the
-// test. The shared scenario "the edits of the guards" of
-// `fixtures/canonical/queue.json` states the events and the refusals; these
-// tests state the failure cases: the lock, a copy that is behind, a refused
-// push, a run that stops halfway, a stale confirmation.
-
-const VAULT: Record<string, string> = {
-    'Notes/Public.md': 'Public\n',
-    'Notes/Draft.md': 'Draft\n',
-    'Notes/Kept.md': '---\npublish_ignore: true\n---\nKept\n',
-    'Mixed/Shown.md': 'Shown\n',
-    'Private/Diary.md': 'Diary\n',
-    'Locked/Secret.md': 'Secret\n'
-}
-
-const CONFIGURATION = '{\n  "denyList": [\n    "Locked"\n  ]\n}\n'
-const WITH_PRIVATE = '{\n  "denyList": [\n    "Locked",\n    "Private"\n  ]\n}\n'
-
-const AGENT: Run = { time: '2031-06-01T09:00:00Z', device: 'garden-shed', face: 'mcp-server' }
-const PROGRAM: Run = { time: '2031-06-01T09:30:00Z', device: 'garden-shed', face: 'command-line' }
-const AUTHOR: Run = { time: '2031-06-01T10:00:00Z', device: 'garden-shed', face: 'plugin' }
-
-interface Setup {
-    readonly vault: string
-    readonly copy: string
-    readonly device: Device
-}
-
-async function git(cwd: string, ...args: string[]): Promise<string> {
-    const child = Bun.spawn(['git', ...args], {
-        cwd,
-        env: gitEnvironment(),
-        stdout: 'pipe',
-        stderr: 'pipe'
-    })
-    const [output, errors] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text()
-    ])
-    if ((await child.exited) !== 0) {
-        throw new Error(`git ${args.join(' ')} failed: ${errors.trim()}`)
-    }
-    return output.trimEnd()
-}
-
-async function writeFiles(folder: string, files: Record<string, string>): Promise<void> {
-    for (const [path, text] of Object.entries(files)) {
-        await mkdir(dirname(join(folder, path)), { recursive: true })
-        await writeFile(join(folder, path), text)
-    }
-}
-
-/** Another device: it writes files into the content store and pushes them. */
-async function pushFiles(copy: string, files: Record<string, string>): Promise<void> {
-    await writeFiles(copy, files)
-    await git(copy, 'add', '--', ...Object.keys(files))
-    await git(copy, 'commit', '--quiet', '--message', 'A change of another device')
-    await sealHead(copy)
-    await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
-}
-
-async function setUp(stores: TestStores, configuration = CONFIGURATION): Promise<Setup> {
-    const vault = join(stores.root, 'vault')
-    await writeFiles(vault, VAULT)
-    const copy = await makeContentStoreCopy(stores)
-    await pushFiles(copy, { 'configuration.json': configuration })
-    return {
-        vault,
-        copy,
-        device: nodeDevice({
-            vault,
-            contentStore: copy,
-            attachmentStorage: stores.attachmentStorage
-        })
-    }
-}
-
-/** The text of a file, or `null` when it does not exist. */
-async function textOf(path: string): Promise<string | null> {
-    try {
-        return await readFile(path, 'utf8')
-    } catch {
-        return null
-    }
-}
-
-/** The text of a file in the branch `main` of the content store. */
-async function inStore(stores: TestStores, path: string): Promise<string | null> {
-    try {
-        return `${await git(stores.contentStore, 'show', `main:${path}`)}\n`
-    } catch {
-        return null
-    }
-}
-
-/** Publishes the notes of the paths, as the author would. */
-async function publishNotes(device: Device, paths: string[], time: string): Promise<void> {
-    const planned = await plan(device, { include: paths })
-    await publish(device, planned.id, { ...AUTHOR, time })
-}
+// face calls, on a small invented vault and a content store in memory
+// (`makeMemoryStores()`, issue 247). The shared scenario "the edits of the
+// guards" of `fixtures/canonical/queue.json` states the events and the
+// refusals; these tests state the failure cases: the lock, a copy that is
+// behind, a refused push, a stale confirmation. A refused push that puts the
+// files back and a run that stops halfway are in `guard-edits-git.spec.ts`,
+// on real git.
 
 describe('an edit of the guards', () => {
     test('writes its event and the configuration in one commit with the message of the spec', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
 
         const event = await edit(device, { action: 'deny', path: 'Private' }, AGENT)
@@ -169,7 +88,7 @@ describe('an edit of the guards', () => {
     }, 60_000)
 
     test('stops while another run holds the lock of the device, and changes nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         const lock = await device.local.lock({
             command: 'publish',
@@ -187,7 +106,7 @@ describe('an edit of the guards', () => {
     }, 60_000)
 
     test('stops when the copy is behind the content store, and says to pull', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         // Another device pushes first.
         await makeContentStoreCopy(stores, 'other')
@@ -201,7 +120,7 @@ describe('an edit of the guards', () => {
     }, 60_000)
 
     test('stops without a network', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await git(copy, 'remote', 'set-url', 'origin', join(stores.root, 'unreachable'))
 
@@ -211,27 +130,8 @@ describe('an edit of the guards', () => {
         expect(await textOf(join(copy, 'edits.json'))).toBeNull()
     }, 60_000)
 
-    test('a refused push puts the files back and applies nothing', async () => {
-        await using stores = await makeTestStores()
-        const { copy, device } = await setUp(stores)
-        const head = await git(copy, 'rev-parse', 'HEAD')
-        await refusePushes(stores.contentStore)
-
-        const message = await rejectionOf(edit(device, { action: 'deny', path: 'Private' }, AGENT))
-
-        expect(message).toContain('Nothing is applied')
-        expect(message).toContain('the files of the copy are as they were before')
-        expect(await textOf(join(copy, 'configuration.json'))).toBe(CONFIGURATION)
-        expect(await textOf(join(copy, 'edits.json'))).toBeNull()
-        expect(await git(copy, 'rev-parse', 'HEAD')).toBe(head)
-        expect(await git(copy, 'status', '--porcelain')).toBe('')
-        expect(await device.local.readLock()).toBeUndefined()
-        expect(await device.local.loadJournal()).toBeUndefined()
-        expect((await guards(device)).denyList).toEqual(['Locked'])
-    }, 60_000)
-
     test('an ignore whose push is refused keeps the property in the note, with no event, and says both', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await refusePushes(stores.contentStore)
 
@@ -248,7 +148,7 @@ describe('an edit of the guards', () => {
     }, 60_000)
 
     test('does not write a note that changed since its check', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         const path = 'Notes/Draft.md'
         // The note changes on the disk right after the check read it.
@@ -279,45 +179,8 @@ describe('an edit of the guards', () => {
         expect((await guards(device)).edits).toEqual([])
     }, 60_000)
 
-    test.each<[CrashPoint]>([['write'], ['commit']])(
-        'that stops halfway (%s) holds the lock with the command edit, and the next run puts the copy back',
-        async (at) => {
-            await using stores = await makeTestStores()
-            const { copy, device } = await setUp(stores)
-            const head = await git(copy, 'rev-parse', 'HEAD')
-            const stopped = crashingStore(device.store, copy, at)
-            void edit(
-                { ...device, store: stopped.store },
-                { action: 'deny', path: 'Private' },
-                AGENT
-            )
-            await stopped.reached
-
-            expect(await device.local.readLock()).toContain('"command": "edit"')
-            const journal = JSON.parse((await device.local.loadJournal()) ?? '{}') as {
-                paths: string[]
-                plan: string
-            }
-            expect(journal.paths).toEqual(['configuration.json', 'edits.json'])
-            expect(journal.plan).toMatch(/^[0-9a-f]{16}$/u)
-            expect(await rejectionOf(status(device))).toContain('stopped halfway')
-
-            expect(await unlock(device)).toBe(true)
-            const event = await edit(device, { action: 'deny', path: 'Private' }, AGENT)
-
-            expect(event.state).toBe('applied')
-            expect(event.id).toBe(journal.plan)
-            // One commit of the edit after the head before the stopped run.
-            expect(await git(copy, 'rev-list', '--count', `${head}..HEAD`)).toBe('1')
-            expect(await inStore(stores, 'configuration.json')).toBe(WITH_PRIVATE)
-            expect((await guards(device)).edits).toEqual([event])
-            expect(await device.local.loadJournal()).toBeUndefined()
-        },
-        60_000
-    )
-
     test('a deny list entry that names no folder stops a plan, but not guards and not an edit (PUB-91)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores, '{"denyList": ["Locked", "Gone"]}')
 
         expect(await rejectionOf(status(device))).toContain('"Gone", which is not a folder')
@@ -330,7 +193,7 @@ describe('an edit of the guards', () => {
     }, 60_000)
 
     test('an edits.json that is not valid stops status, plan, guards and an edit, and names the file', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await pushFiles(copy, { 'edits.json': '{"edits": [], "published": 1}' })
 
@@ -359,7 +222,7 @@ describe('the copy must hold the edits.json of its last commit', () => {
     ] as const)(
         'an edits.json %s stops status, plan, publish and an edit',
         async (_name, committed, change) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { copy, device } = await setUp(stores)
             if (committed) {
                 await edit(device, { action: 'allow', path: 'Locked' }, AGENT)
@@ -382,7 +245,7 @@ describe('the copy must hold the edits.json of its last commit', () => {
     )
 
     test('a content store with no edits.json in its commit and none in the copy is fine', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
 
         expect((await status(device)).proposals).toEqual([])
@@ -390,16 +253,9 @@ describe('the copy must hold the edits.json of its last commit', () => {
     }, 60_000)
 })
 
-/** The journal of another device in the vault: its lines move notes. */
-const JOURNAL = '.obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl'
-
-function journalLine(from: string, to: string): string {
-    return `${JSON.stringify({ from, kind: 'note', time: '2031-06-01T08:30:00Z', to })}\n`
-}
-
 describe('the removes of an edit: two scans, as is and with the edit applied (rule 2)', () => {
     test('a published note that a journal moves into the folder, while this device still has the old file', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
         const published = (await textOf(join(vault, 'Notes/Public.md'))) ?? ''
@@ -419,7 +275,7 @@ describe('the removes of an edit: two scans, as is and with the edit applied (ru
     }, 60_000)
 
     test('a missing published note whose name is in the folder, also in another letter case', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md', 'Notes/Draft.md'], '2031-06-01T08:00:00Z')
         // Moved with no line of a journal: only the names tell.
@@ -434,7 +290,7 @@ describe('the removes of an edit: two scans, as is and with the edit applied (ru
     }, 60_000)
 
     test('an unpublished entry in the folder, and one whose journal line gives it a new name there', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, { 'Private/Old.md': 'Old\n' })
         await publishNotes(
@@ -458,7 +314,7 @@ describe('the removes of an edit: two scans, as is and with the edit applied (ru
     }, 120_000)
 
     test('an ignore of a note that a journal moved names the entry where the publication removes it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
         const published = (await textOf(join(vault, 'Notes/Public.md'))) ?? ''
@@ -475,7 +331,7 @@ describe('the removes of an edit: two scans, as is and with the edit applied (ru
     }, 60_000)
 
     test('nested deny entries: a folder above an entry counts only the entries that are not under a guard yet', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, { 'Mixed/Sub/Deep.md': 'Deep\n' })
         await publishNotes(device, ['Mixed/Shown.md', 'Mixed/Sub/Deep.md'], '2031-06-01T08:00:00Z')
@@ -505,7 +361,7 @@ describe('the removes of an edit: two scans, as is and with the edit applied (ru
     }, 120_000)
 
     test('a folder in another letter case or Unicode form is not the folder of the vault', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, { 'Caf\u00e9/Note.md': 'Note\n' })
 
@@ -522,7 +378,7 @@ describe('the removes of an edit: two scans, as is and with the edit applied (ru
 
 describe('a deny that takes an attachment away from a published note (R69, review round 2)', () => {
     test('is a proposal with affects, and its confirmation checks both lists again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, {
             'Notes/Plan.md': '# Plan\n\n[[Images/plan.txt]]\n',
@@ -572,10 +428,11 @@ describe('a deny that takes an attachment away from a published note (R69, revie
 
 describe('an agent publication applies a plan only when accept names what it takes away (rule 10)', () => {
     const MCP: Run = { ...AUTHOR, time: '2031-06-01T12:00:00Z', face: 'mcp-server' }
+
     const CLI: Run = { ...MCP, face: 'command-line' }
 
     test('a journal line of another device moves a published note into a folder that a deny took alone', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md', 'Notes/Draft.md'], '2031-06-01T08:00:00Z')
         expect((await edit(device, { action: 'deny', path: 'Private' }, AGENT)).state).toBe(
@@ -613,7 +470,7 @@ describe('an agent publication applies a plan only when accept names what it tak
     }, 120_000)
 
     test('an unpublish of an agent applies its forced removals when accept names them', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md', 'Notes/Draft.md'], '2031-06-01T08:00:00Z')
         await writeFile(join(vault, 'Notes/Public.md'), '---\npublish_ignore: true\n---\nPublic\n')
@@ -625,7 +482,7 @@ describe('an agent publication applies a plan only when accept names what it tak
     }, 120_000)
 
     test('a published note that would lose a file under a guard is in guardedAttachments, also when its update is held', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, {
             'Notes/Plan.md': '# Plan\n\n[[plan.txt]]\n',
@@ -650,7 +507,7 @@ describe('an agent publication applies a plan only when accept names what it tak
     }, 120_000)
 
     test('a path of accept that the plan does not take away stops the plan', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
 
@@ -663,7 +520,7 @@ describe('an agent publication applies a plan only when accept names what it tak
     }, 60_000)
 
     test('the face plugin applies a plan with forced removals and no accept', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
         await writeFile(join(vault, 'Notes/Public.md'), '---\npublish_ignore: true\n---\nPublic\n')
@@ -698,7 +555,7 @@ describe('the cleanups of a run of an agent face keep the guarded files of the e
     }
 
     test('a stale plan of an agent deletes no file under a guard that a published note uses', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, id } = await staleWithGuardedFile(stores)
         const before = await readdir(stores.attachmentStorage)
         expect(before).toHaveLength(1)
@@ -709,7 +566,7 @@ describe('the cleanups of a run of an agent face keep the guarded files of the e
     }, 120_000)
 
     test('a stale plan of the face plugin deletes it, as rule 8 of a publication says', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, id } = await staleWithGuardedFile(stores)
 
         expect(await rejectionOf(publish(device, id, AUTHOR))).toContain('is stale')
@@ -718,7 +575,7 @@ describe('the cleanups of a run of an agent face keep the guarded files of the e
     }, 120_000)
 
     test('an agent publication whose accept names the entry deletes it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await staleWithGuardedFile(stores)
 
         const planned = await plan(device, { include: [], accept: ['Notes/Plan.md'] })
@@ -731,7 +588,7 @@ describe('the cleanups of a run of an agent face keep the guarded files of the e
 
 describe('what a confirmed allow opens (rule 11)', () => {
     test('the review names the published notes that link to a file of the folder, and counts the candidates', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, {
             'Notes/Plan.md': '# Plan\n\n[[secret.txt]]\n',
@@ -774,7 +631,7 @@ describe('what a confirmed allow opens (rule 11)', () => {
 
 describe('what a confirmed allow lets a candidate upload (issue 108, point 4)', () => {
     test('the review names the candidate notes outside the folder that link to a file of the folder', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFiles(vault, {
             'Notes/Sketch.md': '# Sketch\n\n![[secret.txt]]\n',
@@ -792,7 +649,7 @@ describe('what a confirmed allow lets a candidate upload (issue 108, point 4)', 
 
 describe('what a confirmed allow keeps published', () => {
     test('the review names the published entries inside the folder of a deny that no publication applied yet', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         await publishNotes(device, ['Mixed/Shown.md'], '2031-06-01T08:00:00Z')
         const deny = await edit(device, { action: 'deny', path: 'Mixed' }, AGENT)
@@ -819,7 +676,7 @@ describe('what a confirmed allow keeps published', () => {
 
 describe('the reads and the configuration of an edit', () => {
     test('guards stops while the lock of the device is taken, as status does', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const lock = await device.local.lock({ command: 'plan' })
 
@@ -831,7 +688,7 @@ describe('the reads and the configuration of an edit', () => {
     test.each([['1.0'], ['1e3'], ['-2.5E-1'], ['-0'], ['-0.0'], ['9007199254740992']])(
         'a configuration with the number %s in a key that the tool does not know stops a deny, and writes nothing',
         async (number) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { copy, device } = await setUp(
                 stores,
                 `{"denyList": ["Locked"], "version": ${number}}`
@@ -846,7 +703,7 @@ describe('the reads and the configuration of an edit', () => {
     )
 
     test('a deny keeps the other keys of the configuration, in the canonical form', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(
             stores,
             '{"noindexFolders": ["Notes"], "denyList": ["Locked"], "fingerprintIgnoredProperties": ["updated"]}'
@@ -860,7 +717,7 @@ describe('the reads and the configuration of an edit', () => {
     }, 60_000)
 
     test('a key that the tool does not know stops an edit, and writes nothing (issue 162)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, '{"version": 2, "denyList": ["Locked"]}')
 
         expect(
@@ -874,7 +731,7 @@ describe('the edits of the noindex folders (R114)', () => {
     const NOINDEX = '{"denyList": ["Locked"], "fingerprintIgnoredProperties": ["updated"]}'
 
     test('a noindex of an agent applies at once, and keeps the other keys of the configuration', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, NOINDEX)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
 
@@ -895,7 +752,7 @@ describe('the edits of the noindex folders (R114)', () => {
     }, 60_000)
 
     test('an index of an agent is a proposal, which the author confirms', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(
             stores,
             '{"denyList": ["Locked"], "noindexFolders": ["Notes", "Mixed"]}'
@@ -917,7 +774,7 @@ describe('the edits of the noindex folders (R114)', () => {
     }, 60_000)
 
     test('the command line program applies an index at once', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(
             stores,
             '{"denyList": ["Locked"], "noindexFolders": ["Notes"]}'
@@ -937,7 +794,7 @@ describe('the edits of the noindex folders (R114)', () => {
     ] as const)(
         'a configuration with a number in a key that the tool does not know stops a %s, and writes nothing',
         async (action, run) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { copy, device } = await setUp(
                 stores,
                 '{"denyList": ["Locked"], "noindexFolders": ["Mixed"], "version": 1.0}'
@@ -956,7 +813,7 @@ describe('the edits of the noindex folders (R114)', () => {
 
 describe('the settings of the content store, from the publication center (R114)', () => {
     test('a deny of the author that takes notes away names them, and writes the proposal and its confirmation in one commit', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
         const commits = Number(await git(copy, 'rev-list', '--count', 'HEAD'))
@@ -982,7 +839,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 120_000)
 
     test('a change whose lists changed since the dialog applies nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         const review = await reviewStoreSetting(device, { action: 'deny', path: 'Notes' })
         expect(review.removes).toEqual([])
@@ -997,7 +854,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 120_000)
 
     test('the author applies at once a deny that takes nothing away, a noindex and an index', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
 
         for (const request of [
@@ -1021,7 +878,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 120_000)
 
     test('an allow of the author names what the folder opens, and applies with its confirmation', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
 
         const review = await reviewStoreSetting(device, { action: 'allow', path: 'Locked' })
@@ -1033,7 +890,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 60_000)
 
     test('the review refuses what the edit refuses', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
 
         expect(
@@ -1056,7 +913,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 60_000)
 
     test('only the face plugin changes a setting from the center', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const review = await reviewStoreSetting(device, { action: 'noindex', path: 'Notes' })
 
@@ -1069,7 +926,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 60_000)
 
     test('a change stops when the copy is behind the content store, as a publication does', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         const review = await reviewStoreSetting(device, { action: 'noindex', path: 'Notes' })
         // Another device pushes first.
@@ -1082,7 +939,7 @@ describe('the settings of the content store, from the publication center (R114)'
     }, 60_000)
 
     test('a change stops on a state of the content store that no tool sealed (rule 21)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         const review = await reviewStoreSetting(device, { action: 'noindex', path: 'Notes' })
         await writeFile(join(copy, 'configuration.json'), '{"denyList": []}')
@@ -1096,7 +953,7 @@ describe('the settings of the content store, from the publication center (R114)'
 
 describe('the plan names the folders of a change of the configuration (R117)', () => {
     test('since the last publication: a change by hand, and an edit of the tool after it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(
             stores,
             '{"denyList": ["Locked"], "noindexFolders": ["Notes"]}'
@@ -1135,7 +992,7 @@ describe('the plan names the folders of a change of the configuration (R117)', (
 
 describe('the plan and the edits', () => {
     test('a new event makes a stored plan stale, and the new plan shows it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const before = await plan(device, { include: ['Notes/Public.md'] })
         expect(before.plan.edits).toEqual([])
@@ -1151,7 +1008,7 @@ describe('the plan and the edits', () => {
     }, 120_000)
 
     test('a publication with no edit makes edits.json with only the hash of the configuration (issue 108)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         const configuration = await textOf(join(copy, 'configuration.json'))
 
@@ -1167,7 +1024,7 @@ describe('the plan and the edits', () => {
 
 describe('the decisions of the author', () => {
     test('only the face plugin confirms or rejects a proposal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const proposal = await edit(device, { action: 'allow', path: 'Locked' }, AGENT)
 
@@ -1190,7 +1047,7 @@ describe('the decisions of the author', () => {
     }, 60_000)
 
     test('a rejection writes its event only, and closes the proposal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const proposal = await edit(device, { action: 'allow', path: 'Locked' }, AGENT)
 
@@ -1221,7 +1078,7 @@ describe('the decisions of the author', () => {
     }, 60_000)
 
     test('a confirmed allow removes the folder from the deny list', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores, WITH_PRIVATE)
         const proposal = await edit(device, { action: 'allow', path: 'Private' }, AGENT)
 
@@ -1238,7 +1095,7 @@ describe('the decisions of the author', () => {
     }, 60_000)
 
     test('a confirmation stops when the notes that would leave are not the ones that the view showed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Mixed/Shown.md'], '2031-06-01T08:00:00Z')
         const proposal = await edit(device, { action: 'deny', path: 'Mixed' }, AGENT)
@@ -1279,7 +1136,7 @@ describe('the decisions of the author', () => {
     }, 120_000)
 
     test('a confirmed ignore writes the property, and the note becomes a forced removal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
         const proposal = await edit(device, { action: 'ignore', path: 'Notes/Public.md' }, AGENT)
@@ -1298,7 +1155,7 @@ describe('the decisions of the author', () => {
     }, 120_000)
 
     test('a confirmed unignore commits its event first, then removes the property', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         const proposal = await edit(device, { action: 'unignore', path: 'Notes/Kept.md' }, AGENT)
         expect(await textOf(join(vault, 'Notes/Kept.md'))).toBe(VAULT['Notes/Kept.md'] ?? '')
@@ -1316,7 +1173,7 @@ describe('the decisions of the author', () => {
     }, 60_000)
 
     test('a confirmation checks the edit again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         const proposal = await edit(device, { action: 'unignore', path: 'Notes/Kept.md' }, AGENT)
         // The author removed the property by hand.
@@ -1339,7 +1196,7 @@ describe('the decisions of the author', () => {
 // `withdrawn.json`, so every deployment deletes them from the object storage.
 describe('the withdrawn keys of the content store', () => {
     test('a withdrawn.json that is not valid stops status and plan, and names the file', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await pushFiles(copy, { 'withdrawn.json': '{"keys": []}' })
 
@@ -1356,7 +1213,7 @@ describe('the withdrawn keys of the content store', () => {
     ] as const)(
         'a withdrawn.json %s in the copy stops status, plan and publish',
         async (_name, change) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { copy, device } = await setUp(stores)
             await pushFiles(copy, { 'withdrawn.json': `{"keys": ["${'a'.repeat(64)}"]}` })
             const planned = await plan(device, { include: ['Notes/Public.md'] })
@@ -1376,7 +1233,7 @@ describe('the withdrawn keys of the content store', () => {
     )
 
     test('a withdrawn.json added to the copy and not committed stops status', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await writeFile(join(copy, 'withdrawn.json'), `{"keys": ["${'a'.repeat(64)}"]}`)
 
@@ -1388,11 +1245,12 @@ describe('the withdrawn keys of the content store', () => {
 
 describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
     const BOARD = 'Boards/Shed plan.canvas'
+
     const CANVAS =
         '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
 
     test('an ignore of a published canvas is a proposal, and its confirmation takes the canvas off the site at the next publication', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(
             stores,
             '{"denyList": ["Locked"], "noindexFolders": ["Mixed"]}'
@@ -1436,7 +1294,7 @@ describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
     }, 60_000)
 
     test('an unignore of a canvas waits for the author, and its confirmation makes the canvas a candidate again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(
             stores,
             `{"denyList": ["Locked"], "ignoredPaths": ["${BOARD}"]}`
@@ -1466,7 +1324,7 @@ describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
     }, 60_000)
 
     test('an unignore of an entry that names no canvas is how the list that stops every run is corrected', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(
             stores,
             '{"denyList": ["Locked"], "ignoredPaths": ["Boards/Gone.canvas"]}'
@@ -1490,7 +1348,7 @@ describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
     }, 60_000)
 
     test('an ignore of a canvas with a key that the tool does not know applies nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(
             stores,
             '{"denyList": ["Locked"], "extra": 1.0}'
@@ -1508,11 +1366,12 @@ describe('the ignored paths, the guard of one canvas (R129, issue 162)', () => {
 
 describe('the ignored paths in the settings of the publication center (issue 164)', () => {
     const BOARD = 'Boards/Shed plan.canvas'
+
     const CANVAS =
         '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
 
     test('an ignore of a new canvas applies alone, and its unignore is a proposal and its confirmation in one commit', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
         await writeFiles(vault, { [BOARD]: CANVAS })
 
@@ -1545,7 +1404,7 @@ describe('the ignored paths in the settings of the publication center (issue 164
     }, 60_000)
 
     test('an unignore of a canvas that is still published names it, and a note is no setting', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
         await writeFiles(vault, { [BOARD]: CANVAS })
         await publishNotes(device, [BOARD], '2031-06-01T08:00:00Z')
@@ -1569,12 +1428,14 @@ describe('the ignored paths in the settings of the publication center (issue 164
 
 describe('attack: the ignored paths from the settings of the center (issue 164)', () => {
     const BOARD = 'Boards/Café plan.canvas'
+
     const LOCKED_BOARD = 'Locked/Shed plan.canvas'
+
     const CANVAS =
         '{"nodes":[{"id":"t","type":"text","text":"Seeds","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n'
 
     test('odd paths, twice, another form, a denied folder: refused or harmless, and nothing selected', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
         await writeFiles(vault, { [BOARD]: CANVAS, [LOCKED_BOARD]: CANVAS })
         const outcome = async (action: 'ignore' | 'unignore', path: string): Promise<string> => {
@@ -1636,8 +1497,10 @@ describe('attack: the ignored paths from the settings of the center (issue 164)'
 
 describe('the hold of an unignored published canvas (rule 12, issue 164)', () => {
     const BOARD = 'Boards/Shed plan.canvas'
+
     const card = (text: string): string =>
         `{"nodes":[{"id":"t","type":"text","text":"${text}","x":0,"y":0,"width":100,"height":50}],"edges":[]}\n`
+
     const PRIVATE = 'Private shed words'
 
     /** The stored entry of the canvas, as text. */
@@ -1682,7 +1545,7 @@ describe('the hold of an unignored published canvas (rule 12, issue 164)', () =>
     }
 
     test('a confirmed proposal of an unignore writes updateHeld, so no plan without paths updates the canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await ignored(stores, card(PRIVATE))
 
         await unignored(device)
@@ -1695,7 +1558,7 @@ describe('the hold of an unignored published canvas (rule 12, issue 164)', () =>
     }, 120_000)
 
     test('an unignore of a canvas with its published text writes no mark', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await ignored(stores, card('Seeds'))
 
         await unignored(device)
