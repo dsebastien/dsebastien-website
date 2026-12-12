@@ -1,4 +1,5 @@
-import { chmod, cp, mkdir, readdir, utimes, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
     parseTreeListing,
@@ -14,7 +15,13 @@ import {
     memoryRemoteAt,
     sealMemoryHead
 } from './memory-store.ts'
-import { gitEnvironment, type TestStores } from './test-stores.ts'
+import {
+    copyFolder,
+    gitEnvironment,
+    makeEmptyContentStore,
+    templateFolder,
+    type TestStores
+} from './test-stores.ts'
 
 // What a test of a publication needs next to the stores: a vault that it can
 // change, and the copy of the content store on which the tool works. Each
@@ -140,7 +147,7 @@ export async function sealHead(copy: string, key = testSealKey()): Promise<void>
  */
 export async function copyFixtureVault(stores: TestStores, name = 'vault'): Promise<string> {
     const vault = join(stores.root, name)
-    await cp(FIXTURE_VAULT, vault, { recursive: true, errorOnExist: true, force: false })
+    await copyFolder(FIXTURE_VAULT, vault)
     return vault
 }
 
@@ -153,6 +160,55 @@ export async function copyFixtureVault(stores: TestStores, name = 'vault'): Prom
  */
 export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): Promise<string> {
     const copy = join(stores.root, name)
+    const remote = memoryRemoteAt(stores.contentStore)
+    if (remote === undefined && (await hasNoCommit(stores.contentStore))) {
+        // The same content store and copy, made one time by git and copied.
+        const template = await firstCommitTemplate()
+        await rm(stores.contentStore, { recursive: true })
+        await copyFolder(template.contentStore, stores.contentStore)
+        await copyFolder(template.copy, copy)
+        await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
+        return copy
+    }
+    await makeFirstCommit(stores, copy)
+    return copy
+}
+
+/** True when the content store of git has no branch yet: as `makeTestStores()` makes it. */
+async function hasNoCommit(contentStore: string): Promise<boolean> {
+    const branches = await readdir(join(contentStore, 'refs', 'heads')).catch(() => undefined)
+    return branches?.length === 0 && !existsSync(join(contentStore, 'packed-refs'))
+}
+
+/** The content store and the copy of `makeContentStoreCopy()` on an empty content store, made once. */
+let firstCommit: Promise<{ readonly contentStore: string; readonly copy: string }> | undefined
+
+async function firstCommitTemplate(): Promise<{
+    readonly contentStore: string
+    readonly copy: string
+}> {
+    firstCommit ??= (async () => {
+        const root = join(await templateFolder(), 'first-commit')
+        const contentStore = join(root, 'content-store.git')
+        await mkdir(root)
+        await makeEmptyContentStore(contentStore)
+        const copy = join(root, 'copy')
+        await makeFirstCommit({ root, contentStore }, copy)
+        return { contentStore, copy }
+    })()
+    try {
+        return await firstCommit
+    } catch (error) {
+        firstCommit = undefined
+        throw error
+    }
+}
+
+/** Clones the content store into the copy, and pushes the sealed configuration of the fixture vault. */
+async function makeFirstCommit(
+    stores: Pick<TestStores, 'root' | 'contentStore'>,
+    copy: string
+): Promise<void> {
     const remote = memoryRemoteAt(stores.contentStore)
     if (remote === undefined) {
         await git(stores.root, 'clone', '--quiet', stores.contentStore, copy)
@@ -169,7 +225,6 @@ export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): P
     // Sealed, as after the first confirmation of the author (R104).
     await sealHead(copy)
     await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
-    return copy
 }
 
 /**
