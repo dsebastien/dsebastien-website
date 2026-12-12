@@ -67,8 +67,17 @@ let soundBefore = 0
 /** True when the cache of the build held the text of the note after the first build. */
 let cachedBefore = false
 
-/** The cache of the build, where Astro keeps the markup of each note between two builds (AGENTS.md). */
-const DATA_STORE = join(SITE, 'node_modules', '.astro', 'data-store.json')
+/**
+ * The cache of the builds, where Astro keeps the markup of each note between
+ * two builds (AGENTS.md): the cache folder of this test process
+ * (SITE_CACHE_FOLDER of `scripts/test-environment.ts`, which both builds
+ * inherit), else the default one of Astro, as `astro.config.ts` reads it.
+ */
+const CACHE_FOLDER = process.env['SITE_CACHE_FOLDER'] ?? ''
+const DATA_STORE = join(
+    CACHE_FOLDER === '' ? join(SITE, 'node_modules', '.astro') : CACHE_FOLDER,
+    'data-store.json'
+)
 
 /** The folder of the attachment storage of the test. */
 function storage(): string {
@@ -370,8 +379,8 @@ describe('a takedown on the built site', () => {
 
     test('leaves no text of the note in the cache of the build', async () => {
         // Astro keeps the markup of each note between two builds (AGENTS.md):
-        // a cached copy that the site controls (PUB-82). The builds of the
-        // tests share this file; Bun runs the test files one after the other.
+        // a cached copy that the site controls (PUB-82). The two builds of this
+        // test share the cache of the process; no other build runs in it meanwhile.
         const store = await readFile(DATA_STORE, 'utf8')
         expect(store.includes(COMPOST_TEXT)).toBe(false)
     })
