@@ -26,6 +26,7 @@ const counted = (value: number, one: string, many: string): string =>
     description='The folders of the notes, to browse them by their place.'
     path={FOLDERS_PATH}
     noindex
+    foldersPage
 >
     <Breadcrumb trail={pageTrail({ name: 'Folders', path: FOLDERS_PATH })} />
     <h1 class='display text-3xl sm:text-4xl'>Folders</h1>

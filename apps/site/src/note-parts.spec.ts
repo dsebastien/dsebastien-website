@@ -897,6 +897,12 @@ describe('folder tree', () => {
         expect(fallback).toContain('href="/"')
     })
 
+    test('tells the page that its tree is its own, so that no pinned drawer stands beside it (issue 211)', async () => {
+        const { source } = await treePage()
+        expect(/<html[^>]*\sdata-folders-page/u.test(source)).toBe(true)
+        expect(/<html[^>]*\sdata-folders-page/u.test(sources.get(BARREL) ?? '')).toBe(false)
+    })
+
     test('opens from a plain link of the header of every page and from the home page', async () => {
         const home = fromHtml(await readFile(join(outDir ?? '', 'index.html'), 'utf8'))
         for (const page of [pageOf(BARREL), (await treePage()).page, home]) {
@@ -921,7 +927,7 @@ function staticImports(code: string): string[] {
  */
 const REAL_LIST_BROTLI = 16_308
 
-// Issue 211, slice 2 (R138): the drawer of the folders. A page holds its
+// Issue 211, slice 2 (R147, budget R138): the drawer of the folders. A page holds its
 // loader only; the drawer, its style and the rows of the tree load at the
 // first opening, with the folder list, within 30,000 bytes with Brotli.
 describe('the drawer of the folders', () => {

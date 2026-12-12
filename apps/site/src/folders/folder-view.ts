@@ -76,12 +76,13 @@ function counted(value: number, one: string, many: string): string {
  *
  * @param parts the tree, its filter and its status line
  * @param options the path of the folder list, the fetch, and the place of the current page
+ * @returns false when the folder list did not load: the caller can try again
  */
 export async function mountFolderTree(
     document: Document,
     parts: FolderTreeParts,
     options: FolderTreeOptions
-): Promise<void> {
+): Promise<boolean> {
     const { tree, ready, filter, status } = parts
     const { listPath, here } = options
     const load = options.load ?? ((path: string) => fetch(path))
@@ -96,7 +97,7 @@ export async function mountFolderTree(
         data = folderListFrom(await response.json())
     } catch {
         say('The folders could not load. Reload the page to try again.')
-        return
+        return false
     }
     const top = folderNodesOf(data.root)
     // The folders of the list itself; a filter makes new ones for the folders above a match.
@@ -416,4 +417,5 @@ export async function mountFolderTree(
     if (ready != null) ready.hidden = false
     tree.hidden = false
     say('')
+    return true
 }

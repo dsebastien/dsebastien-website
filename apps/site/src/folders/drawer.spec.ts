@@ -54,6 +54,13 @@ beforeEach(() => {
             data-folders-folder="10 Garden/Beds" data-folders-note="${canonicalPath(BED_9)}">Folders</a></header>
         <main><p>Text</p></main>`
     for (const name of GLOBALS) Object.assign(globalThis, { [name]: window[name] })
+    // A layout engine says what shows; the test says it: an element shows unless it is marked.
+    Object.defineProperty(window.HTMLElement.prototype, 'getClientRects', {
+        configurable: true,
+        value: function (this: HTMLElement): unknown[] {
+            return this.hasAttribute('data-test-hidden') ? [] : [{}]
+        }
+    })
     const built = folderFilesOf(folderTreeOf(NOTES))
     files = new Map([
         ['/-/folders/data.json', built.listText],
@@ -232,6 +239,94 @@ describe('the drawer of the folders as an overlay (issue 211, slice 2)', () => {
         await settle()
         expect(dialog().querySelector('[aria-current="page"]')).toBeNull()
         expect(dialog().querySelector('li[aria-expanded="true"]')).toBeNull()
+    })
+})
+
+describe('the drawer when things go wrong (issue 211, slice 2)', () => {
+    test('has a navigation landmark whose name is not the title of the drawer or of its tree', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        const nav = dialog().querySelector('nav')
+        const names = [
+            dialog().getAttribute('aria-label'),
+            nav?.getAttribute('aria-label'),
+            dialog().querySelector('[role="tree"]')?.getAttribute('aria-label')
+        ]
+        expect(nav).not.toBeNull()
+        expect(new Set(names).size).toBe(3)
+        expect(names).not.toContain(null)
+    })
+
+    test('tries the folder list again at the next opening when it did not load', async () => {
+        files.delete('/-/folders/data.json')
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        expect(dialog().querySelector('[role="status"]')?.textContent).toContain('could not load')
+        expect(dialog().querySelector('li[aria-expanded]')).toBeNull()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        files = new Map([
+            ...files,
+            ['/-/folders/data.json', folderFilesOf(folderTreeOf(NOTES)).listText]
+        ])
+        drawer.open(control())
+        await settle()
+        expect(dialog().querySelector('li[aria-expanded]')).not.toBeNull()
+        expect(dialog().querySelector('[aria-current="page"]')).not.toBeNull()
+    })
+
+    test('gives the focus back to the More button when the Folders button is hidden (a phone)', async () => {
+        document.body.insertAdjacentHTML('beforeend', '<button id="more" data-more>More</button>')
+        control().setAttribute('data-test-hidden', '')
+        const { drawer } = made()
+        drawer.open(null)
+        await settle()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        expect(document.activeElement?.id).toBe('more')
+    })
+
+    test('gives the focus back to the Folders button, else to the main content, never to the page body', async () => {
+        const { drawer } = made()
+        drawer.open(null)
+        await settle()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        expect(document.activeElement).toBe(control())
+        control().setAttribute('data-test-hidden', '')
+        drawer.open(null)
+        await settle()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        expect(document.activeElement?.tagName).toBe('MAIN')
+    })
+
+    test('gives no Pin button on the folders page, which has its own tree', async () => {
+        document.documentElement.setAttribute('data-folders-page', '')
+        const { drawer } = made(wideQuery(true))
+        drawer.open(control())
+        await settle()
+        expect(pinButton().hidden).toBe(true)
+    })
+
+    test('keeps a pin for the session when the storage is blocked, and shows it when the window widens again', async () => {
+        Object.defineProperty(window, 'localStorage', {
+            get: () => {
+                throw new Error('denied')
+            }
+        })
+        const { drawer, wide } = made(wideQuery(true))
+        drawer.open(control())
+        await settle()
+        pinButton().click()
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        wide.set(false)
+        expect(dialog().open).toBe(false)
+        wide.set(true)
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        pinButton().click()
+        wide.set(false)
+        wide.set(true)
+        expect(dialog().open).toBe(false)
     })
 })
 

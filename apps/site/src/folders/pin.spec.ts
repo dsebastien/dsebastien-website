@@ -62,12 +62,14 @@ describe('the pin of the drawer from the first paint (issue 211, slice 2)', () =
         const width = /\(width >= ([0-9.]+rem)\)/u.exec(WIDE_QUERY)?.[1]
         expect(width).toBeDefined()
         const rule = new RegExp(
-            `@media \\(width >= ${width ?? ''}\\) \\{[^@]*?:root\\[data-folders-pinned\\] body`,
+            `@media \\(width >= ${width ?? ''}\\) \\{[^@]*?:root\\[data-folders-pinned\\]:not\\(\\[data-folders-page\\]\\) body`,
             'u'
         )
         expect(COMPONENTS).toMatch(rule)
         // The note layout counts the drawer, so the text keeps its column (CLS and no narrowing).
-        expect(COMPONENTS).toContain(':root[data-folders-pinned]:not([data-reader]) .note-layout')
+        expect(COMPONENTS).toContain(
+            ':root[data-folders-pinned]:not([data-folders-page]):not([data-reader]) .note-layout'
+        )
     })
 
     test('the drawer reads the folder list that the site writes', () => {

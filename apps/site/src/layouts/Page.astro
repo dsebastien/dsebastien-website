@@ -63,6 +63,8 @@ interface Props {
     pageView?: PageViewKind
     /** True on a note page: the header holds the toggle of the reader mode of a phone (issue 4). */
     reader?: boolean
+    /** True on the folders page, which has its own tree: no pinned drawer beside it (issue 211). */
+    foldersPage?: boolean
     /** On a note page: the vault folder and the canonical path of the note, for the drawer of the folders (issue 211). */
     here?: { folder: string; note: string }
     /** The path of the Markdown form of a note page: the head names it for agents (issue 212). */
@@ -92,6 +94,7 @@ const {
     scriptless = false,
     pageView = 'page',
     reader = false,
+    foldersPage = false,
     here,
     markdown,
     safeAreas = false,
@@ -117,6 +120,7 @@ const pageParts = partsAttribute([
     lang={lang}
     data-theme={scriptless ? 'system' : 'dark'}
     data-safe-areas={safeAreas ? '' : undefined}
+    data-folders-page={foldersPage ? '' : undefined}
 >
     <head>
         <meta charset='utf-8' />

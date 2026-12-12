@@ -30,6 +30,7 @@ interface Started {
     openings: string[]
     pinned: () => number
     followed: string[]
+    widen: (value: boolean) => void
     settle: () => Promise<void>
 }
 
@@ -55,6 +56,13 @@ function started(
         link.getClientRects = (): DOMRectList =>
             (options.visible === false ? [] : [{}]) as unknown as DOMRectList
     }
+    const listeners: (() => void)[] = []
+    const query = {
+        matches: options.wide === true,
+        addEventListener: (_type: 'change', listener: () => void) => {
+            listeners.push(listener)
+        }
+    }
     startFoldersLoader(document, {
         load: () => {
             loads += 1
@@ -63,11 +71,15 @@ function started(
                 : Promise.resolve(() => drawer)
         },
         follow: (href) => followed.push(href),
-        wide: { matches: options.wide === true }
+        wide: query
     })
     return {
         followed,
         openings,
+        widen: (value) => {
+            query.matches = value
+            for (const listener of listeners) listener()
+        },
         loads: () => loads,
         pinned: () => pinned,
         settle: async () => {
@@ -165,6 +177,34 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
 
     test('does nothing on a page with no Folders button', async () => {
         document.body.innerHTML = '<main>Text</main>'
+        const run = started({ pinnedBefore: true, wide: true })
+        await run.settle()
+        expect(run.loads()).toBe(0)
+    })
+    test('clears the reserved place when the drawer cannot load, so the text takes its normal place', async () => {
+        const run = started({ pinnedBefore: true, wide: true, fail: true })
+        await run.settle()
+        expect(document.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
+        expect(run.pinned()).toBe(0)
+    })
+
+    test('loads when the window widens for a reader who pinned it, and not for one who did not', async () => {
+        const pinned = started({ pinnedBefore: true, wide: false })
+        await pinned.settle()
+        expect(pinned.loads()).toBe(0)
+        pinned.widen(true)
+        await pinned.settle()
+        expect(pinned.loads()).toBe(1)
+        expect(pinned.pinned()).toBe(1)
+        document.documentElement.removeAttribute('data-folders-pinned')
+        const unpinned = started({ wide: false })
+        unpinned.widen(true)
+        await unpinned.settle()
+        expect(unpinned.loads()).toBe(0)
+    })
+
+    test('leaves the folders page to its own tree: no pinned drawer there', async () => {
+        document.documentElement.setAttribute('data-folders-page', '')
         const run = started({ pinnedBefore: true, wide: true })
         await run.settle()
         expect(run.loads()).toBe(0)

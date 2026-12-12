@@ -4,7 +4,7 @@ import style from './drawer.css?inline'
 import type { DrawerHandle } from './loader.ts'
 
 // What the loader imports at the first opening of the drawer (issue 211,
-// R138): the drawer, the rows of the tree and the style of both, which no
+// R147): the drawer, the rows of the tree and the style of both, which no
 // page loads before (R57). The style is text of this module, put into the
 // page at the first opening: a style sheet that a script imports would be
 // linked by every page.

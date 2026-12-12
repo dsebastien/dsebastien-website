@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PAGES, openPage } from './pages.ts'
 
-// The drawer of the folders in real engines (issue 211, slice 2, R138): the
+// The drawer of the folders in real engines (issue 211, slice 2, R147): the
 // Folders button of the header opens it on a tablet and a desktop, the More
 // sheet and the palette open it on a phone; it opens at the current note with
 // its path open, closes with Escape, the backdrop or a note, and a reader

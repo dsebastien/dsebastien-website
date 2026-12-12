@@ -2,7 +2,7 @@ import { mountFolderTree, type FolderTreeHere } from './folder-view.ts'
 import type { DrawerHandle } from './loader.ts'
 import { PIN_KEY, WIDE_QUERY } from './pin.ts'
 
-// The drawer of the folders (issue 211, slice 2, R138): the folder tree in
+// The drawer of the folders (issue 211, slice 2, R147): the folder tree in
 // one native dialog that slides in from the left over the page, with the
 // filter on the names of the folders and a link to the folders page at its
 // foot. It opens at the folder of the current page, with the folders of its
@@ -54,6 +54,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const root = document.documentElement
     const wide: DrawerWide = options.wide ??
         view?.matchMedia(WIDE_QUERY) ?? { matches: false, addEventListener: () => undefined }
+    /** The folders page has its own tree: no pin beside it. */
+    const ownTree = root.hasAttribute('data-folders-page')
     const stored = (): Storage | null => {
         try {
             return view?.localStorage ?? null
@@ -72,7 +74,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     pin.setAttribute('aria-pressed', 'false')
     pin.setAttribute('data-folders-pin', '')
     pin.title = 'Keep the folders open beside the text'
-    pin.hidden = !wide.matches
+    pin.hidden = !wide.matches || ownTree
     const close = element(document, 'button', 'button-quiet folders-close', 'Close')
     close.type = 'button'
     close.setAttribute('data-folders-close', '')
@@ -95,16 +97,23 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     status.setAttribute('aria-live', 'polite')
     const tree = element(document, 'ul', 'folder-tree')
     tree.setAttribute('role', 'tree')
-    tree.setAttribute('aria-label', 'Folders')
+    tree.setAttribute('aria-label', 'Folder tree')
     body.append(ready, status, tree)
     const foot = element(document, 'p', 'folders-foot')
     const more = element(document, 'a', 'link', 'Open the folders page')
     more.href = FOLDERS_PAGE
     foot.append(more)
-    panel.append(bar, body, foot)
+    // A landmark with a name of its own: the dialog is "Folders", the tree "Folder tree".
+    const nav = element(document, 'nav', 'folders-nav')
+    nav.setAttribute('aria-label', 'Browse the folders')
+    nav.append(body, foot)
+    panel.append(bar, nav)
     dialog.append(panel)
 
+    /** The folder list is loaded, or loading: a failed load is tried again at the next showing. */
     let mounted = false
+    /** A pin that the storage could not keep: it holds for this page. */
+    let sessionPin = false
     /** The element that gets the focus back when the overlay closes. */
     let opener: HTMLElement | null = null
     let overlay = false
@@ -112,13 +121,32 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     let switching = false
 
     const control = (): HTMLElement | null => document.querySelector('[data-folders-link]')
+    const readPin = (): boolean => {
+        try {
+            return sessionPin || stored()?.getItem(PIN_KEY) != null
+        } catch {
+            return sessionPin
+        }
+    }
+    const shows = (target: HTMLElement | null | undefined): target is HTMLElement =>
+        target?.isConnected === true && target.getClientRects().length > 0
+    /** Where the focus goes when the overlay closes: never lost on the body of the page. */
+    const placeForFocus = (): HTMLElement | null => {
+        if (shows(opener)) return opener
+        const more = document.querySelector<HTMLElement>('[data-more]')
+        for (const candidate of [control(), more]) if (shows(candidate)) return candidate
+        const main = document.querySelector<HTMLElement>('main')
+        if (main === null) return null
+        if (!main.hasAttribute('tabindex')) main.tabIndex = -1
+        return main
+    }
     const pinned = (): boolean => dialog.open && dialog.hasAttribute('data-pinned')
 
     /** Puts the drawer in the page and writes its tree, at the first showing. */
     const mount = (): void => {
         if (mounted) return
         mounted = true
-        document.body.append(dialog)
+        if (!dialog.isConnected) document.body.append(dialog)
         const link = control()
         const note = link?.dataset['foldersNote']
         const here: FolderTreeHere | undefined =
@@ -131,7 +159,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
                 ...(options.load === undefined ? {} : { load: options.load }),
                 ...(here === undefined ? {} : { here })
             }
-        )
+        ).then((loaded) => {
+            if (!loaded) mounted = false
+        })
     }
 
     /** Ends the overlay: the page scrolls again and the focus goes back. */
@@ -139,8 +169,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         if (!overlay || dialog.open) return
         overlay = false
         root.classList.remove('folders-open')
-        if (opener?.isConnected === true) opener.focus()
-        else if (dialog.contains(document.activeElement)) close.blur()
+        placeForFocus()?.focus()
         opener = null
     }
 
@@ -180,6 +209,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
 
     pin.addEventListener('click', () => {
         if (pinned()) {
+            sessionPin = false
             try {
                 stored()?.removeItem(PIN_KEY)
             } catch {
@@ -187,14 +217,15 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             }
             root.removeAttribute('data-folders-pinned')
             hidePinned()
-            control()?.focus()
+            placeForFocus()?.focus()
             return
         }
         try {
             stored()?.setItem(PIN_KEY, '1')
         } catch {
-            // The choice cannot be kept: the drawer stays pinned for this page.
+            // The choice cannot be kept: it holds for this page.
         }
+        sessionPin = true
         root.setAttribute('data-folders-pinned', '')
         showPinned()
         pin.focus()
@@ -226,9 +257,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     })
 
     wide.addEventListener('change', () => {
-        pin.hidden = !wide.matches
+        pin.hidden = !wide.matches || ownTree
         if (!wide.matches) hidePinned()
-        else if (stored()?.getItem(PIN_KEY) != null && !dialog.open) showPinned()
+        else if (readPin() && !dialog.open && !ownTree) showPinned()
     })
 
     return {

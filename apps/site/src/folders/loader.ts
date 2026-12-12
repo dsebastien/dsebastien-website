@@ -1,7 +1,7 @@
 import { WIDE_QUERY } from './pin.ts'
 
 // The loader of the folder drawer, on every page with scripts (issue 211,
-// slice 2, R138). The Folders button of the header is a link to the folders
+// slice 2, R147). The Folders button of the header is a link to the folders
 // page, so a page with no script still leads to the folder tree. This script
 // makes it open the drawer on the same page. The drawer loads at its first
 // opening, with one dynamic import: before it, a page holds this loader only
@@ -26,6 +26,7 @@ export interface DrawerHandle {
 /** What the loader reads of the media query of the wide screens. */
 export interface WideQuery {
     readonly matches: boolean
+    addEventListener(type: 'change', listener: () => void): void
 }
 
 /** The drawer module, loaded at the first opening. */
@@ -84,15 +85,26 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
             }
         )
     })
+    const root = document.documentElement
     const wide = options.wide ?? document.defaultView?.matchMedia(WIDE_QUERY)
-    if (wide?.matches === true && document.documentElement.hasAttribute('data-folders-pinned')) {
+    // The folders page has its own tree: no pinned drawer beside it.
+    if (wide === undefined || root.hasAttribute('data-folders-page')) return
+    const showPinned = (): void => {
+        if (!wide.matches || !root.hasAttribute('data-folders-pinned') || loading !== undefined) {
+            return
+        }
         drawer().then(
             (made) => {
                 made.showPinned()
             },
             () => {
+                // The place that the style sheet reserved stays empty: give it back to the text.
                 loading = undefined
+                root.removeAttribute('data-folders-pinned')
             }
         )
     }
+    showPinned()
+    // A window that widens later: a reader who pinned the drawer gets it then.
+    wide.addEventListener('change', showPinned)
 }
