@@ -1,0 +1,822 @@
+import { describe, expect, spyOn, test } from 'bun:test'
+import { mkdir, truncate, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { FIXTURE_NOTE_TYPES, makeTestStores, rejectionOf } from '@dsebastien-website/testing'
+import type { TestStores } from '@dsebastien-website/testing'
+import { NO_CHOICES, toggleRow } from '../publishing/center.ts'
+import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
+import { onlyProgressChanged, NOT_READY_RETRY } from './center.ts'
+import type { CenterHost, CheckProgress, PublicationCenter } from './center.ts'
+import { LONG_WAIT_MINUTES, PUBLICATION_WAITS } from './messages.ts'
+import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
+import type { RetryClock } from './starter-kit.ts'
+import type { Vault } from '../publishing/ports.ts'
+import { NOTE, planOfAgent, setUp, countsOf } from './center-test-setup.ts'
+
+// The controller of the publication center (issue 39, R67): a check: its steps, its pace, its
+// lists, the lock, the settings of the device, and the wait while Obsidian indexes the notes. It
+// runs the operations of the logic on a device with a real git content store (`makeTestStores()`):
+// a copy of the fixture vault, a copy of the content store and an attachment storage made for the
+// test. The set-up is in `center-test-setup.ts`.
+
+describe('the publication center', () => {
+    test('a check fills the four lists and says when it ran', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        await center.check()
+
+        const { state } = center
+        expect(state.activity).toBe('idle')
+        expect(state.error).toBeUndefined()
+        expect(state.queue?.new).toContain(NOTE)
+        expect(state.queue?.counts.unchanged).toBe(0)
+        expect(state.checkedAt?.toISOString()).toBe('2031-04-01T08:01:00.000Z')
+        expect(state.log.map((line) => line.text)).toEqual([
+            'Check started',
+            `Check done: ${String(state.queue?.counts.new)} new, 0 changed, 0 to remove, 0 unchanged`
+        ])
+    }, 60_000)
+
+    test('a check keeps the Obsidian paths of the notes: the changed ones and the twins (issue 114)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        const alone = '10 Garden/Rain\u00a0barrels.md'
+        const twin = '10 Garden/Seed\u00a0trays.md'
+        for (const path of [alone, twin, '10 Garden/Seed trays.md']) {
+            await writeFile(join(vault, path), '# A note\n')
+        }
+
+        await center.check()
+
+        const names = center.state.obsidianNames
+        expect(names?.changed.get('10 Garden/Rain barrels.md')).toBe(alone)
+        expect(names?.changed.has('10 Garden/Seed trays.md')).toBe(false)
+        expect(names?.twins.get(twin)).toBe('10 Garden/Seed trays.md')
+        expect(names?.twins.get('10 Garden/Seed trays.md')).toBe(twin)
+        expect(names?.twinPaths.has('10 Garden/Seed trays.md')).toBe(true)
+    }, 60_000)
+
+    // The view opens again, the command runs, or the button is clicked while a
+    // check runs: each one waits for that check and gets its result (issue 149).
+    test('a check asked while a check runs joins it and gets its result', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores, false)
+
+        const first = center.check()
+        const second = center.check()
+        expect(center.state.activity).toBe('checking')
+        const results = await Promise.all([first, second])
+
+        expect(results[1]).toEqual(results[0])
+        expect(results[0].failure).toContain('in the settings')
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text.startsWith('Check failed'))).toHaveLength(1)
+        expect(texts.some((text) => text.includes('refused'))).toBe(false)
+    }, 60_000)
+
+    test('a check asked while a check runs adds no check of its own', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        await Promise.all([center.check(), center.check(), center.check()])
+
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text === 'Check started')).toHaveLength(1)
+        expect(center.state.queue?.new).toContain(NOTE)
+    }, 60_000)
+
+    // A check of 20,000 notes takes minutes: the view shows where it is,
+    // also when it opens again during the check (issue 149).
+    test('a check shows its steps, the count of the notes read and when it started', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        const seen: CheckProgress[] = []
+        center.subscribe(() => {
+            const { progress } = center.state
+            if (progress !== undefined && seen.at(-1) !== progress) {
+                seen.push(progress)
+            }
+        })
+
+        await center.check()
+
+        const steps = seen.map((one) => one.step).filter((step, at, all) => all[at - 1] !== step)
+        expect(steps).toEqual([
+            'testing the prerequisites',
+            'fetching the content store',
+            'reading the copy',
+            'listing the vault',
+            'reading the notes',
+            'asking the note types',
+            'comparing with the published notes',
+            'reading the history of the copy'
+        ])
+        const reading = seen.filter((one) => one.step === 'reading the notes')
+        expect(reading[0]?.done).toBe(0)
+        expect(reading[0]?.total).toBeGreaterThan(0)
+        // One start for the whole check, from the clock of the host.
+        expect(new Set(seen.map((one) => one.startedAt.getTime())).size).toBe(1)
+        expect(center.state.progress).toBeUndefined()
+    }, 60_000)
+
+    // A check of the copy costs about 20 s in Obsidian on 20,000 notes: a
+    // check makes one, with its fetch, before it reads a file of the copy
+    // (issue 151).
+    test('a check checks the copy once, with its fetch, before it reads the copy', async () => {
+        await using stores = await makeTestStores()
+        const calls: string[] = []
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            store: {
+                ...device.store,
+                verify: (fetch) => {
+                    calls.push(`verify ${fetch}`)
+                    return device.store.verify(fetch)
+                },
+                read: (path) => {
+                    calls.push('read')
+                    return device.store.read(path)
+                }
+            }
+        }))
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        expect(calls.filter((call) => call.startsWith('verify'))).toEqual(['verify try'])
+        expect(calls[0]).toBe('verify try')
+        expect(center.state.settings?.denyList).toEqual(['80 Templates', '90 Locked Shed'])
+    }, 60_000)
+
+    test('a check gives the view at most 4 counts per second', async () => {
+        await using still = await makeTestStores()
+        await using moving = await makeTestStores()
+
+        // A clock that stands still: only the change of step reaches the view.
+        expect(await countsOf(still, () => 0)).toEqual([0])
+        // A clock that moves 250 ms between two counts: each one reaches it.
+        let tick = 0
+        const counts = await countsOf(moving, () => (tick += 250))
+        expect(counts).toEqual([...Array(counts.length).keys()])
+        expect(counts.length).toBeGreaterThan(2)
+    }, 60_000)
+
+    test('a change of the progress alone is told apart from any other change', () => {
+        const startedAt = new Date(Date.UTC(2031, 3, 1, 8, 0))
+        const before = {
+            activity: 'checking' as const,
+            log: [],
+            choices: NO_CHOICES,
+            progress: { step: 'reading the notes' as const, done: 1, total: 9, startedAt }
+        }
+        const counted = { ...before, progress: { ...before.progress, done: 2 } }
+
+        expect(onlyProgressChanged(before, counted)).toBe(true)
+        expect(onlyProgressChanged(undefined, counted)).toBe(false)
+        expect(onlyProgressChanged(before, before)).toBe(false)
+        expect(onlyProgressChanged(before, { ...counted, log: [] })).toBe(false)
+        const { progress: _ended, ...idle } = { ...before, activity: 'idle' as const }
+        expect(onlyProgressChanged(before, idle)).toBe(false)
+    })
+
+    test('a check without the Starter Kit stops before it reads the vault, with its message', async () => {
+        await using stores = await makeTestStores()
+        const touched: string[] = []
+        const counting = (vault: Vault): Vault => ({
+            ...vault,
+            async list(folder) {
+                touched.push(folder)
+                return await vault.list(folder)
+            },
+            async read(path) {
+                touched.push(path)
+                return await vault.read(path)
+            },
+            forRun: () => counting(vault.forRun())
+        })
+        const { center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            vault: counting(device.vault),
+            noteTypes: starterKitNoteTypes({ plugins: { plugins: {} } })
+        }))
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        let result: Awaited<ReturnType<typeof center.check>>
+        let warnings: string[]
+        try {
+            result = await center.check()
+            warnings = warned.mock.calls.map((call) => String(call[0]))
+        } finally {
+            warned.mockRestore()
+        }
+
+        // A plain message in the view (issue 219), the technical text in the console only.
+        const message =
+            'The Obsidian Starter Kit plugin is not enabled in this vault: without it, there are no note types. Enable the plugin, then click Refresh.'
+        expect(result).toEqual({ failure: message })
+        expect(center.state.error).toBe(message)
+        expect(touched).toEqual([])
+        expect(center.state.log.map((line) => line.text)).toEqual([
+            'Check started',
+            `Check failed: ${message}`
+        ])
+        expect(warnings).toEqual([
+            'Vault Publish: the Obsidian Starter Kit cannot give the note types: the Obsidian Starter Kit plugin is not enabled in this vault. Nothing can be planned or published without it'
+        ])
+    }, 60_000)
+
+    // Obsidian can still index a note that a check asks about (issue 219).
+    // The center solves it by itself, in the background (rule of issue 224).
+    describe('while Obsidian indexes the notes', () => {
+        const BUSY = {
+            success: false,
+            error: 'Obsidian has not indexed the note yet: "A.md" (no metadata after 10 s). Try again once Obsidian has indexed the vault'
+        }
+        const NOT_READY =
+            'The note types are not ready yet: Obsidian has not indexed all the notes. The lists refresh by themselves when it is ready.'
+        const LONG_WAIT = (LONG_WAIT_MINUTES + 1) * 60 * 1000
+
+        /** The Starter Kit of Obsidian: busy while `busy` is set, else it answers from the fixture. */
+        interface Kit {
+            busy: boolean
+            asked: number
+        }
+
+        /** A scheduler that the test runs: `fire` runs the retry that waits. */
+        interface Later {
+            readonly asked: number[]
+            pending: (() => void) | undefined
+            cancelled: number
+            open: boolean
+            fire(): void
+        }
+
+        interface Busy {
+            readonly center: PublicationCenter
+            readonly kit: Kit
+            readonly later: Later
+            /** The waits of the retries of one question (`RetryClock`). */
+            readonly waits: number[]
+            /** The milliseconds of the clock of the center (`ticks`). */
+            readonly time: { ms: number }
+        }
+
+        async function setUpBusy(
+            stores: TestStores,
+            busy: boolean,
+            options: { readyAfterWait?: boolean; pull?: CenterHost['pull'] } = {}
+        ): Promise<Busy> {
+            const kit: Kit = { busy, asked: 0 }
+            const waits: number[] = []
+            const clock: RetryClock = {
+                now: () => waits.reduce((sum, ms) => sum + ms, 0),
+                wait: (ms) => {
+                    waits.push(ms)
+                    if (options.readyAfterWait === true) {
+                        kit.busy = false
+                    }
+                    return Promise.resolve()
+                }
+            }
+            const answers = fileNoteTypes(FIXTURE_NOTE_TYPES)
+            const api = {
+                async recognizeNoteTypes(paths: string[]) {
+                    kit.asked += 1
+                    return kit.busy ? BUSY : { success: true, data: await answers.recognize(paths) }
+                }
+            }
+            const port = starterKitNoteTypes(
+                { plugins: { plugins: { [STARTER_KIT_ID]: { api } } } },
+                undefined,
+                clock
+            )
+            const later: Later = {
+                asked: [],
+                pending: undefined,
+                cancelled: 0,
+                open: true,
+                fire() {
+                    const run = later.pending
+                    later.pending = undefined
+                    run?.()
+                }
+            }
+            const time = { ms: 0 }
+            const { center } = await setUp(
+                stores,
+                true,
+                undefined,
+                undefined,
+                (device) => ({ ...device, noteTypes: port }),
+                {
+                    later: (ms, run) => {
+                        later.asked.push(ms)
+                        later.pending = run
+                        return () => {
+                            if (later.pending === run) {
+                                later.pending = undefined
+                            }
+                            later.cancelled += 1
+                        }
+                    },
+                    viewOpen: () => later.open,
+                    ticks: () => time.ms,
+                    ...(options.pull === undefined ? {} : { pull: options.pull })
+                }
+            )
+            return { center, kit, later, waits, time }
+        }
+
+        /** Makes the Starter Kit busy once the run log gets a line that starts with `start`. */
+        function busyFrom(center: PublicationCenter, kit: Kit, start: string): void {
+            const off = center.subscribe(() => {
+                if (center.state.log.at(-1)?.text.startsWith(start) === true) {
+                    kit.busy = true
+                    off()
+                }
+            })
+        }
+
+        /** Runs `work` with the console warnings caught: it gives them. */
+        async function quietly(work: () => Promise<unknown>): Promise<string[]> {
+            const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+            try {
+                await work()
+                return warned.mock.calls.map((call) => String(call[0]))
+            } finally {
+                warned.mockRestore()
+            }
+        }
+
+        /** Waits until the center is idle: a refresh of the lists after a run can still run. */
+        async function idle(center: PublicationCenter): Promise<void> {
+            while (center.state.activity !== 'idle') {
+                await new Promise((resolve) => setTimeout(resolve, 10))
+            }
+        }
+
+        /** Runs the background retry that waits, and waits for the check that it starts. */
+        async function retry({ center, later }: Busy): Promise<void> {
+            await idle(center)
+            await quietly(async () => {
+                later.fire()
+                await idle(center)
+            })
+        }
+
+        test('a busy answer then a good one: the check ends with no message', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, true, { readyAfterWait: true })
+
+            const warnings = await quietly(() => busy.center.check())
+
+            expect(busy.center.state.error).toBeUndefined()
+            expect(busy.center.state.notReady).toBeUndefined()
+            expect(busy.center.state.queue).toBeDefined()
+            expect(busy.waits).toEqual([1000])
+            expect(busy.later.asked).toEqual([])
+            expect(warnings).toEqual([])
+        }, 60_000)
+
+        test('busy answers until the bound: the plain line with no call to action, no failure in the log, and a retry', async () => {
+            await using stores = await makeTestStores()
+            const { center, later, waits } = await setUpBusy(stores, true)
+
+            const warnings = await quietly(() => center.check())
+
+            expect(waits).toEqual([1000, 2000, 4000, 8000, 16000])
+            expect(center.state.notReady).toBe(NOT_READY)
+            expect(center.state.error).toBeUndefined()
+            // A busy answer is no failure (issue 219).
+            expect(center.state.log.map((line) => line.text)).toEqual([
+                'Check started',
+                `Check postponed: ${NOT_READY}`
+            ])
+            expect(later.asked).toEqual([NOT_READY_RETRY])
+            expect(warnings).toHaveLength(1)
+            expect(warnings[0]).toContain('Obsidian has not indexed the note yet')
+        }, 60_000)
+
+        test('the background retry removes the line as soon as the answer comes', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, true)
+            const { center, kit, later } = busy
+            await quietly(() => center.check())
+            const lines = center.state.log.length
+
+            // Still busy: the line stays, the log says nothing more, and it tries again.
+            await retry(busy)
+            expect(center.state.notReady).toBe(NOT_READY)
+            expect(center.state.log).toHaveLength(lines)
+            expect(later.asked).toEqual([NOT_READY_RETRY, NOT_READY_RETRY])
+
+            kit.busy = false
+            await retry(busy)
+
+            expect(center.state.notReady).toBeUndefined()
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.log.at(-1)?.text).toStartWith('Check done:')
+            expect(later.pending).toBeUndefined()
+            expect(later.asked).toHaveLength(2)
+        }, 60_000)
+
+        test('a check that succeeds cancels the retry that waits', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+            expect(later.pending).toBeDefined()
+
+            kit.busy = false
+            await center.check()
+
+            expect(later.pending).toBeUndefined()
+            expect(later.cancelled).toBe(1)
+            expect(center.state.notReady).toBeUndefined()
+        }, 60_000)
+
+        test('the unload of the plugin cancels the retry that waits, and nothing is scheduled after it', async () => {
+            await using stores = await makeTestStores()
+            const { center, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+
+            center.stopRetries()
+            expect(later.pending).toBeUndefined()
+
+            // A check that runs during the unload schedules nothing either.
+            await quietly(() => center.check())
+            expect(later.asked).toEqual([NOT_READY_RETRY])
+            expect(later.pending).toBeUndefined()
+        }, 60_000)
+
+        test('a check that runs while the plugin unloads schedules nothing', async () => {
+            await using stores = await makeTestStores()
+            const { center, later } = await setUpBusy(stores, true)
+
+            await quietly(async () => {
+                const running = center.check()
+                center.stopRetries()
+                await running
+            })
+
+            expect(later.asked).toEqual([])
+        }, 60_000)
+
+        test('a retry while another activity runs waits for its end', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+            kit.busy = false
+
+            const running = center.check()
+            later.fire()
+
+            expect(center.state.activity).toBe('checking')
+            expect(later.asked).toEqual([NOT_READY_RETRY, NOT_READY_RETRY])
+            await running
+            expect(later.pending).toBeUndefined()
+        }, 60_000)
+
+        test('no background retry while the publication center is closed', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, true)
+            await quietly(() => center.check())
+            const asked = kit.asked
+            later.open = false
+
+            later.fire()
+
+            // The opening of the view checks again: the retry asks nothing.
+            expect(center.state.activity).toBe('idle')
+            expect(kit.asked).toBe(asked)
+            expect(later.asked).toEqual([NOT_READY_RETRY])
+        }, 60_000)
+
+        test('a background retry keeps the error of an earlier run', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, false, {
+                pull: () => Promise.reject(new Error('the network is down'))
+            })
+            const { center, kit } = busy
+            await center.check()
+            kit.busy = true
+
+            await quietly(() => center.pull())
+            expect(center.state.error).toContain('the network is down')
+            expect(center.state.notReady).toBe(NOT_READY)
+
+            kit.busy = false
+            await retry(busy)
+
+            expect(center.state.notReady).toBeUndefined()
+            expect(center.state.error).toContain('the network is down')
+        }, 60_000)
+
+        test('after a long wait, the line names the note, and the retries go on', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, true)
+            const { center, later, time } = busy
+            await quietly(() => center.check())
+
+            time.ms += LONG_WAIT
+            await retry(busy)
+
+            expect(center.state.notReady).toContain('the note "A.md"')
+            expect(center.state.notReady).toContain('Open the note in Obsidian')
+            expect(later.pending).toBeDefined()
+        }, 60_000)
+
+        test('the check after a publication that succeeded says that the publication is done', async () => {
+            await using stores = await makeTestStores()
+            const busy = await setUpBusy(stores, false)
+            const { center, kit } = busy
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            busyFrom(center, kit, 'Publication done')
+
+            await quietly(() => center.publish())
+
+            expect(center.state.report?.kind).toBe('publication')
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.failure).toBeUndefined()
+            expect(center.state.notReady).toBe(`The publication is done. ${NOT_READY}`)
+
+            kit.busy = false
+            await retry(busy)
+            expect(center.state.notReady).toBeUndefined()
+        }, 60_000)
+
+        test('the check after a change of the settings says that the change is done, until a new run', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit } = await setUpBusy(stores, false)
+            await center.check()
+            const review = await center.reviewSetting({ action: 'noindex', path: '10 Garden' })
+            if (review === undefined) throw new Error('no review')
+            busyFrom(center, kit, 'Settings done')
+
+            await quietly(() => center.changeSetting(review))
+
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.notReady).toBe(`The change is done. ${NOT_READY}`)
+
+            // A new run sets its own line: the sentence of the change goes.
+            await quietly(() => center.check())
+            expect(center.state.notReady).toBe(NOT_READY)
+        }, 60_000)
+
+        test('a publication waits by itself while Obsidian indexes the notes, then goes on', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later } = await setUpBusy(stores, false)
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            // The click asks the Starter Kit while it prepares (issue 232): it writes no scan again.
+            kit.busy = true
+
+            const warnings = quietly(() => center.publish())
+            while (later.pending === undefined) {
+                await new Promise((resolve) => setTimeout(resolve, 10))
+            }
+
+            expect(center.state.activity).toBe('publishing')
+            expect(center.state.notReady).toBe(PUBLICATION_WAITS)
+            expect(center.state.error).toBeUndefined()
+
+            kit.busy = false
+            later.fire()
+            await warnings
+
+            expect(center.state.report?.kind).toBe('publication')
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.notReady).toBeUndefined()
+        }, 60_000)
+
+        test('a publication that waits too long stops, names the note, and says that nothing was published', async () => {
+            await using stores = await makeTestStores()
+            const { center, kit, later, time } = await setUpBusy(stores, false)
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            // The click asks the Starter Kit while it prepares (issue 232): it writes no scan again.
+            kit.busy = true
+
+            const warnings = quietly(() => center.publish())
+            while (later.pending === undefined) {
+                await new Promise((resolve) => setTimeout(resolve, 10))
+            }
+            time.ms += LONG_WAIT
+            later.fire()
+            await warnings
+
+            expect(center.state.report).toBeUndefined()
+            expect(center.state.error).toContain('the note "A.md"')
+            expect(center.state.error).toContain(
+                'This step stopped before it published or changed anything.'
+            )
+        }, 60_000)
+
+        test('an agent gets the plain text and the technical details', async () => {
+            await using stores = await makeTestStores()
+            const { center } = await setUpBusy(stores, true)
+
+            let message = ''
+            await quietly(async () => {
+                message = await rejectionOf(center.serve({ tool: 'status' }))
+            })
+
+            expect(message).toStartWith(NOT_READY)
+            expect(message).toContain('Details: ')
+            expect(message).toContain('Obsidian has not indexed the note yet')
+        }, 60_000)
+    })
+
+    test('a check whose attachment storage is missing stops before it reads the vault, and names the setting', async () => {
+        await using stores = await makeTestStores()
+        const missing = join(stores.root, 'no-storage')
+        const touched: string[] = []
+        const counting = (vault: Vault): Vault => ({
+            ...vault,
+            async list(folder) {
+                touched.push(folder)
+                return await vault.list(folder)
+            },
+            async read(path) {
+                touched.push(path)
+                return await vault.read(path)
+            },
+            forRun: () => counting(vault.forRun())
+        })
+        const { center } = await setUp(stores, true, undefined, undefined, (device, vault) => ({
+            ...device,
+            vault: counting(device.vault),
+            attachments: nodeDevice({
+                vault,
+                contentStore: stores.contentStore,
+                attachmentStorage: missing
+            }).attachments
+        }))
+
+        const result = await center.check()
+
+        const message = `the folder of the attachment storage does not exist: "${missing}". Set the folder of the attachment storage in the settings of Vault Publish`
+        expect(result).toEqual({ failure: message })
+        expect(touched).toEqual([])
+        expect(center.state.log.map((line) => line.text)).toEqual([
+            'Check started',
+            `Check failed: ${message}`
+        ])
+    }, 60_000)
+
+    // The settings tab asks for a check with the settings of now: a check
+    // that runs took the device before the change (review of issue 149).
+    test('a fresh check asked while a check runs waits for it, then checks again', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+
+        const first = center.check()
+        const fresh = center.check(true)
+        const results = await Promise.all([first, fresh])
+
+        expect(results).toEqual([{}, {}])
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text === 'Check started')).toHaveLength(2)
+        expect(texts.some((text) => text.includes('refused'))).toBe(false)
+    }, 60_000)
+
+    test('the end of a check tells the listeners that its progress is gone', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        // The outcome of the check comes after the end of its progress.
+        const told: { activity: string; progress: boolean; outcome: boolean }[] = []
+        center.subscribe(() => {
+            told.push({
+                activity: center.state.activity,
+                progress: center.state.progress !== undefined,
+                outcome: center.state.outcome !== undefined
+            })
+        })
+
+        await center.check()
+
+        const lastWithProgress = told.findLastIndex((one) => one.progress)
+        expect(told[lastWithProgress + 1]).toEqual({
+            activity: 'checking',
+            progress: false,
+            outcome: false
+        })
+    }, 60_000)
+
+    test('a check asked when the last one is idle again is a new check', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        let next: Promise<unknown> | undefined
+        center.subscribe(() => {
+            if (center.state.activity === 'idle' && next === undefined) {
+                next = center.check()
+            }
+        })
+
+        await center.check()
+        await next
+
+        const texts = center.state.log.map((line) => line.text)
+        expect(texts.filter((text) => text === 'Check started')).toHaveLength(2)
+    }, 60_000)
+
+    test('a check while a run holds the lock fetches nothing and says why', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await setUp(stores)
+        await mkdir(join(copy, '.git', 'vault-publish'), { recursive: true })
+        await writeFile(join(copy, '.git', 'vault-publish', 'lock'), '{"command":"plan"}\n')
+        const fetched = join(copy, '.git', 'FETCH_HEAD')
+
+        await center.check()
+
+        expect(center.state.error).toContain('a publication runs on this device')
+        expect(await Bun.file(fetched).exists()).toBe(false)
+    }, 60_000)
+
+    test('a check that another activity refuses says so in its result, and leaves the error as it was', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+
+        const pulling = center.pull()
+        const refused = await center.check()
+        await pulling
+
+        expect(refused).toEqual({ refused: 'Check refused: a pull runs already' })
+        expect(center.state.error).toBeUndefined()
+    }, 60_000)
+
+    test('a check that fails keeps the marks of the edits', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await setUp(stores)
+        await center.check()
+        center.noteChanged(NOTE)
+        await mkdir(join(copy, '.git', 'vault-publish'), { recursive: true })
+        await writeFile(join(copy, '.git', 'vault-publish', 'lock'), '{"command":"plan"}\n')
+
+        await center.check()
+
+        expect(center.state.error).toContain('a publication runs on this device')
+        expect(center.stateOf(NOTE).label).toBe('Not published (edited since the check)')
+    }, 60_000)
+
+    test('removes the lock that a stopped run left, then checks again', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center } = await setUp(stores)
+        const lock = join(copy, '.git', 'vault-publish', 'lock')
+        await mkdir(join(lock, '..'), { recursive: true })
+        await writeFile(lock, '{"command":"publish"}\n')
+        await center.check()
+        expect(center.state.error).toContain('a publication runs on this device')
+
+        await center.unlock()
+
+        expect(await Bun.file(lock).exists()).toBe(false)
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.queue?.new).toContain(NOTE)
+    }, 60_000)
+
+    test('says what is missing when the device has no settings', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores, false)
+
+        await center.check()
+
+        expect(center.state.activity).toBe('idle')
+        expect(center.state.error).toContain('in the settings')
+    }, 60_000)
+
+    test('marks a note that changed after the check', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+
+        center.noteChanged(NOTE)
+
+        expect(center.stateOf(NOTE).label).toBe('Not published (edited since the check)')
+        await center.check()
+        expect(center.stateOf(NOTE).label).toBe('Not published')
+    }, 60_000)
+})
+
+describe('the size limit of an attachment in the publication center (issue 72)', () => {
+    test('a plan logs one line for each note that it holds, with the file and its size', async () => {
+        await using stores = await makeTestStores()
+        const { center, vault } = await setUp(stores)
+        const VIDEO = 'Attachments/field-walk.mp4'
+        const SIZE = 101 * 1024 * 1024
+        await writeFile(join(vault, VIDEO), '')
+        await truncate(join(vault, VIDEO), SIZE)
+        const text = await Bun.file(join(vault, NOTE)).text()
+        await writeFile(join(vault, NOTE), `${text}\n![[field-walk.mp4]]\n`)
+        await center.check()
+
+        const planned = await planOfAgent(center, [NOTE])
+
+        expect(planned.tooLarge).toEqual([{ file: VIDEO, path: NOTE, size: SIZE }])
+        expect(center.state.log.map((line) => line.text)).toContain(
+            `Held, above the size limit of an attachment: "${NOTE}" links "${VIDEO}" (${String(SIZE)} bytes)`
+        )
+    }, 60_000)
+})

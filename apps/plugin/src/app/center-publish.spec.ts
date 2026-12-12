@@ -1,0 +1,914 @@
+import { describe, expect, spyOn, test } from 'bun:test'
+import { appendFile, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { makeTestStores } from '@dsebastien-website/testing'
+import {
+    bulkScope,
+    bulkText,
+    filterRows,
+    NO_CHOICES,
+    rowsOf,
+    setTicks,
+    SKIP_REASONS,
+    summaryOf,
+    toggleRow,
+    markUnpublish
+} from '../publishing/center.ts'
+import type { Row } from '../publishing/center.ts'
+import {
+    deployCommandOf,
+    reportOfNothing,
+    reportOfStartError,
+    reportOfRun
+} from '../publishing/deploy.ts'
+import type { PublicationCenter } from './center.ts'
+import { deployNotSetText } from './center.ts'
+import type { Destination } from './destination.ts'
+import type { Vault } from '../publishing/ports.ts'
+import {
+    NOTE,
+    SECOND,
+    PLAN,
+    git,
+    statOf,
+    setUp,
+    JOURNAL,
+    replaceNote,
+    goneText,
+    sameBytes,
+    setUpWithEditsAfterPreparation
+} from './center-test-setup.ts'
+
+// The controller of the publication center (issue 39, R67): the click on Publish: what it writes,
+// the edits and the events of Obsidian around it, the guards of the click. It runs the operations
+// of the logic on a device with a real git content store (`makeTestStores()`): a copy of the
+// fixture vault, a copy of the content store and an attachment storage made for the test. The set-
+// up is in `center-test-setup.ts`.
+
+describe('the publication center', () => {
+    test('publishes the ticked notes, reports them with their addresses, and checks again', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        expect(center.label()).toBe('Publish: 2 new')
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind).toBe('publication')
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND,
+            NOTE
+        ])
+        expect(state.report?.addresses).toEqual([
+            {
+                path: SECOND,
+                url: 'https://notes.dsebastien.net/10+Garden/Compost+basics'
+            },
+            {
+                path: NOTE,
+                url: 'https://notes.dsebastien.net/10+Garden/Frost+dates+explained'
+            }
+        ])
+        expect(state.queue?.unchanged).toEqual([SECOND, NOTE])
+        expect(state.choices).toEqual(NO_CHOICES)
+        expect(center.label()).toBe('Nothing to publish')
+    }, 60_000)
+
+    test('publishes the ticked notes when the vault changed after the check, and leaves the rest for the next publication (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        expect(center.label()).toBe('Publish: 1 new')
+        // The published note is edited after the check: the author never
+        // saw it in the lists, so it waits.
+        await writeFile(join(vault, NOTE), 'An edit after the check.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.report.updated : []).toEqual([])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(state.report?.kind === 'publication' ? state.report.skipped : []).toEqual([
+            { reason: SKIP_REASONS.changedAfterCheck, paths: [NOTE] }
+        ])
+        expect(SKIP_REASONS.changedAfterCheck).not.toMatch(/\b(plan|check|source|selection)\b/u)
+        expect(started.at(-1)).toBe('Publish: 1 new')
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain('An edit after')
+        expect(state.queue?.changed).toEqual([NOTE])
+    }, 60_000)
+
+    test('a ticked note that is gone from the vault is not published, and the message names it in plain words (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        // The note goes away after the check.
+        await rm(join(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.report).toBeUndefined()
+        expect(state.error).toBe(
+            `"${NOTE}" was not published: it is no longer in the vault. If you renamed it, tick it under its new name.`
+        )
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(state.queue?.new).not.toContain(NOTE)
+    }, 60_000)
+
+    test('a ticked note that is gone is left out, and the other ticked notes are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await rm(join(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            `"${NOTE}" was not published: it is no longer in the vault. If you renamed it, tick it under its new name.`
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+    }, 60_000)
+
+    test('the plan of the view reads the open users of guardedAttachments after the plan: an update that drops the open file', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await sameBytes(vault, center, true)
+        // The update of the other note no longer lists the same bytes.
+        const text = await readFile(join(vault, SECOND), 'utf8')
+        await writeFile(join(vault, SECOND), text.replace('\n[[two.txt]]\n', ''))
+        await center.check()
+
+        expect(center.plan()?.guardedAttachments).toEqual([NOTE])
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.report?.kind).toBe('publication')
+    }, 60_000)
+
+    test('the plan of the view reads the open users of guardedAttachments after the plan: a new note that publishes the same bytes', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await sameBytes(vault, center, false)
+        await center.check()
+        expect(center.plan()?.guardedAttachments).toEqual([NOTE])
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+
+        expect(center.plan()?.guardedAttachments).toEqual([])
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.published : []
+        ).toEqual([SECOND])
+    }, 60_000)
+
+    test('publishes a ticked changed note edited after the check with its new text, and names no skip (R140, issue 224)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        expect(center.label()).toBe('Publish: 1 update')
+        await appendFile(join(vault, NOTE), 'A paragraph written after the check.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report : undefined
+        expect(report?.report.updated).toEqual([NOTE])
+        expect(report?.skipped).toEqual([])
+        expect(report?.leftOut).toEqual([])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'A paragraph written after the check.'
+        )
+    }, 60_000)
+
+    test('lists a note that is older than the published version apart, unticked, and publishes a ticked one edited after the check with its new text (R108, issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const first = await readFile(join(vault, NOTE), 'utf8')
+        await writeFile(join(vault, NOTE), `${first}A second paragraph.\n`)
+        await center.check()
+        await center.publish()
+        // A device that lags behind still has the first text.
+        await writeFile(join(vault, NOTE), first)
+        await center.check()
+        expect(center.state.queue?.olderThanPublished).toEqual([NOTE])
+        expect(center.label()).toBe('Nothing to publish')
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        expect(center.label()).toBe('Publish: 1 update')
+        await writeFile(join(vault, NOTE), `${first}A third paragraph.\n`)
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.report?.kind === 'publication' ? center.state.report.report.updated : []
+        ).toEqual([NOTE])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain('A third paragraph.')
+    }, 60_000)
+
+    test('keeps the choices that the author made while a publication ran, and publishes them next by itself (issue 224)', async () => {
+        await using stores = await makeTestStores()
+        const { copy, center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const publishing = center.publish()
+        center.choose((queue, choices) => markUnpublish(queue, choices, SECOND))
+        await publishing
+
+        // The click published what it held; the mark of the run went out next.
+        expect(started).toEqual(['Publish: 1 new', 'Publish: 1 new', 'Publish: 1 removal'])
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
+        expect(center.label()).toBe('Nothing to publish')
+    }, 60_000)
+
+    test('a ticked new note that another note replaced is published as it is at the click (decision of the author, issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // Another note at the same path, made after the check.
+        await replaceNote(vault, center, NOTE, 'Another note at the same path\n')
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'Another note at the same path'
+        )
+    }, 60_000)
+
+    test('a ticked published note deleted after the check is left out with one plain line, and stays on the site (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        expect(center.label()).toBe('Publish: 1 new, 1 update')
+        await rm(join(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        const report = state.report?.kind === 'publication' ? state.report.report : undefined
+        expect(report?.published).toEqual([SECOND])
+        expect(report?.removed).toEqual([])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            goneText(NOTE)
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(true)
+    }, 60_000)
+
+    test('publishes a ticked new note edited after the check with its new text, with no message (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // The author, or a plugin that writes a property, edits the note.
+        await appendFile(join(vault, NOTE), 'A line written after the check.\n')
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(started).toEqual(['Publish: 1 new'])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'A line written after the check.'
+        )
+    }, 60_000)
+
+    test('a note edited between the preparation and the write is published with its text at the click, and the next check lists it changed (issue 232)', async () => {
+        await using stores = await makeTestStores()
+        const edits = { left: 0 }
+        const { copy, center, started } = await setUpWithEditsAfterPreparation(stores, edits)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        edits.left = 1
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            NOTE
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([])
+        expect(started).toEqual(['Publish: 1 new'])
+        // No scan again before the write (issue 232, item 4b): the text of the click goes.
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain(
+            'Written after the preparation.'
+        )
+        expect(state.queue?.changed).toContain(NOTE)
+    }, 60_000)
+
+    test('a ticked new note whose address is the address of another note is left out with what to do, and the others are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        // A folder that differs from a note only in letter case: one URL.
+        const rows = '10 Garden/garden plan/Rows.md'
+        await mkdir(join(vault, '10 Garden', 'garden plan'), { recursive: true })
+        await writeFile(join(vault, rows), '# Rows\n')
+        await center.check()
+        center.choose((queue, choices) =>
+            toggleRow(queue, toggleRow(queue, toggleRow(queue, choices, PLAN), rows), SECOND)
+        )
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND,
+            PLAN
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            '"10 Garden/Garden plan" and "10 Garden/garden plan" cannot both be published: they differ only in letter case or in Unicode form, and the site gives them one URL.'
+        ])
+    }, 60_000)
+
+    test('publishes a ticked new note edited after the check whose event never comes, with its new text (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await appendFile(join(vault, NOTE), 'A line written after the check.\n')
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(await Bun.file(join(copy, 'notes', NOTE)).text()).toContain(
+            'A line written after the check.'
+        )
+    }, 60_000)
+
+    test('a ticked new note that a guard refuses after its edit is left out with one plain line, and the others are published (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        const file = join(vault, NOTE)
+        await writeFile(
+            file,
+            (await readFile(file, 'utf8')).replace('ai_generated: true', 'publish_ignore: true')
+        )
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+
+        await center.publish()
+
+        const { state } = center
+        expect(state.error).toBeUndefined()
+        expect(state.report?.kind === 'publication' ? state.report.report.published : []).toEqual([
+            SECOND
+        ])
+        expect(state.report?.kind === 'publication' ? state.report.leftOut : []).toEqual([
+            `"${NOTE}" was not published: it now has the property publish_ignore.`
+        ])
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(JSON.stringify(await readdir(copy, { recursive: true }))).not.toContain('Frost')
+    }, 60_000)
+
+    test('a ticked new note that a guard refuses after its edit is not published, alone (issue 223)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, copy, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+        const file = join(vault, NOTE)
+        await writeFile(
+            file,
+            (await readFile(file, 'utf8')).replace('ai_generated: true', 'publish_ignore: true')
+        )
+
+        await center.publish()
+
+        expect(center.state.error).toBe(
+            `"${NOTE}" was not published: it now has the property publish_ignore.`
+        )
+        expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 60_000)
+
+    test('an event of a new note whose text did not change is no reason to refuse it', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // A late event of an own write of the tool, with no size and time.
+        center.noteChanged(NOTE)
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.report?.kind).toBe('publication')
+    }, 60_000)
+
+    test('the failure of a publication stays after a check, until the author closes it or the next publication starts', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // The only ticked note is deleted before the click.
+        const text = await readFile(join(vault, NOTE), 'utf8')
+        await rm(join(vault, NOTE))
+        await center.publish()
+        const failure = center.state.error
+        expect(failure).toBe(goneText(NOTE))
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.failure).toBe(failure)
+        center.closeFailure()
+        expect(center.state.failure).toBeUndefined()
+
+        await writeFile(join(vault, NOTE), text)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await rm(join(vault, NOTE))
+        await center.publish()
+        expect(center.state.failure).toBe(failure)
+        // The next publication starts with no failure.
+        await writeFile(join(vault, NOTE), text)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const publishing = center.publish()
+        expect(center.state.failure).toBeUndefined()
+        await publishing
+        expect(center.state.failure).toBeUndefined()
+        expect(center.state.report?.kind).toBe('publication')
+    }, 60_000)
+
+    test('says that a publication started only when its plan is the plan of the label', async () => {
+        await using stores = await makeTestStores()
+        const { center, started } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+
+        expect(started).toEqual(['Publish: 1 new'])
+    }, 60_000)
+
+    test('the corrections of the property after a publication are no edits, however many events they give', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+
+        // Obsidian reports the write of the property after the check, two times.
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+        expect(center.stateOf(NOTE).label).toBe('Live')
+        // An edit of the author, of the same size: its time is another one.
+        const file = join(vault, NOTE)
+        const text = await Bun.file(file).text()
+        await writeFile(file, text.replace('frost', 'Frost'))
+        const later = new Date(Date.now() + 5_000)
+        await utimes(file, later, later)
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+        expect(center.stateOf(NOTE).label).toBe('Live (edited since the check)')
+    }, 60_000)
+
+    // Obsidian reports the write of `app.vault.process` before the write
+    // returns: the event comes before the run records the write (review of
+    // issue 106). A run of an agent keeps the marks of the new notes.
+    test('an event that Obsidian reports during the write of a run is no edit', async () => {
+        await using stores = await makeTestStores()
+        const MISTAKE = '10 Garden/Carried by mistake.md'
+        const ref: { center?: PublicationCenter } = {}
+        const reporting = (vault: Vault, folder: string): Vault => ({
+            ...vault,
+            async write(path, text, before) {
+                const wrote = await vault.write(path, text, before)
+                ref.center?.noteChanged(path, await statOf(folder, path))
+                return wrote
+            },
+            forRun: () => reporting(vault.forRun(), folder)
+        })
+        const { center, vault } = await setUp(
+            stores,
+            true,
+            undefined,
+            undefined,
+            (device, folder) => ({
+                ...device,
+                vault: reporting(device.vault, folder)
+            })
+        )
+        ref.center = center
+        // A new note that carries the state property by mistake: every
+        // publication removes it.
+        await writeFile(join(vault, MISTAKE), '---\npublic_note: true\n---\nA note\n')
+        await center.check()
+        const planned = JSON.parse(
+            (await center.serve({ tool: 'plan', include: [NOTE], hold: [], remove: [], pair: [] }))
+                .output
+        ) as { id: string }
+
+        await center.serve({ tool: 'publish', plan: planned.id })
+
+        expect(center.state.report?.kind).toBe('publication')
+        expect(center.stateOf(MISTAKE).label).toBe('Not published')
+    }, 60_000)
+
+    test('an event of a note written by a run whose size and time cannot be read is an edit', async () => {
+        await using stores = await makeTestStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+
+        center.noteChanged(NOTE)
+
+        expect(center.stateOf(NOTE).label).toBe('Live (edited since the check)')
+    }, 60_000)
+})
+
+describe('the findings of the first real pass in the publication center (issue 154)', () => {
+    test('select shown and unselect shown act on every shown row of Changed, each time, and name the rows that they leave (R132)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) =>
+            setTicks(
+                queue,
+                choices,
+                rowsOf(queue, choices).new.map((row) => row.path),
+                true
+            )
+        )
+        await center.publish()
+        const moved = '10 Garden/Moved/Frost dates explained.md'
+        await mkdir(join(vault, '10 Garden', 'Moved'), { recursive: true })
+        await rm(join(vault, NOTE))
+        await writeFile(join(vault, moved), 'Another text at the new path.\n')
+        await mkdir(join(vault, JOURNAL, '..'), { recursive: true })
+        await writeFile(
+            join(vault, JOURNAL),
+            `{"from":"${NOTE}","kind":"note","time":"2031-04-02T08:00:00Z","to":"${moved}"}\n`
+        )
+        for (const path of [SECOND, PLAN]) {
+            await appendFile(join(vault, path), '\nOne more line.\n')
+        }
+        await center.check()
+        const changed = (): Row[] => {
+            const { queue, choices } = center.state
+            return queue === undefined ? [] : rowsOf(queue, choices).changed
+        }
+        const groups = (rows: readonly Row[], group: Row['group']): Row[] =>
+            rows.filter((row) => row.group === group)
+        const technical = groups(changed(), 'technical').length
+        expect(technical).toBeGreaterThan(0)
+        expect(groups(changed(), 'movedEdited').map((row) => row.path)).toEqual([moved])
+        expect(groups(changed(), 'changed').map((row) => row.path)).toEqual([SECOND, PLAN])
+        // Each use, with no filter and with a filter on, three times (R132).
+        for (const filter of [
+            { text: '', folder: '' },
+            { text: 'garden', folder: '10 Garden' },
+            // A filter that shows one technical update and hides the other ones.
+            { text: groups(changed(), 'technical')[0]?.path ?? '', folder: '' }
+        ]) {
+            for (const round of [1, 2, 3]) {
+                for (const ticked of [false, true]) {
+                    const shown = filterRows(changed(), filter)
+                    const shownTechnical = groups(shown, 'technical').length
+                    const lineBefore = !center.state.choices.holdTechnical
+                    center.choose((queue, choices) =>
+                        setTicks(
+                            queue,
+                            choices,
+                            shown.map((row) => row.path),
+                            ticked
+                        )
+                    )
+                    const after = filterRows(changed(), filter)
+                    expect({ round, ticked, edited: groups(after, 'changed') }).toEqual({
+                        round,
+                        ticked,
+                        edited: groups(after, 'changed').map((row) => ({ ...row, ticked }))
+                    })
+                    // The technical updates follow their one line (PUB-24):
+                    // "unselect shown" unticks it when one of them is shown,
+                    // "select shown" ticks it when every one of them is shown.
+                    const line = ticked
+                        ? shownTechnical === technical || lineBefore
+                        : shownTechnical === 0 && lineBefore
+                    expect({ round, ticked, line: !center.state.choices.holdTechnical }).toEqual({
+                        round,
+                        ticked,
+                        line
+                    })
+                    expect(groups(changed(), 'technical').every((row) => row.ticked === line)).toBe(
+                        true
+                    )
+                    // A moved note whose text changed waits for a tick of its
+                    // own (R67): "select shown" never ticks it.
+                    expect(groups(after, 'movedEdited').every((row) => !row.ticked)).toBe(true)
+                    if (!ticked) {
+                        expect(after.filter((row) => row.ticked)).toEqual([])
+                    }
+                }
+            }
+        }
+        // With no filter, "unselect shown" leaves nothing selected, the
+        // technical updates and a ticked moved note included.
+        center.choose((queue, choices) => toggleRow(queue, choices, moved))
+        expect(groups(changed(), 'movedEdited').every((row) => row.ticked)).toBe(true)
+        center.choose((queue, choices) =>
+            setTicks(
+                queue,
+                choices,
+                changed().map((row) => row.path),
+                false
+            )
+        )
+        expect(summaryOf(changed(), changed()).selected).toBe(0)
+        expect(bulkText(bulkScope(changed(), changed()))).toBe(
+            'Select shown leaves 1 note that needs a tick of its own.'
+        )
+        center.choose((queue, choices) =>
+            setTicks(
+                queue,
+                choices,
+                changed().map((row) => row.path),
+                true
+            )
+        )
+        expect(summaryOf(changed(), changed()).selected).toBe(2 + technical)
+    }, 120_000)
+
+    test('a deploy that is not set on this device is a state with what to set, and a failure stays a failure', () => {
+        const kind = { push: 'ok', takedown: false } as const
+        const settings = {
+            siteCode: '',
+            target: '',
+            envFile: '',
+            bun: '',
+            contentStore: '/stores/copy',
+            attachments: '/stores/attachments'
+        }
+        const notSet = deployCommandOf(settings, false, false)
+        const relative = deployCommandOf(
+            { ...settings, siteCode: 'site', target: '/private/target.json' },
+            false,
+            false
+        )
+        if (!('error' in notSet) || !('error' in relative)) {
+            throw new Error('both settings deploy nothing')
+        }
+        expect(deployNotSetText(reportOfNothing(notSet.error, kind))).toBe(
+            'No deployment is set on this device, so nothing was deployed: the notes are in the content store, and the site shows them after the next deploy. To deploy after each publication, set the folder of the site code and the target file of the deployment in the settings of Vault Publish, section "Deploy after a push".'
+        )
+        expect(deployNotSetText(reportOfNothing(relative.error, kind))).toBeUndefined()
+        expect(deployNotSetText(reportOfStartError('bun was not found', kind))).toBeUndefined()
+        expect(deployNotSetText(reportOfRun(1, 'it broke', kind))).toBeUndefined()
+        // A takedown that deployed nothing leaves its pages live: an error, with its own text.
+        const takedown = reportOfNothing(notSet.error, { push: 'ok', takedown: true })
+        expect(deployNotSetText(takedown)).toBeUndefined()
+        expect(takedown.error).toBe(notSet.error)
+        // A deployment that is set but misses another part is an error, as
+        // the line of the destination says.
+        const deployment = { ...settings, siteCode: '/deploy/site', target: '/private/t.json' }
+        const partial = deployCommandOf({ ...deployment, attachments: '' }, false, false)
+        if (!('error' in partial)) {
+            throw new Error('a missing attachment storage deploys nothing')
+        }
+        expect(deployNotSetText(reportOfNothing(partial.error, kind))).toBeUndefined()
+        // The folder of the site code is missing with another part: no deployment is set.
+        const both = deployCommandOf({ ...settings, attachments: '' }, false, false)
+        if (!('error' in both)) {
+            throw new Error('both settings deploy nothing')
+        }
+        expect(deployNotSetText(reportOfNothing(both.error, kind))).toContain(
+            'set the folder of the site code, the target file of the deployment and the attachment storage in the settings'
+        )
+    })
+
+    test('the text of the Rust program for a deploy that is not set is the one that the rule reads', async () => {
+        const source = await readFile(
+            join(import.meta.dir, '..', '..', '..', '..', 'cli', 'tests', 'deploy.rs'),
+            'utf8'
+        )
+        const texts = [...source.matchAll(/"(nothing was deployed: [^"]* not set \([^"]*\))"/gu)]
+            .map((found) => found[1])
+            .filter((text): text is string => text !== undefined)
+        expect(texts.length).toBeGreaterThan(0)
+        const kind = { push: 'ok', takedown: false } as const
+        for (const text of texts) {
+            expect({ text, state: deployNotSetText(reportOfNothing(text, kind)) }).toEqual({
+                text,
+                state: expect.stringContaining('No deployment is set on this device') as string
+            })
+        }
+        // The same text as the logic of the plugin, for the same settings.
+        const made = deployCommandOf(
+            {
+                siteCode: '',
+                target: '/private/t.json',
+                envFile: '',
+                bun: '',
+                contentStore: '/stores/copy',
+                attachments: '/stores/attachments'
+            },
+            false,
+            false
+        )
+        expect('error' in made ? made.error : undefined).toBe(texts[0])
+    })
+
+    test('the publication report says why each skipped note stays as it is live', async () => {
+        await using stores = await makeTestStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await center.publish()
+        for (const path of [NOTE, SECOND]) {
+            await appendFile(join(vault, path), '\nOne more line.\n')
+        }
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        expect(center.label()).toBe('Publish: 1 update')
+
+        await center.publish()
+
+        const { report } = center.state
+        expect(report?.kind === 'publication' ? report.report.skipped : []).toEqual([SECOND])
+        expect(report?.kind === 'publication' ? report.skipped : []).toEqual([
+            { reason: 'not ticked: you unticked it', paths: [SECOND] }
+        ])
+    }, 60_000)
+
+    test('a publication reads where it goes at its click, and the report names it', async () => {
+        await using stores = await makeTestStores()
+        let host = 'first.example.org'
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            destination: () =>
+                Promise.resolve({
+                    copy: '/stores/copy',
+                    origin: 'https://git.example.org/store.git',
+                    deploy: { kind: 'host', host }
+                })
+        })
+        await center.check()
+        expect(center.state.destination?.deploy).toEqual({
+            kind: 'host',
+            host: 'first.example.org'
+        })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        host = 'second.example.org'
+        await center.publish()
+
+        const { report } = center.state
+        expect(report?.kind === 'publication' ? report.destination?.deploy : undefined).toEqual({
+            kind: 'host',
+            host: 'second.example.org'
+        })
+    }, 60_000)
+
+    test('each check reads where a publication goes, and keeps the last one when it cannot', async () => {
+        await using stores = await makeTestStores()
+        const where: Destination[] = [
+            {
+                copy: '/stores/copy',
+                origin: 'https://git.example.org/store.git',
+                deploy: { kind: 'none' }
+            },
+            {
+                copy: '/stores/copy',
+                origin: 'https://git.example.org/store.git',
+                deploy: { kind: 'host', host: 'notes.example.org' }
+            }
+        ]
+        let asked = 0
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            destination: () => {
+                const found = where[asked]
+                asked += 1
+                return found === undefined
+                    ? Promise.reject(new Error('the settings cannot be read'))
+                    : Promise.resolve(found)
+            }
+        })
+        expect(center.state.destination).toBeUndefined()
+
+        await center.check()
+        expect(center.state.destination).toEqual(where[0])
+        await center.check()
+        expect(center.state.destination).toEqual(where[1])
+        await center.check()
+        expect(center.state.destination).toEqual(where[1])
+        expect(asked).toBe(3)
+    }, 60_000)
+})
+
+describe('the push is the conditional write of a click (issue 232, item 4b)', () => {
+    test('a ticked note that gets the ignore property between the preparation and the write is not published (rule 4)', async () => {
+        await using stores = await makeTestStores()
+        let vaultFolder = ''
+        const { vault, copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
+            // The author adds the ignore property while the click prepares.
+            started: () => {
+                const file = join(vaultFolder, NOTE)
+                const text = readFileSync(file, 'utf8')
+                writeFileSync(file, text.replace('---\n', '---\npublish_ignore: true\n'))
+            }
+        })
+        vaultFolder = vault
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.publish()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(
+            await git('--git-dir', stores.contentStore, 'ls-tree', '-r', '--name-only', 'main')
+        ).not.toContain(NOTE)
+        expect(center.state.error).toBeDefined()
+    }, 120_000)
+
+    test('a ticked note moved into a folder of the deny list between the preparation and the write is not published (rule 4)', async () => {
+        await using stores = await makeTestStores()
+        let vaultFolder = ''
+        const { vault, copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
+            // The author moves the note under a guard while the click prepares.
+            started: () => {
+                mkdirSync(join(vaultFolder, '90 Locked Shed'), { recursive: true })
+                renameSync(
+                    join(vaultFolder, NOTE),
+                    join(vaultFolder, '90 Locked Shed', 'Frost dates explained.md')
+                )
+            }
+        })
+        vaultFolder = vault
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.publish()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(
+            await git('--git-dir', stores.contentStore, 'ls-tree', '-r', '--name-only', 'main')
+        ).not.toContain('Frost dates explained')
+        expect(center.state.error).toBeDefined()
+    }, 120_000)
+})
