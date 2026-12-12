@@ -34,7 +34,9 @@ export const LOCAL_DURATIONS = '.cache/test-durations.json'
  */
 export const SERIAL: Readonly<Record<string, string>> = {
     'apps/site/src/takedown-site.spec.ts':
-        'reads the default cache of the builds of the site (node_modules/.astro)'
+        'reads the default cache of the builds of the site (node_modules/.astro)',
+    'apps/site/src/page-budgets.spec.ts':
+        'its build of the budget sample passes its limit of 300 s next to other files'
 }
 
 /** A run of the tests, as the arguments ask for it. */

@@ -92,7 +92,8 @@ describe('the serial group', () => {
         expect(command?.slice(0, 3)).toEqual(['bun', 'test', '--isolate'])
         expect(command).toContain('--update-timings')
         expect(command).toContain('--shard=1/4')
-        expect(command?.slice(-2)).toEqual(['--bail', `./${SERIAL_FILE}`])
+        const files = Object.keys(SERIAL).map((file) => `./${file}`)
+        expect(command?.slice(-files.length - 1)).toEqual(['--bail', ...files])
     })
 
     test('runs when a path of the run holds its file, and alone when the run names only it', () => {
