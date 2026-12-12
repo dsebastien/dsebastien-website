@@ -1,6 +1,6 @@
 import { constants } from 'node:fs'
 import type { Dirent } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eachInPool } from '../../../apps/plugin/src/publishing/pool.ts'
@@ -110,15 +110,61 @@ function runs(pid: number): boolean {
 export async function templateFolder(): Promise<string> {
     templates ??= (async () => {
         await mkdir(CACHE, { recursive: true })
-        for (const name of await readdir(CACHE)) {
-            const pid = /^template-(\d+)-/u.exec(name)?.[1]
-            if (pid !== undefined && !runs(Number(pid))) {
-                await rm(join(CACHE, name), { recursive: true, force: true })
-            }
-        }
+        await removeEndedTemplates(CACHE)
         return await mkdtemp(join(CACHE, `template-${String(process.pid)}-`))
     })()
     return await templates
+}
+
+/** The file operations of `removeEndedTemplates()`: a test gives its own. */
+export interface TemplateFiles {
+    readonly rename: (from: string, to: string) => Promise<void>
+    readonly remove: (path: string) => Promise<void>
+}
+
+const TEMPLATE_FILES: TemplateFiles = {
+    rename,
+    remove: (path) => rm(path, { recursive: true, force: true })
+}
+
+/**
+ * Removes the template folders of a folder whose processes ended. The test
+ * processes start at the same time and find the same folders: a process
+ * first takes a folder by a rename to a name of its own (only one rename of
+ * a folder succeeds), then removes it. A folder that another process took or
+ * removed first is no error; any other error fails. The new name is a
+ * template of this process: when it ends before the removal, a later run
+ * removes the folder.
+ */
+export async function removeEndedTemplates(
+    folder: string,
+    options: { readonly runs?: (pid: number) => boolean; readonly files?: TemplateFiles } = {}
+): Promise<void> {
+    const running = options.runs ?? runs
+    const files = options.files ?? TEMPLATE_FILES
+    for (const name of await readdir(folder)) {
+        const pid = /^template-(\d+)-/u.exec(name)?.[1]
+        if (pid === undefined || running(Number(pid))) continue
+        const taken = join(folder, `template-${String(process.pid)}-removal-${name}`)
+        try {
+            await files.rename(join(folder, name), taken)
+        } catch (error) {
+            if (await gone(join(folder, name))) continue
+            throw error
+        }
+        await files.remove(taken)
+    }
+}
+
+/** True when a path no longer exists. */
+async function gone(path: string): Promise<boolean> {
+    try {
+        await stat(path)
+        return false
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+        throw error
+    }
 }
 
 /** The empty content store that `makeTestStores()` copies, made once by `git init`. */

@@ -1,8 +1,16 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { copyFolder, gitEnvironment, makeTestStores, rejectionOf } from './test-stores.ts'
+import {
+    CACHE,
+    copyFolder,
+    gitEnvironment,
+    makeTestStores,
+    rejectionOf,
+    removeEndedTemplates,
+    type TemplateFiles
+} from './test-stores.ts'
 
 // Acceptance criterion 3 of issue 17: a test helper makes an empty content
 // store and an attachment storage for one test and removes them after it.
@@ -129,6 +137,87 @@ describe('stores of a test', () => {
             join(stores.root, 'note.md')
         )
         expect(ignored.exitCode).toBe(0)
+    })
+})
+
+// The template folders of the processes that ended (`templateFolder()`): the
+// test processes start at the same time, and two of them found the same
+// folder; on Windows the second removal failed (EPERM) and stopped a test.
+describe('removal of the templates of ended processes', () => {
+    /** The process ids of the invented templates: no process of the test runs with them. */
+    const ENDED = 4_000_001
+    const RUNNING = 4_000_002
+    const runs = (pid: number): boolean => pid === RUNNING
+
+    /** A folder with the template of an ended process, with nested files, and one of a running process. */
+    async function templates(): Promise<string> {
+        await mkdir(CACHE, { recursive: true })
+        const folder = await mkdtemp(join(CACHE, 'templates-spec-'))
+        for (let at = 0; at < 20; at += 1) {
+            const inside = join(folder, `template-${String(ENDED)}-a`, `part-${String(at)}`)
+            await mkdir(inside, { recursive: true })
+            for (let file = 0; file < 20; file += 1) {
+                await writeFile(join(inside, `file-${String(file)}.txt`), 'x'.repeat(1000))
+            }
+        }
+        await mkdir(join(folder, `template-${String(RUNNING)}-b`))
+        return folder
+    }
+
+    /** File operations where another process removes the template first, as a removal fails on Windows then. */
+    function anotherProcessFirst(error: string): TemplateFiles {
+        const gone = async (path: string): Promise<never> => {
+            await rm(path, { recursive: true, force: true })
+            throw Object.assign(new Error(`${error}: ${path}`), { code: error })
+        }
+        return { rename: (from) => gone(from), remove: (path) => gone(path) }
+    }
+
+    test('a removal that another process did at the same time is no error', async () => {
+        const folder = await templates()
+        try {
+            for (const error of ['EPERM', 'ENOENT']) {
+                await mkdir(join(folder, `template-${String(ENDED)}-a`), { recursive: true })
+                await removeEndedTemplates(folder, { runs, files: anotherProcessFirst(error) })
+                expect(await readdir(folder)).toEqual([`template-${String(RUNNING)}-b`])
+            }
+        } finally {
+            await rm(folder, { recursive: true, force: true })
+        }
+    })
+
+    test('two removals of the same template at once both end, and leave the running one', async () => {
+        const folder = await templates()
+        try {
+            await Promise.all([
+                removeEndedTemplates(folder, { runs }),
+                removeEndedTemplates(folder, { runs }),
+                removeEndedTemplates(folder, { runs })
+            ])
+            expect(await readdir(folder)).toEqual([`template-${String(RUNNING)}-b`])
+        } finally {
+            await rm(folder, { recursive: true, force: true })
+        }
+    })
+
+    test('any other error of a removal still fails', async () => {
+        const folder = await templates()
+        const denied = (): Promise<never> =>
+            Promise.reject(
+                Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+            )
+        try {
+            expect(
+                await rejectionOf(
+                    removeEndedTemplates(folder, {
+                        runs,
+                        files: { rename: denied, remove: denied }
+                    })
+                )
+            ).toContain('EACCES')
+        } finally {
+            await rm(folder, { recursive: true, force: true })
+        }
     })
 })
 
