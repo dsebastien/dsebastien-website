@@ -810,7 +810,7 @@ export class PublicationCenterView extends ItemView {
                     this.host.confirmUnlock()
                 })
             }
-            const head = ways.confirmState
+            const head = ways.confirmState ?? state.confirmHead
             if (head !== undefined) {
                 const confirm = this.#message.createEl('button', {
                     text: 'Confirm this state…'

@@ -1128,3 +1128,29 @@ describe('the tree of folders of the lists (issue 235)', () => {
         expect(list?.nextElementSibling).toBe(more)
     })
 })
+
+describe('the confirmation of a state that the tool did not seal (rules 21 and 23)', () => {
+    test('a plain line with no commit still has the button of the confirmation, for the commit of the state', async () => {
+        const head = 'a1'.repeat(20)
+        const center = new FakeCenter({
+            error: 'The site holds changes that this vault did not publish or confirm.',
+            confirmHead: head
+        })
+        const asked: string[] = []
+        const view = new PublicationCenterView({} as never, {
+            ...hostOf(center),
+            confirmState: (confirmed) => {
+                asked.push(confirmed)
+            }
+        })
+        await view.onOpen()
+
+        const button = [...document.querySelectorAll('button')].find(
+            (one) => one.textContent === 'Confirm this state…'
+        )
+        button?.click()
+
+        expect(button).toBeDefined()
+        expect(asked).toEqual([head])
+    })
+})

@@ -89,6 +89,7 @@ import type {
     ProgressListener,
     PublicationQueue
 } from '../publishing/queue.ts'
+import { SealDiffers } from '../publishing/seal.ts'
 import type { ConfigurationFolders } from '../publishing/seal.ts'
 import {
     changeStoreSetting,
@@ -615,6 +616,13 @@ export interface CenterState {
     /** The message of the last failure, until the next activity. */
     readonly error?: string
     /**
+     * The commit that the author can confirm, when the failure is a state of
+     * the content store that the tool did not seal (R104, rule 21): its
+     * plain line names no commit (rule 23), and the view offers the
+     * confirmation from it.
+     */
+    readonly confirmHead?: string
+    /**
      * The line of the note types that are not ready (issue 219): Obsidian
      * still indexed the notes after every retry of a check. The plugin checks
      * again by itself, and the line goes at the end of a check that succeeds.
@@ -814,6 +822,26 @@ export const FALLBACK: Record<FailedStep['kind'], string> = {
     after: 'The work is done, but the check after it did not finish. Click Refresh to see the lists again.'
 }
 
+/**
+ * The plain line of a state of the content store that the tool did not seal
+ * (R104, rules 21 and 23): a try again cannot succeed, so it says what to do.
+ * The console keeps the difference, and the view the button.
+ */
+export const NOT_SEALED =
+    'The site holds changes that this vault did not publish or confirm (another key, or a change outside the tool). Nothing was changed. The console of Obsidian lists them: if you made or accept them, click Confirm this state; else take them back in the content store.'
+
+/** The state of the content store that a failure asks the author to confirm, for `confirmHead` of the state. */
+function confirmHeadOf(error: unknown): { confirmHead?: string } {
+    const seen = new Set<unknown>()
+    for (let at: unknown = error; at instanceof Error && !seen.has(at); at = at.cause) {
+        if (at instanceof SealDiffers) {
+            return { confirmHead: at.difference.head }
+        }
+        seen.add(at)
+    }
+    return {}
+}
+
 /** The plain line of a pull that failed with a technical message (rule 23, issue 224). */
 export const PULL_FAILED =
     'The copy of the content store could not be brought up to date. Try again; the console of Obsidian shows the details.'
@@ -824,6 +852,13 @@ export const PULL_FAILED =
  * too (issue 224).
  */
 function plainOf(error: unknown, step: FailedStep, long = false): { text: string; busy: boolean } {
+    if (error instanceof Error && confirmHeadOf(error).confirmHead !== undefined) {
+        if (!warned.has(error)) {
+            warned.add(error)
+            console.warn(`Vault Publish: ${error.message}`)
+        }
+        return { text: NOT_SEALED, busy: false }
+    }
     const plain = starterKitText(error, step, long) ?? pushNotKnownText(error)
     if (plain === undefined) {
         const text = error instanceof Error ? error.message : String(error)
@@ -2835,7 +2870,7 @@ export class PublicationCenter {
         // A background check keeps the error of an earlier run (issue 219).
         const background = this.#quiet && activity === 'checking'
         if (activity !== 'answering' && activity !== 'refreshing the lists' && !background) {
-            const { error: _old, failure: kept, ...rest } = this.#state
+            const { error: _old, confirmHead: _head, failure: kept, ...rest } = this.#state
             this.#state = pushes || kept === undefined ? rest : { ...rest, failure: kept }
         }
         this.#set({ activity: activity })
@@ -2895,8 +2930,13 @@ export class PublicationCenter {
                             this.#log(`${name} failed: ${failure}`)
                             this.#set(
                                 pushes
-                                    ? { error: failure, failure, attention: true }
-                                    : { error: failure }
+                                    ? {
+                                          error: failure,
+                                          ...confirmHeadOf(error),
+                                          failure,
+                                          attention: true
+                                      }
+                                    : { error: failure, ...confirmHeadOf(error) }
                             )
                             // The lists refresh by themselves meanwhile.
                             if (plain.busy) {
@@ -2938,7 +2978,7 @@ export class PublicationCenter {
                             this.#log(`Check failed: ${plain.text}`)
                             failure ??= plain.text
                             if (this.#state.error === undefined) {
-                                this.#set({ error: plain.text })
+                                this.#set({ error: plain.text, ...confirmHeadOf(error) })
                             }
                         }
                     } finally {
@@ -4008,7 +4048,7 @@ export class PublicationCenter {
         const before = this.#refreshTakedown
         const run = (async () => {
             await before
-            const { error: _old, failure: _kept, ...rest } = this.#state
+            const { error: _old, confirmHead: _head, failure: _kept, ...rest } = this.#state
             this.#state = rest
             this.#log('Takedown started while the lists are refreshed')
             // The takedown can write the state property, and the refresh that
@@ -4020,7 +4060,7 @@ export class PublicationCenter {
             } catch (error) {
                 const failure = messageOf(error, { kind: 'change' })
                 this.#log(`Takedown failed: ${failure}`)
-                this.#set({ error: failure, failure })
+                this.#set({ error: failure, ...confirmHeadOf(error), failure })
             }
             const marks = new Set(this.#changed)
             try {

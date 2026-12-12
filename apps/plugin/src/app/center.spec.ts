@@ -97,6 +97,7 @@ import {
     NOT_READY_RETRY,
     PublicationCenter,
     STALE_LISTS,
+    NOT_SEALED,
     STORE_MOVED,
     CANCEL_TOO_LATE,
     FALLBACK,
@@ -7838,6 +7839,29 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         expect(center.state.error).toBeDefined()
         expect(center.state.report).toBeUndefined()
         expect(warnings.some((text) => text.includes(`confirm-state --head ${theirs}`))).toBe(true)
+        // A plain line that says what to do, and the button of the confirmation (rules 21 and 23).
+        expect(center.state.error).toBe(NOT_SEALED)
+        expect(center.state.confirmHead).toBe(theirs)
+    }, 120_000)
+
+    test('a check of a state that the tool did not seal gives a plain line and the button of the confirmation (rules 21 and 23)', async () => {
+        await using stores = await makeTestStores()
+        // Under another key, no commit of the store has a valid seal (R104).
+        const { center, copy } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            seal: { environment: () => '6f'.repeat(32), envFile: () => Promise.resolve(undefined) }
+        }))
+        const head = await git('-C', copy, 'rev-parse', 'HEAD')
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.check()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(center.state.error).toBe(NOT_SEALED)
+        expect(center.state.confirmHead).toBe(head)
     }, 120_000)
 
     test('the copy moves to the head whose seal the click checked, not to a head that came after the check (S3)', async () => {
