@@ -9,7 +9,12 @@ import type { CenterState, PublicationCenter, Report } from './center.ts'
 import { NOT_COPIED } from './copy.ts'
 import { Measures } from './measures.ts'
 import { LIST_LAYOUT_KEY } from './settings.ts'
-import type { PublicationCenterView as View } from './view.ts'
+import type {
+    confirmExclusion as ConfirmExclusion,
+    NeverPublishedModal as NeverModal,
+    PublicationCenterView as View
+} from './view.ts'
+import type { ExclusionAction, ExclusionReview } from './center.ts'
 
 // The text of the report of a run (issue 196):
 // a Copy button copies the text that the view shows, as plain text, and a
@@ -264,6 +269,8 @@ class Modal {
 }
 
 let PublicationCenterView: typeof View
+let confirmExclusion: typeof ConfirmExclusion
+let NeverPublishedModal: typeof NeverModal
 
 beforeAll(async () => {
     await mock.module('obsidian', () => ({
@@ -276,7 +283,7 @@ beforeAll(async () => {
         Setting: Unused,
         setIcon: () => undefined
     }))
-    ;({ PublicationCenterView } = await import('./view.ts'))
+    ;({ PublicationCenterView, confirmExclusion, NeverPublishedModal } = await import('./view.ts'))
 })
 
 /** What a test writes into the clipboard, and whether the clipboard refuses. */
@@ -382,6 +389,9 @@ class FakeCenter {
     rowsInProgress(): { removing: Set<string>; publishing: Set<string>; failed: Set<string> } {
         return { removing: new Set(), publishing: new Set(), failed: new Set() }
     }
+    denyChoices(): never[] {
+        return []
+    }
     filterChoice(): undefined {
         return undefined
     }
@@ -424,6 +434,35 @@ class FakeCenter {
     reviewSetting(request: { action: string; path: string }): Promise<undefined> {
         this.reviewed.push(request)
         return Promise.resolve(undefined)
+    }
+    /** The exclusions of notes that the dialogs asked: the review, then the apply (issue 225). */
+    readonly excluded: { action: string; paths: readonly string[] }[] = []
+    readonly applied: ExclusionReview[] = []
+    /** The published notes that the next review reports. */
+    published: readonly string[] = []
+    reviewExclusion(
+        action: ExclusionAction,
+        paths: readonly string[]
+    ): Promise<ExclusionReview | undefined> {
+        this.excluded.push({ action, paths })
+        return Promise.resolve({
+            action,
+            published: this.published,
+            reviews: paths.map((path) => ({
+                action,
+                path,
+                removes: this.published.filter((one) => one === path),
+                affects: [],
+                opens: [],
+                candidates: 0,
+                inside: [],
+                linkingCandidates: []
+            }))
+        })
+    }
+    applyExclusion(review: ExclusionReview): Promise<void> {
+        this.applied.push(review)
+        return Promise.resolve()
     }
     /** A new state, as the controller sets one: the view renders at the next frame. */
     set(change: Partial<CenterState>): void {
@@ -1613,5 +1652,138 @@ describe('the confirmation of a state that the tool did not seal (rules 21 and 2
 
         expect(button).toBeDefined()
         expect(asked).toEqual([head])
+    })
+})
+
+describe('never publish a note or a canvas (issue 225)', () => {
+    const openMenu = (path: string): void => {
+        const found = document.querySelector(`.vault-publish-row[data-path="${path}"]`)
+        const more = found?.querySelector<HTMLElement>('.vault-publish-more')
+        if (more === null || more === undefined) {
+            throw new Error(`no row ${path}: ${shownLines().join(' | ')}`)
+        }
+        more.click()
+    }
+    const buttonOf = (text: string): HTMLElement | undefined =>
+        Array.from(openedModal?.contentEl.querySelectorAll<HTMLElement>('button') ?? []).find(
+            (button) => button.textContent === text
+        )
+
+    test('the menu of a new note excludes it at once, with no dialog, as the menu of a canvas does', async () => {
+        const queue = queueOf({ new: ['Garden/Alpha.md', 'Boards/One.canvas'] })
+        const { center } = await openView({ queue })
+        listTab('New').click()
+
+        openMenu('Garden/Alpha.md')
+        shownMenu?.find((item) => item.title === 'Never publish this note')?.click()
+        await settled()
+        openMenu('Boards/One.canvas')
+        shownMenu?.find((item) => item.title === 'Never publish this canvas')?.click()
+        await settled()
+
+        expect(center.excluded).toEqual([
+            { action: 'ignore', paths: ['Garden/Alpha.md'] },
+            { action: 'ignore', paths: ['Boards/One.canvas'] }
+        ])
+        expect(openedModal).toBeUndefined()
+        expect(center.applied.map((one) => one.reviews[0]?.path)).toEqual([
+            'Garden/Alpha.md',
+            'Boards/One.canvas'
+        ])
+    })
+
+    test('a published note shows its review first: it leaves at the next publication, and Cancel changes nothing', async () => {
+        const queue = queueOf({ unchanged: ['Barn/Hay.md'] })
+        const { center } = await openView({ queue })
+        center.published = ['Barn/Hay.md']
+        listTab('Unchanged').click()
+        one('.vault-publish-folder[data-folder="Barn"] .vault-publish-folder-name').click()
+
+        openMenu('Barn/Hay.md')
+        shownMenu?.find((item) => item.title === 'Never publish this note')?.click()
+        await settled()
+
+        expect(openedModal?.title).toBe('Never publish 1 note?')
+        expect(openedModal?.contentEl.textContent).toContain(
+            'leaves the site at the next publication. Nothing leaves before you click Publish.'
+        )
+        expect(openedModal?.contentEl.textContent).toContain('Barn/Hay.md')
+        buttonOf('Cancel')?.click()
+        await settled()
+        expect(center.applied).toEqual([])
+
+        openMenu('Barn/Hay.md')
+        shownMenu?.find((item) => item.title === 'Never publish this note')?.click()
+        await settled()
+        buttonOf('Never publish 1 note')?.click()
+        await settled()
+        expect(center.applied).toHaveLength(1)
+    })
+
+    test('a batch lists only the published notes, a few first and "and N more", with one confirmation', async () => {
+        const center = new FakeCenter({ queue: queueOf({}) })
+        const published = Array.from(
+            { length: 10 },
+            (_, index) => `Garden/Note ${String(index)}.md`
+        )
+        center.published = published
+        const paths = [...published, 'Garden/New one.md']
+
+        const done = confirmExclusion(
+            {} as never,
+            center as unknown as PublicationCenter,
+            'ignore',
+            paths
+        )
+        await settled()
+
+        expect(openedModal?.title).toBe('Never publish 11 notes?')
+        const lines = Array.from(
+            openedModal?.contentEl.querySelectorAll(
+                '.vault-publish-dialog-list .vault-publish-name'
+            ) ?? []
+        ).map((line) => line.textContent)
+        expect(lines).toEqual(published.slice(0, 8))
+        expect(openedModal?.contentEl.textContent).toContain('and 2 more')
+        expect(openedModal?.contentEl.textContent).toContain('10 of them are published')
+        expect(center.applied).toEqual([])
+        buttonOf('Never publish 11 notes')?.click()
+        await done
+        expect(center.applied).toHaveLength(1)
+    })
+
+    test('an excluded note shows the lock, and its menu publishes it again', async () => {
+        const queue = queueOf({ toRemove: ['Garden/Gone.md'] })
+        const { center } = await openView({ queue, ignored: new Set(['Garden/Gone.md']) })
+        listTab('To remove').click()
+
+        const row = one('.vault-publish-row[data-path="Garden/Gone.md"]')
+        expect(row.querySelector('.vault-publish-excluded-mark')).not.toBeNull()
+        openMenu('Garden/Gone.md')
+        shownMenu?.find((item) => item.title === 'Publish this note again')?.click()
+        await settled()
+
+        expect(center.excluded).toEqual([{ action: 'unignore', paths: ['Garden/Gone.md'] }])
+    })
+
+    test('the dialog of the never published notes lists them with Publish again', async () => {
+        const center = new FakeCenter({
+            ignored: new Set(['Garden/Gone.md', 'Boards/One.canvas']),
+            settings: { denyList: [], noindexFolders: [], ignoredPaths: ['Boards/One.canvas'] }
+        })
+
+        new NeverPublishedModal({} as never, center as unknown as PublicationCenter).open()
+
+        expect(openedModal?.title).toBe('Notes and canvases that are never published')
+        const names = Array.from(
+            openedModal?.contentEl.querySelectorAll('.vault-publish-name') ?? []
+        )
+        expect(names.map((name) => name.textContent)).toEqual([
+            'Boards/One.canvas',
+            'Garden/Gone.md'
+        ])
+        buttonOf('Publish again')?.click()
+        await settled()
+        expect(center.excluded).toEqual([{ action: 'unignore', paths: ['Boards/One.canvas'] }])
     })
 })

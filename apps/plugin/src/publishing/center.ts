@@ -409,6 +409,8 @@ export interface Row {
     readonly problem?: string
     /** True while the work of an action of the author on the row runs: its small mark (issue 224). */
     readonly inProgress?: true
+    /** True when the author excluded the note or the canvas (the property `publish_ignore`, or the ignored paths): its lock mark (issue 225). */
+    readonly excluded?: true
 }
 
 function row(path: string, group: RowGroup, ticked: boolean, locked = false): Row {
@@ -416,7 +418,11 @@ function row(path: string, group: RowGroup, ticked: boolean, locked = false): Ro
 }
 
 /** The rows of the lists of the view. Each group is sorted by path. */
-export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Row[]> {
+export function rowsOf(
+    queue: QueueLists,
+    choices: Choices,
+    ignored: ReadonlySet<string> = new Set()
+): Record<ViewList, Row[]> {
     const selection = selectionOf(queue, choices)
     const include = new Set(selection.include)
     const hold = new Set(selection.hold)
@@ -446,7 +452,8 @@ export function rowsOf(queue: QueueLists, choices: Choices): Record<ViewList, Ro
     }
     function markOf(one: Row): Row {
         const problem = choices.blocked?.get(one.path)
-        const marked: Row = removals.has(one.path) ? { ...one, removal: true } : one
+        const removed: Row = removals.has(one.path) ? { ...one, removal: true } : one
+        const marked: Row = ignored.has(one.path) ? { ...removed, excluded: true } : removed
         return problem === undefined || !one.checkable
             ? marked
             : { ...marked, ticked: false, locked: true, problem }

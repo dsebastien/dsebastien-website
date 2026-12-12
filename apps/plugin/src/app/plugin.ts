@@ -9,9 +9,10 @@ import {
     PluginSettingTab,
     Setting,
     setIcon,
+    TFile,
     TFolder
 } from 'obsidian'
-import type { App, TAbstractFile, TFile, WorkspaceLeaf } from 'obsidian'
+import type { App, Menu, TAbstractFile, WorkspaceLeaf } from 'obsidian'
 import { folderRemovals, removalsOf, setRemovals, toggleRemoval } from '../publishing/center.ts'
 import { folderKeepTitle, folderRemovalTitle } from '../publishing/folder-tree.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
@@ -34,6 +35,7 @@ import {
     DEPLOY_FAILED,
     deployNotSetText,
     deployText,
+    exclusionTitle,
     folderMenuTitle,
     PublicationCenter
 } from './center.ts'
@@ -71,7 +73,15 @@ import type { DeviceSettings } from './settings.ts'
 import { serializerLists } from './serializer.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
-import { confirmFolderRemoval, confirmSetting, PublicationCenterView, VIEW_TYPE } from './view.ts'
+import { excludedByProperties } from './properties.ts'
+import {
+    confirmExclusion,
+    confirmFolderRemoval,
+    confirmSetting,
+    NeverPublishedModal,
+    PublicationCenterView,
+    VIEW_TYPE
+} from './view.ts'
 
 /**
  * The Obsidian plugin of the publishing tool.
@@ -351,6 +361,11 @@ export class VaultPublishPlugin extends Plugin {
         // content store (R114).
         this.registerEvent(
             this.app.workspace.on('file-menu', (menu, file) => {
+                // A note or a canvas, in the file explorer or a tab (issue 225).
+                if (file instanceof TFile) {
+                    this.#exclusionItem(menu, [file])
+                    return
+                }
                 if (!(file instanceof TFolder)) {
                     return
                 }
@@ -399,6 +414,15 @@ export class VaultPublishPlugin extends Plugin {
                             })
                     )
                 }
+            })
+        )
+        // Several selected notes and canvases: one item for the batch (issue 225).
+        this.registerEvent(
+            this.app.workspace.on('files-menu', (menu, files) => {
+                this.#exclusionItem(
+                    menu,
+                    files.filter((file): file is TFile => file instanceof TFile)
+                )
             })
         )
         this.registerView(
@@ -558,6 +582,42 @@ export class VaultPublishPlugin extends Plugin {
         return path === undefined ? undefined : vaultPathOf(path, this.center.state.obsidianNames)
     }
 
+    /** True when a guard of the author excludes the note or the canvas of Obsidian (issue 225): the properties of a note as Obsidian holds them, the ignored paths for a canvas. */
+    #isExcluded(file: TFile): boolean {
+        if (isCanvasFile(file.path)) {
+            return this.center.isExcluded(this.#eventPath(file.path))
+        }
+        return excludedByProperties(this.app.metadataCache.getFileCache(file)?.frontmatter)
+    }
+
+    /**
+     * The item of a menu that excludes the notes and canvases, or publishes
+     * them again when each one is excluded (issue 225). A batch excludes the
+     * ones that are not, and does not touch the others.
+     */
+    #exclusionItem(menu: Menu, files: readonly TFile[]): void {
+        const found = files.filter((file) => isPublishable(file.path))
+        if (found.length === 0) {
+            return
+        }
+        // The ignored paths of the copy, for the next menu, when no check read them yet.
+        void this.center.knowSettings()
+        const again = found.every((file) => this.#isExcluded(file))
+        const action = again ? 'unignore' : 'ignore'
+        const paths = found
+            .filter((file) => again || !this.#isExcluded(file))
+            .map((file) => this.#eventPath(file.path))
+        menu.addItem((item) =>
+            item
+                .setTitle(exclusionTitle(action, paths))
+                .setIcon(again ? 'lock-open' : 'lock')
+                .setDisabled(this.center.state.activity !== 'idle')
+                .onClick(() => {
+                    void confirmExclusion(this.app, this.center, action, paths)
+                })
+        )
+    }
+
     /**
      * The vault path of the note of an event of Obsidian, which names its
      * Obsidian path (issue 114). The Obsidian path of twins stays as it is:
@@ -660,6 +720,45 @@ export class VaultPublishPlugin extends Plugin {
             name: 'Show the measures of the publication center',
             callback: () => {
                 new MeasuresModal(this.app, this.measures).open()
+            }
+        })
+        // The open note, or canvas: the same action as its menu (issue 225).
+        for (const action of ['ignore', 'unignore'] as const) {
+            this.addCommand({
+                id: action === 'ignore' ? 'never-publish-open-note' : 'publish-open-note-again',
+                name:
+                    action === 'ignore'
+                        ? 'Never publish the open note or canvas'
+                        : 'Publish the open note or canvas again',
+                checkCallback: (checking) => {
+                    const file = this.app.workspace.getActiveFile()
+                    if (
+                        file === null ||
+                        !isPublishable(file.path) ||
+                        this.#isExcluded(file) !== (action === 'unignore')
+                    ) {
+                        return false
+                    }
+                    if (!checking) {
+                        void confirmExclusion(this.app, this.center, action, [
+                            this.#eventPath(file.path)
+                        ])
+                    }
+                    return true
+                }
+            })
+        }
+        this.addCommand({
+            id: 'show-never-published-notes',
+            name: 'Show the notes that are never published',
+            callback: () => {
+                void (async () => {
+                    // The excluded notes are read by a check: one before the first dialog.
+                    if (this.center.state.ignored === undefined) {
+                        await this.center.check()
+                    }
+                    new NeverPublishedModal(this.app, this.center).open()
+                })()
             }
         })
         this.addCommand({

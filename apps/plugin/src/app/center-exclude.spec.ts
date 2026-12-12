@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeMemoryStores } from '@dsebastien-website/testing'
 import { rowsOf, toggleRow } from '../publishing/center.ts'
+import { exclusionTitle } from './center.ts'
 import { git, NOTE, SECOND, setUp } from './center-test-setup.ts'
 
 // Never publish a single note or canvas (issue 225): the menus and the rows of the center set or
@@ -149,6 +150,19 @@ describe('never publish a note (issue 225)', () => {
 
         expect(second?.reviews.map((one) => one.path)).toEqual([NOTE])
     }, 180_000)
+})
+
+describe('the titles of the menus of the exclusion (issue 225)', () => {
+    test('they name a note, a canvas, or several, and the way back', () => {
+        expect(exclusionTitle('ignore', ['A.md'])).toBe('Never publish this note')
+        expect(exclusionTitle('ignore', ['A.canvas'])).toBe('Never publish this canvas')
+        expect(exclusionTitle('unignore', ['A.md'])).toBe('Publish this note again')
+        expect(exclusionTitle('unignore', ['A.canvas'])).toBe('Publish this canvas again')
+        expect(exclusionTitle('ignore', ['A.md', 'B.md'])).toBe('Never publish these notes')
+        expect(exclusionTitle('ignore', ['A.md', 'B.canvas'])).toBe(
+            'Never publish these notes and canvases'
+        )
+    })
 })
 
 function failure(): never {

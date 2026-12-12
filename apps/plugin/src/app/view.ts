@@ -51,6 +51,8 @@ import {
     configurationChangeText,
     deployNotSetText,
     deployText,
+    exclusionKind,
+    exclusionTitle,
     listsAfterRunText,
     onlyDeployProgressChanged,
     onlyProgressChanged,
@@ -62,6 +64,8 @@ import {
 import type {
     CenterState,
     CheckProgress,
+    ExclusionAction,
+    ExclusionReview,
     FolderChoice,
     StoreSettings,
     PublicationCenter,
@@ -131,7 +135,7 @@ const PUBLISHED_GROUPS = new Set<RowGroup>([
     'unchanged'
 ])
 
-/** The rows of a canvas of the vault that the author can add to the ignored paths (issue 164). */
+/** The rows of a note or a canvas of the vault that the author can exclude (issues 164 and 225). */
 const IGNORABLE_GROUPS: ReadonlySet<RowGroup> = new Set<RowGroup>([
     'candidate',
     'changed',
@@ -314,6 +318,7 @@ export class PublicationCenterView extends ItemView {
               removing: unknown
               failed: unknown
               publication: unknown
+              ignored: unknown
               rows: Record<ViewList, Row[]>
           }
         | undefined
@@ -599,7 +604,7 @@ export class PublicationCenterView extends ItemView {
 
     #allRows(): Record<ViewList, Row[]> | undefined {
         const { center } = this.host
-        const { queue, choices, removing, failedRemovals, publication } = center.state
+        const { queue, choices, removing, failedRemovals, publication, ignored } = center.state
         if (queue === undefined) {
             return undefined
         }
@@ -609,13 +614,22 @@ export class PublicationCenterView extends ItemView {
             kept.choices === choices &&
             kept.removing === removing &&
             kept.failed === failedRemovals &&
-            kept.publication === publication
+            kept.publication === publication &&
+            kept.ignored === ignored
         ) {
             return kept.rows
         }
         // Every action of the author shows at once, with its mark (issue 224).
-        const rows = withProgress(rowsOf(queue, choices), center.rowsInProgress())
-        this.#allRowsOf = { queue, choices, removing, failed: failedRemovals, publication, rows }
+        const rows = withProgress(rowsOf(queue, choices, ignored), center.rowsInProgress())
+        this.#allRowsOf = {
+            queue,
+            choices,
+            removing,
+            failed: failedRemovals,
+            publication,
+            ignored,
+            rows
+        }
         return rows
     }
 
@@ -1620,6 +1634,17 @@ export class PublicationCenterView extends ItemView {
             })
             setIcon(mark, 'trash-2')
         }
+        // A note or a canvas that the author excluded (issue 225): the lock.
+        if (row.excluded === true) {
+            line.addClass('vault-publish-excluded')
+            const mark = line.createSpan({
+                cls: 'vault-publish-excluded-mark',
+                attr: {
+                    'aria-label': `Never published: ${isCanvasFile(row.path) ? 'a canvas' : 'a note'} that you excluded`
+                }
+            })
+            setIcon(mark, 'lock')
+        }
         // The work of an action of the author runs: a small mark, with no message (issue 224).
         if (row.inProgress === true) {
             const mark = line.createSpan({
@@ -1707,14 +1732,16 @@ export class PublicationCenterView extends ItemView {
                     })
             )
         }
-        // The guard of one canvas, with the dialog of the settings (issue 164).
-        if (isCanvasFile(row.path) && IGNORABLE_GROUPS.has(row.group)) {
+        // Never publish this note or canvas, or publish it again (issue 225).
+        if (row.excluded === true || IGNORABLE_GROUPS.has(row.group)) {
+            const action = row.excluded === true ? 'unignore' : 'ignore'
             menu.addItem((item) =>
                 item
-                    .setTitle('Add to the ignored paths…')
-                    .setIcon('shield')
+                    .setTitle(exclusionTitle(action, [row.path]))
+                    .setIcon(action === 'ignore' ? 'lock' : 'lock-open')
+                    .setDisabled(center.state.activity !== 'idle')
                     .onClick(() => {
-                        this.#changeSetting('ignore', row.path)
+                        void confirmExclusion(this.app, center, action, [row.path])
                     })
             )
         }
@@ -2511,6 +2538,153 @@ export class PublicationCenterView extends ItemView {
                 text: `${line.time} ${isolateNames(line.text)}`
             })
         }
+    }
+}
+
+/**
+ * The author excludes notes and canvases, or lets them be published again
+ * (issue 225): from the file explorer, a tab, the row of a list, the command
+ * of the open note and the dialog of the excluded ones. One review of the
+ * whole batch; when published notes leave the site at the next publication,
+ * one confirmation lists them, and Cancel changes nothing. The notes that are
+ * not published get no dialog. The review of a batch that failed opens no
+ * dialog, and the error of the center says why.
+ */
+export async function confirmExclusion(
+    app: App,
+    center: PublicationCenter,
+    action: ExclusionAction,
+    paths: readonly string[]
+): Promise<void> {
+    const review = await center.reviewExclusion(action, paths)
+    if (review === undefined || review.reviews.length === 0) {
+        return
+    }
+    if (review.published.length === 0) {
+        await center.applyExclusion(review)
+        return
+    }
+    await new Promise<void>((done) => {
+        new ExclusionModal(
+            app,
+            review,
+            () => {
+                void center.applyExclusion(review).then(done)
+            },
+            done
+        ).open()
+    })
+}
+
+/** The confirmation of the exclusion of notes, when published ones leave the site (issue 225). */
+class ExclusionModal extends Modal {
+    #confirmed = false
+
+    constructor(
+        app: App,
+        private readonly review: ExclusionReview,
+        private readonly confirm: () => void,
+        private readonly cancelled: () => void
+    ) {
+        super(app)
+    }
+
+    override onOpen(): void {
+        const { contentEl, review } = this
+        const { published } = review
+        const paths = review.reviews.map((one) => one.path)
+        const count = paths.length.toLocaleString()
+        const things = `${count} ${exclusionKind(paths)}`
+        this.setTitle(`Never publish ${things}?`)
+        const leaving = published.length.toLocaleString()
+        contentEl.createEl('p', {
+            text: `${published.length === 1 ? '1 of them is published' : `${leaving} of them are published`} and ${published.length === 1 ? 'leaves' : 'leave'} the site at the next publication. Nothing leaves before you click Publish.`
+        })
+        const list = contentEl.createDiv({ cls: 'vault-publish-moves vault-publish-dialog-list' })
+        for (const path of published.slice(0, FIRST_PATHS)) {
+            list.createDiv({ cls: 'vault-publish-name', text: path, attr: { dir: 'auto' } })
+        }
+        // Under the list that scrolls: it always shows.
+        if (published.length > FIRST_PATHS) {
+            contentEl.createDiv({
+                cls: 'vault-publish-more-paths',
+                text: `and ${(published.length - FIRST_PATHS).toLocaleString()} more`
+            })
+        }
+        const buttons = contentEl.createDiv({ cls: 'modal-button-container' })
+        buttons.createEl('button', { text: 'Cancel' }).addEventListener('click', () => {
+            this.close()
+        })
+        const never = buttons.createEl('button', {
+            cls: 'mod-warning',
+            text: `Never publish ${things}`
+        })
+        never.addEventListener('click', () => {
+            this.#confirmed = true
+            this.close()
+            this.confirm()
+        })
+    }
+
+    override onClose(): void {
+        this.contentEl.empty()
+        if (!this.#confirmed) {
+            this.cancelled()
+        }
+    }
+}
+
+/**
+ * The dialog of the notes and canvases that are never published (issue 225),
+ * as the one of the folders (issue 207): each one has "Publish again". The
+ * folders of the deny list are in the settings.
+ */
+export class NeverPublishedModal extends Modal {
+    constructor(
+        app: App,
+        private readonly center: PublicationCenter
+    ) {
+        super(app)
+    }
+
+    override onOpen(): void {
+        this.setTitle('Notes and canvases that are never published')
+        this.#render()
+    }
+
+    #render(): void {
+        const { contentEl, center } = this
+        contentEl.empty()
+        const { ignored, settings } = center.state
+        const paths = sortByCodePoint([
+            ...new Set([...(ignored ?? []), ...(settings?.ignoredPaths ?? [])])
+        ])
+        contentEl.createEl('p', {
+            text: 'Each one is excluded on its own, with the property publish_ignore of the note or the ignored paths of the canvas. The folders of the deny list are in the Settings tab of the publication center.'
+        })
+        if (paths.length === 0) {
+            contentEl.createEl('p', { cls: 'vault-publish-empty', text: 'None.' })
+            return
+        }
+        const list = contentEl.createDiv({ cls: 'vault-publish-moves vault-publish-dialog-list' })
+        for (const path of paths) {
+            const line = list.createDiv({ cls: 'vault-publish-never-row' })
+            line.createSpan({ cls: 'vault-publish-name', text: path, attr: { dir: 'auto' } })
+            const again = line.createEl('button', {
+                text: 'Publish again',
+                attr: { 'aria-label': `Publish ${isolateName(path)} again` }
+            })
+            again.disabled = center.state.activity !== 'idle'
+            again.addEventListener('click', () => {
+                void confirmExclusion(this.app, center, 'unignore', [path]).then(() => {
+                    this.#render()
+                })
+            })
+        }
+    }
+
+    override onClose(): void {
+        this.contentEl.empty()
     }
 }
 

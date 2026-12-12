@@ -522,6 +522,29 @@ function refreshedText(lists: ListsAfterRun, count: (value: number) => string): 
 /** The action of a menu that excludes a note or a canvas, or lets it be published again (issue 225). */
 export type ExclusionAction = 'ignore' | 'unignore'
 
+/**
+ * What a list of paths is, in words: notes, canvases, or both (issue 225).
+ * `one` is the singular.
+ */
+export function exclusionKind(paths: readonly string[]): string {
+    const canvases = paths.filter((path) => isCanvasFile(path)).length
+    const one = paths.length === 1
+    if (canvases === 0) {
+        return one ? 'note' : 'notes'
+    }
+    if (canvases === paths.length) {
+        return one ? 'canvas' : 'canvases'
+    }
+    return 'notes and canvases'
+}
+
+/** The title of a menu item that excludes notes and canvases, or lets them be published again (issue 225). */
+export function exclusionTitle(action: ExclusionAction, paths: readonly string[]): string {
+    const which = paths.length === 1 ? 'this' : 'these'
+    const what = exclusionKind(paths)
+    return action === 'ignore' ? `Never publish ${which} ${what}` : `Publish ${which} ${what} again`
+}
+
 /** The review of an exclusion of notes and canvases (issue 225): the edits, and the published ones that leave the site at the next publication. */
 export interface ExclusionReview {
     readonly action: ExclusionAction
