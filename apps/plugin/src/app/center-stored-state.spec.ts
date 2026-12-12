@@ -860,6 +860,66 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(center.noteTypeOf(RAIN)).toBeUndefined()
     }, 60_000)
 
+    /** A center whose Starter Kit answers when the test lets it, or fails when it is away (issue 248). */
+    async function gated(stores: TestStores): Promise<{
+        center: PublicationCenter
+        vault: string
+        gate: { on: boolean; present: boolean; held: (() => void)[] }
+    }> {
+        const gate = { on: false, present: true, held: [] as (() => void)[] }
+        const { vault, center } = await setUp(stores, true, undefined, undefined, (device) => ({
+            ...device,
+            noteTypes: {
+                ...device.noteTypes,
+                recognize: async (paths) => {
+                    if (!gate.present) {
+                        throw new Error('the Starter Kit is not enabled')
+                    }
+                    if (gate.on) {
+                        await new Promise<void>((resolve) => gate.held.push(resolve))
+                    }
+                    return await device.noteTypes.recognize(paths)
+                }
+            }
+        }))
+        await aged(vault)
+        await center.check()
+        return { center, vault, gate }
+    }
+
+    test('an answer of the Starter Kit that came after a new check is dropped (issue 248)', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, vault, gate } = await gated(stores)
+        gate.on = true
+        const old = center.askNoteTypes([RAIN])
+        await Bun.sleep(50)
+        gate.on = false
+        await aged(vault)
+        await center.check()
+        // A render of the new lists asks the same note again.
+        gate.on = true
+        const fresh = center.askNoteTypes([RAIN])
+        await Bun.sleep(50)
+        // The old answer comes while the new question runs: it must not fill the map.
+        gate.held[0]?.()
+        await old
+        expect(center.noteTypeOf(RAIN)).toBeUndefined()
+        gate.held[1]?.()
+        await fresh
+        expect(center.noteTypeOf(RAIN)?.name).toBe('permanent-notes')
+    }, 60_000)
+
+    test('a question that failed is asked again by a later render (issue 248)', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, gate } = await gated(stores)
+        gate.present = false
+        await center.askNoteTypes([RAIN])
+        expect(center.noteTypeOf(RAIN)).toBeUndefined()
+        gate.present = true
+        await center.askNoteTypes([RAIN])
+        expect(center.noteTypeOf(RAIN)?.name).toBe('permanent-notes')
+    }, 60_000)
+
     test('a click with 3 ticks reads the 3 ticked notes and no other note, and fetches nothing, before its push (S2)', async () => {
         await using stores = await makeMemoryStores()
         const { center, beforePush, clear } = await counted(stores)

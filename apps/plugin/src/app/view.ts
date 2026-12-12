@@ -23,7 +23,7 @@ import {
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
-import { chipLabel, parsePropertyChip, sameChip, tagsOf } from '../publishing/chips.ts'
+import { chipLabel, parsePropertyChip, sameChip, tagName, tagsOf } from '../publishing/chips.ts'
 import type { Chip, ChipFacts } from '../publishing/chips.ts'
 import {
     flatLines,
@@ -333,6 +333,7 @@ export class PublicationCenterView extends ItemView {
     /** The filter chips (issue 248): the three fields, and the chips that are on, above the list. */
     #chips!: HTMLElement
     #chipList!: HTMLElement
+    #cacheTimer = 0
     /** The facts of the notes for the chips, made again at each render: the cache can change. */
     readonly #chipFacts = new Map<string, ChipFacts | undefined>()
     /** The button of the folder filter that never publishes its folder (issue 207). */
@@ -511,6 +512,11 @@ export class PublicationCenterView extends ItemView {
         this.#tabs = publish.createDiv({ cls: 'vault-publish-tabs', attr: { role: 'tablist' } })
         this.#filters = publish.createDiv({ cls: 'vault-publish-filters' })
         this.#makeFilters()
+        this.registerEvent(
+            this.app.metadataCache.on('changed', () => {
+                this.#cacheChanged()
+            })
+        )
         this.#chips = publish.createDiv({ cls: 'vault-publish-filter-chips' })
         this.#makeChips()
         this.#summary = publish.createDiv({ cls: 'vault-publish-summary' })
@@ -563,6 +569,7 @@ export class PublicationCenterView extends ItemView {
     }
 
     override async onClose(): Promise<void> {
+        window.clearTimeout(this.#cacheTimer)
         this.#unsubscribe?.()
         cancelAnimationFrame(this.#frame)
         cancelAnimationFrame(this.#renderFrame)
@@ -662,6 +669,21 @@ export class PublicationCenterView extends ItemView {
         this.#changeStart = performance.now()
     }
 
+    /**
+     * An edit of the tags or the properties of a note while a tag or property
+     * chip is on: the list is made again, after a short wait for a burst of
+     * events (issue 248).
+     */
+    #cacheChanged(): void {
+        if (!this.#chipsOn().some((chip) => chip.kind !== 'type')) {
+            return
+        }
+        window.clearTimeout(this.#cacheTimer)
+        this.#cacheTimer = window.setTimeout(() => {
+            this.#render()
+        }, 250)
+    }
+
     #makeFilters(): void {
         this.#filters.empty()
         const text = this.#filters.createEl('input', {
@@ -722,27 +744,29 @@ export class PublicationCenterView extends ItemView {
         this.#chips.empty()
         const inputs = this.#chips.createDiv({ cls: 'vault-publish-filter-chip-inputs' })
         const fields: readonly {
+            kind: Chip['kind']
             label: string
             placeholder: string
             make: (text: string) => Chip | undefined
             suggestions: () => string[]
         }[] = [
             {
+                kind: 'type',
                 label: 'Filter by note type',
                 placeholder: 'Note type',
                 make: (text) => (text === '' ? undefined : { kind: 'type', value: text }),
                 suggestions: () => this.host.center.noteTypeList().map((type) => type.displayName)
             },
             {
+                kind: 'tag',
                 label: 'Filter by tag',
                 placeholder: 'Tag',
                 make: (text) =>
-                    text.replace(/^#+/u, '') === ''
-                        ? undefined
-                        : { kind: 'tag', value: text.replace(/^#+/u, '') },
+                    tagName(text) === '' ? undefined : { kind: 'tag', value: tagName(text) },
                 suggestions: () => this.#cacheNames('tags')
             },
             {
+                kind: 'property',
                 label: 'Filter by property',
                 placeholder: 'Property or property = value',
                 make: parsePropertyChip,
@@ -752,7 +776,7 @@ export class PublicationCenterView extends ItemView {
         for (const field of fields) {
             const list = inputs.createEl('datalist', {
                 attr: {
-                    id: `vault-publish-filter-chip-${field.label.replace(/\W+/gu, '-')}-${this.#ids}`
+                    id: `vault-publish-filter-chip-${field.kind}-${this.#ids}`
                 }
             })
             const input = inputs.createEl('input', {
@@ -770,7 +794,7 @@ export class PublicationCenterView extends ItemView {
             input.addEventListener('focus', () => {
                 fill()
                 // The types of the unpublished notes come from the Starter Kit.
-                if (field.label === 'Filter by note type') {
+                if (field.kind === 'type') {
                     void this.host.center.askNoteTypes(this.#rows.map((row) => row.path)).then(fill)
                 }
             })
@@ -789,6 +813,8 @@ export class PublicationCenterView extends ItemView {
     /** The tags, or the property keys, of the notes of the list, from the metadata cache: sorted, no file read. */
     #cacheNames(kind: 'tags' | 'properties'): string[] {
         const names = new Set<string>()
+        // The cache can have changed since the last render.
+        this.#chipFacts.clear()
         for (const row of this.#rows) {
             const facts = this.#factsOf(row.path)
             for (const name of kind === 'tags'
@@ -800,8 +826,13 @@ export class PublicationCenterView extends ItemView {
         return sortByCodePoint([...names])
     }
 
+    /** The chips that are on. */
+    #chipsOn(): readonly Chip[] {
+        return this.#filter.chips ?? []
+    }
+
     #addChip(chip: Chip): void {
-        const chips = this.#filter.chips ?? []
+        const chips = this.#chipsOn()
         if (chips.some((one) => sameChip(one, chip))) {
             return
         }
@@ -814,7 +845,7 @@ export class PublicationCenterView extends ItemView {
     /** The chips that are on, one button each: a click takes the chip away (issue 248). */
     #renderChips(): void {
         this.#chipList.empty()
-        for (const chip of this.#filter.chips ?? []) {
+        for (const chip of this.#chipsOn()) {
             const text = chipLabel(chip)
             const button = this.#chipList.createEl('button', {
                 cls: `vault-publish-filter-chip vault-publish-filter-chip-${chip.kind}`,
@@ -829,7 +860,7 @@ export class PublicationCenterView extends ItemView {
                 this.#changed()
                 this.#filter = {
                     ...this.#filter,
-                    chips: (this.#filter.chips ?? []).filter((one) => one !== chip)
+                    chips: this.#chipsOn().filter((one) => one !== chip)
                 }
                 this.#folderNote = undefined
                 this.#render()
@@ -1006,7 +1037,7 @@ export class PublicationCenterView extends ItemView {
         this.#rows = rows?.[this.#list] ?? []
         // A type chip needs the type of the unpublished notes too: the
         // Starter Kit gives it from memory, once per note (issue 248).
-        if ((this.#filter.chips ?? []).some((chip) => chip.kind === 'type')) {
+        if (this.#chipsOn().some((chip) => chip.kind === 'type')) {
             void this.host.center.askNoteTypes(this.#rows.map((row) => row.path))
         }
         this.#chipFacts.clear()
@@ -1017,7 +1048,7 @@ export class PublicationCenterView extends ItemView {
         const filtered =
             this.#filter.text.trim() !== '' ||
             this.#filter.folder.trim() !== '' ||
-            (this.#filter.chips ?? []).length > 0
+            this.#chipsOn().length > 0
         if (filtered !== this.#filtered) {
             this.#filtered = filtered
             this.#toggled.clear()

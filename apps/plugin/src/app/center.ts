@@ -1535,6 +1535,8 @@ export class PublicationCenter {
      * question that failed. The next check forgets them.
      */
     readonly #askedTypes = new Map<string, NoteType | null>()
+    /** Counts the checks: an answer of the Starter Kit from an older one is dropped (issue 248). */
+    #typeGeneration = 0
     /** The last change of the index from an event: the next one waits for it. */
     #indexEvents: Promise<void> = Promise.resolve()
 
@@ -1553,6 +1555,7 @@ export class PublicationCenter {
     #set(change: Partial<CenterState>): void {
         if (change.queue !== undefined) {
             this.#askedTypes.clear()
+            this.#typeGeneration += 1
         }
         this.#state = { ...this.#state, ...change }
         for (const listener of this.#listeners) {
@@ -1784,17 +1787,28 @@ export class PublicationCenter {
         for (const path of wanted) {
             this.#askedTypes.set(path, null)
         }
+        const generation = this.#typeGeneration
         let answered: Map<string, NoteType>
         try {
             answered = await noteTypesOf(this.host.device().noteTypes, wanted)
         } catch (error) {
             console.warn(`Vault Publish: no note types for the filter: ${messageOf(error)}`)
+            // A later render asks again (once per render): the Starter Kit can come back.
+            if (generation === this.#typeGeneration) {
+                for (const path of wanted) {
+                    if (this.#askedTypes.get(path) === null) {
+                        this.#askedTypes.delete(path)
+                    }
+                }
+            }
+            return
+        }
+        // The answer of a check that is over is no answer for the new lists.
+        if (generation !== this.#typeGeneration) {
             return
         }
         for (const [path, type] of answered) {
-            if (this.#askedTypes.has(path)) {
-                this.#askedTypes.set(path, type)
-            }
+            this.#askedTypes.set(path, type)
         }
         if (answered.size > 0) {
             this.#set({})
@@ -1817,9 +1831,8 @@ export class PublicationCenter {
         void this.#index.then((index) => {
             if (index === undefined) {
                 this.#index = undefined
-            } else {
-                this.#loadedNow = index
             }
+            this.#loadedNow = index
         })
         return this.#index
     }

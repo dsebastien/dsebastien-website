@@ -117,6 +117,15 @@ class ItemView {
             }
         },
         metadataCache: {
+            on: (name: string, handler: () => void) => {
+                if (name === 'changed') {
+                    cacheChanged.add(handler)
+                }
+                return { name, handler }
+            },
+            offref: (ref: { handler: () => void }) => {
+                cacheChanged.delete(ref.handler)
+            },
             getFileCache: (file: { path: string }) => {
                 cacheLookups += 1
                 return CHIP_CACHE.get(file.path)
@@ -154,6 +163,7 @@ class ItemView {
     registerInterval(id: number): number {
         return id
     }
+    registerEvent(): void {}
 }
 
 /** What the metadata cache of the fake Obsidian holds, by path: set by the tests of the filter chips. */
@@ -164,6 +174,8 @@ const CHIP_CACHE = new Map<
 /** The lookups of the metadata cache, and the reads of a note, since the start of the test. */
 /** What the Starter Kit would answer for notes that the index has no type for. */
 const STARTER_KIT_TYPES = new Map<string, { name: string; displayName: string }>()
+/** The listeners of the event "changed" of the metadata cache. */
+const cacheChanged = new Set<() => void>()
 const CHIP_TYPES = new Map<string, { name: string; displayName: string }>()
 let cacheLookups = 0
 let fileReads = 0
@@ -282,6 +294,7 @@ beforeEach(() => {
     fileReads = 0
     CHIP_CACHE.clear()
     CHIP_TYPES.clear()
+    cacheChanged.clear()
     STARTER_KIT_TYPES.clear()
     localValues.clear()
     shownMenu = undefined
@@ -1477,6 +1490,66 @@ describe('the filter chips of the lists (issue 248)', () => {
         expect(shownLines()).toEqual([])
         expect(document.querySelector('.vault-publish-error')).toBeNull()
         expect(document.querySelector('.vault-publish-info')).toBeNull()
+    })
+
+    test('a tag or property edit while a chip is on refreshes the list and the suggestions', async () => {
+        describeNotes()
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('property', 'status = draft')
+        await nextFrame()
+        expect(shownLines()).toEqual(['v Garden [0 / 2]', 'v Herbs [0 / 1]', '  Basil', '  Alpha'])
+        // Mint is edited in Obsidian: its status is now draft.
+        CHIP_CACHE.set('Garden/Herbs/Mint.md', { frontmatter: { status: 'draft' } })
+        for (const listener of cacheChanged) {
+            listener()
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(shownLines()).toEqual([
+            'v Garden [0 / 3]',
+            'v Herbs [0 / 2]',
+            '  Basil',
+            '  Mint',
+            '  Alpha'
+        ])
+        // The suggestions read the cache again.
+        CHIP_CACHE.set('Garden/Alpha.md', { frontmatter: { mood: 'calm' } })
+        chipInput('Filter by property').dispatchEvent(
+            new window.Event('focus', { bubbles: true }) as unknown as Event
+        )
+        const options = Array.from(
+            document.querySelectorAll('.vault-publish-filter-chip-inputs datalist')[2]?.children ??
+                []
+        ).map((option) => option.getAttribute('value'))
+        expect(options).toContain('mood')
+    })
+
+    test('the path filter and the chips are both empty when the center view is closed and opened again', async () => {
+        describeNotes()
+        const first = await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        addChip('tag', 'herbs')
+        const path = chipInput('Filter by tag').ownerDocument.querySelector(
+            '.vault-publish-filters input[aria-label="Filter by path"]'
+        ) as unknown as HTMLInputElement
+        path.value = 'basil'
+        path.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(chipLabels()).toEqual(['Tag: #herbs'])
+        expect(shownLines()).toEqual(['v Garden / Herbs [0 / 1]', '  Basil'])
+        await first.view.onClose()
+        document.body.replaceChildren()
+        await openView({ queue: TREE_QUEUE })
+        listTab('New').click()
+        expect(chipLabels()).toEqual([])
+        expect(
+            (
+                document.querySelector(
+                    '.vault-publish-filters input[aria-label="Filter by path"]'
+                ) as unknown as HTMLInputElement
+            ).value
+        ).toBe('')
+        expect(shownLines()).toHaveLength(7)
     })
 
     test('a filter reads no file: the facts come from the metadata cache and the index of facts', async () => {

@@ -24,9 +24,14 @@ function lower(text: string): string {
     return text.trim().toLowerCase()
 }
 
+/** A tag with no hash: the one form of a tag, for the chips, the facts and the labels. */
+export function tagName(tag: string): string {
+    return tag.trim().replace(/^#+/u, '')
+}
+
 /** A tag as it is compared: no hash, lower case. */
 function tagText(tag: string): string {
-    return lower(tag).replace(/^#+/u, '')
+    return tagName(tag).toLowerCase()
 }
 
 /** The text of a value of a property: a link `[[Note|alias]]` is its note name. */
@@ -111,7 +116,7 @@ export function tagsOf(cache: TagCache | undefined): string[] {
             }
         }
     }
-    return tags.map((tag) => tag.replace(/^#+/u, '')).filter((tag) => tag !== '')
+    return tags.map(tagName).filter((tag) => tag !== '')
 }
 
 /** A property chip from what the author typed: `key` or `key = value`. */
@@ -131,7 +136,7 @@ export function chipLabel(chip: Chip): string {
         return `Type: ${chip.value}`
     }
     if (chip.kind === 'tag') {
-        return `Tag: #${chip.value.replace(/^#+/u, '')}`
+        return `Tag: #${tagName(chip.value)}`
     }
     return chip.value === undefined
         ? `Property: ${chip.key}`
