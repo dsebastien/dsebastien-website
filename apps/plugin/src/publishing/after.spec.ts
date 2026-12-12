@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
     copyFixtureVault,
@@ -10,8 +10,12 @@ import {
     type TestStores
 } from '@dsebastien-website/testing'
 import { OLDER_NOT_REFRESHED, refreshAfterRun, SeenNotes, seeingVault } from './after.ts'
+import type { RunChanges } from './after.ts'
 import { queryNamesProperty } from './frozen.ts'
 import { nodeDevice } from './node/device.ts'
+import { sortByCodePoint } from './order.ts'
+import { noteFactsOf } from './stored-state.ts'
+import type { NoteFacts } from './stored-state.ts'
 import type { NoteLinks } from './changed-lists.ts'
 import type { Device, ListRefresh, RefreshResult, Vault } from './ports.ts'
 import { plan, publish, status, takedown, unpublish } from './tool.ts'
@@ -114,6 +118,29 @@ async function setUp(stores: TestStores, fails = false): Promise<Setup> {
         lists
     }
     return { vault, copy, device, calls }
+}
+
+/** The same device with a vault that counts its reads of notes and can fail on one path. */
+function counting(device: Device, fails?: string): { device: Device; reads: string[] } {
+    const reads: string[] = []
+    const wrap = (vault: Vault): Vault => ({
+        ...vault,
+        list: (folder) => vault.list(folder),
+        listNames: (folder) => vault.listNames(folder),
+        readBytes: (path) => vault.readBytes(path),
+        size: (path) => vault.size(path),
+        hasFolder: (path) => vault.hasFolder(path),
+        write: (path, text, before) => vault.write(path, text, before),
+        read: async (path) => {
+            reads.push(path)
+            if (path === fails) {
+                throw new Error('not valid UTF-8')
+            }
+            return await vault.read(path)
+        },
+        forRun: () => wrap(vault.forRun())
+    })
+    return { device: { ...device, vault: wrap(device.vault) }, reads }
 }
 
 describe('a query that names a property of the publication (R84)', () => {
@@ -526,29 +553,6 @@ describe('the refresh after a run asks only the notes whose list can change (R13
 })
 
 describe('the refresh after a run reads little and fails closed (R84 review)', () => {
-    /** The same device with a vault that counts its reads of notes and can fail on one path. */
-    function counting(device: Device, fails?: string): { device: Device; reads: string[] } {
-        const reads: string[] = []
-        const wrap = (vault: Vault): Vault => ({
-            ...vault,
-            list: (folder) => vault.list(folder),
-            listNames: (folder) => vault.listNames(folder),
-            readBytes: (path) => vault.readBytes(path),
-            size: (path) => vault.size(path),
-            hasFolder: (path) => vault.hasFolder(path),
-            write: (path, text, before) => vault.write(path, text, before),
-            read: async (path) => {
-                reads.push(path)
-                if (path === fails) {
-                    throw new Error('not valid UTF-8')
-                }
-                return await vault.read(path)
-            },
-            forRun: () => wrap(vault.forRun())
-        })
-        return { device: { ...device, vault: wrap(device.vault) }, reads }
-    }
-
     test('with the notes that the check read, only the notes to refresh are read again', async () => {
         await using stores = await makeTestStores()
         const { device, calls } = await setUp(stores)
@@ -732,4 +736,221 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
 
         expect(moments).toEqual(['after-run'])
     }, 60_000)
+})
+
+// Issue 186: the index of facts keeps, for each note, whether a list reads
+// the state property and the shapes of its lists. The refresh after a run
+// takes its notes from it, and reads only the notes that it asks.
+describe('the refresh after a run takes the notes with a list from the index of facts (issue 186)', () => {
+    const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
+    const SEEDS = '10 Garden/Seed library.md'
+    const SAFE_QUERY = [
+        '# Seed notes',
+        '',
+        '<!-- QueryToSerialize: LIST FROM #garden AND [[Seed library]] WHERE public_note -->',
+        '<!-- SerializedQuery END -->',
+        ''
+    ].join('\n')
+
+    /** The facts of every note of the vault, as the index of facts holds them after a check. */
+    async function factsOfVault(vault: string): Promise<Map<string, NoteFacts>> {
+        const facts = new Map<string, NoteFacts>()
+        const entries = await readdir(vault, { recursive: true, withFileTypes: true })
+        for (const entry of entries) {
+            if (entry.isFile() && entry.name.endsWith('.md')) {
+                const file = join(entry.parentPath, entry.name)
+                const path = file.slice(vault.length + 1).replaceAll('\\', '/')
+                facts.set(path, noteFactsOf(await readFile(file, 'utf8'), []))
+            }
+        }
+        return facts
+    }
+
+    /** What the run changed: `PLAIN` was written and links to `targets`. */
+    function changesOf(
+        facts: ReadonlyMap<string, NoteFacts> | undefined,
+        targets: readonly string[] = [],
+        written: readonly string[] = [PLAIN]
+    ): RunChanges {
+        return {
+            written,
+            links: {
+                resolve: (link) => (link === 'Seed library' ? SEEDS : undefined),
+                linksOf: (path) => new Set(written.includes(path) ? targets : []),
+                tagsOf: () => new Set(['#garden'])
+            },
+            owed: false,
+            ...(facts === undefined ? {} : { known: (path: string) => facts.get(path) })
+        }
+    }
+
+    test('only the notes that the refresh asks are read', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device: plain, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const facts = await factsOfVault(vault)
+        const { device, reads } = counting(plain)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, changesOf(facts))
+
+        expect(reads).toEqual([PUBLIC_LIST])
+        expect(calls).toEqual([[PUBLIC_LIST]])
+        expect(after).toEqual({
+            listsRefreshed: [PUBLIC_LIST],
+            refreshProblems: [],
+            asked: 1,
+            leftOut: 1,
+            ranToEnd: true
+        })
+    }, 60_000)
+
+    test('a note whose named note a written note links to is asked, and read', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device: plain, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const facts = await factsOfVault(vault)
+        const { device, reads } = counting(plain)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, changesOf(facts, [SEEDS]))
+
+        expect(sortByCodePoint(reads)).toEqual([PUBLIC_LIST, SEED_LIST])
+        expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        expect(after.leftOut).toBe(0)
+    }, 60_000)
+
+    test('a note that the index does not know is read, and decided on its text', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device: plain, calls } = await setUp(stores)
+        const facts = await factsOfVault(vault)
+        // Made after the check, and its event not seen yet.
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const { device, reads } = counting(plain)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, changesOf(facts))
+
+        // Read to find its list, then again for its guards, as with no index.
+        expect(sortByCodePoint(reads)).toEqual([PUBLIC_LIST, SEED_LIST, SEED_LIST])
+        expect(calls).toEqual([[PUBLIC_LIST]])
+        expect(after.leftOut).toBe(1)
+    }, 60_000)
+
+    test('with no check after the run, a note that no index holds is read (issue 232, S4)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device: plain, calls } = await setUp(stores)
+        const facts = await factsOfVault(vault)
+        // The notes of the index of the center, with no check after the run.
+        const seen = new SeenNotes()
+        for (const [one, fact] of facts) {
+            seen.indexed(one, fact.readsPublication)
+        }
+        await note(vault, SEED_LIST, SAFE_QUERY.replace('[[Seed library]]', '[[]]'))
+        const { device, reads } = counting(plain)
+
+        await refreshAfterRun(device, { seen, older: [] }, () => {}, changesOf(facts, [SEED_LIST]))
+
+        expect(sortByCodePoint(reads)).toEqual([PUBLIC_LIST, SEED_LIST, SEED_LIST])
+        expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
+    }, 60_000)
+
+    test('a note asked from the index is read again: a guard or a list gone since is seen', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, calls } = await setUp(stores)
+        const facts = await factsOfVault(vault)
+        await note(vault, PUBLIC_LIST, `---\npublish_ignore: true\n---\n${PUBLIC_QUERY}`)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, changesOf(facts))
+
+        expect(calls).toEqual([])
+        expect(after.asked).toBe(0)
+    }, 60_000)
+
+    test('the notes left to do by an earlier refresh are read and asked', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device: plain, calls } = await setUp(stores)
+        await note(vault, SEED_LIST, SAFE_QUERY)
+        const facts = await factsOfVault(vault)
+        const { device, reads } = counting(plain)
+
+        const after = await refreshAfterRun(device, undefined, () => {}, {
+            ...changesOf(facts),
+            owedPaths: [SEED_LIST]
+        })
+
+        expect(sortByCodePoint(reads)).toEqual([PUBLIC_LIST, SEED_LIST])
+        expect(calls).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        expect(after.continued).toBe(1)
+    }, 60_000)
+
+    // The measure of issue 186: a large invented vault in the real shapes of
+    // the author (most lists `FROM #tag AND [[]]`, a few with a folder), and a
+    // publication of two notes. It counts the notes read and the notes asked.
+    test('on a large invented vault, the refresh reads only the notes that it asks', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device: plain } = await setUp(stores)
+        const SELF = 1200
+        const FOLDER = 40
+        const PLAIN_NOTES = 1760
+        const path = (kind: string, index: number): string =>
+            `60 Bulk/${kind} ${String(index).padStart(4, '0')}.md`
+        const list = (from: string): string =>
+            `# A list\n\n<!-- QueryToSerialize: LIST FROM ${from} WHERE public_note = true SORT file.name ASC -->\n<!-- SerializedQuery END -->\n`
+        await mkdir(join(vault, '60 Bulk'), { recursive: true })
+        const writes: Promise<void>[] = []
+        for (let index = 0; index < SELF; index += 1) {
+            writes.push(writeFile(join(vault, path('Topic', index)), list('#garden AND [[]]')))
+        }
+        for (let index = 0; index < FOLDER; index += 1) {
+            writes.push(writeFile(join(vault, path('Folder list', index)), list('"60 Bulk"')))
+        }
+        for (let index = 0; index < PLAIN_NOTES; index += 1) {
+            writes.push(writeFile(join(vault, path('Note', index)), `# A note\n\n#garden\n`))
+        }
+        await Promise.all(writes)
+        const facts = await factsOfVault(vault)
+        // Two published notes, each linking to three topics.
+        const written = [path('Note', 0), path('Note', 1)]
+        const targets = [0, 1, 2, 500, 501, 502].map((index) => path('Topic', index))
+        const run = async (
+            known: ReadonlyMap<string, NoteFacts> | undefined,
+            check?: { seen: SeenNotes; older: string[] }
+        ): Promise<{ reads: number; asked: number | undefined; leftOut: number | undefined }> => {
+            const { device, reads } = counting(plain)
+            const after = await refreshAfterRun(
+                device,
+                check,
+                () => {},
+                changesOf(known, targets, written)
+            )
+            return { reads: reads.length, asked: after.asked, leftOut: after.leftOut }
+        }
+        const seen = new SeenNotes()
+        for (const [one, fact] of facts) {
+            if (fact.readsPublication) {
+                seen.reader(one)
+            }
+        }
+        // The notes with a list: the topics, the folder lists and the list of the setup.
+        const holders = SELF + FOLDER + 1
+
+        // Before: with no check after the run, every note is read, then each
+        // note with a list again; with that check, each note with a list.
+        const scan = await run(undefined)
+        const afterCheck = await run(undefined, { seen, older: [] })
+        // After: only the notes that the refresh asks.
+        const indexed = await run(facts)
+
+        // The rule asks the same notes: the folder lists, the list of the setup and the six topics.
+        const asked = FOLDER + 1 + targets.length
+        for (const one of [scan, afterCheck, indexed]) {
+            expect(one.asked).toBe(asked)
+            expect(one.leftOut).toBe(holders - asked)
+        }
+        // The folders of the deny list are not read.
+        const outsideDenyList = [...facts.keys()].filter(
+            (one) => !['80 Templates/', '90 Locked Shed/'].some((folder) => one.startsWith(folder))
+        )
+        expect(scan.reads).toBe(outsideDenyList.length + holders)
+        expect(afterCheck.reads).toBe(holders)
+        expect(indexed.reads).toBe(asked)
+    }, 180_000)
 })

@@ -75,6 +75,17 @@ describe('the version of the rules of the scan', () => {
         expect(facts.some((one) => one.linkPaths.length > 1)).toBe(true)
         expect(facts.some((one) => one.namesState)).toBe(true)
     })
+
+    test('the facts of a note hold the shapes of its lists when one reads the state property (issue 186)', () => {
+        const query = (from: string): string =>
+            `<!-- QueryToSerialize: LIST FROM ${from} WHERE public_note -->\n<!-- SerializedQuery END -->\n`
+        expect(noteFactsOf(`# A list\n\n${query('#garden AND [[]]')}`, []).lists).toEqual([
+            { links: [''], tags: ['#garden'] }
+        ])
+        expect(noteFactsOf(`# A list\n\n${query('"10 Garden"')}`, []).lists).toBe('ask')
+        // A note with no list that reads it keeps no shape: the refresh never asks it.
+        expect(noteFactsOf('# A note\n\n[[Seed library]]\n', []).lists).toEqual([])
+    })
 })
 
 /** A local store in memory, with a clock of the file system that the test sets. */

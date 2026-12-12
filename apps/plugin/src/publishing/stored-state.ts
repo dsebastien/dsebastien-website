@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { FileFacts } from './attachments.ts'
+import { isListShapes, listShapesOf } from './changed-lists.ts'
+import type { ListShapes } from './changed-lists.ts'
 import { CLEANING_VERSION, fingerprintOf, sourceOf, STATE_PROPERTY } from './clean.ts'
 import { readsPublication } from './frozen.ts'
 import { namesInProperties, removeProperty, setProperty } from './frontmatter.ts'
@@ -34,8 +36,10 @@ import type { Turns } from './turns.ts'
  * fixture vault change and the version does not. 2: the post of a note
  * reads `public_ghost_blog_news_ignore` (issue 191). 3: a note whose line
  * ends mix has the state property set when its line is right (issue 239).
+ * 4: a note keeps the shapes of the lists that read the state property
+ * (issue 186).
  */
-export const SCAN_RULES_VERSION = 3
+export const SCAN_RULES_VERSION = 4
 
 /**
  * The version of the form of the files of the stored state. 3: the stored
@@ -95,11 +99,17 @@ export type NoteFacts = {
     readonly post: PostProperties
     /** The note has a list to refresh whose query names a property of the publication (R84). */
     readonly readsPublication: boolean
+    /**
+     * The shapes of its lists, as the rule of the changed lists reads them
+     * (R131, issue 186), when `readsPublication`; else none.
+     */
+    readonly lists: ListShapes
 }
 
 /** What the scan derives from the text of a note: the same function for a read and for the stored state. */
 export function noteFactsOf(text: string, fingerprintIgnored: readonly string[]): NoteFacts {
     const source = sourceOf(text)
+    const reads = readsPublication(text)
     return {
         textHash: contentHash(text),
         sourceHash: contentHash(source),
@@ -109,7 +119,8 @@ export function noteFactsOf(text: string, fingerprintIgnored: readonly string[])
         fingerprint: fingerprintOf(text, fingerprintIgnored),
         linkPaths: linkPathsOf(source),
         post: postPropertiesOf(source),
-        readsPublication: readsPublication(text)
+        readsPublication: reads,
+        lists: reads ? listShapesOf(text) : []
     }
 }
 
@@ -404,6 +415,7 @@ const NOTE_FACT_KEYS = [
     'fingerprint',
     'ignoreProperty',
     'linkPaths',
+    'lists',
     'namesState',
     'post',
     'readsPublication',
@@ -425,6 +437,7 @@ export function isNoteFacts(value: unknown): value is NoteFacts {
         typeof value['ignoreProperty'] === 'boolean' &&
         typeof value['readsPublication'] === 'boolean' &&
         isTexts(value['linkPaths']) &&
+        isListShapes(value['lists']) &&
         isPost(value['post'])
     )
 }

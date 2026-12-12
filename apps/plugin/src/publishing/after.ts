@@ -1,5 +1,6 @@
+import { isCanvasFile } from './canvas.ts'
 import { changedLists } from './changed-lists.ts'
-import type { ListNote, NoteLinks } from './changed-lists.ts'
+import type { ListNote, ListShapes, NoteLinks } from './changed-lists.ts'
 import { fingerprintOf, sourceOf } from './clean.ts'
 import { configurationText, parseConfiguration } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
@@ -65,6 +66,21 @@ export interface RunChanges {
      * notes of the rule. Not read when `owed` is true: every note is asked.
      */
     readonly owedPaths?: readonly string[]
+    /**
+     * What the index of facts of the plugin knows of a note (issue 232 S1),
+     * or `undefined` for a note that it does not know. With it, the refresh
+     * takes the notes with a list and the shapes of their lists from the
+     * index, and reads only the notes that it asks (issue 186).
+     */
+    readonly known?: (path: string) => KnownLists | undefined
+}
+
+/** What the index of facts keeps of the lists of a note (issue 186). */
+export interface KnownLists {
+    /** The note has a list to refresh whose query names a property of the publication (R84). */
+    readonly readsPublication: boolean
+    /** The shapes of its lists (rule 11 of "The frozen lists of a note"). */
+    readonly lists: ListShapes
 }
 
 function messageOf(error: unknown): string {
@@ -193,16 +209,19 @@ export function seeingVault(vault: Vault, seen: SeenNotes): Vault {
 /**
  * The notes to refresh after a run: the notes outside the guards with a list
  * to refresh (rule 4 of "The frozen lists of a note") whose query names a
- * property of `PUBLICATION_PROPERTIES`, sorted by path. With `seen`, the
- * texts that the check after the run read; without it, one read of each
- * note outside the folders of the deny list. The notes are always listed
- * again, which reads no file, for the twins. A note with a twin is not
- * asked (R72), also a twin of a file of the deny list or of another file
- * (issue 115), and the serializer face does not ask a path that Obsidian
- * changes (issue 110). Each note is read again just before the call, and its
- * guards are checked on that text. A note that is older than the published
- * version is never asked (R108): the refresh would rewrite its text, and the
- * next plan would take it by default. `check` is the check after the run:
+ * property of `PUBLICATION_PROPERTIES`, sorted by path. With `known` of
+ * `changes`, the facts of the index of facts, with no read (issue 186). For
+ * a note that it does not know: with `seen`, the notes that it found (the
+ * texts of a check, or the index of issue 232 S4); else, and for a note that
+ * `seen` did not see, one read of each note outside the folders of the deny
+ * list. The notes are always listed again, which reads no file, for the
+ * twins. A note with a twin is not asked (R72), also a twin of a file of the
+ * deny list or of another file (issue 115), and the serializer face does not
+ * ask a path that Obsidian changes (issue 110). Each note to ask is read
+ * again just before the call, and its guards are checked on that text; a
+ * note of the index that the rule leaves out is not read. A note that is
+ * older than the published version is never asked (R108): the refresh would
+ * rewrite its text, and the next plan would take it by default. `check` is the check after the run:
  * the notes that it read and its list `olderThanPublished`. Without it, a
  * note is older when a published entry with another source keeps its
  * fingerprint as an older fingerprint than the published one, at any path (a
@@ -235,56 +254,75 @@ export async function notesToRefreshAfter(
     const problems: { path: string; message: string }[] = []
     // A read error can pass: such a note stays owed (review of issue 231).
     const unread: string[] = []
-    // The listing reads no file: the twins are computed over every file of
-    // now, whatever the check read (R72, issue 115).
-    const { notes, others } = await scanVault(vault, configuration)
-    let candidates: Iterable<string>
-    // The notes that no scan and no index saw are read (issue 232, S4).
-    const known = seen?.known
-    if (seen === undefined || known !== undefined) {
-        const found: string[] = [...(seen?.candidates ?? [])]
-        for (const path of notes) {
-            if (known?.has(path) === true || seen?.candidates.has(path) === true) {
-                continue
-            }
-            try {
-                const text = await vault.read(path)
-                if (text !== undefined && readsPublication(text)) {
-                    found.push(path)
-                }
-            } catch (error) {
-                detail(`the note "${path}" cannot be read`, error)
-                problems.push({ path, message: NOT_READ })
-                unread.push(path)
-            }
-        }
-        candidates = found
-    } else {
-        candidates = seen.candidates
-    }
-    const { files: denied } = await scanDenied(vault, configuration)
-    const twins = obsidianTwins([...notes, ...others, ...denied])
-    const kept: ListNote[] = []
-    for (const path of candidates) {
-        if (twins.has(path)) {
-            continue
-        }
-        // The text of now: a guard added since the scan is seen.
-        let text: string | undefined
+    /** The text of now of a note, or `undefined` when it cannot be read (it is reported). */
+    const readNow = async (path: string): Promise<{ text: string | undefined } | undefined> => {
         try {
-            text = await vault.read(path)
+            return { text: await vault.read(path) }
         } catch (error) {
             detail(`the note "${path}" cannot be read`, error)
             problems.push({ path, message: NOT_READ })
             unread.push(path)
+            return undefined
+        }
+    }
+    // The listing reads no file: the twins are computed over every file of
+    // now, whatever the check read (R72, issue 115).
+    const { notes, others } = await scanVault(vault, configuration)
+    // The notes that the index of facts knows: their lists come from it,
+    // and only the notes that the refresh asks are read (issue 186).
+    const known = changes?.known
+    const fromIndex = new Map<string, ListShapes>()
+    // A check that saw every note (no `known` of `seen`) found them all.
+    const sawAll = seen !== undefined && seen.known === undefined
+    const candidates: string[] = known === undefined && sawAll ? [...seen.candidates] : []
+    for (const path of known === undefined && sawAll ? [] : notes) {
+        // A canvas has no list to refresh (section "The source of a canvas").
+        if (isCanvasFile(path)) {
             continue
         }
-        if (
-            text !== undefined &&
+        const facts = known?.(path)
+        if (facts !== undefined) {
+            if (facts.readsPublication) {
+                fromIndex.set(path, facts.lists)
+            }
+        } else if (seen?.candidates.has(path) === true) {
+            // Read just before the call, as every note found.
+            candidates.push(path)
+        } else if (!sawAll && seen?.known?.has(path) !== true) {
+            // The notes that no check and no index saw are read (issue 232, S4).
+            const read = await readNow(path)
+            if (read?.text !== undefined && readsPublication(read.text)) {
+                candidates.push(path)
+            }
+        }
+    }
+    const { files: denied } = await scanDenied(vault, configuration)
+    const twins = obsidianTwins([...notes, ...others, ...denied])
+    /** The text of now of a note whose list reads the property, outside the guards, or `undefined`. */
+    const listText = async (path: string): Promise<string | undefined> => {
+        // The text of now: a guard added since the scan is seen.
+        const text = (await readNow(path))?.text
+        return text !== undefined &&
             readsPublication(text) &&
             guardOf(path, text, configuration) === undefined
-        ) {
+            ? text
+            : undefined
+    }
+    const kept: ListNote[] = []
+    const texts = new Map<string, string>()
+    for (const path of candidates) {
+        if (twins.has(path)) {
+            continue
+        }
+        const text = await listText(path)
+        if (text !== undefined) {
             kept.push({ path, text })
+            texts.set(path, text)
+        }
+    }
+    for (const [path, lists] of fromIndex) {
+        if (!twins.has(path)) {
+            kept.push({ path, lists })
         }
     }
     // The rule of the changed lists comes first: a note that it leaves out is
@@ -298,9 +336,22 @@ export async function notesToRefreshAfter(
     // path that is no note with a list to refresh any more leaves the mark.
     const leftToDo = new Set(changes?.owed === true ? [] : (changes?.owedPaths ?? []))
     const resumed = selected.leftOut.filter((path) => leftToDo.has(path))
-    const asked = [...selected.asked, ...resumed]
     const leftOut = selected.leftOut.filter((path) => !leftToDo.has(path))
-    const texts = new Map(kept.map((one) => [one.path, one.text]))
+    // A note of the index is read only now, when it is asked: its guards are
+    // checked on its text of now, and a note with no list any more is not
+    // asked (issue 186).
+    const asked: string[] = []
+    for (const path of [...selected.asked, ...resumed]) {
+        if (!fromIndex.has(path) || texts.has(path)) {
+            asked.push(path)
+            continue
+        }
+        const text = await listText(path)
+        if (text !== undefined) {
+            asked.push(path)
+            texts.set(path, text)
+        }
+    }
     const paths: string[] = []
     for (const path of asked) {
         if (isOlder(path, texts.get(path) ?? '')) {

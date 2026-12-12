@@ -2120,8 +2120,15 @@ export class PublicationCenter {
         // The notes that are older than the published version, of the same
         // check as `seen`; without that check, the refresh computes them (R108).
         const older = this.#state.queue?.olderThanPublished
-        // Only the notes whose list can change are asked (R131).
+        // Only the notes whose list can change are asked (R131). The index of
+        // facts gives the notes with a list and the shapes of their lists,
+        // with the events of Obsidian until now: only the notes asked are
+        // read (issue 186).
         const links = this.host.links?.()
+        const index = links === undefined ? undefined : await this.#loadedIndex()
+        if (index !== undefined) {
+            await this.#indexEvents
+        }
         const found = await refreshAfterRun(
             device,
             seen === undefined || older === undefined ? undefined : { seen, older },
@@ -2142,7 +2149,10 @@ export class PublicationCenter {
                       written: written.map((one) => one.path),
                       links,
                       owed: owed === true,
-                      ...(Array.isArray(owed) ? { owedPaths: owed as readonly string[] } : {})
+                      ...(Array.isArray(owed) ? { owedPaths: owed as readonly string[] } : {}),
+                      ...(index === undefined
+                          ? {}
+                          : { known: (path: string) => index.note(path)?.facts })
                   },
             {
                 onProgress: (progress) => {

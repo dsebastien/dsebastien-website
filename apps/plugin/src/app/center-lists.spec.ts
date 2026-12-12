@@ -12,6 +12,8 @@ import {
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRow } from '../publishing/center.ts'
+import { sortByCodePoint } from '../publishing/order.ts'
+import { RACY_MARGIN } from '../publishing/stored-state.ts'
 import { fileNoteTypes } from '../publishing/node/device.ts'
 import { reportOfRun } from '../publishing/deploy.ts'
 import type { DeployKind } from '../publishing/deploy.ts'
@@ -26,7 +28,8 @@ import type {
     ListRefresh,
     RefreshMoment,
     RefreshOptions,
-    RefreshProgress
+    RefreshProgress,
+    Vault
 } from '../publishing/ports.ts'
 import { NOTE, SECOND, NEW_BED, PLAN, statOf, planOfAgent, LIVE_LINE } from './center-test-setup.ts'
 
@@ -388,6 +391,8 @@ describe('the refresh of the frozen lists after a run in the publication center 
             indexHold?: Promise<void>
             /** While true, the device of the host throws (review of issue 231). */
             deviceThrows?: () => boolean
+            /** Gets the notes that the device read since the start of the refresh after a run, at the call of the serializer (issue 186). */
+            readsAtCall?: string[][]
         } = {}
     ): Promise<AfterSetup & { deploys: DeployKind[]; vault: string }> {
         const deploys: DeployKind[] = []
@@ -400,6 +405,24 @@ describe('the refresh of the frozen lists after a run in the publication center 
         const asked: string[][] = []
         const events: string[] = []
         let minute = 0
+        // The reads of notes since the refresh after a run started (issue 186).
+        const reads: string[] = []
+        const counted = (given: Vault): Vault => ({
+            ...given,
+            list: (folder) => given.list(folder),
+            listNames: (folder) => given.listNames(folder),
+            readBytes: (path) => given.readBytes(path),
+            size: (path) => given.size(path),
+            hasFolder: (path) => given.hasFolder(path),
+            write: (path, text, before) => given.write(path, text, before),
+            read: (path) => {
+                if (center.state.activity === 'refreshing the lists') {
+                    reads.push(path)
+                }
+                return given.read(path)
+            },
+            forRun: () => counted(given.forRun())
+        })
         const serializer: ListRefresh = {
             async refresh(
                 paths: readonly string[],
@@ -415,6 +438,7 @@ describe('the refresh of the frozen lists after a run in the publication center 
                     }
                 }
                 asked.push([...paths])
+                options.readsAtCall?.push([...reads])
                 for (const step of options.steps ?? []) {
                     refreshOptions?.onProgress?.(step)
                 }
@@ -491,13 +515,15 @@ describe('the refresh of the frozen lists after a run in the publication center 
                 if (options.deviceThrows?.() === true) {
                     throw new Error('EACCES: permission denied, open .obsidian/data.json')
                 }
+                const device = testDevice({
+                    vault,
+                    contentStore: copy,
+                    attachmentStorage: stores.attachmentStorage,
+                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+                })
                 return {
-                    ...testDevice({
-                        vault,
-                        contentStore: copy,
-                        attachmentStorage: stores.attachmentStorage,
-                        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-                    }),
+                    ...device,
+                    ...(options.readsAtCall === undefined ? {} : { vault: counted(device.vault) }),
                     ...(options.noSerializer === true ? {} : { lists: serializer })
                 }
             },
@@ -1086,6 +1112,44 @@ describe('the refresh of the frozen lists after a run in the publication center 
         expect(center.state.log.map((line) => line.text)).toContain(
             'Lists after the run: 2 notes asked, 1 note left out (no note whose publication state the run changed links to the note that their list names)'
         )
+    }, 60_000)
+
+    // Issue 186: the notes with a list and the shapes of their lists come from
+    // the index of facts, so the refresh reads only the notes that it asks.
+    test('the refresh after a run reads only the notes that it asks, from the index of facts (issue 186)', async () => {
+        await using stores = await makeMemoryStores()
+        const SEED_LIST = '50 Field guide/Queries/Seed notes.md'
+        const FROST_LIST = '50 Field guide/Queries/Frost notes.md'
+        const SEEDS = '10 Garden/Seed library.md'
+        const query = (target: string): string =>
+            `# A list
+
+<!-- QueryToSerialize: LIST FROM #garden AND [[${target}]] WHERE public_note = true SORT file.name ASC -->
+<!-- SerializedQuery END -->
+`
+        const links: NoteLinks = {
+            resolve: (link) => (link === 'Seed library' ? SEEDS : '10 Garden/Other.md'),
+            linksOf: (path) => new Set(path === NOTE ? [SEEDS] : []),
+            tagsOf: () => new Set(['#garden'])
+        }
+        const readsAtCall: string[][] = []
+        const { center, asked, vault } = await setUpAfter(stores, [], { links, readsAtCall })
+        await writeFile(join(vault, SEED_LIST), query('Seed library'))
+        await writeFile(join(vault, FROST_LIST), query('Other'))
+        // Older than the racy margin of a check (R121): the check keeps their facts in the index.
+        await Bun.sleep(RACY_MARGIN + 500)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        await center.publish()
+        await idle(center)
+
+        expect(asked).toEqual([[PUBLIC_LIST, SEED_LIST]])
+        // The list left out is not read, nor any note with no list; the
+        // published note is read by the index of facts, for its new property.
+        const read = [...new Set(readsAtCall[0])].filter((path) => path !== NOTE)
+        expect(sortByCodePoint(read)).toEqual([PUBLIC_LIST, SEED_LIST])
+        expect(center.state.report?.lists?.leftOut).toBe(1)
     }, 60_000)
 
     describe('the mark of an owed refresh (R131)', () => {

@@ -240,11 +240,64 @@ export interface NoteLinks {
     tagsOf(path: string): ReadonlySet<string> | undefined
 }
 
-/** A note of the refresh after a run, with its text read just before the call. */
-export interface ListNote {
-    readonly path: string
-    readonly text: string
+/** The link targets and the plain tags of the `FROM` of a line of the safe shape. */
+export interface ListShape {
+    readonly links: readonly string[]
+    readonly tags: readonly string[]
 }
+
+/**
+ * The lists of a note as the rule reads them: the shape of each line of rule
+ * 4, in order, or `ask` when one line is not of the safe shape or the note
+ * has no such line. The index of facts keeps it (issue 186), so the refresh
+ * decides with no read of the text.
+ */
+export type ListShapes = readonly ListShape[] | 'ask'
+
+/** The shapes of the lists of a note (rule 11 of "The frozen lists of a note"). */
+export function listShapesOf(text: string): ListShapes {
+    // Every line of rule 4, whatever it names, also inside a fence: a query
+    // over several lines opens on a line that is not closed, so it is asked.
+    const lines = refreshLinesOf(text)
+    if (lines.length === 0) {
+        return 'ask'
+    }
+    const shapes: ListShape[] = []
+    for (const line of lines) {
+        const shape = queryShape(line)
+        if (shape.kind === 'ask') {
+            return 'ask'
+        }
+        shapes.push({ links: shape.links, tags: shape.tags })
+    }
+    return shapes
+}
+
+/** True when the value is a form of `ListShapes`, as the stored state keeps it. */
+export function isListShapes(value: unknown): value is ListShapes {
+    const isTexts = (items: unknown): boolean =>
+        Array.isArray(items) && items.every((item) => typeof item === 'string')
+    return (
+        value === 'ask' ||
+        (Array.isArray(value) &&
+            value.every(
+                (shape: unknown) =>
+                    typeof shape === 'object' &&
+                    shape !== null &&
+                    Object.keys(shape).length === 2 &&
+                    isTexts((shape as Record<string, unknown>)['links']) &&
+                    isTexts((shape as Record<string, unknown>)['tags'])
+            ))
+    )
+}
+
+/**
+ * A note of the refresh after a run: with its text read just before the
+ * call, or with the shapes of its lists from the index of facts (issue 186).
+ */
+export type ListNote =
+    | { readonly path: string; readonly text: string }
+    | { readonly path: string; readonly lists: ListShapes }
 
 /** What a written note is, for the rule: the files that it links to and its folded tags. */
 interface WrittenNote {
@@ -265,7 +318,7 @@ function carries(note: WrittenNote, tag: string): boolean {
 
 /**
  * The notes to ask and the notes that the rule leaves out (rule 11), in the
- * order of `candidates`. `written` are the notes whose state property the run
+ * order of `candidates`, each with its text or the shapes of its lists. `written` are the notes whose state property the run
  * set or removed. A note is left out only when every line of rule 4 that it
  * holds (every marker, whatever the line names) is a closed query of the safe
  * shape on one line, its own state property was not written, and, for each
@@ -316,17 +369,11 @@ function canChange(
     if (notes === undefined || written.has(note.path)) {
         return true
     }
-    // Every line of rule 4, whatever it names, also inside a fence: a query
-    // over several lines opens on a line that is not closed, so it is asked.
-    const lines = refreshLinesOf(note.text)
-    if (lines.length === 0) {
+    const shapes = 'text' in note ? listShapesOf(note.text) : note.lists
+    if (shapes === 'ask') {
         return true
     }
-    for (const line of lines) {
-        const shape = queryShape(line)
-        if (shape.kind === 'ask') {
-            return true
-        }
+    for (const shape of shapes) {
         const targets: string[] = []
         for (const link of shape.links) {
             // The self link `[[]]` is the note that holds the query.

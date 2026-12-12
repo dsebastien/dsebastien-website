@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { changedLists, queryShape } from './changed-lists.ts'
+import { changedLists, listShapesOf, queryShape } from './changed-lists.ts'
 import type { NoteLinks } from './changed-lists.ts'
 import { sortByCodePoint } from './order.ts'
 
@@ -634,6 +634,51 @@ describe('the notes whose list can change (R131)', () => {
             leftOut: [SEED_LIST.path, FROST_LIST.path]
         })
     })
+
+    // Issue 186: the index of facts keeps the shapes of the lists of a note,
+    // so the refresh decides with no read of its text.
+    describe('the shapes of the lists of a note, as the index of facts keeps them', () => {
+        test('each line of rule 4 gives its targets and tags; one line to ask makes the note asked', () => {
+            expect(listShapesOf(SEED_LIST.text)).toEqual([
+                { links: ['Seed library'], tags: ['#a'] }
+            ])
+            expect(
+                listShapesOf(noteWith('LIST FROM #a AND [[]] WHERE public_note', 'LIST FROM #b'))
+            ).toEqual([
+                { links: [''], tags: ['#a'] },
+                { links: [], tags: ['#b'] }
+            ])
+            expect(
+                listShapesOf(
+                    noteWith('LIST FROM #a AND [[]] WHERE public_note', 'LIST FROM "Notes"')
+                )
+            ).toBe('ask')
+            // A note with no line of rule 4 has no list that the rule can read.
+            expect(listShapesOf('# No list\n')).toBe('ask')
+        })
+
+        test('the shapes decide as the text does', () => {
+            const links = linksOf({ [WRITTEN]: [SEEDS], [OTHER]: [] }, FILES)
+            const fromShapes = [SEED_LIST, FROST_LIST].map((note) => ({
+                path: note.path,
+                lists: listShapesOf(note.text)
+            }))
+
+            expect(changedLists(fromShapes, [WRITTEN, OTHER], links)).toEqual(
+                changedLists([SEED_LIST, FROST_LIST], [WRITTEN, OTHER], links)
+            )
+            expect(changedLists(fromShapes, [WRITTEN], links)).toEqual({
+                asked: [SEED_LIST.path],
+                leftOut: [FROST_LIST.path]
+            })
+        })
+
+        test('a note with a line to ask is asked from its shapes', () => {
+            expect(
+                changedLists([{ path: SEED_LIST.path, lists: 'ask' }], [], linksOf({}, FILES))
+            ).toEqual({ asked: [SEED_LIST.path], leftOut: [] })
+        })
+    })
 })
 
 // The property of the rule (issue 186): for invented notes, links and tags, a
@@ -846,6 +891,14 @@ describe('a note whose list the full refresh would change is never left out (R13
                 text: `# A list\n\n${lines.map((line) => `${line.text}\n<!-- SerializedQuery END -->`).join('\n')}\n`
             }))
             const result = changedLists(candidates, written, links)
+            // The shapes that the index of facts keeps, through its JSON, decide the same (issue 186).
+            const kept = candidates.map((note) => ({
+                path: note.path,
+                lists: JSON.parse(JSON.stringify(listShapesOf(note.text))) as ReturnType<
+                    typeof listShapesOf
+                >
+            }))
+            expect(changedLists(kept, written, links)).toEqual(result)
             for (const [path, lines] of queries) {
                 const changes = JSON.stringify(before.get(path)) !== JSON.stringify(after.get(path))
                 const unreadable = lines.some((line) => line.meaning === undefined)
