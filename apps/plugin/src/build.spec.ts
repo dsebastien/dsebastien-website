@@ -187,6 +187,11 @@ class TFolder {
     }
 }
 
+/** A file of the vault, for the check `instanceof TFile` of the plugin (issue 225). */
+class TFile {
+    constructor(readonly path: string) {}
+}
+
 /** A notice of Obsidian: the test keeps its message. */
 const notices: string[] = []
 class Notice {
@@ -230,6 +235,7 @@ async function mockObsidian(): Promise<void> {
         Plugin,
         PluginSettingTab,
         Setting,
+        TFile,
         TFolder,
         setIcon,
         normalizePath: (path: string) => path
@@ -345,6 +351,8 @@ describe('the built plugin', () => {
                     layoutReady.push(callback)
                 }
             },
+            // The properties of a note, for the menu that excludes it (issue 225).
+            metadataCache: { getFileCache: () => null },
             // A check would ask the Starter Kit: the load must not.
             get plugins() {
                 asked += 1
@@ -371,7 +379,7 @@ describe('the built plugin', () => {
         const count = (name: string): number => calls.filter((call) => call === name).length
         expect(count('registerView')).toBe(1)
         expect(registered.get('registerView')).toEqual(['dsebastien-vault-publish-center'])
-        expect(count('addCommand')).toBe(9)
+        expect(count('addCommand')).toBe(12)
         expect(
             (registered.get('addCommand') ?? []).map((command) =>
                 isRecord(command) ? command['id'] : undefined
@@ -385,6 +393,9 @@ describe('the built plugin', () => {
             'deploy-again',
             'remove-lock',
             'show-measures',
+            'never-publish-open-note',
+            'publish-open-note-again',
+            'show-never-published-notes',
             'show-never-published-folders'
         ])
         expect(count('addSettingTab')).toBe(1)
@@ -399,7 +410,11 @@ describe('the built plugin', () => {
             callback()
         }
         expect([...listeners.keys()].sort()).toEqual(['create', 'delete', 'modify', 'rename'])
-        expect([...workspaceListeners.keys()].sort()).toEqual(['file-menu', 'file-open'])
+        expect([...workspaceListeners.keys()].sort()).toEqual([
+            'file-menu',
+            'file-open',
+            'files-menu'
+        ])
         // The menu of a folder of the file explorer (issue 207): "Never publish
         // this folder…" for a folder, nothing for a note or the top of the vault.
         const menuOf = (file: unknown) => folderMenu(workspaceListeners.get('file-menu'), file)
@@ -407,6 +422,19 @@ describe('the built plugin', () => {
             { title: 'Never publish this folder…', disabled: false }
         ])
         expect(menuOf({ path: 'Notes/Alpha.md' })).toEqual([])
+        // A note or a canvas of the file explorer, a tab and a selection (issue 225).
+        expect(menuOf(new TFile('Notes/Alpha.md'))).toEqual([
+            { title: 'Never publish this note', disabled: false }
+        ])
+        expect(menuOf(new TFile('Boards/One.canvas'))).toEqual([
+            { title: 'Never publish this canvas', disabled: false }
+        ])
+        expect(menuOf(new TFile('Notes/Image.png'))).toEqual([])
+        const several = folderMenu(workspaceListeners.get('files-menu'), [
+            new TFile('Notes/Alpha.md'),
+            new TFile('Notes/Beta.md')
+        ])
+        expect(several).toEqual([{ title: 'Never publish these notes', disabled: false }])
         expect(menuOf(new TFolder('/'))).toEqual([])
         // Registered with the plugin, so the unload removes it.
         expect(registered.get('registerEvent')).toContainEqual({ name: 'file-menu' })
