@@ -14,10 +14,23 @@ const FILES: Record<string, string> = {
     'apps/plugin/src/app/view.ts': "import { publish } from '../publishing/tool.ts'\n",
     'apps/plugin/src/app/view.spec.ts': "import './view.ts'\n",
     'apps/plugin/src/publishing/tool.ts': 'export const publish = 1\n',
-    'apps/site/package.json': '{ "name": "@x/site" }',
+    'apps/site/package.json':
+        '{ "name": "@x/site", "dependencies": { "@x/resolver": "workspace:*" } }',
+    'apps/site/astro.config.ts': 'export default {}',
+    'packages/resolver/src/words.json': '[]',
+    'packages/deep/package.json': '{ "name": "@x/deep" }',
+    'packages/deep/src/index.ts': 'export const deep = 1',
+    'packages/deep/src/data.json': '{}',
+    'packages/other/package.json': '{ "name": "@x/other" }',
+    'packages/other/src/index.ts': 'export const other = 1',
+    'bunfig.toml': '',
+    'tsconfig.json': '{}',
+    'eslint.config.ts': 'export default []',
+    'prettier.config.cjs': 'module.exports = {}',
     'apps/site/src/page.astro': '<p></p>\n',
     'apps/site/src/page.spec.ts': "import './page.astro'\n",
-    'packages/resolver/package.json': '{ "name": "@x/resolver", "exports": "./src/index.ts" }',
+    'packages/resolver/package.json':
+        '{ "name": "@x/resolver", "exports": "./src/index.ts", "dependencies": { "@x/deep": "workspace:*" } }',
     'packages/resolver/src/index.ts': 'export const one = 1\n',
     'packages/resolver/src/used.ts': "import { one } from './index.ts'\nexport const two = one\n",
     'apps/site/src/uses.ts': "import { one } from '@x/resolver'\nexport const three = one\n",
@@ -68,6 +81,13 @@ describe('the jobs that a branch can affect', () => {
         expect(jobs('apps/plugin/src/tools.json')).toEqual({ rust: true, ui: false })
     })
 
+    test('a file of a package that the site depends on runs the job ui, also with no import', () => {
+        expect(jobs('packages/resolver/src/words.json')).toEqual({ rust: false, ui: true })
+        // Through the dependencies of a dependency.
+        expect(jobs('packages/deep/src/data.json')).toEqual({ rust: false, ui: true })
+        expect(jobs('packages/other/src/index.ts')).toEqual({ rust: false, ui: false })
+    })
+
     test('the edges of a build of the root do not run the job ui', () => {
         expect(jobs('scripts/deploy.ts')).toEqual({ rust: false, ui: false })
     })
@@ -84,7 +104,16 @@ describe('the jobs that a branch can affect', () => {
         'bun.lock',
         'Cargo.lock',
         'package.json',
-        'apps/site/package.json'
+        'apps/site/package.json',
+        'bunfig.toml',
+        'tsconfig.json',
+        'apps/site/tsconfig.json',
+        'tsconfig.spec.json',
+        'eslint.config.ts',
+        'prettier.config.cjs',
+        'commitlint.config.ts',
+        'apps/site/astro.config.ts',
+        'apps/plugin/vite.config.ts'
     ])('%s runs every job', (file) => {
         expect(jobs('AGENTS.md', file)).toEqual({ rust: true, ui: true })
     })

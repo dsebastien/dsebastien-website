@@ -26,12 +26,19 @@ export interface Decision {
     readonly why: string
 }
 
+/** A configuration file of the root or of a workspace: `eslint.config.ts`, `astro.config.ts`. */
+const CONFIGURATION = /^(?:(?:apps|packages)\/[^/]+\/)?[^/]+\.config\.[^/]+$/u
+
 /**
  * The files whose change runs every job: the shared fixtures, the parity
- * tests, the workflow and this rule, the install and the tool chains.
+ * tests, the workflow and this rule, the install, the tool chains, and the
+ * configuration of the tests, of TypeScript and of the tools.
  */
 function runsEveryJob(path: string): string | undefined {
     const name = path.slice(path.lastIndexOf('/') + 1)
+    if (name === 'bunfig.toml') return `${path}: the configuration of the tests`
+    if (/^tsconfig.*\.json$/u.test(name)) return `${path}: the configuration of TypeScript`
+    if (CONFIGURATION.test(path)) return `${path}: the configuration of a tool`
     if (path.startsWith('fixtures/')) return 'a file of the shared fixtures'
     if (path.startsWith('parity/')) return 'a file of the parity tests'
     if (path.startsWith('.github/')) return 'the workflow'
@@ -79,6 +86,55 @@ function inSite(path: string): boolean {
     return path.startsWith('apps/site/') && !isSpec(path)
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The folders of the workspaces that the site depends on (`workspace:` in
+ * its `package.json`), and the ones that those depend on: the build of the
+ * site bundles them, also the files that no import of the graph names.
+ */
+function siteWorkspaces(repository: Repository): string[] {
+    const folders = new Map<string, string>()
+    const needs = new Map<string, string[]>()
+    for (const file of repository.files) {
+        if (!/^(?:apps|packages)\/[^/]+\/package\.json$/u.test(file)) continue
+        let manifest: unknown
+        try {
+            manifest = JSON.parse(repository.text(file))
+        } catch {
+            continue
+        }
+        if (!isRecord(manifest) || typeof manifest['name'] !== 'string') continue
+        const folder = file.slice(0, -'/package.json'.length)
+        folders.set(manifest['name'], folder)
+        const own: string[] = []
+        for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
+            const list = manifest[field]
+            if (!isRecord(list)) continue
+            for (const [dependency, version] of Object.entries(list)) {
+                if (typeof version === 'string' && version.startsWith('workspace:')) {
+                    own.push(dependency)
+                }
+            }
+        }
+        needs.set(folder, own)
+    }
+    const found = new Set<string>()
+    const visit = (folder: string): void => {
+        for (const dependency of needs.get(folder) ?? []) {
+            const next = folders.get(dependency)
+            if (next === undefined || found.has(next)) continue
+            found.add(next)
+            visit(next)
+        }
+    }
+    visit('apps/site')
+    found.delete('apps/site')
+    return [...found]
+}
+
 /**
  * True when a file reaches the site or a script of the UI tests through the
  * imports or a path in a string. The site is built in its own folder, so the
@@ -117,9 +173,11 @@ export function decideJobs(
     }
     const rust = readByRust(repository)
     const rustFile = files.find(rust)
+    const packages = siteWorkspaces(repository)
     let graph: Graph | undefined
     const uiFile = files.find((file) => {
         if (inSite(file) || UI_SCRIPTS.has(file)) return true
+        if (!isSpec(file) && packages.some((folder) => file.startsWith(`${folder}/`))) return true
         graph ??= dependencyGraph(repository)
         return reachesUi(graph, file)
     })
@@ -131,7 +189,10 @@ export function decideJobs(
         ui:
             uiFile === undefined
                 ? { run: false, why: 'no change reaches the site or the UI tests' }
-                : { run: true, why: `${uiFile}: reaches the site or the UI tests` }
+                : {
+                      run: true,
+                      why: `${uiFile}: reaches the site, a package that it builds, or the UI tests`
+                  }
     }
 }
 
