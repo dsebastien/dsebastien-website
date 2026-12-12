@@ -787,6 +787,17 @@ export async function computeQueue(input: {
     for (const path of shownNow) {
         targetsOf.set(path, targetsAt(path))
     }
+    // The files of a note that this run reads from its text (a ticked note
+    // of a click) come from their bytes, never from a record: the file tree
+    // of Obsidian gives no change time and no file number, so it cannot see
+    // a file replaced with its size and its time (issue 232, R121).
+    for (const [path, targets] of targetsOf) {
+        if (records?.readsFromText(path) === true) {
+            for (const file of targets.files) {
+                records.readFromText(file.path)
+            }
+        }
+    }
     try {
         await mapInPool(
             [

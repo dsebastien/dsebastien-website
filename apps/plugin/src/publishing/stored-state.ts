@@ -226,6 +226,11 @@ export class CheckRecords {
         return this
     }
 
+    /** True when this run takes no stored facts for the note or the file (`readFromText`). */
+    readsFromText(path: string): boolean {
+        return this.#unrecorded.has(path)
+    }
+
     /** The stored facts of a note with this stat, or `undefined`: the note is read. */
     note(path: string, stat: FileStat): NoteFacts | undefined {
         if (this.#unrecorded.has(path)) {

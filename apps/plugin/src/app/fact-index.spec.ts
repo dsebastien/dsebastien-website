@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { appendFile, readFile, stat, writeFile } from 'node:fs/promises'
+import { statSync } from 'node:fs'
+import { appendFile, readFile, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     ageVault,
@@ -390,6 +391,41 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(index.notes).toBe(0)
         expect((await FactIndex.load(device().local, vault)).notes).toBe(0)
         expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
+    }, 120_000)
+
+    test('a click sees a file of a ticked note replaced with the same size and time, also with the file tree (R121)', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device } = await checked(stores, async (first) => {
+            const published = await plan(first, { include: [PLAN] })
+            await publish(first, published.id, RUN)
+        })
+        const index = await FactIndex.load(device().local, vault)
+        await index.fill()
+        // The image of the note gets other bytes, with its size and its time kept.
+        const image = join(vault, FILE)
+        const before = await stat(image)
+        const bytes = new Uint8Array(await Bun.file(image).arrayBuffer())
+        bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 1
+        await writeFile(image, bytes)
+        await utimes(image, before.atime, before.mtime)
+        await Bun.sleep(RACY_MARGIN + 200)
+        // The file tree of Obsidian gives the size and the time only.
+        const tree: FileTree = {
+            stat: (path) => {
+                const found = statSync(join(vault, path), { throwIfNoEntry: false })
+                return found === undefined ? undefined : { size: found.size, mtime: found.mtimeMs }
+            },
+            list: () => undefined
+        }
+        const selection = { include: [PLAN] }
+        const click = index.click(device(), tree, [PLAN])
+
+        const prepared = await prepare(click.device, selection, RUN, { records: click.records })
+
+        const full = await plan(device(), selection)
+        expect(full.plan.update).toEqual([PLAN])
+        expect(prepared.stored.plan.update).toEqual([PLAN])
+        expect(prepared.stored.id).toBe(full.id)
     }, 120_000)
 
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
