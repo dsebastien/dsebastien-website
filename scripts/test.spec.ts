@@ -1,65 +1,65 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
     COMMITTED_DURATIONS,
     LOCAL_DURATIONS,
     MAXIMUM_JOBS,
     SERIAL,
+    bunTest,
+    normalizedPattern,
     parseArguments,
-    serialCommand,
-    testCommand
+    planRun,
+    processEnded,
+    runLimited,
+    shardFiles,
+    splitArguments
 } from './test.ts'
 
-// The runner of `bun run test`: its arguments and the commands of `bun test`.
-const [SERIAL_FILE = ''] = Object.keys(SERIAL)
+// The runner of `bun run test`: its arguments, the choice of the files, the
+// parts, the commands of `bun test` and the guard against a hung process.
+const SERIAL_FILES = Object.keys(SERIAL).sort()
+const [SERIAL_FILE = ''] = SERIAL_FILES
+const FILES = [
+    'apps/plugin/src/a.spec.ts',
+    'apps/plugin/src/b.spec.ts',
+    'apps/site/src/c.spec.ts',
+    'packages/resolver/src/d.spec.ts',
+    'scripts/e.spec.ts',
+    ...SERIAL_FILES
+].sort()
 
-function workers(args: string[], environment = {}): string[] {
-    return testCommand(parseArguments(args, environment, 8), 'bun') ?? []
+function run(args: string[], environment = {}): ReturnType<typeof parseArguments> {
+    return parseArguments(args, environment, 8)
 }
 
-describe('the runner of the tests', () => {
-    test('runs as many workers as the machine has cores, with the durations of both files', () => {
-        const run = parseArguments([], {}, 8)
-        expect(run).toEqual({ jobs: 8, shard: undefined, record: false, flags: [], patterns: [] })
-        expect(testCommand(run, 'bun')?.slice(0, 6)).toEqual([
-            'bun',
-            'test',
-            '--parallel=8',
-            `--timings=${LOCAL_DURATIONS}`,
-            `--timings=${COMMITTED_DURATIONS}`,
-            '--update-timings'
-        ])
-    })
-
-    test('runs 8 workers at most by default, more when asked', () => {
+describe('the arguments of the runner', () => {
+    test('runs the CPU cores, at most 8 workers by default, more when asked', () => {
+        expect(run([]).jobs).toBe(8)
+        expect(parseArguments([], {}, 4).jobs).toBe(4)
         expect(parseArguments([], {}, 24).jobs).toBe(MAXIMUM_JOBS)
         expect(parseArguments(['--jobs', '24'], {}, 24).jobs).toBe(24)
+        expect(run(['--jobs=1']).jobs).toBe(1)
     })
 
-    test('one job runs the files one after the other, each in a fresh global', () => {
-        for (const args of [['--jobs', '1'], ['--jobs=1']]) {
-            expect(workers(args)[2]).toBe('--isolate')
-        }
+    test('a part comes from the flag or from TEST_SHARD', () => {
+        expect(run(['--shard', '2/4']).shard).toEqual({ part: 2, parts: 4 })
+        expect(run([], { TEST_SHARD: '3/4' }).shard).toEqual({ part: 3, parts: 4 })
+        expect(run(['--shard=1/4'], { TEST_SHARD: '3/4' }).shard).toEqual({ part: 1, parts: 4 })
     })
 
-    test('a part of the suite, from the flag or from TEST_SHARD', () => {
-        expect(workers(['--shard', '2/4'])).toContain('--shard=2/4')
-        expect(parseArguments([], { TEST_SHARD: '3/4' }, 4).shard).toBe('3/4')
-        expect(parseArguments(['--shard=1/4'], { TEST_SHARD: '3/4' }, 4).shard).toBe('1/4')
+    test('a flag of bun test keeps its value, in both forms; --bail takes one only with =', () => {
+        const parsed = run(['./scripts', '-t', 'name', '--timeout=9000', '--bail', 'apps'])
+        expect(parsed.flags).toEqual(['-t', 'name', '--timeout=9000', '--bail'])
+        expect(parsed.patterns).toEqual(['./scripts', 'apps'])
+        expect(run(['--bail=3']).flags).toEqual(['--bail=3'])
     })
 
-    test('the flags of bun test keep their values, the paths come last', () => {
-        const run = parseArguments(['./scripts', '--jobs', '2', '-t', 'name', '--bail'], {}, 8)
-        expect(run.jobs).toBe(2)
-        expect(run.patterns).toEqual(['./scripts'])
-        expect(testCommand(run, 'bun')?.slice(-4)).toEqual(['-t', 'name', '--bail', './scripts'])
-    })
-
-    test('--record-durations writes the committed file only', () => {
-        const command = workers(['--record-durations'])
-        expect(command.filter((arg) => arg.startsWith('--timings'))).toEqual([
-            `--timings=${COMMITTED_DURATIONS}`
-        ])
-        expect(command).toContain('--update-timings')
+    test('a flag that the runner does not know never makes its value a path', () => {
+        expect(() => splitArguments(['--unknown-flag', 'value'])).toThrow('not a flag')
+        expect(() => splitArguments(['--changed', 'main'])).toThrow('not a flag')
+        expect(() => splitArguments(['--dots=1'])).toThrow('not a flag')
     })
 
     test.each([
@@ -70,37 +70,165 @@ describe('the runner of the tests', () => {
         [['--shard', '0/4']],
         [['--shard', 'half']],
         [['--parallel=3']],
-        [['--timings=other.json']]
+        [['--timings=other.json']],
+        [['--update-timings']],
+        [['--path-ignore-patterns=x']]
     ])('refuses %p', (args) => {
-        expect(() => parseArguments(args, {}, 8)).toThrow()
+        expect(() => run(args)).toThrow()
+    })
+
+    test('--record-durations needs the whole suite: no path, no part', () => {
+        expect(run(['--record-durations']).record).toBe(true)
+        expect(() => run(['--record-durations', 'scripts'])).toThrow('whole suite')
+        expect(() => run(['--record-durations', '--shard', '1/4'])).toThrow('whole suite')
+        expect(() => run(['--record-durations'], { TEST_SHARD: '2/4' })).toThrow('whole suite')
     })
 })
 
-describe('the serial group', () => {
-    test('has a reason for each file', () => {
-        for (const reason of Object.values(SERIAL)) expect(reason).not.toBe('')
+describe('the files of a run', () => {
+    test('a path is relative to the root, with forward slashes, also an absolute Windows path', () => {
+        expect(normalizedPattern('.\\apps\\site\\', 'C:\\repo')).toBe('apps/site')
+        expect(normalizedPattern('C:\\repo\\apps\\site\\src\\c.spec.ts', 'C:\\repo')).toBe(
+            'apps/site/src/c.spec.ts'
+        )
+        expect(normalizedPattern('c:/repo/scripts/', 'C:\\repo\\')).toBe('scripts')
     })
 
-    test('the workers never run its files', () => {
-        for (const file of Object.keys(SERIAL)) {
-            expect(workers([])).toContain(`--path-ignore-patterns=${file}`)
+    test('the serial files run after the workers, and never in them', () => {
+        expect(planRun(run([]), FILES, new Map())).toEqual({
+            workers: FILES.filter((file) => !(file in SERIAL)),
+            serial: SERIAL_FILES
+        })
+    })
+
+    test('a path that names only a serial file runs it, also as an absolute Windows path', () => {
+        expect(planRun(run([`./${SERIAL_FILE}`]), FILES, new Map())).toEqual({
+            workers: [],
+            serial: [SERIAL_FILE]
+        })
+        const absolute = `C:\\repo\\${SERIAL_FILE.replaceAll('/', '\\')}`
+        expect(planRun(run([absolute]), FILES, new Map(), 'C:\\repo')).toEqual({
+            workers: [],
+            serial: [SERIAL_FILE]
+        })
+    })
+
+    test('a path that selects no file fails the run', () => {
+        expect(() => planRun(run(['no-such-folder']), FILES, new Map())).toThrow('no spec file')
+    })
+})
+
+describe('the parts of the suite', () => {
+    const durations = new Map(FILES.map((file, at) => [file, (at + 1) * 1000]))
+
+    test.each([1, 2, 3, 4, 9])('in %p parts, each file runs in exactly one part', (parts) => {
+        const seen: string[] = []
+        for (let part = 1; part <= parts; part += 1) {
+            const mine = planRun(
+                run(['--shard', `${String(part)}/${String(parts)}`]),
+                FILES,
+                durations
+            )
+            seen.push(...mine.workers, ...mine.serial)
+            for (const file of mine.serial) expect(SERIAL).toHaveProperty([file])
         }
+        expect(seen.sort()).toEqual(FILES)
     })
 
-    test('runs after the workers, one file after the other', () => {
-        const command = serialCommand(parseArguments(['--shard', '1/4', '--bail'], {}, 8), 'bun')
-        expect(command?.slice(0, 3)).toEqual(['bun', 'test', '--isolate'])
-        expect(command).toContain('--update-timings')
-        expect(command).toContain('--shard=1/4')
-        const files = Object.keys(SERIAL).map((file) => `./${file}`)
-        expect(command?.slice(-files.length - 1)).toEqual(['--bail', ...files])
+    test('a part with no file is empty, not a failure', () => {
+        const parts = shardFiles(['a.spec.ts'], [], { part: 2, parts: 3 }, new Map())
+        expect(parts).toEqual({ workers: [], serial: [] })
     })
 
-    test('runs when a path of the run holds its file, and alone when the run names only it', () => {
-        expect(serialCommand(parseArguments(['./scripts'], {}, 8), 'bun')).toBeUndefined()
-        const folder = SERIAL_FILE.slice(0, SERIAL_FILE.lastIndexOf('/'))
-        expect(serialCommand(parseArguments([folder], {}, 8), 'bun')).toBeDefined()
-        expect(workers([folder])).not.toEqual([])
-        expect(testCommand(parseArguments([`./${SERIAL_FILE}`], {}, 8), 'bun')).toBeUndefined()
+    test('the serial files go first, into different parts', () => {
+        const first = shardFiles(['x.spec.ts'], ['s1', 's2'], { part: 1, parts: 2 }, new Map())
+        const second = shardFiles(['x.spec.ts'], ['s1', 's2'], { part: 2, parts: 2 }, new Map())
+        expect([first.serial.length, second.serial.length]).toEqual([1, 1])
+    })
+})
+
+describe('the commands of bun test', () => {
+    test('the workers run in parallel, with the durations of both files', () => {
+        expect(bunTest(run([]), ['a.spec.ts'], true, 'bun')).toEqual([
+            'bun',
+            'test',
+            '--parallel=8',
+            `--timings=${LOCAL_DURATIONS}`,
+            `--timings=${COMMITTED_DURATIONS}`,
+            '--update-timings',
+            './a.spec.ts'
+        ])
+    })
+
+    test('the serial group and one job run the files one after the other', () => {
+        expect(bunTest(run(['--bail']), ['s.spec.ts'], false, 'bun').slice(2)).toEqual([
+            '--isolate',
+            `--timings=${LOCAL_DURATIONS}`,
+            `--timings=${COMMITTED_DURATIONS}`,
+            '--update-timings',
+            '--bail',
+            './s.spec.ts'
+        ])
+        expect(bunTest(run(['--jobs', '1']), ['a.spec.ts'], true, 'bun')[2]).toBe('--isolate')
+    })
+
+    test('--record-durations writes the committed file only', () => {
+        const command = bunTest(run(['--record-durations']), ['a.spec.ts'], true, 'bun')
+        expect(command.filter((arg) => arg.startsWith('--timings'))).toEqual([
+            `--timings=${COMMITTED_DURATIONS}`
+        ])
+    })
+})
+
+describe('the guard of the runner', () => {
+    let folder = ''
+
+    beforeAll(async () => {
+        const cache = fileURLToPath(new URL('../.cache', import.meta.url))
+        await mkdir(cache, { recursive: true })
+        folder = await mkdtemp(join(cache, 'test-runner-spec-'))
+    })
+
+    afterAll(async () => {
+        if (folder !== '') await rm(folder, { recursive: true, force: true })
+    })
+
+    test('stops a hung command and the process that it started, and says so', async () => {
+        const pidFile = join(folder, 'grandchild.pid')
+        const hang = 'setInterval(() => {}, 1000)'
+        const script = [
+            `const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(hang)}])`,
+            `await Bun.write(${JSON.stringify(pidFile)}, String(child.pid))`,
+            hang
+        ].join('\n')
+        const result = await runLimited([process.execPath, '-e', script], {
+            limitMs: 2000,
+            quiet: true
+        })
+        expect(result).toEqual({ code: 124, stopped: true })
+        const grandchild = Number(await readFile(pidFile, 'utf8'))
+        let ended = processEnded(grandchild)
+        for (let tries = 0; !ended && tries < 20; tries += 1) {
+            await Bun.sleep(100)
+            ended = processEnded(grandchild)
+        }
+        expect(ended).toBe(true)
+    }, 20_000)
+
+    test('lets a command that ends in time give its own exit code', async () => {
+        const result = await runLimited([process.execPath, '-e', 'process.exit(3)'], {
+            limitMs: 10_000,
+            quiet: true
+        })
+        expect(result).toEqual({ code: 3, stopped: false })
+    }, 20_000)
+
+    test('a process that cannot be signalled (EPERM) lives: its cache stays', () => {
+        const failing = (code: string) => (): never => {
+            throw Object.assign(new Error(code), { code })
+        }
+        expect(processEnded(1, failing('EPERM'))).toBe(false)
+        expect(processEnded(1, failing('ESRCH'))).toBe(true)
+        expect(processEnded(1, () => true)).toBe(false)
     })
 })

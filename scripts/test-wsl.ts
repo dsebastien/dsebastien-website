@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changedFiles, selectSpecs, workingTree } from './affected-specs.ts'
+import { splitArguments } from './test.ts'
 
 // Runs specs on Linux, inside WSL, from a Windows machine. The specs run in a
 // clone in the Linux home of WSL (its own disk, not a Windows drive, which is
@@ -56,6 +57,7 @@ interface Request {
 
 function request(args: readonly string[]): Request {
     const testArgs: string[] = []
+    const runnerArgs: string[] = []
     let setup = false
     for (let at = 0; at < args.length; at += 1) {
         const arg = args[at] ?? ''
@@ -80,15 +82,19 @@ function request(args: readonly string[]): Request {
             )
             if (!selection.everything)
                 testArgs.push(...[...selection.specs.keys()].map((s) => `./${s}`))
-        } else if (arg === '--jobs' || arg === '--shard') {
-            testArgs.push(arg, args[at + 1] ?? '')
-            at += 1
-        } else if (arg.startsWith('-')) {
-            testArgs.push(arg)
         } else {
-            testArgs.push(specArgument(arg))
+            runnerArgs.push(arg)
         }
     }
+    // The paths and the flags of the runner (`scripts/test.ts`), with its own parser.
+    let split: ReturnType<typeof splitArguments>
+    try {
+        split = splitArguments(runnerArgs)
+    } catch (error) {
+        fail(error instanceof Error ? error.message : String(error))
+    }
+    testArgs.push(...split.options.flatMap((option) => option.args))
+    testArgs.push(...split.patterns.map(specArgument))
     return { setup, testArgs }
 }
 

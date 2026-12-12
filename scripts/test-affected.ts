@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { changedFiles, describeSelection, selectSpecs, workingTree } from './affected-specs.ts'
+import { splitArguments } from './test.ts'
 
 // Runs only the spec files that a change can affect (`scripts/affected-specs.ts`
 // chooses them), with the runner of `bun run test` (`scripts/test.ts`).
@@ -13,28 +14,22 @@ import { changedFiles, describeSelection, selectSpecs, workingTree } from './aff
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
+const USAGE = 'Usage: bun run test:affected [<base>] [--list] [--jobs N]\n'
 const args = process.argv.slice(2)
 const list = args.includes('--list')
-const jobs: string[] = []
-const positional: string[] = []
-let unknown = false
-for (let at = 0; at < args.length; at += 1) {
-    const arg = args[at] ?? ''
-    if (arg === '--jobs') {
-        jobs.push(arg, args[at + 1] ?? '')
-        at += 1
-    } else if (arg.startsWith('--jobs=')) {
-        jobs.push(arg)
-    } else if (arg.startsWith('-')) {
-        unknown ||= arg !== '--list'
-    } else {
-        positional.push(arg)
-    }
-}
-if (unknown || positional.length > 1) {
-    process.stderr.write('Usage: bun run test:affected [<base>] [--list] [--jobs N]\n')
+let split: ReturnType<typeof splitArguments>
+try {
+    split = splitArguments(args.filter((arg) => arg !== '--list'))
+} catch {
+    process.stderr.write(USAGE)
     process.exit(2)
 }
+const positional = split.patterns
+if (split.options.some((option) => option.name !== '--jobs') || positional.length > 1) {
+    process.stderr.write(USAGE)
+    process.exit(2)
+}
+const jobs = split.options.flatMap((option) => option.args)
 const base = positional[0] ?? 'origin/main'
 
 const started = performance.now()
