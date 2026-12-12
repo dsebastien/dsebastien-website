@@ -444,13 +444,13 @@ function describeFindings(findings: readonly MobileFinding[]): string[] {
     return findings.map((finding) => `${finding.rule}: ${finding.detail}`)
 }
 
-/** Opens every folding block and every sheet of a phone (issue 141), so that what it holds is checked too. */
 /** Opens a sheet of a note page on a phone from the More sheet of its header (issue 187). */
 async function openSheet(page: Page, name: 'outline' | 'properties' | 'graph'): Promise<void> {
     await page.getByRole('button', { name: 'More actions' }).tap()
     await page.locator(`[data-sheet-button="${name}"]`).tap()
 }
 
+/** Opens every folding block and every sheet of a phone (issue 141), so that what it holds is checked too. */
 async function openFolds(page: Page): Promise<void> {
     await page.evaluate(() => {
         for (const fold of document.querySelectorAll('details')) fold.open = true
