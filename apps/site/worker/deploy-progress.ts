@@ -38,6 +38,8 @@ export interface ProgressOptions {
     readonly historyFile?: string
     /** The least time between two counts of a step, in milliseconds. By default 1000. */
     readonly interval?: number
+    /** Appends a line to the progress file. By default `appendFile`; a test gives a slow or failing one. */
+    readonly append?: (file: string, text: string) => Promise<void>
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -129,8 +131,10 @@ export class DeployProgress {
         }
         const { file } = this.#options
         if (file !== undefined) {
+            const append = this.#options.append ?? appendFile
+            // A write that fails is skipped: the files are a help, a deploy never fails for them.
             this.#chain = this.#chain
-                .then(() => appendFile(file, `${JSON.stringify(event)}\n`))
+                .then(() => append(file, `${JSON.stringify(event)}\n`))
                 .catch(() => undefined)
         }
     }
