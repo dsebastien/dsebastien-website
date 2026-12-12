@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -35,7 +36,87 @@ export function gitEnvironment(): Record<string, string> {
     return Object.fromEntries(entries)
 }
 
-async function makeContentStore(path: string): Promise<void> {
+/**
+ * Copies a folder with its files and folders, as `cp` with `errorOnExist`
+ * does, but with the files copied side by side: many times faster than `cp`
+ * on Windows. It refuses a file that exists already.
+ */
+export async function copyFolder(from: string, to: string): Promise<void> {
+    const entries = await readdir(from, { recursive: true, withFileTypes: true })
+    const inside = (parent: string, name: string): string => join(parent.slice(from.length), name)
+    await mkdir(to, { recursive: true })
+    // Each folder before the files.
+    for (const entry of entries.filter((one) => one.isDirectory())) {
+        await mkdir(join(to, inside(entry.parentPath, entry.name)), { recursive: true })
+    }
+    await Promise.all(
+        entries
+            .filter((entry) => !entry.isDirectory())
+            .map(async (entry) => {
+                const path = inside(entry.parentPath, entry.name)
+                if (!entry.isFile()) {
+                    throw new Error(
+                        `not a file or a folder, which copyFolder does not copy: ${path}`
+                    )
+                }
+                await copyFile(join(from, path), join(to, path), constants.COPYFILE_EXCL)
+            })
+    )
+}
+
+/** The folder of the templates of the tests of this file, made once. */
+let templates: Promise<string> | undefined
+
+/** True when a process with this id runs: one that this user cannot signal runs too. */
+function runs(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM'
+    }
+}
+
+/**
+ * The folder of the templates of the tests of this file (an empty content
+ * store, a first commit): each test copies them, which is faster than the
+ * git commands that make them again. A test runner gives a test file no end
+ * hook of its process, so the folder stays until a later run of the tests
+ * removes it: it removes the folders of the processes that ended.
+ */
+export async function templateFolder(): Promise<string> {
+    templates ??= (async () => {
+        await mkdir(CACHE, { recursive: true })
+        for (const name of await readdir(CACHE)) {
+            const pid = /^template-(\d+)-/u.exec(name)?.[1]
+            if (pid !== undefined && !runs(Number(pid))) {
+                await rm(join(CACHE, name), { recursive: true, force: true })
+            }
+        }
+        return await mkdtemp(join(CACHE, `template-${String(process.pid)}-`))
+    })()
+    return await templates
+}
+
+/** The empty content store that `makeTestStores()` copies, made once by `git init`. */
+let emptyStore: Promise<string> | undefined
+
+/** Makes an empty content store (a bare repository of git with the branch `main`): a copy of one made once. */
+export async function makeEmptyContentStore(path: string): Promise<void> {
+    emptyStore ??= (async () => {
+        const store = join(await templateFolder(), 'empty-store.git')
+        await initContentStore(store)
+        return store
+    })()
+    try {
+        await copyFolder(await emptyStore, path)
+    } catch (error) {
+        emptyStore = undefined
+        throw error
+    }
+}
+
+async function initContentStore(path: string): Promise<void> {
     // An empty template: the store gets no sample hook of the machine.
     const options = ['--quiet', '--bare', '--initial-branch=main', '--template=']
     const child = Bun.spawn(['git', 'init', ...options, path], {
@@ -72,7 +153,7 @@ export async function makeTestStores(): Promise<TestStores> {
     try {
         const contentStore = join(root, 'content-store.git')
         const attachmentStorage = join(root, 'attachment-storage')
-        await makeContentStore(contentStore)
+        await makeEmptyContentStore(contentStore)
         await mkdir(attachmentStorage)
         return { root, contentStore, attachmentStorage, remove, [Symbol.asyncDispose]: remove }
     } catch (error) {
