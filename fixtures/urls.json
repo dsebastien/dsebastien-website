@@ -347,6 +347,73 @@
             "cacheControl": "public, max-age=3600"
         },
         {
+            "name": "a Markdown suffix asked as Markdown gets the cleaned note (issue 217)",
+            "request": "/Welcome.md",
+            "accept": "text/markdown",
+            "status": 200,
+            "file": "markdown:Welcome.md"
+        },
+        {
+            "name": "a Markdown suffix on a note in a folder asked as Markdown gets the cleaned note",
+            "request": "/10+Garden/Compost+basics.md",
+            "accept": "text/markdown",
+            "status": 200,
+            "file": "markdown:10 Garden/Compost basics.md"
+        },
+        {
+            "name": "a Markdown suffix on a name that ends like a file extension asked as Markdown",
+            "request": "/20+Library/Sprout.js.md",
+            "accept": "text/markdown",
+            "status": 200,
+            "file": "markdown:20 Library/Sprout.js.md"
+        },
+        {
+            "name": "a Markdown suffix asked by a browser stays a redirect to the page",
+            "request": "/Welcome.md",
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "status": 301,
+            "location": "/Welcome",
+            "cacheControl": "public, max-age=3600"
+        },
+        {
+            "name": "a Markdown suffix with Markdown refused stays a redirect to the page",
+            "request": "/Welcome.md",
+            "accept": "text/markdown;q=0, */*",
+            "status": 301,
+            "location": "/Welcome",
+            "cacheControl": "public, max-age=3600"
+        },
+        {
+            "name": "a Markdown suffix on a file name alone asked as Markdown stays a redirect",
+            "request": "/Compost+basics.md",
+            "accept": "text/markdown",
+            "status": 301,
+            "location": "/10+Garden/Compost+basics",
+            "cacheControl": "public, max-age=3600"
+        },
+        {
+            "name": "a Markdown suffix on an address that is no note asked as Markdown is not found",
+            "request": "/Nothing+here.md",
+            "accept": "text/markdown",
+            "status": 404,
+            "format": "markdown"
+        },
+        {
+            "name": "a Markdown suffix on a canvas asked as Markdown gets its Markdown form",
+            "request": "/50+Field+guide/Garden+board.canvas.md",
+            "accept": "text/markdown",
+            "status": 200,
+            "file": "markdown:50 Field guide/Garden board.canvas"
+        },
+        {
+            "name": "a Markdown suffix on a canvas asked by a browser stays a redirect to the page",
+            "request": "/50+Field+guide/Garden+board.canvas.md",
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "status": 301,
+            "location": "/50+Field+guide/Garden+board.canvas",
+            "cacheControl": "public, max-age=3600"
+        },
+        {
             "name": "a variant keeps its query",
             "request": "/welcome?ref=dsebastien.net",
             "status": 301,

@@ -607,6 +607,19 @@ async function siteFileResponse(
 }
 
 /**
+ * The address of the note that a path with `.md` at its end names (issue
+ * 217): the path without that suffix. `undefined` for a path that does not
+ * end with `.md`, and for a path under the prefix of the generated files.
+ */
+function noteAddressOf(pathname: string): string | undefined {
+    return pathname.endsWith('.md') &&
+        pathname.length > '/.md'.length &&
+        !pathname.startsWith('/-/')
+        ? pathname.slice(0, -'.md'.length)
+        : undefined
+}
+
+/**
  * The handler of a release: the answer of each request, through the
  * resolver. Each file comes from the resolver map or from the files that the
  * pages load, never from the request.
@@ -713,7 +726,26 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                           'public, max-age=3600'
                       )
             }
-            case 'redirect':
+            case 'redirect': {
+                // `<address>.md` of a note or a canvas (issue 217): the
+                // Markdown of the note for a request that asks for Markdown
+                // (the rules of URL-11), else the redirect to its page (R47), which
+                // varies with the header too (URL-11).
+                const base = noteAddressOf(pathname)
+                const note = base === undefined ? undefined : await lookup(base, '')
+                if (base !== undefined && note?.kind === 'page' && note.note === true) {
+                    if (format === 'markdown') {
+                        return await answer(request, base, '', origin, 'markdown')
+                    }
+                    return new Response(null, {
+                        status: resolution.status,
+                        headers: {
+                            'location': resolution.location,
+                            'cache-control': resolution.cacheControl,
+                            ...NOTE_VARY
+                        }
+                    })
+                }
                 return new Response(null, {
                     status: resolution.status,
                     headers: {
@@ -721,6 +753,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                         'cache-control': resolution.cacheControl
                     }
                 })
+            }
             case 'file': {
                 if (resolution.type === 'worker') {
                     // The service worker (issue 109) lives under `/-/` and

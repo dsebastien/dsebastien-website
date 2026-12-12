@@ -112,6 +112,16 @@ function expected(entry: Case): Resolution {
         // The Markdown form of a note at its canonical URL (URL-11): the page
         // of the note, which names its Markdown; the handler chooses the form.
         if (kind === 'markdown' && !entry.request.startsWith('/-/md/')) {
+            // The address of a note with `.md` at its end (issue 217): the resolver
+            // still leads it to the page; the handler gives the Markdown on request.
+            if (entry.request.endsWith('.md')) {
+                return {
+                    kind: 'redirect',
+                    status: 301,
+                    location: entry.request.slice(0, -'.md'.length),
+                    cacheControl: 'public, max-age=3600'
+                }
+            }
             return { kind: 'page', file: FILES.page(resolverPathOf(path)), note: true }
         }
         // The Markdown form of the home page (issue 215), the one generated

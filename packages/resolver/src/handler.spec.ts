@@ -677,6 +677,107 @@ describe('a path that no note has', () => {
     })
 })
 
+// Issue 217: `<address>.md` is the llms.txt habit. The Accept header decides:
+// a browser keeps the redirect to the page (R47), a client that asks for Markdown gets the
+// Markdown of the note, as at its canonical URL (URL-11).
+describe('the address of a note with .md at its end', () => {
+    const suffixMap = resolverMapOf(
+        [
+            { path: 'Welcome.md', aliases: [] },
+            { path: '10 Garden/Compost basics.md', aliases: [] },
+            // A note whose name ends with `.md` in its own right: its address ends with it.
+            { path: '10 Garden/Format.md.md', aliases: [] },
+            // A folder with notes, and no note.
+            { path: 'Plans/One.md', aliases: [] }
+        ],
+        { ...FILES, canvasFile: (path) => `-/canvas-file/${path}` },
+        {},
+        {},
+        [{ path: '10 Garden/Rain barrel.md', aliases: [] }],
+        [{ path: '10 Garden/Garden plan.canvas.md', aliases: [] }]
+    )
+    const MARKDOWN = { accept: 'text/markdown' }
+    const BROWSER = { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
+    const ask = (path: string, headers: Record<string, string> = {}): Promise<Response> =>
+        get(path, headers, { map: suffixMap })
+
+    test('gives the Markdown of the note to a client that asks for Markdown', async () => {
+        const plain = await (await ask('/-/md/10+Garden/Compost+basics.md')).text()
+        for (const headers of [MARKDOWN, { accept: 'text/markdown, text/html;q=0.9' }]) {
+            const response = await ask('/10+Garden/Compost+basics.md', headers)
+            expect(response.status).toBe(200)
+            expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+            expect(response.headers.get('x-robots-tag')).toBe('noindex')
+            expect(response.headers.get('link')).toBe(
+                `<${new URL('/10+Garden/Compost+basics', SITE_ORIGIN).href}>; rel="canonical"`
+            )
+            expect(response.headers.get('vary')).toBe('Accept')
+            expect(response.headers.get('content-disposition')).toBeNull()
+            expect(await response.text()).toBe(plain)
+        }
+    })
+
+    test('stays a redirect to the page for a browser, which varies with the header too', async () => {
+        const response = await ask('/10+Garden/Compost+basics.md?ref=letter', BROWSER)
+        expect(response.status).toBe(301)
+        expect(response.headers.get('location')).toBe('/10+Garden/Compost+basics?ref=letter')
+        expect(response.headers.get('vary')).toBe('Accept')
+    })
+
+    test('follows the weights of the header, as the canonical URL does', async () => {
+        const statusOf = async (accept: string): Promise<number> =>
+            (await ask('/Welcome.md', { accept })).status
+        expect(await statusOf('text/html;q=0.8, text/markdown;q=0.9')).toBe(200)
+        expect(await statusOf('text/markdown;q=0.5, text/html')).toBe(301)
+        expect(await statusOf('text/markdown;q=0, */*')).toBe(301)
+        // The rules of the canonical URL (URL-11): no Accept header and `*/*` ask for no Markdown.
+        expect(await statusOf('*/*')).toBe(301)
+        expect((await ask('/Welcome.md')).status).toBe(301)
+    })
+
+    test('gives the Markdown of a canvas', async () => {
+        const response = await ask('/10+Garden/Garden+plan.canvas.md', MARKDOWN)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+        expect(response.headers.get('link')).toBe(
+            `<${new URL('/10+Garden/Garden+plan.canvas', SITE_ORIGIN).href}>; rel="canonical"`
+        )
+        expect((await ask('/10+Garden/Garden+plan.canvas.md', BROWSER)).status).toBe(301)
+    })
+
+    test('reads a note whose address ends with .md as a note, and its own .md after it', async () => {
+        // The address of the note itself: its page, and its Markdown on request (URL-11).
+        const page = await ask('/10+Garden/Format.md', MARKDOWN)
+        expect(page.status).toBe(200)
+        expect(page.headers.get('link')).toBe(
+            `<${new URL('/10+Garden/Format.md', SITE_ORIGIN).href}>; rel="canonical"`
+        )
+        const same = await ask('/10+Garden/Format.md.md', MARKDOWN)
+        expect(same.status).toBe(200)
+        expect(await same.text()).toBe(await page.text())
+        expect((await ask('/10+Garden/Format.md.md', BROWSER)).status).toBe(301)
+    })
+
+    test('is no Markdown of a folder or of an address that is no note', async () => {
+        // A folder list has one form: the redirect of the variant stays.
+        const folder = await ask('/Plans.md', MARKDOWN)
+        expect(folder.status).not.toBe(200)
+        const missing = await ask('/Nothing+here.md', MARKDOWN)
+        expect(missing.status).toBe(404)
+        expect(missing.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+        expect((await ask('/Nothing+here.md', BROWSER)).status).toBe(404)
+        // A note that the author unpublished stays gone.
+        expect((await ask('/10+Garden/Rain+barrel.md', MARKDOWN)).status).not.toBe(200)
+    })
+
+    test('keeps the redirect of a variant that is not the exact address of the note', async () => {
+        // Another letter case is a variant: the Markdown is at the canonical address only.
+        const response = await ask('/welcome.md', MARKDOWN)
+        expect(response.status).toBe(301)
+        expect(response.headers.get('location')).toBe('/Welcome')
+    })
+})
+
 // Issue 189: the file of a published canvas (JSON Canvas 1.0), a file to save.
 describe('the file of a canvas', () => {
     const boards = resolverMapOf(
