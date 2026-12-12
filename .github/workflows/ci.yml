@@ -1,6 +1,8 @@
 name: CI
 
 # Each push to any branch starts the checks. A step that fails fails the run.
+# A branch runs the jobs `rust` and `ui` only when its changes can affect them
+# (`scripts/ci-jobs.ts`, issue 249); main, a tag and a run by hand run every job.
 # The job `budgets` runs by hand and once a week on main, never on a push
 # (issue 208): the gate before a merge is the other jobs.
 on:
@@ -17,10 +19,19 @@ env:
     ASTRO_TELEMETRY_DISABLED: 1
 
 jobs:
+    # The checks, in five parts at the same time (issue 249): `build` (the
+    # audit, the type check, the Astro check, the lint, the format check and
+    # the builds), and the parts 1 to 4 of the tests (`bun run test` with
+    # TEST_SHARD, balanced by `scripts/test-durations.json`). Every branch
+    # runs every part.
     checks:
         if: ${{ github.event_name != 'schedule' }}
         runs-on: ubuntu-latest
         timeout-minutes: 45
+        strategy:
+            fail-fast: false
+            matrix:
+                part: [build, '1', '2', '3', '4']
 
         steps:
             - name: Checkout
@@ -41,6 +52,7 @@ jobs:
             # with the TypeScript implementation (ADR 0009). The version is the
             # one of `rust-toolchain.toml`: a guard test checks it.
             - name: Setup Rust
+              if: matrix.part != 'build'
               uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
               with:
                   toolchain: 1.100.0
@@ -51,34 +63,45 @@ jobs:
             # Gate at `high`: advisories come from other projects, and a gate at
             # every level breaks unrelated work for each new low advisory.
             - name: Audit dependencies
+              if: matrix.part == 'build'
               run: bun audit --audit-level=high
 
             - name: Type check
+              if: matrix.part == 'build'
               run: bun run tsc
 
             - name: Astro check
+              if: matrix.part == 'build'
               run: bun run check
 
             - name: Lint
+              if: matrix.part == 'build'
               run: bun run lint
+
+            - name: Format check
+              if: matrix.part == 'build'
+              run: bun run format:check
+
+            - name: Build
+              if: matrix.part == 'build'
+              run: bun run build
 
             # The commit hook test needs Git 2.54 or later (config-based hooks).
             - name: Git version
+              if: matrix.part != 'build'
               run: git --version
 
             # The browser tests (issue 57) drive the Chrome of the image with
             # playwright-core: no browser is downloaded. Without Chrome they fail.
             - name: Chrome version
+              if: matrix.part != 'build'
               run: google-chrome --version
 
             - name: Test
+              if: matrix.part != 'build'
               run: bun run test
-
-            - name: Format check
-              run: bun run format:check
-
-            - name: Build
-              run: bun run build
+              env:
+                  TEST_SHARD: ${{ matrix.part }}/4
 
     # The time budgets of the note page (issue 47, PERF-22, R57): Lighthouse,
     # median of five runs on mobile and on desktop, behind a Brotli proxy. A
@@ -186,25 +209,39 @@ jobs:
             - name: Git and unzip
               run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git unzip
 
+            # The history without the file contents: the rule of the paths
+            # compares the branch with main.
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  fetch-depth: 0
+                  filter: blob:none
 
             - name: Setup Bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
               with:
                   bun-version-file: package.json
 
+            # The rule of the paths (issue 249): a branch whose changes cannot
+            # reach the site or the UI tests skips the next steps, and passes.
+            - name: Changes of the branch
+              id: scope
+              run: bun scripts/ci-jobs.ts ui
+
             # Astro and Playwright have a `node` shebang.
             - name: Setup Node
+              if: steps.scope.outputs.run == 'true'
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
               with:
                   node-version-file: .nvmrc
 
             - name: Install dependencies
+              if: steps.scope.outputs.run == 'true'
               run: bun install --frozen-lockfile
 
             # Firefox refuses a home folder that another user owns.
             - name: UI tests
+              if: steps.scope.outputs.run == 'true'
               run: bun run ui
               env:
                   HOME: /root
@@ -248,16 +285,29 @@ jobs:
         runs-on: ${{ matrix.os }}
 
         steps:
+            # The history without the file contents: the rule of the paths
+            # compares the branch with main.
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  fetch-depth: 0
+                  filter: blob:none
 
             - name: Setup Bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
               with:
                   bun-version-file: package.json
 
+            # The rule of the paths (issue 249): a branch that changes neither
+            # the Rust program nor a file that it reads skips the next steps,
+            # and passes.
+            - name: Changes of the branch
+              id: scope
+              run: bun scripts/ci-jobs.ts rust
+
             # The version of `rust-toolchain.toml`.
             - name: Setup Rust
+              if: steps.scope.outputs.run == 'true'
               uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
               with:
                   toolchain: 1.100.0
@@ -267,20 +317,23 @@ jobs:
             # pinned, and its prebuilt binary saves a build on each run. It reads
             # the live advisory database, so a new advisory can fail an unrelated run.
             - name: Install cargo-audit
-              if: matrix.os == 'ubuntu-latest'
+              if: steps.scope.outputs.run == 'true' && matrix.os == 'ubuntu-latest'
               uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
               with:
                   tool: cargo-audit@0.23.0
 
             - name: Audit Rust dependencies
-              if: matrix.os == 'ubuntu-latest'
+              if: steps.scope.outputs.run == 'true' && matrix.os == 'ubuntu-latest'
               run: cargo audit
 
             - name: Format check
+              if: steps.scope.outputs.run == 'true'
               run: bun run rust:format:check
 
             - name: Lint
+              if: steps.scope.outputs.run == 'true'
               run: bun run rust:lint
 
             - name: Test
+              if: steps.scope.outputs.run == 'true'
               run: bun run rust:test
