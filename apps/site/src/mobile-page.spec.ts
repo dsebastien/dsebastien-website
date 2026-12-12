@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Browser, BrowserContext, Page, Route } from 'playwright-core'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
 import {
     BUDGET_SAMPLE,
     BUDGET_SAMPLE_CANVAS,
@@ -33,7 +33,7 @@ import {
     TYPES_PATH
 } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
-import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
+import { plan, publish, status, unpublish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
 import { MOBILE_RULES, type MobileFinding } from './mobile-rules.ts'
 
@@ -59,15 +59,20 @@ const MODES = ['dark', 'light'] as const
 const SCREEN_HEIGHT = 740
 const KEYBOARD_HEIGHT = 420
 const SCREENSHOTS = process.env['MOBILE_SCREENSHOTS']
-/** The path of a page that the test answers with the gone page (410). */
-const GONE = '/-/gone-in-this-test'
+/**
+ * The invented note that a second publication unpublishes, so that the
+ * server answers its address with the gone page (410), as the site of the
+ * fixture vault does (`GONE_NOTE` of `scripts/fixture-site.ts`).
+ */
+const GONE_NOTE = '10 Garden/Bean trellis.md'
+/** The address of the gone page (410). */
+const GONE = canonicalPath(GONE_NOTE)
 
 let stores: TestStores | undefined
 let outDir: string | undefined
 let server: Server | undefined
 let browser: Browser | undefined
 let exitCode = -1
-let gonePage = ''
 /** The canonical path of every note page of the build. */
 const notePaths: string[] = []
 
@@ -87,11 +92,13 @@ beforeAll(async () => {
     const planned = await plan(device, {
         include: [...queue.new, ...FIXTURE_CANVASES, BUDGET_SAMPLE_CANVAS]
     })
-    await publish(device, planned.id, {
+    const run = {
         time: '2031-05-01T00:00:00Z',
         device: 'phone-shed',
         face: 'command-line'
-    })
+    } as const
+    await publish(device, planned.id, run)
+    await unpublish(device, [GONE_NOTE], run)
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'mobile-page-spec-'))
@@ -115,7 +122,6 @@ beforeAll(async () => {
         if (canonical !== undefined) notePaths.push(canonical)
     }
     notePaths.sort()
-    gonePage = await Bun.file(join(dist, '410.html')).text()
     server = await startServer({ dist, port: 0, attachments: stores.attachmentStorage })
     browser = await launchChrome()
 }, 600_000)
@@ -480,45 +486,16 @@ async function still(page: Page): Promise<void> {
  * it too; then once nothing moves.
  */
 async function visit(page: Page, path: string): Promise<void> {
-    if (path === GONE) await visitGone(page)
-    else await page.goto(path)
+    const response = await page.goto(path)
+    if (path === GONE) {
+        expect(response?.status(), 'the answer of the gone page').toBe(410)
+    }
     await page.waitForFunction(
         () =>
             matchMedia('(prefers-reduced-motion: reduce)').matches ||
             document.querySelector<HTMLLinkElement>('link[data-motion]')?.sheet != null
     )
     await still(page)
-}
-
-/**
- * Opens the gone page (410), which the server of the test does not have:
- * the service workers of the site are removed first, so none answers the
- * visit with the "not found" page of the server; a route of the context
- * answers it with the gone page and is removed after the visit, because a
- * route turns the cache of Chrome off for its context; the visit fails
- * unless its answer has the status 410.
- */
-async function visitGone(page: Page): Promise<void> {
-    if (server === undefined) throw new Error('the site was not built')
-    const context = page.context()
-    const cdp = await context.newCDPSession(page)
-    try {
-        await cdp.send('Storage.clearDataForOrigin', {
-            origin: server.url,
-            storageTypes: 'service_workers'
-        })
-    } finally {
-        await cdp.detach()
-    }
-    const answer = (route: Route): Promise<void> =>
-        route.fulfill({ status: 410, contentType: 'text/html', body: gonePage })
-    await context.route(`**${GONE}`, answer)
-    try {
-        const response = await page.goto(GONE)
-        expect(response?.status(), 'the answer of the gone page').toBe(410)
-    } finally {
-        await context.unroute(`**${GONE}`, answer)
-    }
 }
 
 async function check(page: Page): Promise<string[]> {
