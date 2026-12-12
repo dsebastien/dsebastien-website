@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
     COMMITTED_DURATIONS,
     LOCAL_DURATIONS,
+    MAXIMUM_JOBS,
     SERIAL,
     parseArguments,
     serialCommand,
@@ -27,6 +28,11 @@ describe('the runner of the tests', () => {
             `--timings=${COMMITTED_DURATIONS}`,
             '--update-timings'
         ])
+    })
+
+    test('runs 8 workers at most by default, more when asked', () => {
+        expect(parseArguments([], {}, 24).jobs).toBe(MAXIMUM_JOBS)
+        expect(parseArguments(['--jobs', '24'], {}, 24).jobs).toBe(24)
     })
 
     test('one job runs the files one after the other, each in a fresh global', () => {

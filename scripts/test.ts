@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url'
 //
 //     bun run test [<spec or folder>...] [--jobs N] [--shard i/n] [<flags of bun test>]
 //
-// `--jobs N`: the number of workers (default: the CPU cores; 1 runs the files
-// one after the other). `--shard i/n`: only part i of n of the files, as the
+// `--jobs N`: the number of workers (default: the CPU cores, at most
+// MAXIMUM_JOBS; 1 runs the files one after the other). `--shard i/n`: only part i of n of the files, as the
 // parts of the job `checks` of CI do (TEST_SHARD gives the default).
 //
 // The durations of the files balance the parts and start the slowest files
@@ -67,13 +67,21 @@ const FLAGS_WITH_VALUE = new Set([
     '--coverage-dir'
 ])
 
+/**
+ * The most workers by default. The heavy files build the site and drive
+ * browsers on several cores each: on 24 cores, 8 workers ran the suite
+ * faster than 12 or 24, whose load made the slowest file slower still and
+ * tests with a time limit fail.
+ */
+export const MAXIMUM_JOBS = 8
+
 /** Reads the arguments; throws with the usage on a wrong value. */
 export function parseArguments(
     args: readonly string[],
     environment: Readonly<Record<string, string | undefined>> = {},
     cores = availableParallelism()
 ): TestRun {
-    let jobs = cores
+    let jobs = Math.min(cores, MAXIMUM_JOBS)
     let shard = environment['TEST_SHARD'] || undefined
     let record = false
     const flags: string[] = []
