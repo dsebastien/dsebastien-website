@@ -243,6 +243,8 @@ export class DeployProgress {
                 this.#saw = true
                 this.#emit({ kind: 'stopping', at: this.#at() })
             }
+            // The stop is in the file before the deploy stops: the plugin reads it at once.
+            await this.#chain
             throw new StopRequested()
         }
     }
