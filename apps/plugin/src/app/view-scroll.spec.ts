@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright-core'
 import { launchChrome } from '@dsebastien-website/testing'
-import type { NO_CHOICES } from '../publishing/center.ts'
+import type { Choices, NO_CHOICES } from '../publishing/center.ts'
 import type { PublicationQueue } from '../publishing/queue.ts'
 import type { CenterState, PublicationCenter } from './center.ts'
 import type { Measures } from './measures.ts'
@@ -20,8 +20,11 @@ import type { PublicationCenterView } from './view.ts'
 const APP = fileURLToPath(new URL('.', import.meta.url))
 const SUPPORT = fileURLToPath(new URL('../test-support/', import.meta.url))
 const STYLES = fileURLToPath(new URL('../../styles.css', import.meta.url))
-/** The bundle and the page come from this origin, which the test serves itself. */
-const ORIGIN = 'http://view.test'
+/**
+ * The bundle and the page come from this origin, which the test serves
+ * itself: an https address, so the page is secure and has `crypto.randomUUID`.
+ */
+const ORIGIN = 'https://notes.example'
 
 /** What the page gets from the bundle: the view and what a test needs to make it. */
 interface ViewModules {
@@ -34,6 +37,27 @@ interface ViewModules {
 interface TestWindow {
     viewModules: ViewModules
     redraw: () => void
+    /** The focused element before a redraw, to prove that the redraw made the rows again. */
+    focusedBefore?: Element | null
+}
+
+/** The parts of the app of Obsidian that the view reads in these tests. */
+interface FakeApp {
+    readonly workspace: { requestSaveLayout(): void }
+    readonly vault: {
+        getFileByPath(path: string): null
+        getFolderByPath(path: string): { path: string }
+        getAllFolders(): never[]
+        getFiles(): never[]
+    }
+    readonly metadataCache: { getFileCache(): undefined; on(): object }
+    loadLocalStorage(key: string): null
+    saveLocalStorage(key: string, data: unknown): void
+}
+
+/** A leaf of Obsidian: it gives the view its app. */
+interface FakeLeaf {
+    readonly app: FakeApp
 }
 
 /** The page: the view fills the window, as in a pane of Obsidian. */
@@ -52,6 +76,8 @@ const ENTRY = `${APP}view-scroll-entry.ts`
 let browser: Browser | undefined
 let bundle = ''
 let page: Page
+/** The errors of the page of the test that runs. */
+let pageErrors: string[] = []
 
 beforeAll(async () => {
     const built = await Bun.build({
@@ -99,12 +125,12 @@ afterAll(async () => {
  * It runs in the page: it uses nothing of this file but its argument.
  */
 function mount(notes: readonly string[]): Promise<void> {
-    const test = window as unknown as TestWindow
+    const testWindow = window as unknown as TestWindow
     const {
         PublicationCenterView: View,
         Measures: MeasuresOf,
         NO_CHOICES: noChoices
-    } = test.viewModules
+    } = testWindow.viewModules
     const queueOf = (): PublicationQueue => ({
         behind: 0,
         changed: [],
@@ -152,7 +178,7 @@ function mount(notes: readonly string[]): Promise<void> {
         noteTypeOf: (): undefined => undefined,
         noteTypeList: (): never[] => [],
         isExcluded: (): boolean => false,
-        choose(change: (queue: PublicationQueue, choices: CenterState['choices']) => never) {
+        choose(change: (queue: PublicationQueue, choices: Choices) => Choices): void {
             const { queue } = center.state
             if (queue !== undefined) {
                 center.set({ choices: change(queue, center.state.choices) })
@@ -160,10 +186,10 @@ function mount(notes: readonly string[]): Promise<void> {
         }
     }
     // A check that ends again: a new state with the same lists.
-    test.redraw = () => {
+    testWindow.redraw = () => {
         center.set({ queue: queueOf() })
     }
-    const app = {
+    const app: FakeApp = {
         workspace: { requestSaveLayout(): void {} },
         vault: {
             getFileByPath: (): null => null,
@@ -175,7 +201,8 @@ function mount(notes: readonly string[]): Promise<void> {
         loadLocalStorage: (): null => null,
         saveLocalStorage(): void {}
     }
-    const view = new View({ app } as never, {
+    const leaf: FakeLeaf = { app }
+    const view = new View(leaf as unknown as ConstructorParameters<typeof View>[0], {
         center: center as unknown as PublicationCenter,
         measures: new MeasuresOf(),
         takeOpenStart: () => undefined,
@@ -201,8 +228,8 @@ beforeEach(async () => {
         throw new Error('no browser')
     }
     page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
+    pageErrors = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
     await page.route(`${ORIGIN}/**`, (route) => {
         const { pathname } = new URL(route.request().url())
         return pathname === '/view.js'
@@ -215,11 +242,12 @@ beforeEach(async () => {
     await page.evaluate(mount, NOTES)
     await page.getByRole('tab', { name: /^New\b/u }).click()
     await settled()
-    expect(errors).toEqual([])
-})
+    expect(pageErrors).toEqual([])
+}, 30_000)
 
 afterEach(async () => {
     await page.close()
+    expect(pageErrors).toEqual([])
 })
 
 /** The scroll position of the list, in pixels. */
@@ -229,21 +257,33 @@ function scrollTop(): Promise<number> {
     )
 }
 
-/** Waits until the list stops moving: the same position for three frames. */
+/**
+ * Waits until the list stops moving: the same position for three frames, in
+ * at most FRAME_LIMIT frames. It fails at once when the page has no list.
+ */
 async function settled(): Promise<void> {
-    await page.evaluate(async () => {
+    await page.evaluate(async (limit) => {
         const scroller = document.querySelector('.vault-publish-scroller')
+        if (scroller === null) {
+            throw new Error('settled: the page shows no list')
+        }
         const frame = (): Promise<unknown> => new Promise(requestAnimationFrame)
         let last = Number.NaN
         let same = 0
-        while (same < 3) {
+        for (let frames = 0; same < 3; frames++) {
+            if (frames === limit) {
+                throw new Error(`settled: the list still moves after ${String(limit)} frames`)
+            }
             await frame()
-            const top = scroller?.scrollTop ?? Number.NaN
+            const top = scroller.scrollTop
             same = top === last ? same + 1 : 0
             last = top
         }
-    })
+    }, FRAME_LIMIT)
 }
+
+/** The most frames that a wait for a still list takes, about 4 s at 60 frames a second. */
+const FRAME_LIMIT = 240
 
 /** Turns the wheel over the list, in steps of 100 px, and gives the position after each step. */
 async function wheel(steps: number, deltaY: 100 | -100): Promise<number[]> {
@@ -342,10 +382,22 @@ describe('the scroll of a list of the publication center (issue 238)', () => {
         expect(await focusIsAboveTheList()).toBe(true)
         const before = await scrollTop()
         await page.evaluate(() => {
-            ;(window as unknown as TestWindow).redraw()
+            const testWindow = window as unknown as TestWindow
+            testWindow.focusedBefore = document.activeElement
+            testWindow.redraw()
         })
         await settled()
         expect(await scrollTop()).toBe(before)
+        // The redraw made the rows again: the focus is on a new box of the same note.
         expect(await focused()).toMatch(/^box\n/u)
+        const redrawn = await page.evaluate(() => {
+            const testWindow = window as unknown as TestWindow
+            return (
+                testWindow.focusedBefore instanceof HTMLElement &&
+                !testWindow.focusedBefore.isConnected &&
+                document.activeElement !== testWindow.focusedBefore
+            )
+        })
+        expect(redrawn).toBe(true)
     }, 30_000)
 })

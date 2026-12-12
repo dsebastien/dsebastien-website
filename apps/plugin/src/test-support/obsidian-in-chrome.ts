@@ -109,17 +109,10 @@ export class AbstractInputSuggest {
     close(): void {}
 }
 export class FuzzySuggestModal extends Unused {}
+export class Menu extends Unused {}
+export class Modal extends Unused {}
+export class Notice extends Unused {}
 export class Setting extends Unused {}
-
-/** The messages of the notices that the view showed, in order. */
-export const shownNotices: string[] = []
-
-/** A notice of Obsidian: the stand-in keeps its message in `shownNotices`. */
-export class Notice {
-    constructor(readonly message: string) {
-        shownNotices.push(message)
-    }
-}
 
 /** An icon of Obsidian: the stand-in names it on the element, with no image. */
 export function setIcon(element: HTMLElement, icon: string): void {
@@ -152,56 +145,5 @@ export class ItemView {
     registerEvent(): void {}
     registerInterval(id: number): number {
         return id
-    }
-}
-
-/** A menu of Obsidian: the stand-in keeps the titles of its items, and shows nothing. */
-export class Menu {
-    readonly titles: string[] = []
-    addItem(make: (item: unknown) => unknown): this {
-        const item: Record<string, (value?: unknown) => unknown> = {}
-        for (const name of ['setIcon', 'setChecked', 'setSection', 'setWarning', 'setDisabled']) {
-            item[name] = () => item
-        }
-        item['setTitle'] = (title) => {
-            this.titles.push(String(title))
-            return item
-        }
-        item['onClick'] = () => item
-        make(item)
-        return this
-    }
-    addSeparator(): this {
-        return this
-    }
-    showAtMouseEvent(): void {}
-    showAtPosition(): void {}
-}
-
-/** A dialog of Obsidian: the classes of Obsidian, in the body while it is open. */
-export class Modal {
-    readonly contentEl: HTMLElement
-    readonly #titleEl: HTMLElement
-    readonly #shell: HTMLElement
-    constructor(readonly app: unknown) {
-        this.#shell = document.createElement('div')
-        this.#shell.className = 'modal-container'
-        const modal = this.#shell.createDiv({ cls: 'modal' })
-        this.#titleEl = modal.createDiv({ cls: 'modal-title' })
-        this.contentEl = modal.createDiv({ cls: 'modal-content' })
-    }
-    setTitle(title: string): this {
-        this.#titleEl.textContent = title
-        return this
-    }
-    onOpen(): void {}
-    onClose(): void {}
-    open(): void {
-        document.body.append(this.#shell)
-        this.onOpen()
-    }
-    close(): void {
-        this.#shell.remove()
-        this.onClose()
     }
 }
