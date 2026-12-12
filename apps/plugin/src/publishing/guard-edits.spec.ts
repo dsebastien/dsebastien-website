@@ -899,12 +899,13 @@ describe('the settings of the content store, from the publication center (R114)'
         expect(
             await rejectionOf(reviewStoreSetting(device, { action: 'index', path: 'Notes' }))
         ).toContain('is not an entry of the noindex folders')
-        // A setting is a folder: an edit of a note is no setting.
+        // The property of a note is a setting too (issue 225); a file that is no note is refused.
         expect(
-            await rejectionOf(
-                reviewStoreSetting(device, { action: 'ignore', path: 'Notes/Draft.md' })
-            )
-        ).toContain('is not a setting of the content store')
+            await reviewStoreSetting(device, { action: 'ignore', path: 'Notes/Draft.md' })
+        ).toMatchObject({ removes: [], affects: [] })
+        expect(
+            await rejectionOf(reviewStoreSetting(device, { action: 'ignore', path: 'Notes/a.txt' }))
+        ).toContain('is not a note or a canvas')
         // An open proposal of an agent: the author decides it first.
         await edit(device, { action: 'allow', path: 'Locked' }, AGENT)
         expect(
@@ -1403,7 +1404,7 @@ describe('the ignored paths in the settings of the publication center (issue 164
         }
     }, 60_000)
 
-    test('an unignore of a canvas that is still published names it, and a note is no setting', async () => {
+    test('an unignore of a canvas that is still published names it, and a note that is not excluded is refused', async () => {
         await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores, '{"denyList": ["Locked"]}')
         await writeFiles(vault, { [BOARD]: CANVAS })
@@ -1422,7 +1423,7 @@ describe('the ignored paths in the settings of the publication center (issue 164
             await rejectionOf(
                 reviewStoreSetting(device, { action: 'unignore', path: 'Notes/Draft.md' })
             )
-        ).toContain('is not a setting of the content store')
+        ).toContain('does not exclude')
     }, 60_000)
 })
 

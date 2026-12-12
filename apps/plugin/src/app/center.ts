@@ -3846,6 +3846,7 @@ export class PublicationCenter {
             configurationChanged: status.configurationChanged,
             configurationFolders: status.configurationFolders,
             openHashes: status.openHashes,
+            ...ignoredOf(status.ignored),
             obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
             listsAsOf: new Date(written),
             choices: reconcile(status.queue, this.#state.choices)
