@@ -535,7 +535,11 @@ export class FactIndex {
             given.vault,
             tree,
             (path) => this.#clickEntry(path, always),
-            (path) => always.has(path)
+            (path) => always.has(path),
+            // With no index, the records of the click are the stored state,
+            // which takes a stat with a change time and a file number only:
+            // the stat of the disk, not of the file tree.
+            this.#data !== undefined
         )
         let last: { records: CheckRecords; copied: Copied } | undefined
         return {
@@ -736,7 +740,9 @@ function clickVault(
     tree: FileTree | undefined,
     known: (path: string) => ClickEntry | undefined,
     /** True for a ticked note: its stat comes from the disk, never from the file tree, which can lag. */
-    ticked: (path: string) => boolean
+    ticked: (path: string) => boolean,
+    /** False: every stat comes from the disk; the file tree only lists the folders. */
+    treeStats: boolean
 ): Vault {
     const run = given.forRun()
     const runStat = run.stat?.bind(run)
@@ -746,7 +752,7 @@ function clickVault(
     >()
     /** The stat of now of a file, from the file tree, else from the disk. */
     const currentStat = async (path: string): Promise<IndexStat | undefined> =>
-        tree?.stat(path) ?? (await runStat?.(path))
+        (treeStats ? tree?.stat(path) : undefined) ?? (await runStat?.(path))
     const statOf = async (path: string): Promise<FileStat | undefined> => {
         const index = known(path)
         if (index?.trusted === true) {

@@ -65,6 +65,17 @@ async function checked(
     return { vault, device }
 }
 
+/** The file tree of Obsidian over a folder: the size and the time of a file only, no listing. */
+function obsidianTree(vault: string): FileTree {
+    return {
+        stat: (path) => {
+            const found = statSync(join(vault, path), { throwIfNoEntry: false })
+            return found === undefined ? undefined : { size: found.size, mtime: found.mtimeMs }
+        },
+        list: () => undefined
+    }
+}
+
 /** The size and the time of a note, as the plugin reads them for an event of Obsidian. */
 async function statOf(vault: string, path: string): Promise<{ size: number; mtime: number }> {
     const facts = await stat(join(vault, path))
@@ -393,6 +404,46 @@ describe('the index of facts (issue 232, item 4b)', () => {
         expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
     }, 120_000)
 
+    test('with no index, a click with the file tree of Obsidian takes the stat of the disk, and reads only what changed', async () => {
+        await using stores = await makeTestStores()
+        const { vault, device, index } = await guardable(stores)
+        const text = await Bun.file(join(vault, SECOND)).text()
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
+        await Bun.sleep(RACY_MARGIN + 200)
+        const given = device()
+        const failing: Device = {
+            ...given,
+            local: {
+                ...given.local,
+                saveCheckState: () => Promise.reject(new Error('the disk is full'))
+            }
+        }
+        await statusWithEdits(index.recording(failing), { fetch: 'try' })
+        await index.fill()
+        const reads: string[] = []
+        const counted = (): Device => {
+            const device0 = device()
+            const counting = (vault: Device['vault']): Device['vault'] => ({
+                ...vault,
+                read: async (path) => {
+                    reads.push(path)
+                    return await vault.read(path)
+                },
+                forRun: () => counting(vault.forRun())
+            })
+            return { ...device0, vault: counting(device0.vault) }
+        }
+        const selection = { include: [RAIN] }
+        const click = index.click(counted(), obsidianTree(vault), [RAIN])
+
+        const prepared = await prepare(click.device, selection, RUN, { records: click.records })
+
+        expect(index.notes).toBe(0)
+        expect(prepared.stored.plan.forcedRemove).toEqual([SECOND])
+        // The ticked note and the note that changed, not every note of the vault.
+        expect([...new Set(reads)].sort()).toEqual([RAIN, SECOND].sort())
+    }, 120_000)
+
     test('a click sees a file of a ticked note replaced with the same size and time, also with the file tree (R121)', async () => {
         await using stores = await makeTestStores()
         const { vault, device } = await checked(stores, async (first) => {
@@ -410,13 +461,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
         await utimes(image, before.atime, before.mtime)
         await Bun.sleep(RACY_MARGIN + 200)
         // The file tree of Obsidian gives the size and the time only.
-        const tree: FileTree = {
-            stat: (path) => {
-                const found = statSync(join(vault, path), { throwIfNoEntry: false })
-                return found === undefined ? undefined : { size: found.size, mtime: found.mtimeMs }
-            },
-            list: () => undefined
-        }
+        const tree = obsidianTree(vault)
         const selection = { include: [PLAN] }
         const click = index.click(device(), tree, [PLAN])
 
