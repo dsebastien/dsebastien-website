@@ -78,6 +78,21 @@ const VERSION_OF_ANY_BUILD = STORED_STATE_VERSION.slice(
  */
 export const RACY_MARGIN = 2000
 
+/**
+ * The key of the shorter margin of a racy time of a test device (`testDevice()`
+ * of packages/testing, R121): a symbol of the global registry that no port
+ * declares, so no device of the plugin or of the program sets it.
+ */
+const TEST_RACY_MARGIN_KEY = Symbol.for('vault-publish.test-racy-margin')
+
+/** The margin of a racy time of this local store: `RACY_MARGIN`, but on a test device. */
+export function racyMarginOf(local: LocalStore): number {
+    const margin = (local as unknown as Partial<Record<symbol, unknown>>)[TEST_RACY_MARGIN_KEY]
+    return typeof margin === 'number' && Number.isFinite(margin) && margin >= 0
+        ? margin
+        : RACY_MARGIN
+}
+
 /** Everything that the scan reads from the text of a note: the facts of the file record of a note. */
 // A type alias: the stored state is data.
 export type NoteFacts = {
@@ -195,7 +210,7 @@ export class CheckRecords {
             /** The start of the check that wrote them. */
             readonly start: number
         },
-        /** The margin of a racy time (`LocalStore.racyMargin`): `RACY_MARGIN` by default. */
+        /** The margin of a racy time (`racyMarginOf()` of the local store): `RACY_MARGIN` by default. */
         margin: number = RACY_MARGIN
     ) {
         this.#margin = margin
@@ -744,7 +759,7 @@ export class StoredState {
             stored === undefined || this.header === undefined
                 ? undefined
                 : { ...stored, start: this.header.start },
-            this.local.racyMargin
+            racyMarginOf(this.local)
         )
     }
 

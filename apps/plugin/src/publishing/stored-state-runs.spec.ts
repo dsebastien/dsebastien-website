@@ -20,8 +20,8 @@ import {
     memoryGit,
     pastTestRacyMargin,
     sealHead,
+    TEST_RACY_MARGIN,
     testDevice,
-    withTestRacyMargin,
     type TestStores
 } from '@dsebastien-website/testing'
 import { toCanonicalJson } from './canonical.ts'
@@ -49,7 +49,7 @@ import type { Status } from './tool.ts'
 // after its changes: the next check takes every file that it can from the
 // stored state, and must see the changes through the size, the times and the
 // file number alone. The devices have the short margin of a test
-// (`withTestRacyMargin`): the waits are short.
+// (`TEST_RACY_MARGIN`): the waits are short.
 
 const TIME = '2031-04-01T08:00:00Z'
 const RUN = { time: TIME, device: 'garden-shed', face: 'plugin' } as const
@@ -73,8 +73,8 @@ function randomOf(seed: number): () => number {
 }
 
 /** Waits past the margin of a racy time: the files changed before it get records. */
-async function pastTheMargin(): Promise<void> {
-    await pastTestRacyMargin()
+async function pastTheMargin(world: World): Promise<void> {
+    await pastTestRacyMargin(world.stored)
 }
 
 interface World {
@@ -106,14 +106,13 @@ function withoutState(local: LocalStore): LocalStore {
 async function worldOf(stores: TestStores): Promise<World> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
-    const device = withTestRacyMargin(
-        testDevice({
-            vault,
-            contentStore: copy,
-            attachmentStorage: stores.attachmentStorage,
-            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-        })
-    )
+    const device = testDevice({
+        vault,
+        contentStore: copy,
+        attachmentStorage: stores.attachmentStorage,
+        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+        racyMargin: TEST_RACY_MARGIN
+    })
     await setTimes(vault, BASE)
     return {
         stores,
@@ -461,7 +460,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
             await using storesTwo = await makeMemoryStores()
             const one = await worldOf(storesOne)
             const two = await worldOf(storesTwo)
-            await pastTheMargin()
+            await pastTheMargin(one)
             const random = randomOf(seed)
             let taken = 0
             let read = 0
@@ -470,13 +469,13 @@ describe('the stored state of a check (issue 151, R121)', () => {
             const first = await check(one.stored)
             expect(first.text).toBe((await check(two.none)).text)
             await publishBoth(one, two, [...first.status.queue.new])
-            await pastTheMargin()
+            await pastTheMargin(one)
             for (let step = 1; step <= 12; step += 1) {
                 const time = BASE + step * 10_000
                 const { why, change } = await changeOf(random, one.vault, step)
                 await change(one, time)
                 await change(two, time)
-                await pastTheMargin()
+                await pastTheMargin(one)
                 const withState = await check(one.stored)
                 const withNone = await check(one.none)
                 const other = await check(two.none)
@@ -487,7 +486,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
                 if (random() < 0.35) {
                     const { queue } = withState.status
                     await publishBoth(one, two, [...queue.new, ...queue.changed])
-                    await pastTheMargin()
+                    await pastTheMargin(one)
                 }
             }
             // The cases used the stored state, and read the files that changed.
@@ -507,7 +506,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
         const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
         await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
         const first = await plan(world.stored, { include: [EMBED] })
         await publish(world.stored, first.id, RUN)
@@ -543,7 +542,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await sealHead(world.copy)
         await git('-C', world.copy, 'push', '--quiet', 'origin', 'HEAD:main')
         await copyFile(join(world.vault, CANVAS), join(stores.attachmentStorage, CANVAS_KEY))
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
         // The record of the canvas that an older build kept: its stat and
         // the facts of its bytes, in the stored state of the device.
@@ -602,12 +601,12 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Compost basics.md'
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
         const planned = await plan(world.stored, { include: [note] })
         await publish(world.stored, planned.id, RUN)
         await setTimes(world.vault, BASE)
-        await pastTheMargin()
+        await pastTheMargin(world)
         const published = await check(world.stored)
         expect(published.status.queue.unchanged).toContain(note)
 
@@ -618,7 +617,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
             note,
             text.replace('created: 2031-03-01T09:10', 'publish_ignore: xxxxxxxxx')
         )
-        await pastTheMargin()
+        await pastTheMargin(world)
         const edited = await check(world.stored)
         expect(edited.status.queue.toRemove).toEqual([note])
         expect(edited.text).toBe((await check(world.none)).text)
@@ -640,7 +639,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
             'utf8'
         )
         await setTimes(world.vault, BASE)
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
 
         await rename(join(world.vault, one), join(world.vault, '.aside'))
@@ -648,7 +647,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await rename(join(world.vault, '.aside'), join(world.vault, two))
         await setTime(world.vault, one, BASE)
         await setTime(world.vault, two, BASE)
-        await pastTheMargin()
+        await pastTheMargin(world)
         const swapped = await check(world.stored)
         expect(swapped.status.sources.get(one)).not.toBe(swapped.status.sources.get(two))
         expect(swapped.text).toBe((await check(world.none)).text)
@@ -658,7 +657,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await writeFile(join(world.vault, three), '---\npublish_ignore: 1\n---\nPrivate.\n')
         await copyFile(join(world.vault, three), join(world.vault, one))
         await utimes(join(world.vault, one), before.atime, before.mtime)
-        await pastTheMargin()
+        await pastTheMargin(world)
         const copied = await check(world.stored)
         expect(copied.status.queue.new).not.toContain(one)
         expect(copied.text).toBe((await check(world.none)).text)
@@ -668,7 +667,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Compost basics.md'
-        await pastTheMargin()
+        await pastTheMargin(world)
         const frozen: Device = {
             ...world.stored,
             vault: frozenStats(world.stored.vault, [note])
@@ -680,7 +679,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
             note,
             text.replace('created: 2031-03-01T09:10', 'publish_ignore: xxxxxxxxx')
         )
-        await pastTheMargin()
+        await pastTheMargin(world)
         const withState = await outcomeOf(() => plan(frozen, { include: [note] }))
         expect(withState).toContain('publish_ignore')
         expect(withState).toBe(await outcomeOf(() => plan(world.none, { include: [note] })))
@@ -690,12 +689,12 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Compost basics.md'
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
         const planned = await plan(world.stored, { include: [note] })
         await publish(world.stored, planned.id, RUN)
         await setTimes(world.vault, BASE)
-        await pastTheMargin()
+        await pastTheMargin(world)
         const frozen: Device = {
             ...world.stored,
             vault: frozenStats(world.stored.vault, [note])
@@ -707,7 +706,7 @@ describe('the stored state of a check (issue 151, R121)', () => {
             note,
             text.replace('created: 2031-03-01T09:10', 'publish_ignore: xxxxxxxxx')
         )
-        await pastTheMargin()
+        await pastTheMargin(world)
         // The selection names the note as changed: the plan must find the guard.
         const withState = await outcomeOf(
             async () => (await plan(frozen, { include: [note] })).plan
@@ -724,13 +723,13 @@ describe('the stored state of a check (issue 151, R121)', () => {
         await using stores = await makeMemoryStores()
         const world = await worldOf(stores)
         const note = '10 Garden/Frost dates explained.md'
-        await pastTheMargin()
+        await pastTheMargin(world)
         const first = await check(world.stored)
         const planned = await plan(world.stored, { include: [note] })
         await publish(world.stored, planned.id, RUN)
         // The publication wrote the state property: the times go back again.
         await setTimes(world.vault, BASE)
-        await pastTheMargin()
+        await pastTheMargin(world)
         const settled = await check(world.stored)
         expect(settled.text).toBe((await check(world.none)).text)
         expect(first.notes?.read).toBeGreaterThan(0)
@@ -771,12 +770,12 @@ describe('the stored state of a check (issue 151, R121)', () => {
         const world = await worldOf(stores)
         const note = '10 Garden/Frost dates explained.md'
         const other = '10 Garden/Compost basics.md'
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
         const first = await plan(world.stored, { include: [note] })
         await publish(world.stored, first.id, RUN)
         await setTimes(world.vault, BASE)
-        await pastTheMargin()
+        await pastTheMargin(world)
         await check(world.stored)
         // The record of the published note says that its property is not set.
         const local = world.stored.local

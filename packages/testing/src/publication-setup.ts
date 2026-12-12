@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
     parseTreeListing,
@@ -160,9 +160,7 @@ export async function copyFixtureVault(stores: TestStores, name = 'vault'): Prom
  */
 export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): Promise<string> {
     const copy = join(stores.root, name)
-    if (!(await fromTemplate(stores, copy, 'first-commit', makeFirstCommit))) {
-        await makeFirstCommit(stores, copy)
-    }
+    await makeFromTemplate(stores, copy, 'first-commit', makeFirstCommit)
     return copy
 }
 
@@ -172,30 +170,33 @@ async function hasNoCommit(contentStore: string): Promise<boolean> {
     return branches?.length === 0 && !existsSync(join(contentStore, 'packed-refs'))
 }
 
-/** The templates of `fromTemplate()` of this test file, by name. */
+/** The templates of `makeFromTemplate()` of this test file, by name. */
 const templates = new Map<
     string,
     Promise<{ readonly contentStore: string; readonly copy: string }>
 >()
 
 /**
- * Gives an empty content store of git and a copy of it the state that `make`
- * gives them, from a template: `make` runs one time per test file on a
- * content store of its own, and each test copies the result, which is faster
- * than the git commands of `make`. The copy gets its own origin. False, with
- * nothing done, when the content store is in memory or has a commit.
+ * Gives the content store of the test and the copy the state that `make`
+ * gives them. On an empty content store of git, `make` runs one time per test
+ * file on a store of its own (the template), and each test copies the result,
+ * which is faster than the git commands of `make`: the objects and the
+ * branches of the template are added to the store, whose files stay as they
+ * are (nothing is removed), and the copy gets its own origin. Else (a store
+ * in memory, or one with a commit) `make` runs on the stores of the test.
  */
-export async function fromTemplate(
-    stores: Pick<TestStores, 'contentStore'>,
+export async function makeFromTemplate(
+    stores: Pick<TestStores, 'root' | 'contentStore'>,
     copy: string,
     name: string,
     make: (stores: Pick<TestStores, 'root' | 'contentStore'>, copy: string) => Promise<void>
-): Promise<boolean> {
+): Promise<void> {
     if (
         memoryRemoteAt(stores.contentStore) !== undefined ||
         !(await hasNoCommit(stores.contentStore))
     ) {
-        return false
+        await make(stores, copy)
+        return
     }
     let template = templates.get(name)
     if (template === undefined) {
@@ -217,11 +218,9 @@ export async function fromTemplate(
         templates.delete(name)
         throw error
     }
-    await rm(stores.contentStore, { recursive: true })
-    await copyFolder(made.contentStore, stores.contentStore)
+    await copyFolder(made.contentStore, stores.contentStore, { keepExisting: true })
     await copyFolder(made.copy, copy)
     await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
-    return true
 }
 
 /** Clones the content store into the copy, and pushes the sealed configuration of the fixture vault. */

@@ -10,6 +10,7 @@ import {
     isTexts,
     noteFactsOf,
     noteTypesData,
+    racyMarginOf,
     storedFileRecords,
     storedNoteTypesOf,
     STORED_STATE_VERSION
@@ -622,7 +623,7 @@ export class FactIndex {
                     fingerprintIgnored,
                     start,
                     { notes, files, start, ...(noteTypes === undefined ? {} : { noteTypes }) },
-                    given.local.racyMargin
+                    racyMarginOf(given.local)
                 )
                 for (const path of always) {
                     records.readFromText(path)

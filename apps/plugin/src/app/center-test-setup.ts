@@ -93,6 +93,8 @@ export interface Setup {
     readonly center: PublicationCenter
     /** The labels of the "started" messages of the publications. */
     readonly started: string[]
+    /** The device of the center, as its host makes it. */
+    readonly device: () => Device
 }
 
 export async function setUp(
@@ -109,21 +111,22 @@ export async function setUp(
     const copy = await makeContentStoreCopy(stores)
     let minute = 0
     const started: string[] = []
+    const device = (): Device => {
+        if (!configured) {
+            throw new Error('Set the folder of the copy of the content store in the settings')
+        }
+        return wrap(
+            testDevice({
+                vault,
+                contentStore: copy,
+                attachmentStorage: stores.attachmentStorage,
+                noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
+            }),
+            vault
+        )
+    }
     const center = new PublicationCenter({
-        device: () => {
-            if (!configured) {
-                throw new Error('Set the folder of the copy of the content store in the settings')
-            }
-            return wrap(
-                testDevice({
-                    vault,
-                    contentStore: copy,
-                    attachmentStorage: stores.attachmentStorage,
-                    noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES)
-                }),
-                vault
-            )
-        },
+        device,
         pull: () => testPull({ contentStore: copy }),
         // A clock that the test drives: one minute per question.
         now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
@@ -136,7 +139,7 @@ export async function setUp(
         ...(takedowns === undefined ? {} : { takedowns }),
         ...more
     })
-    return { vault, copy, center, started }
+    return { vault, copy, center, started, device }
 }
 
 export const JOURNAL = join(
