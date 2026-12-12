@@ -17,6 +17,7 @@ import { folderRemovals, removalsOf, setRemovals, toggleRemoval } from '../publi
 import { folderKeepTitle, folderRemovalTitle } from '../publishing/folder-tree.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { STATE_PROPERTY } from '../publishing/clean.ts'
+import { ignoredByProperties } from '../publishing/guards.ts'
 import type { NoteStateKind } from '../publishing/center.ts'
 import { runDeploy, succeeded } from '../publishing/deploy.ts'
 import type { DeployReport } from '../publishing/deploy.ts'
@@ -73,7 +74,6 @@ import type { DeviceSettings } from './settings.ts'
 import { serializerLists } from './serializer.ts'
 import { starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
-import { excludedByProperties } from './properties.ts'
 import {
     confirmExclusion,
     confirmFolderRemoval,
@@ -174,6 +174,13 @@ export class VaultPublishPlugin extends Plugin {
         // The length of each git command of the content store, for the timing table of a write (issue 231).
         const gitSteps: { step: string; ms: number }[] = []
         this.center = new PublicationCenter({
+            // The one reading of "excluded" for a note: its properties in the metadata cache (issue 225).
+            noteProperties: (path) => {
+                const file = this.#fileOf(path)
+                return file === null
+                    ? undefined
+                    : this.app.metadataCache.getFileCache(file)?.frontmatter
+            },
             device: () =>
                 deviceOf(
                     loadSettings(this.app),
@@ -584,10 +591,7 @@ export class VaultPublishPlugin extends Plugin {
 
     /** True when a guard of the author excludes the note or the canvas of Obsidian (issue 225): the properties of a note as Obsidian holds them, the ignored paths for a canvas. */
     #isExcluded(file: TFile): boolean {
-        if (isCanvasFile(file.path)) {
-            return this.center.isExcluded(this.#eventPath(file.path))
-        }
-        return excludedByProperties(this.app.metadataCache.getFileCache(file)?.frontmatter)
+        return this.center.isExcluded(this.#eventPath(file.path))
     }
 
     /**
@@ -734,6 +738,7 @@ export class VaultPublishPlugin extends Plugin {
                     const file = this.app.workspace.getActiveFile()
                     if (
                         file === null ||
+                        this.center.state.activity !== 'idle' ||
                         !isPublishable(file.path) ||
                         this.#isExcluded(file) !== (action === 'unignore')
                     ) {
@@ -752,13 +757,19 @@ export class VaultPublishPlugin extends Plugin {
             id: 'show-never-published-notes',
             name: 'Show the notes that are never published',
             callback: () => {
-                void (async () => {
-                    // The excluded notes are read by a check: one before the first dialog.
-                    if (this.center.state.ignored === undefined) {
-                        await this.center.check()
-                    }
-                    new NeverPublishedModal(this.app, this.center).open()
-                })()
+                // No check: the list comes from the reading that the menus use.
+                void this.center.knowSettings().then(() => {
+                    new NeverPublishedModal(this.app, this.center, () =>
+                        this.app.vault
+                            .getMarkdownFiles()
+                            .filter((file) =>
+                                ignoredByProperties(
+                                    this.app.metadataCache.getFileCache(file)?.frontmatter
+                                )
+                            )
+                            .map((file) => this.#eventPath(file.path))
+                    ).open()
+                })
             }
         })
         this.addCommand({

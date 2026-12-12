@@ -335,6 +335,7 @@ describe('the built plugin', () => {
                         return Promise.resolve()
                     }
                 },
+                getFileByPath: () => null,
                 on: (name: string, listener: (...values: unknown[]) => void) => {
                     listeners.set(name, listener)
                     return { name }
@@ -430,6 +431,24 @@ describe('the built plugin', () => {
             { title: 'Never publish this canvas', disabled: false }
         ])
         expect(menuOf(new TFile('Notes/Image.png'))).toEqual([])
+        // The menu of a tab: the same event, with the source of the tab header.
+        expect(
+            folderMenu(
+                workspaceListeners.get('file-menu'),
+                new TFile('Notes/Alpha.md'),
+                'tab-header'
+            )
+        ).toEqual([{ title: 'Never publish this note', disabled: false }])
+        // The commands of the open note: one is offered for a note that is not excluded.
+        const offered = (id: string): unknown => {
+            const command = (registered.get('addCommand') ?? []).find(
+                (one) => isRecord(one) && one['id'] === id
+            )
+            const check = isRecord(command) ? command['checkCallback'] : undefined
+            return typeof check === 'function' ? Reflect.apply(check, command, [true]) : undefined
+        }
+        expect(offered('never-publish-open-note')).toBe(true)
+        expect(offered('publish-open-note-again')).toBe(false)
         const several = folderMenu(workspaceListeners.get('files-menu'), [
             new TFile('Notes/Alpha.md'),
             new TFile('Notes/Beta.md')
@@ -695,7 +714,8 @@ describe('the menu of a folder of the file explorer (issue 207)', () => {
 /** The items that the listener of `file-menu` adds for this file, with their titles and their state. */
 function folderMenu(
     listener: ((...values: unknown[]) => void) | undefined,
-    file: unknown
+    file: unknown,
+    source = 'file-explorer-context-menu'
 ): { title: string; disabled: boolean }[] {
     const items: { title: string; disabled: boolean }[] = []
     const menu = {
@@ -720,7 +740,7 @@ function folderMenu(
         },
         addSeparator: () => menu
     }
-    listener?.(menu, file, 'file-explorer-context-menu')
+    listener?.(menu, file, source)
     return items
 }
 

@@ -340,6 +340,33 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(center.state.choices.include).not.toContain(NEW_BOARD)
     }, 180_000)
 
+    test('an excluded canvas that is moved stays excluded: the rename journal moves its entry (rule 4)', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await withNewCanvas(stores)
+        await center.check()
+        const review = await center.reviewExclusion('ignore', [NEW_BOARD])
+        if (review === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(review)
+        const moved = 'Elsewhere/Four.canvas'
+        await mkdir(join(vault, 'Elsewhere'), { recursive: true })
+        await rename(join(vault, NEW_BOARD), join(vault, moved))
+        await mkdir(dirnameOf(join(vault, JOURNAL)), { recursive: true })
+        await writeFile(
+            join(vault, JOURNAL),
+            `{"from":"${NEW_BOARD}","kind":"note","time":"2031-03-03T08:00:00Z","to":"${moved}"}
+`
+        )
+
+        await center.check()
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.queue?.new).not.toContain(moved)
+        expect(center.state.queue?.new).not.toContain(NEW_BOARD)
+        // The menus read the entry of the list as the journal moved it.
+        expect(center.state.settings?.ignoredPaths).toEqual([moved])
+        expect(center.isExcluded(moved)).toBe(true)
+    }, 180_000)
+
     test('a published canvas that is excluded shows in the review of the published ones', async () => {
         await using stores = await makeMemoryStores()
         const { center } = await withCanvases(stores, true)

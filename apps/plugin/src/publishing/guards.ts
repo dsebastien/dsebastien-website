@@ -33,3 +33,23 @@ export function guardOf(
     }
     return undefined
 }
+
+/**
+ * True when the properties of a note, as a reader of YAML gives them (the
+ * metadata cache of Obsidian), exclude it (issue 225): a key `publish_ignore`
+ * in any case of its ASCII letters, with any value but `false`. It is the
+ * reading of `guardOf` on the parsed properties, so a menu and the guard
+ * agree. A spelling of false that the reader turns into the boolean (`False`)
+ * is read as `false`: the review of the change, which reads the text, has the
+ * last word.
+ */
+export function ignoredByProperties(
+    properties: Readonly<Record<string, unknown>> | undefined
+): boolean {
+    return Object.entries(properties ?? {}).some(
+        ([key, value]) =>
+            key.replace(/[A-Z]/gu, (letter) => letter.toLowerCase()) === IGNORE_PROPERTY &&
+            value !== false &&
+            value !== 'false'
+    )
+}

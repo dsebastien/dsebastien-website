@@ -57,17 +57,3 @@ export function propertiesProblem(text: string): string | undefined {
     }
     return `The properties cannot be read: line ${String(line)} is not valid. Correct it in the note.`
 }
-
-/**
- * True when the properties of a note, as Obsidian reads them, exclude it
- * (issue 225): the key `publish_ignore` in any letter case, with any value
- * but `false`, as the guard reads it.
- */
-export function excludedByProperties(
-    properties: Readonly<Record<string, unknown>> | undefined
-): boolean {
-    return Object.entries(properties ?? {}).some(
-        ([key, value]) =>
-            key.toLowerCase() === 'publish_ignore' && value !== false && value !== 'false'
-    )
-}

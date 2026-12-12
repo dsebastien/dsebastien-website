@@ -41,7 +41,6 @@ import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
 import { IGNORE_PROPERTY } from '../publishing/guards.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { propertiesProblem } from './properties.ts'
-import { isNoteEdit } from '../publishing/edits.ts'
 import { compareCodePoints, sortByCodePoint } from '../publishing/order.ts'
 import type { EditEvent } from '../publishing/edits.ts'
 import {
@@ -90,13 +89,17 @@ import type {
     ProgressListener,
     PublicationQueue
 } from '../publishing/queue.ts'
+import { isNoteEdit } from '../publishing/edits.ts'
+import { ignoredByProperties } from '../publishing/guards.ts'
 import { SealDiffers } from '../publishing/seal.ts'
 import type { ConfigurationFolders } from '../publishing/seal.ts'
 import {
+    changeExclusions,
     changeStoreSetting,
     confirmProposal,
     confirmState,
     reviewProposal,
+    reviewExclusion,
     reviewStoreSetting,
     edit,
     guards,
@@ -123,6 +126,8 @@ import type {
     PublicationReport,
     Run,
     Settled,
+    ExclusionAction,
+    PathExclusionReview,
     StoreSettingReview,
     StoredPlan,
     TakedownReport,
@@ -159,6 +164,8 @@ import type { Destination } from './destination.ts'
 
 /** What the controller needs from the plugin. */
 export interface CenterHost {
+    /** The properties of the note at this vault path, as Obsidian holds them (its metadata cache), or none: the one reading of "excluded" for a note (issue 225). */
+    noteProperties?(path: string): Readonly<Record<string, unknown>> | undefined
     /** The device of the settings. It throws with a message that names the missing setting. */
     device(): Device
     /**
@@ -519,8 +526,7 @@ function refreshedText(lists: ListsAfterRun, count: (value: number) => string): 
         : `Lists refreshed: ${count(lists.listsRefreshed.length)} written by the Dataview Serializer. Lists not refreshed: ${why}.`
 }
 
-/** The action of a menu that excludes a note or a canvas, or lets it be published again (issue 225). */
-export type ExclusionAction = 'ignore' | 'unignore'
+export type { ExclusionAction }
 
 /**
  * What a list of paths is, in words: notes, canvases, or both (issue 225).
@@ -548,13 +554,30 @@ export function exclusionTitle(action: ExclusionAction, paths: readonly string[]
 /** The review of an exclusion of notes and canvases (issue 225): the edits, and the published ones that leave the site at the next publication. */
 export interface ExclusionReview {
     readonly action: ExclusionAction
-    readonly reviews: readonly StoreSettingReview[]
+    readonly reviews: readonly PathExclusionReview[]
     readonly published: readonly string[]
 }
 
-/** The set of the excluded notes and canvases of a status, as the field of the state; no field when the status has none (issue 225). */
-function ignoredOf(ignored: readonly string[] | undefined): { ignored?: ReadonlySet<string> } {
-    return ignored === undefined ? {} : { ignored: new Set(ignored) }
+/** The sentence of an exclusion whose review failed (rule 23: no technical text; the console has it). */
+export const EXCLUSION_NOT_CHECKED =
+    'Vault Publish could not check this change, so nothing was changed. Click Refresh and try again. If it fails again, the console of Obsidian shows the details.'
+
+/** The sentence of an exclusion that failed (rule 23). */
+export const EXCLUSION_NOT_DONE =
+    'This change was not made. Click Refresh and try again. If it fails again, the console of Obsidian shows the details.'
+
+/**
+ * The error that the center shows for a failed exclusion (rule 23): one plain
+ * sentence, with the technical text in the console. An error that has a
+ * plain text already (the Starter Kit, a push whose result is not known) is
+ * kept.
+ */
+function plainFailure(error: unknown, sentence: string, what: string): unknown {
+    if (plainOf(error, { kind: 'change' }).text !== messageOf(error)) {
+        return error
+    }
+    console.warn(`Vault Publish: ${what} failed: ${messageOf(error)}`)
+    return new Error(sentence, { cause: error })
 }
 
 /** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164). */
@@ -635,8 +658,6 @@ export interface CenterState {
     readonly configurationChanged?: boolean
     /** The folders of that change, at the last check (R117). */
     readonly configurationFolders?: ConfigurationFolders | undefined
-    /** The notes that the ignore property excludes and the canvases on the ignored paths, after the last check or change of the lists (issue 225). */
-    readonly ignored?: ReadonlySet<string>
     /** The hashes that each candidate and each changed note lists from a file under no guard, at the last check (issue 108). */
     readonly openHashes?: ReadonlyMap<string, ReadonlySet<string>>
     /** The Obsidian paths of the notes at the last check: the twins and the paths that Obsidian changes (issue 114). */
@@ -3802,7 +3823,6 @@ export class PublicationCenter {
             configurationChanged,
             configurationFolders,
             openHashes,
-            ...ignoredOf(status.ignored),
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
             // The choices that the author made on the last known lists too.
@@ -3846,7 +3866,6 @@ export class PublicationCenter {
             configurationChanged: status.configurationChanged,
             configurationFolders: status.configurationFolders,
             openHashes: status.openHashes,
-            ...ignoredOf(status.ignored),
             obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
             listsAsOf: new Date(written),
             choices: reconcile(status.queue, this.#state.choices)
@@ -4795,11 +4814,7 @@ export class PublicationCenter {
                     ...recordsOfClick(click)
                 })
             )
-            // The review of a note edit reads the note with its new text: the
-            // index must not learn the facts of a text that is not on the disk.
-            if (!isNoteEdit(request.action) || isCanvasFile(request.path)) {
-                click?.learn()
-            }
+            click?.learn()
         })
         return review
     }
@@ -4903,7 +4918,6 @@ export class PublicationCenter {
             configurationChanged: status.configurationChanged,
             configurationFolders: status.configurationFolders,
             openHashes: status.openHashes,
-            ...ignoredOf(status.ignored),
             obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
             choices: withBlocked(reconcile(queue, this.#state.choices), blocked)
         })
@@ -5011,37 +5025,60 @@ export class PublicationCenter {
     }
 
     /**
-     * True when a guard of the author excludes the note (the property
-     * `publish_ignore`) or the canvas (the ignored paths), as the last check
-     * or change of the lists read it (issue 225).
+     * True when a guard of the author excludes the note or the canvas (issue
+     * 225). The one reading that the menus, the commands, the review, the
+     * lock mark and the dialog use: the properties of the note in the
+     * metadata cache of Obsidian (`host.noteProperties`, read as the guard
+     * reads them, `ignoredByProperties`), and the ignored paths of the
+     * settings of the content store for a canvas (`knowSettings`).
      */
     isExcluded(path: string): boolean {
-        const { settings, ignored } = this.#state
-        return isCanvasFile(path)
-            ? settings?.ignoredPaths.includes(path) === true
-            : ignored?.has(path) === true
+        if (isCanvasFile(path)) {
+            return this.#state.settings?.ignoredPaths.includes(path) === true
+        }
+        return ignoredByProperties(this.host.noteProperties?.(path))
     }
 
     /**
      * What the review of the exclusion of notes and canvases says (issue 225):
-     * one review of the edit for each path, and the published ones among them,
-     * which leave the site at the next publication.
+     * one review of the edit for each path that is not as the action wants it
+     * yet, and the published ones among them, which leave the site at the
+     * next publication. A failure shows one plain sentence; the details go to
+     * the console (rule 23).
      */
     async reviewExclusion(
         action: ExclusionAction,
         paths: readonly string[]
     ): Promise<ExclusionReview | undefined> {
-        const reviews: StoreSettingReview[] = []
-        for (const path of sortByCodePoint(paths)) {
-            // A path that is as the action wants it needs no edit.
-            if (this.isExcluded(path) === (action === 'ignore')) {
-                continue
+        // The ignored paths of the canvases, before the first check too.
+        await this.knowSettings()
+        const wanted = sortByCodePoint(paths).filter(
+            (path) => this.isExcluded(path) === (action === 'unignore')
+        )
+        const reviews: PathExclusionReview[] = []
+        const outcome = { done: false }
+        await this.#run('reviewing', 'Review', async () => {
+            try {
+                // The review takes the notes from the index of facts (issue 220).
+                const click = await this.#settingClick()
+                for (const path of wanted) {
+                    reviews.push(
+                        await this.#scanning((options) =>
+                            reviewExclusion(
+                                click?.device ?? this.#device(),
+                                { action, path },
+                                { ...options, ...recordsOfClick(click) }
+                            )
+                        )
+                    )
+                }
+                outcome.done = true
+            } catch (error) {
+                throw plainFailure(error, EXCLUSION_NOT_CHECKED, 'the review of an exclusion')
             }
-            const review = await this.reviewSetting({ action, path })
-            if (review === undefined) {
-                return undefined
-            }
-            reviews.push(review)
+        })
+        if (!outcome.done) {
+            return undefined
         }
         return {
             action,
@@ -5050,9 +5087,58 @@ export class PublicationCenter {
         }
     }
 
-    /** Applies a reviewed exclusion, after the author confirmed what it takes away (issue 225). Nothing leaves the site before Publish (rule 19). */
+    /**
+     * Applies a reviewed exclusion, after the author confirmed what it takes
+     * away (issue 225): the notes get or lose their property, and the
+     * content store gets one commit and one push for the whole batch. Nothing
+     * is published or deployed, and nothing leaves the site before Publish
+     * (rules 4 and 19). The notes that were written are read again by the
+     * index of facts before the lists follow, so the lists show the change at
+     * once with no check (issue 220).
+     */
     async applyExclusion(review: ExclusionReview): Promise<void> {
-        await this.changeSettings(review.reviews)
+        if (review.reviews.length === 0) {
+            return
+        }
+        await this.#run('editing', 'Exclusion', async () => {
+            const notes = review.reviews.map((one) => one.path).filter((p) => !isCanvasFile(p))
+            let click = await this.#settingClick()
+            let done = false
+            try {
+                const device = click?.device ?? this.#device()
+                this.#log(
+                    `Exclusion started: ${review.action} ${String(review.reviews.length)} path(s)`
+                )
+                this.#fresh = false
+                const run = {
+                    time: canonicalTime(this.host.now()),
+                    device: this.host.deviceName,
+                    face: 'plugin'
+                } as const
+                await this.#scanning((options) =>
+                    changeExclusions(device, review.reviews, run, {
+                        ...options,
+                        ...recordsOfClick(click)
+                    })
+                )
+                done = true
+                // The notes that the batch wrote: its own writes, no edits.
+                await this.#wrote(notes)
+                for (const path of notes) {
+                    this.#reread(path)
+                }
+                this.#log(
+                    `Exclusion done: ${review.action} ${String(review.reviews.length)} path(s)`
+                )
+            } catch (error) {
+                throw plainFailure(error, EXCLUSION_NOT_DONE, 'the exclusion')
+            } finally {
+                // Also after a refusal: the copy is as the change left it.
+                // The notes that were written are read from their text.
+                click = (await this.#settingClick(notes)) ?? click
+                await this.#listsAfterSetting(click, done)
+            }
+        })
     }
 
     /**
@@ -5063,54 +5149,32 @@ export class PublicationCenter {
      * when they cannot be made so, the quiet check makes them (issue 232, S4).
      */
     async changeSetting(review: StoreSettingReview): Promise<void> {
-        await this.changeSettings([review])
-    }
-
-    /**
-     * Several changes of settings in one activity, one after the other, each
-     * with its own review (issue 225: the batch of the notes that the author
-     * excludes). A change that fails stops the rest; the lists follow what
-     * was done. A note that a change wrote is read again by the index of
-     * facts before the lists follow, so they show it at once (issue 220).
-     */
-    async changeSettings(reviews: readonly StoreSettingReview[]): Promise<void> {
         await this.#run('editing', 'Settings', async () => {
-            const wrote: string[] = []
-            let click: Click | undefined
+            const click = await this.#settingClick()
+            const device = click?.device ?? this.#device()
+            this.#log(`Settings started: ${review.action} "${review.path}"`)
+            this.#fresh = false
+            const run = {
+                time: canonicalTime(this.host.now()),
+                device: this.host.deviceName,
+                face: 'plugin'
+            } as const
             let done = false
             try {
-                for (const review of reviews) {
-                    click = (await this.#settingClick()) ?? click
-                    const device = click?.device ?? this.#device()
-                    this.#log(`Settings started: ${review.action} "${review.path}"`)
-                    this.#fresh = false
-                    const run = {
-                        time: canonicalTime(this.host.now()),
-                        device: this.host.deviceName,
-                        face: 'plugin'
-                    } as const
-                    const events = await this.#scanning((options) =>
-                        changeStoreSetting(device, review, run, {
-                            ...options,
-                            ...recordsOfClick(click)
-                        })
-                    )
-                    // A note of the vault was written: its own write, no edit.
-                    if (isNoteEdit(review.action) && !isCanvasFile(review.path)) {
-                        wrote.push(review.path)
-                        await this.#wrote([review.path])
-                        this.#reread(review.path)
-                    }
-                    const last = events.at(-1)
-                    this.#log(
-                        `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
-                    )
-                }
+                const events = await this.#scanning((options) =>
+                    changeStoreSetting(device, review, run, {
+                        ...options,
+                        ...recordsOfClick(click)
+                    })
+                )
                 done = true
+                const last = events.at(-1)
+                this.#log(
+                    `Settings done: ${review.action} "${review.path}" (${last?.state ?? 'applied'})`
+                )
             } finally {
                 // Also after a refusal: the copy is as the change left it.
-                // The notes that were written are read from their text.
-                await this.#listsAfterSetting((await this.#settingClick(wrote)) ?? click, done)
+                await this.#listsAfterSetting(click, done)
             }
         })
     }

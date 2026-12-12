@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { excludedByProperties, propertiesProblem } from './properties.ts'
+import { propertiesProblem } from './properties.ts'
 
 // The properties of a note that the site cannot read (issue 224): the check
 // of the lists reads them with the strict reader of the build, and says in
@@ -49,16 +49,5 @@ describe('where the properties are', () => {
             'The properties cannot be read: line 4 has a second `a`.'
         )
         expect(propertiesProblem('  ---\na: 1\na: 2\n---\n')).toBeUndefined()
-    })
-})
-
-describe('the exclusion of a note by its properties (issue 225)', () => {
-    test('the key publish_ignore excludes the note, in any letter case, unless its value is false', () => {
-        expect(excludedByProperties({ publish_ignore: true })).toBe(true)
-        expect(excludedByProperties({ Publish_Ignore: 'yes' })).toBe(true)
-        expect(excludedByProperties({ publish_ignore: false })).toBe(false)
-        expect(excludedByProperties({ publish_ignore: 'false' })).toBe(false)
-        expect(excludedByProperties({ title: 'A' })).toBe(false)
-        expect(excludedByProperties(undefined)).toBe(false)
     })
 })

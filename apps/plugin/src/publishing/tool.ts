@@ -27,6 +27,7 @@ import {
     editsText,
     eventsSince,
     isAlwaysProposed,
+    isNoteEdit,
     makeEvent,
     openProposals,
     configurationChanged,
@@ -431,19 +432,27 @@ async function readState(
             ? undefined
             : { state: stored.state, origin: stored.records.place.origin }
     )
+    const scan = refuseUnnamedIgnoredPaths(
+        await computeQueue({
+            vault: device.vault,
+            manifest,
+            journals,
+            configuration,
+            noteTypes: device.noteTypes,
+            edits,
+            ...(progress === undefined ? {} : { progress }),
+            ...(stored === undefined ? {} : { records: stored.records })
+        })
+    )
+    // The ignored paths after the moves of the rename journals: a canvas that
+    // was moved stays excluded, and the menus read its new path (issue 225).
+    options.settings?.({
+        denyList: configuration.denyList,
+        noindexFolders: configuration.noindexFolders,
+        ignoredPaths: scan.ignoredPaths
+    })
     return {
-        scan: refuseUnnamedIgnoredPaths(
-            await computeQueue({
-                vault: device.vault,
-                manifest,
-                journals,
-                configuration,
-                noteTypes: device.noteTypes,
-                edits,
-                ...(progress === undefined ? {} : { progress }),
-                ...(stored === undefined ? {} : { records: stored.records })
-            })
-        ),
+        scan,
         configurationHash: hash,
         renamesHash: renames === undefined ? 'none' : contentHash(renames),
         manifestHash,
@@ -946,12 +955,6 @@ export type Status = {
      * publication (R84): the refresh after a run asks for them. Sorted by path.
      */
     readonly publicationReaders: readonly string[]
-    /**
-     * The notes that the ignore property excludes and the canvases on the
-     * ignored paths, sorted by path (issue 225). The last known lists of the
-     * stored state have none: the view does not know them until a check.
-     */
-    readonly ignored?: readonly string[]
 }
 
 /** What `statusWithEdits` gives, from the state that it read. */
@@ -978,8 +981,7 @@ async function statusOf(device: Device, state: State): Promise<Status> {
         openHashes: await openHashesOf(device, state.scan),
         twins: state.scan.twins,
         changedByObsidian: [...state.scan.notes.keys()].filter((path) => isChangedByObsidian(path)),
-        publicationReaders: state.scan.publicationReaders,
-        ignored: sortByCodePoint([...state.scan.ignored])
+        publicationReaders: state.scan.publicationReaders
     }
 }
 
@@ -4677,23 +4679,29 @@ async function settleEdit(device: Device, owed: boolean): Promise<void> {
 async function commitEvent(
     device: Device,
     context: EditContext,
-    event: EditEvent,
+    given: EditEvent | readonly EditEvent[],
     configuration: string | undefined,
     run: Run,
     owed: boolean,
     ownLock: () => Promise<void>,
     failed: string,
-    held?: ManifestEntry
+    held: readonly ManifestEntry[] = []
 ): Promise<void> {
+    // A batch (issue 225) writes all its events in one commit.
+    const events = Array.isArray(given) ? (given as readonly EditEvent[]) : [given as EditEvent]
+    const event = events.at(-1)
+    if (event === undefined) {
+        throw new Error('there is no event to write')
+    }
     const head = await device.store.head()
     await ownLock()
-    const heldFile = held === undefined ? undefined : manifestFile(held.id)
+    const heldFiles = held.map((entry) => manifestFile(entry.id))
     await device.local.saveJournal(
         journalText({
             step: 'write',
             correctionOwed: owed,
             head,
-            paths: [CONFIGURATION_FILE, EDITS_FILE, ...(heldFile === undefined ? [] : [heldFile])],
+            paths: [CONFIGURATION_FILE, EDITS_FILE, ...heldFiles],
             plan: event.id
         })
     )
@@ -4706,15 +4714,16 @@ async function commitEvent(
         ) {
             written.push(CONFIGURATION_FILE)
         }
-        if (
-            held !== undefined &&
-            heldFile !== undefined &&
-            (await backup.apply({
-                path: heldFile,
-                text: toCanonicalJson({ ...held, updateHeld: true })
-            }))
-        ) {
-            written.push(heldFile)
+        for (const entry of held) {
+            const heldFile = manifestFile(entry.id)
+            if (
+                await backup.apply({
+                    path: heldFile,
+                    text: toCanonicalJson({ ...entry, updateHeld: true })
+                })
+            ) {
+                written.push(heldFile)
+            }
         }
         // A change of the tool moves the hash of the last publication with
         // it, unless the file had changed by hand before (issue 108).
@@ -4726,7 +4735,8 @@ async function commitEvent(
                       contentHash(context.configurationText),
                       contentHash(configuration)
                   )
-        if (await backup.apply({ path: EDITS_FILE, text: editsText(withEvent(log, event)) })) {
+        const logged = events.reduce((now, one) => withEvent(now, one), log)
+        if (await backup.apply({ path: EDITS_FILE, text: editsText(logged) })) {
             written.push(EDITS_FILE)
         }
         await ownLock()
@@ -4843,7 +4853,7 @@ async function applyEvent(
         propertyFirst
             ? `The ${IGNORE_PROPERTY} property stays in the note "${event.path}" (a stricter guard is safe), but the log of the edits has no event for it`
             : 'Nothing is applied',
-        held
+        held === undefined ? [] : [held]
     )
     if (applies && event.action === 'unignore' && note !== undefined) {
         try {
@@ -5127,6 +5137,12 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
             `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index) and the ignored paths of the canvases (ignore, unignore)`
         )
     }
+    // The ignore property of a note is an edit of the note, not a setting.
+    if (isNoteEdit(request.action) && !isCanvasFile(request.path)) {
+        throw new Error(
+            `"${request.path}" is not a canvas, so its ${request.action} is not a setting of the content store: the ignored paths hold canvases only, and a note is guarded by its property publish_ignore`
+        )
+    }
 }
 
 /**
@@ -5162,8 +5178,7 @@ async function settingOpens(
     if (request.action === 'allow') {
         return await allowOpens(device, context, request.path)
     }
-    // The ignore property of a note opens nothing: its note is as any note again.
-    if (request.action === 'unignore' && isCanvasFile(request.path)) {
+    if (request.action === 'unignore') {
         return {
             opens: [],
             linkingCandidates: [],
@@ -5210,7 +5225,7 @@ export async function reviewStoreSetting(
 
 /**
  * The author changes a setting of the content store in the publication
- * center (R114), or the ignore property of a note (issue 225). It is an edit of the guards from the face `plugin`, with the
+ * center (R114). It is an edit of the guards from the face `plugin`, with the
  * lock, the fetch, the refusal of a copy that is behind, and the check of the
  * seal (rule 21). An edit that would apply alone (a `deny` that takes nothing
  * away, a `noindex`, an `index`) applies. Else (an `allow`, a `deny` that
@@ -5277,6 +5292,198 @@ export async function changeStoreSetting(
         const withProposal = { ...context, log: withEvent(context.log, proposal) }
         await applyEvent(device, withProposal, confirmed, checked, run, owed, ownLock)
         return [proposal, confirmed]
+    })
+}
+
+/**
+ * The exclusion of one note or canvas by the author (issue 225): `ignore`
+ * writes the property `publish_ignore` of a note, or puts a canvas on the
+ * ignored paths; `unignore` takes the property away, or the canvas off the
+ * list.
+ */
+export type ExclusionAction = 'ignore' | 'unignore'
+
+/** The review of the exclusion of one path, as the dialog shows it (issue 225). */
+export type PathExclusionReview = Omit<StoreSettingReview, 'action'> & {
+    readonly action: ExclusionAction
+}
+
+function checkExclusion(request: EditRequest): asserts request is EditRequest & {
+    readonly action: ExclusionAction
+} {
+    if (request.action !== 'ignore' && request.action !== 'unignore') {
+        throw new Error(
+            `"${request.action}" is not an exclusion: the actions are ignore and unignore`
+        )
+    }
+}
+
+/** What the exclusion of a path opens: only an `unignore` of a canvas does (rule 12). */
+async function exclusionOpens(
+    device: Device,
+    context: EditContext,
+    request: EditRequest
+): Promise<Pick<ProposalReview, 'opens' | 'candidates' | 'inside' | 'linkingCandidates'>> {
+    if (request.action === 'unignore' && isCanvasFile(request.path)) {
+        return await settingOpens(device, context, request)
+    }
+    return { opens: [], candidates: 0, inside: [], linkingCandidates: [] }
+}
+
+/**
+ * What the exclusion of a note or a canvas would do now, for the dialog
+ * (issue 225): the published entries that would leave the content store at
+ * the next publication (rule 4). It reads no network, takes no lock and
+ * writes nothing, as `reviewStoreSetting` does.
+ */
+export async function reviewExclusion(
+    given: Device,
+    request: EditRequest,
+    options: EditOptions = {}
+): Promise<PathExclusionReview> {
+    checkExclusion(request)
+    const device = forRun(given)
+    await refuseWhenLocked(device)
+    if ((await readJournal(device))?.step === 'write') {
+        throw new Error(
+            'a run stopped halfway on this device. The review of a change writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
+        )
+    }
+    const verified = await device.store.verify('none')
+    const context = await editContext(device, scansOf(verified, options))
+    const checked = await checkEdit(device, context, request.action, request.path, true)
+    const opened = await exclusionOpens(device, context, request)
+    return {
+        action: request.action,
+        path: request.path,
+        removes: checked.removes,
+        affects: checked.affects,
+        ...opened
+    }
+}
+
+/**
+ * The author excludes notes and canvases, or lets them be published again,
+ * in one batch (issue 225), with the reviews that the dialog showed. One
+ * lock, one commit of the content store with every event, one push. A note
+ * gets or loses its property `publish_ignore` through the vault (an
+ * `ignore` writes the notes first, a stricter guard is safe, rule 6; an
+ * `unignore` removes the properties after the commit, rule 7); a canvas
+ * goes on or off the ignored paths in the same commit. Every path is
+ * checked again, and when what it takes away is not what its review showed,
+ * nothing is applied. A push never publishes or deploys: the forced removals
+ * wait for the next publication (rules 4 and 19). The result is the events,
+ * in the order of the log.
+ */
+export async function changeExclusions(
+    given: Device,
+    reviews: readonly PathExclusionReview[],
+    run: Run,
+    options: EditOptions = {}
+): Promise<readonly EditEvent[]> {
+    const device = forRun(given)
+    checkRun(run)
+    checkAuthor(run)
+    return await withLock(device, editHolder(run), async (ownLock) => {
+        const { owed, verified } = await prepareEdit(device, ownLock)
+        const context = await editContext(device, scansOf(verified, options))
+        const events: EditEvent[] = []
+        const notes: { path: string; note: { before: string; after: string } }[] = []
+        for (const review of reviews) {
+            const request = { action: review.action, path: review.path }
+            checkExclusion(request)
+            const checked = await checkEdit(device, context, request.action, request.path, true)
+            const { candidates, inside } = await exclusionOpens(device, context, request)
+            const unignore = request.action === 'unignore' && isCanvasFile(request.path)
+            if (
+                !sameList(review.removes, checked.removes) ||
+                !sameList(review.affects, checked.affects) ||
+                (unignore && (review.candidates !== candidates || !sameList(review.inside, inside)))
+            ) {
+                throw new Error(
+                    `what the change does changed since the dialog showed it (now: ${listText(checked.removes)} leave), so nothing is applied: open the dialog again`
+                )
+            }
+            const fields = {
+                action: request.action,
+                device: run.device,
+                face: run.face,
+                path: request.path,
+                time: run.time
+            }
+            const alone =
+                !isAlwaysProposed(request.action, run.face) &&
+                checked.removes.length === 0 &&
+                checked.affects.length === 0
+            if (alone) {
+                events.push(makeEvent({ ...fields, state: 'applied' }))
+            } else {
+                const lists = { removes: checked.removes, affects: checked.affects }
+                const proposal = makeEvent({ ...fields, ...lists, state: 'proposed' })
+                events.push(
+                    proposal,
+                    makeEvent({ ...fields, ...lists, proposal: proposal.id, state: 'confirmed' })
+                )
+            }
+            if (checked.note !== undefined) {
+                notes.push({ path: request.path, note: checked.note })
+            }
+        }
+        // The ignored paths of the canvases, after every path of the batch.
+        let ignoredPaths = context.configuration.ignoredPaths
+        for (const review of reviews) {
+            if (isCanvasFile(review.path)) {
+                ignoredPaths =
+                    review.action === 'ignore'
+                        ? [...ignoredPaths, review.path]
+                        : ignoredPaths.filter((one) => one !== review.path)
+            }
+        }
+        const configuration = reviews.some((one) => isCanvasFile(one.path))
+            ? configurationWith(context.configurationText, 'ignoredPaths', ignoredPaths)
+            : undefined
+        const held: ManifestEntry[] = []
+        for (const event of events) {
+            const entry = await heldByUnignore(device, context, event)
+            if (entry !== undefined) {
+                held.push(entry)
+            }
+        }
+        const ignoring = reviews.length > 0 && reviews.every((one) => one.action === 'ignore')
+        if (ignoring) {
+            for (const { path, note } of notes) {
+                // The note is written only while the lock is the lock of this run.
+                await ownLock()
+                await writeIgnore(device, path, note)
+            }
+        }
+        await commitEvent(
+            device,
+            context,
+            events,
+            configuration,
+            run,
+            owed,
+            ownLock,
+            ignoring && notes.length > 0
+                ? `The ${IGNORE_PROPERTY} property stays in the notes (a stricter guard is safe), but the log of the edits has no event for them`
+                : 'Nothing is applied',
+            held
+        )
+        if (!ignoring) {
+            for (const { path, note } of notes) {
+                try {
+                    await ownLock()
+                    await writeIgnore(device, path, note)
+                } catch (error) {
+                    throw new Error(
+                        `the confirmation is in the log of the edits, but the ${IGNORE_PROPERTY} property could not be removed from "${path}", so the guard stays closed: remove the property by hand (${messageOf(error)})`,
+                        { cause: error }
+                    )
+                }
+            }
+        }
+        return events
     })
 }
 

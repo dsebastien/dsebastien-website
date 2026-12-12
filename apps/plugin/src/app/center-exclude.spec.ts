@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'bun:test'
-import { readFile } from 'node:fs/promises'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeMemoryStores } from '@dsebastien-website/testing'
 import { rowsOf, toggleRow } from '../publishing/center.ts'
-import { exclusionTitle } from './center.ts'
-import { git, NOTE, SECOND, setUp } from './center-test-setup.ts'
+import { ignoredByProperties } from '../publishing/guards.ts'
+import { EXCLUSION_NOT_CHECKED, EXCLUSION_NOT_DONE, exclusionTitle } from './center.ts'
+import { git, NOTE, renameNote, SECOND, setUp } from './center-test-setup.ts'
 
 // Never publish a single note or canvas (issue 225): the menus and the rows of the center set or
 // remove the property `publish_ignore` of a note, or the ignored path of a canvas, through the
@@ -150,6 +151,140 @@ describe('never publish a note (issue 225)', () => {
 
         expect(second?.reviews.map((one) => one.path)).toEqual([NOTE])
     }, 180_000)
+})
+
+describe('the exclusion of notes in the center, more (issue 225)', () => {
+    test('a batch of three notes is one commit and one push of the content store, with one review', async () => {
+        await using stores = await makeMemoryStores()
+        let pushes = 0
+        const { vault, copy, center } = await setUp(
+            stores,
+            true,
+            undefined,
+            undefined,
+            (device) => ({
+                ...device,
+                store: {
+                    ...device.store,
+                    commitAndPush: async (...args) => {
+                        pushes += 1
+                        await device.store.commitAndPush(...args)
+                    }
+                }
+            })
+        )
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const paths = [NOTE, SECOND, '10 Garden/Rain barrel.md']
+        const review = await center.reviewExclusion('ignore', paths)
+        if (review === undefined) throw new Error(center.state.error)
+        expect(review.reviews).toHaveLength(3)
+        const before = pushes
+
+        await center.applyExclusion(review)
+
+        expect(center.state.error).toBeUndefined()
+        expect(pushes - before).toBe(1)
+        for (const path of paths) {
+            expect(await readFile(join(vault, path), 'utf8')).toContain('publish_ignore: true')
+        }
+        // One commit holds the three events.
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain('Edit: ignore')
+        expect(center.state.queue?.toRemove).toEqual([NOTE])
+    }, 180_000)
+
+    test('"Publish again" and "Never publish" work before the first check', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        const text = await readFile(join(vault, SECOND), 'utf8')
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
+        expect(center.isExcluded(SECOND)).toBe(true)
+        expect(center.state.queue).toBeUndefined()
+
+        const again = await center.reviewExclusion('unignore', [SECOND])
+        if (again === undefined) throw new Error(center.state.error)
+        expect(again.reviews).toHaveLength(1)
+        await center.applyExclusion(again)
+
+        expect(center.state.error).toBeUndefined()
+        expect(await readFile(join(vault, SECOND), 'utf8')).not.toContain('publish_ignore')
+        expect(center.isExcluded(SECOND)).toBe(false)
+
+        const never = await center.reviewExclusion('ignore', [NOTE])
+        if (never === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(never)
+        expect(await readFile(join(vault, NOTE), 'utf8')).toContain('publish_ignore: true')
+    }, 180_000)
+
+    test('a review that fails shows one plain sentence, and the details go to the console', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await writeFile(join(vault, SECOND), '---\n{ title: Compost }\n---\nText.\n')
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            const review = await center.reviewExclusion('ignore', [SECOND])
+
+            expect(review).toBeUndefined()
+            expect(center.state.error).toBe(EXCLUSION_NOT_CHECKED)
+            expect(center.state.error).not.toMatch(/YAML|flow form/u)
+            expect(warn.mock.calls.flat().join(' ')).toContain('flow form')
+        } finally {
+            warn.mockRestore()
+        }
+    }, 180_000)
+
+    test('a change that the dialog did not show shows one plain sentence, and nothing is written', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        const review = await center.reviewExclusion('ignore', [SECOND])
+        if (review === undefined) throw new Error(center.state.error)
+        const [first] = review.reviews
+        if (first === undefined) throw new Error('no review')
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.applyExclusion({
+                ...review,
+                reviews: [{ ...first, removes: ['Other.md'] }]
+            })
+
+            expect(center.state.error).toBe(EXCLUSION_NOT_DONE)
+            expect(warn.mock.calls.flat().join(' ')).toContain('changed since the dialog showed it')
+            expect(await readFile(join(vault, SECOND), 'utf8')).not.toContain('publish_ignore')
+        } finally {
+            warn.mockRestore()
+        }
+    }, 180_000)
+
+    test('an excluded note that is renamed or moved stays excluded: the property goes with it', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await center.check()
+        const review = await center.reviewExclusion('ignore', [SECOND])
+        if (review === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(review)
+        const moved = '20 Library/Compost basics, moved.md'
+
+        await renameNote(vault, center, SECOND, moved)
+
+        expect(center.isExcluded(moved)).toBe(true)
+        expect(center.isExcluded(SECOND)).toBe(false)
+        await center.check()
+        expect(center.state.queue?.new).not.toContain(moved)
+        expect(center.state.queue?.new).not.toContain(SECOND)
+    }, 180_000)
+
+    test('the reading of the property agrees with the guard: any case of the key, any value but false', () => {
+        expect(ignoredByProperties({ publish_ignore: true })).toBe(true)
+        expect(ignoredByProperties({ Publish_Ignore: 'yes' })).toBe(true)
+        expect(ignoredByProperties({ publish_ignore: 1 })).toBe(true)
+        expect(ignoredByProperties({ publish_ignore: null })).toBe(true)
+        expect(ignoredByProperties({ publish_ignore: false })).toBe(false)
+        expect(ignoredByProperties({ publish_ignore: 'false' })).toBe(false)
+        expect(ignoredByProperties({ title: 'A' })).toBe(false)
+        expect(ignoredByProperties(undefined)).toBe(false)
+    })
 })
 
 describe('the titles of the menus of the exclusion (issue 225)', () => {

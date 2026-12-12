@@ -1,6 +1,8 @@
 import { expect, spyOn } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { parse } from 'yaml'
 import {
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
@@ -38,6 +40,20 @@ export const SECOND = '10 Garden/Compost basics.md'
 export const NEW_BED = '10 Garden/A new bed.md'
 export const PLAN = '10 Garden/Garden plan.md'
 export const RAIN = '10 Garden/Rain barrel.md'
+
+/** The properties of a note of the vault on the disk, as the metadata cache of Obsidian gives them. */
+export function propertiesOnDisk(vault: string, path: string): Record<string, unknown> | undefined {
+    try {
+        const text = readFileSync(join(vault, path), 'utf8')
+        const [, block] = text.split(/^---\r?\n/mu)
+        const value: unknown = parse(block ?? '')
+        return typeof value === 'object' && value !== null
+            ? (value as Record<string, unknown>)
+            : undefined
+    } catch {
+        return undefined
+    }
+}
 
 export async function git(...args: string[]): Promise<string> {
     // A copy or a content store in memory answers as git (issue 247).
@@ -128,6 +144,8 @@ export async function setUp(
     const center = new PublicationCenter({
         device,
         pull: () => testPull({ contentStore: copy }),
+        // The properties of a note as the metadata cache of Obsidian holds them (issue 225).
+        noteProperties: (path) => propertiesOnDisk(vault, path),
         // A clock that the test drives: one minute per question.
         now: () => new Date(Date.UTC(2031, 3, 1, 8, minute++)),
         deviceName: 'garden-shed',

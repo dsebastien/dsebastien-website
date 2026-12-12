@@ -1103,7 +1103,7 @@ function isFolders(value: unknown): boolean {
 export function statusOfLists(value: unknown): Status | undefined {
     if (
         !isRecord(value) ||
-        !hasKeys(value, STATUS_KEYS, ['configurationFolders', 'ignored']) ||
+        !hasKeys(value, STATUS_KEYS, ['configurationFolders']) ||
         !isQueue(value['queue']) ||
         typeof value['reached'] !== 'boolean' ||
         !isEvents(value['edits']) ||
@@ -1114,8 +1114,7 @@ export function statusOfLists(value: unknown): Status | undefined {
         !isPairs(value['openHashes'], isTexts) ||
         !isPairs(value['twins'], (item) => typeof item === 'string') ||
         !isTexts(value['changedByObsidian']) ||
-        !isTexts(value['publicationReaders']) ||
-        (value['ignored'] !== undefined && !isTexts(value['ignored']))
+        !isTexts(value['publicationReaders'])
     ) {
         return undefined
     }

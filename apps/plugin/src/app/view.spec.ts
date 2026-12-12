@@ -438,6 +438,14 @@ class FakeCenter {
     /** The exclusions of notes that the dialogs asked: the review, then the apply (issue 225). */
     readonly excluded: { action: string; paths: readonly string[] }[] = []
     readonly applied: ExclusionReview[] = []
+    /** The notes and canvases that a guard of the author excludes: the one reading of the controller (issue 225). */
+    excludedPaths = new Set<string>()
+    isExcluded(path: string): boolean {
+        return this.excludedPaths.has(path)
+    }
+    knowSettings(): Promise<void> {
+        return Promise.resolve()
+    }
     /** The published notes that the next review reports. */
     published: readonly string[] = []
     reviewExclusion(
@@ -1754,7 +1762,9 @@ describe('never publish a note or a canvas (issue 225)', () => {
 
     test('an excluded note shows the lock, and its menu publishes it again', async () => {
         const queue = queueOf({ toRemove: ['Garden/Gone.md'] })
-        const { center } = await openView({ queue, ignored: new Set(['Garden/Gone.md']) })
+        const { center } = await openView({ queue })
+        center.excludedPaths.add('Garden/Gone.md')
+        center.set({})
         listTab('To remove').click()
 
         const row = one('.vault-publish-row[data-path="Garden/Gone.md"]')
@@ -1766,13 +1776,14 @@ describe('never publish a note or a canvas (issue 225)', () => {
         expect(center.excluded).toEqual([{ action: 'unignore', paths: ['Garden/Gone.md'] }])
     })
 
-    test('the dialog of the never published notes lists them with Publish again', async () => {
+    test('the dialog of the never published notes lists them at once, with plain words and Publish again', async () => {
         const center = new FakeCenter({
-            ignored: new Set(['Garden/Gone.md', 'Boards/One.canvas']),
             settings: { denyList: [], noindexFolders: [], ignoredPaths: ['Boards/One.canvas'] }
         })
 
-        new NeverPublishedModal({} as never, center as unknown as PublicationCenter).open()
+        new NeverPublishedModal({} as never, center as unknown as PublicationCenter, () => [
+            'Garden/Gone.md'
+        ]).open()
 
         expect(openedModal?.title).toBe('Notes and canvases that are never published')
         const names = Array.from(
@@ -1782,8 +1793,41 @@ describe('never publish a note or a canvas (issue 225)', () => {
             'Boards/One.canvas',
             'Garden/Gone.md'
         ])
+        // No term of the guards in the dialog (rule 23).
+        const text = openedModal?.contentEl.textContent ?? ''
+        for (const term of ['ignored paths', 'deny list', 'publish_ignore']) {
+            expect(text).not.toContain(term)
+        }
         buttonOf('Publish again')?.click()
         await settled()
         expect(center.excluded).toEqual([{ action: 'unignore', paths: ['Boards/One.canvas'] }])
+    })
+
+    test('the dialog never says None when the list could not be read', () => {
+        const center = new FakeCenter({})
+
+        new NeverPublishedModal(
+            {} as never,
+            center as unknown as PublicationCenter,
+            () => []
+        ).open()
+
+        const text = openedModal?.contentEl.textContent ?? ''
+        expect(text).not.toContain('None.')
+        expect(text).toContain('cannot be read now')
+    })
+
+    test('the dialog says None when nothing is excluded and the list was read', () => {
+        const center = new FakeCenter({
+            settings: { denyList: [], noindexFolders: [], ignoredPaths: [] }
+        })
+
+        new NeverPublishedModal(
+            {} as never,
+            center as unknown as PublicationCenter,
+            () => []
+        ).open()
+
+        expect(openedModal?.contentEl.textContent).toContain('None.')
     })
 })

@@ -318,7 +318,6 @@ export class PublicationCenterView extends ItemView {
               removing: unknown
               failed: unknown
               publication: unknown
-              ignored: unknown
               rows: Record<ViewList, Row[]>
           }
         | undefined
@@ -604,7 +603,7 @@ export class PublicationCenterView extends ItemView {
 
     #allRows(): Record<ViewList, Row[]> | undefined {
         const { center } = this.host
-        const { queue, choices, removing, failedRemovals, publication, ignored } = center.state
+        const { queue, choices, removing, failedRemovals, publication } = center.state
         if (queue === undefined) {
             return undefined
         }
@@ -614,20 +613,18 @@ export class PublicationCenterView extends ItemView {
             kept.choices === choices &&
             kept.removing === removing &&
             kept.failed === failedRemovals &&
-            kept.publication === publication &&
-            kept.ignored === ignored
+            kept.publication === publication
         ) {
             return kept.rows
         }
         // Every action of the author shows at once, with its mark (issue 224).
-        const rows = withProgress(rowsOf(queue, choices, ignored), center.rowsInProgress())
+        const rows = withProgress(rowsOf(queue, choices), center.rowsInProgress())
         this.#allRowsOf = {
             queue,
             choices,
             removing,
             failed: failedRemovals,
             publication,
-            ignored,
             rows
         }
         return rows
@@ -1635,7 +1632,7 @@ export class PublicationCenterView extends ItemView {
             setIcon(mark, 'trash-2')
         }
         // A note or a canvas that the author excluded (issue 225): the lock.
-        if (row.excluded === true) {
+        if (center.isExcluded(row.path)) {
             line.addClass('vault-publish-excluded')
             const mark = line.createSpan({
                 cls: 'vault-publish-excluded-mark',
@@ -1733,8 +1730,9 @@ export class PublicationCenterView extends ItemView {
             )
         }
         // Never publish this note or canvas, or publish it again (issue 225).
-        if (row.excluded === true || IGNORABLE_GROUPS.has(row.group)) {
-            const action = row.excluded === true ? 'unignore' : 'ignore'
+        const excluded = center.isExcluded(row.path)
+        if (excluded || IGNORABLE_GROUPS.has(row.group)) {
+            const action = excluded ? 'unignore' : 'ignore'
             menu.addItem((item) =>
                 item
                     .setTitle(exclusionTitle(action, [row.path]))
@@ -2636,13 +2634,17 @@ class ExclusionModal extends Modal {
 
 /**
  * The dialog of the notes and canvases that are never published (issue 225),
- * as the one of the folders (issue 207): each one has "Publish again". The
- * folders of the deny list are in the settings.
+ * as the one of the folders (issue 207): each one has "Publish again". It
+ * lists at once from the reading that the menus use (`isExcluded` of the
+ * controller): `notes` gives the notes of the vault that exclude themselves,
+ * the controller the canvases. It runs no check. When the list cannot be
+ * read, it says so; it never says "None." then.
  */
 export class NeverPublishedModal extends Modal {
     constructor(
         app: App,
-        private readonly center: PublicationCenter
+        private readonly center: PublicationCenter,
+        private readonly notes: () => readonly string[]
     ) {
         super(app)
     }
@@ -2655,13 +2657,24 @@ export class NeverPublishedModal extends Modal {
     #render(): void {
         const { contentEl, center } = this
         contentEl.empty()
-        const { ignored, settings } = center.state
-        const paths = sortByCodePoint([
-            ...new Set([...(ignored ?? []), ...(settings?.ignoredPaths ?? [])])
-        ])
         contentEl.createEl('p', {
-            text: 'Each one is excluded on its own, with the property publish_ignore of the note or the ignored paths of the canvas. The folders of the deny list are in the Settings tab of the publication center.'
+            text: 'Each one is excluded on its own. The folders that are never published are in the Settings tab of the publication center.'
         })
+        const { settings } = center.state
+        // The canvases come from the settings of the content store: without them the list is not complete.
+        if (settings === undefined) {
+            contentEl.createEl('p', {
+                cls: 'vault-publish-empty',
+                text: 'The list cannot be read now. Close this window and open it again in a moment.'
+            })
+            void center.knowSettings().then(() => {
+                if (center.state.settings !== undefined) {
+                    this.#render()
+                }
+            })
+            return
+        }
+        const paths = sortByCodePoint([...new Set([...this.notes(), ...settings.ignoredPaths])])
         if (paths.length === 0) {
             contentEl.createEl('p', { cls: 'vault-publish-empty', text: 'None.' })
             return
