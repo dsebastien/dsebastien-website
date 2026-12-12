@@ -16,6 +16,7 @@ export {
     ageVault,
     anotherDevicePushesFirst,
     copyFixtureVault,
+    fromTemplate,
     makeContentStoreCopy,
     refusePushes,
     setNetwork,
