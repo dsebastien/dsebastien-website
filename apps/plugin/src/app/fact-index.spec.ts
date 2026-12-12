@@ -7,15 +7,12 @@ import {
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     makeContentStoreCopy,
-    makeTestStores
+    makeMemoryStores,
+    testDevice
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { contentHash } from '../publishing/hash.ts'
-import {
-    fileNoteTypes,
-    fileNoteTypesWithMatchingRules,
-    nodeDevice
-} from '../publishing/node/device.ts'
+import { fileNoteTypes, fileNoteTypesWithMatchingRules } from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
 import { RACY_MARGIN, storedFileRecords } from '../publishing/stored-state.ts'
 import { plan, prepare, publish, statusWithEdits } from '../publishing/tool.ts'
@@ -48,7 +45,7 @@ async function checked(
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
     const device = (): Device =>
-        nodeDevice({
+        testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage,
@@ -112,7 +109,7 @@ async function guardable(stores: TestStores): Promise<{
 
 describe('the index of facts (issue 232, item 4b)', () => {
     test('a check fills one entry per note: its size, its time and the facts of its text', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
 
@@ -131,7 +128,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('an edit event updates the entry of its note, and no other one', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
         await index.fill()
@@ -149,7 +146,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('a rename moves the entry, and a delete removes it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
         await index.fill()
@@ -164,7 +161,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('a click takes the note types that the check kept, and asks only a note whose text changed (S6)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const asked = join(stores.root, 'asked.jsonl')
         const { vault, device } = await checked(
             stores,
@@ -210,7 +207,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 120_000)
 
     test('a restart reads the stored index, with the edits of its events', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
         await index.fill()
@@ -226,7 +223,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('a change of the build of the plugin, or another vault, drops the stored index', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
         await index.fill()
@@ -247,7 +244,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('a click reads a canvas from the disk when it is ticked or changed, and from the index else', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores)
         const index = await FactIndex.load(device().local, vault)
         await index.fill()
@@ -289,7 +286,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('keeps the change time and the file number of a record, and a click finds a record stale when the stat gives another one (R121)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         // A published note: the check looks at its attachments.
         const { vault, device } = await checked(stores, async (first) => {
             const published = await plan(first, { include: [PLAN] })
@@ -335,7 +332,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 60_000)
 
     test('a check keeps the events that came in while it ran: a guard of an event is not undone by the fill', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, index, guard } = await guardable(stores)
         // The check reads the note; the event comes after that read, before the fill.
         await statusWithEdits(index.recording(device()), { fetch: 'try' })
@@ -355,7 +352,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 120_000)
 
     test('a click keeps the events that came in while it prepared: learn() does not write an older entry back', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, index, guard } = await guardable(stores)
         await Bun.sleep(RACY_MARGIN + 200)
         const selection = { include: [RAIN] }
@@ -377,7 +374,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 120_000)
 
     test('a check that could not save its stored state leaves no index: a click compares the stat of each note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, index } = await guardable(stores)
         // An edit whose event Obsidian dropped, which the next check reads.
         const text = await Bun.file(join(vault, SECOND)).text()
@@ -405,7 +402,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 120_000)
 
     test('with no index, a click with the file tree of Obsidian takes the stat of the disk, and reads only what changed', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, index } = await guardable(stores)
         const text = await Bun.file(join(vault, SECOND)).text()
         await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
@@ -445,7 +442,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 120_000)
 
     test('a click sees a file of a ticked note replaced with the same size and time, also with the file tree (R121)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores, async (first) => {
             const published = await plan(first, { include: [PLAN] })
             await publish(first, published.id, RUN)
@@ -474,7 +471,7 @@ describe('the index of facts (issue 232, item 4b)', () => {
     }, 120_000)
 
     test('prepare() of a click stores the same plan as the plan of a full scan, with a held note and a forced removal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await checked(stores, async (first) => {
             const published = await plan(first, { include: [NOTE, SECOND, PLAN] })
             await publish(first, published.id, RUN)

@@ -4,10 +4,10 @@ import { dirname, join } from 'node:path'
 import {
     copyFixtureVault,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import { plan, publish, takedown, unpublish } from './tool.ts'
 import type { Device } from './ports.ts'
 
@@ -37,7 +37,7 @@ async function setUp(
     return {
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -87,7 +87,7 @@ const TWO_CARDS = board([
 
 describe('removal rewrites the stored canvases', () => {
     test('an unpublish of a note on two cards of two canvases leaves no path of it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, { [BOARD]: TWO_CARDS, [SECOND]: TWO_CARDS })
         await publish(device, (await plan(device, { include: [BOARD, SECOND, COMPOST] })).id, RUN)
         expect(await ofCanvases(copy)).toContain(HEAD)
@@ -101,7 +101,7 @@ describe('removal rewrites the stored canvases', () => {
     })
 
     test('a takedown, with the vault file of the canvas deleted', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, { [BOARD]: TWO_CARDS })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         await rm(join(vault, BOARD))
@@ -112,7 +112,7 @@ describe('removal rewrites the stored canvases', () => {
     })
 
     test('an unpublish, with the vault file of the canvas renamed, or no longer JSON', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: TWO_CARDS,
             [SECOND]: TWO_CARDS
@@ -129,7 +129,7 @@ describe('removal rewrites the stored canvases', () => {
     })
 
     test('a canvas and its note removed in one run', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, { [BOARD]: TWO_CARDS })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
 
@@ -141,7 +141,7 @@ describe('removal rewrites the stored canvases', () => {
     })
 
     test('a canvas selected in the run that removes the note, with a changed vault file', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, { [BOARD]: TWO_CARDS })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         await writeFile(
@@ -158,7 +158,7 @@ describe('removal rewrites the stored canvases', () => {
     })
 
     test('a rename of the note, with a pairing, leaves no old path in the stored canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, { [BOARD]: TWO_CARDS })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         const moved = '10 Garden/Compost renamed.md'
@@ -171,7 +171,7 @@ describe('removal rewrites the stored canvases', () => {
     })
 
     test('a note put under a guard by a folder of the deny list moves the image too', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, { [BOARD]: TWO_CARDS })
         await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
         expect(await ofCanvases(copy)).toContain('garden-plan.png')
@@ -213,7 +213,7 @@ describe('link cards', () => {
     ]
 
     test('only an absolute http or https address stays, and the plan holds it only in the tool', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const nodes = urls.map(([url], index) => ({
             id: `l${String(index)}`,
             type: 'link',

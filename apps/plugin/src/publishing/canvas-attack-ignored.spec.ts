@@ -5,12 +5,13 @@ import {
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    memoryGit,
     sealHead,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
 import { parseConfiguration } from './configuration.ts'
-import { nodeDevice } from './node/device.ts'
 import { ignoredPathsAfterMoves } from './renames.ts'
 import type { Device } from './ports.ts'
 import { plan, publish } from './tool.ts'
@@ -30,6 +31,10 @@ const base = '"x":0,"y":0,"width":10,"height":10'
 const SHED_TEXT = `{"nodes":[{"id":"t","type":"text","text":"${SECRET}",${base}},{"id":"i","type":"file","file":"${IMAGE}",${base}}],"edges":[]}`
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
+    // A copy or a content store in memory answers as git (issue 247).
+    if ((await memoryGit(['-C', cwd, ...args])) !== undefined) {
+        return
+    }
     const child = Bun.spawn(['git', ...args], {
         cwd,
         env: gitEnvironment(),
@@ -55,7 +60,7 @@ async function setUp(
     return {
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -88,7 +93,7 @@ const DENY = ['80 Templates', '90 Locked Shed']
 
 describe('the list of ignored paths: the order of time', () => {
     test('a run without the confirmation of a forced removal stops and writes nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
         expect((await filesOf(copy)).has(`canvases/${SHED}`)).toBe(true)
@@ -106,7 +111,7 @@ describe('the list of ignored paths: the order of time', () => {
     })
 
     test('the confirmed forced removal takes the canvas, its entry and its image', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
@@ -128,7 +133,7 @@ describe('the list of ignored paths: the order of time', () => {
     })
 
     test('a canvas taken off the list is not published again by itself', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
@@ -142,7 +147,7 @@ describe('the list of ignored paths: the order of time', () => {
     })
 
     test('a canvas on the list cannot be selected, by the include list of a plan', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
         let message = ''
@@ -155,7 +160,7 @@ describe('the list of ignored paths: the order of time', () => {
     })
 
     test('a link to the canvas on the list is treated as a link to a note under a guard', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         const note = '10 Garden/Linking note.md'
         const lines = (...parts: string[]): string => `${parts.join('\n')}\n`
@@ -187,7 +192,7 @@ describe('the list of ignored paths: what the reader accepts', () => {
     test.each(['IgnoredPaths', 'ignoredpaths', 'ignoredPath', 'ignored_paths', 'ignorePaths'])(
         'the near key "%s" does not read as no list',
         async (key) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { copy, device } = await setUp(stores)
             await configure(copy, { denyList: DENY, [key]: [SHED] })
             let outcome = 'published'
@@ -331,7 +336,7 @@ async function listOf(copy: string): Promise<unknown> {
 
 describe('the list of ignored paths follows a rename of a canvas (issue 163)', () => {
     test('a canvas on the list renamed while it is published stays under its guard and leaves the store', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [SHED, COMPOST] })).id, RUN)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
@@ -358,7 +363,7 @@ describe('the list of ignored paths follows a rename of a canvas (issue 163)', (
     })
 
     test('a canvas on the list renamed while it is not published, then into a folder of the deny list', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
         const moved = 'Atk/Moved/Shed plan.canvas'
@@ -378,7 +383,7 @@ describe('the list of ignored paths follows a rename of a canvas (issue 163)', (
     })
 
     test('two canvases on the list that swap their names stay under their guards, each one time', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [SHED]: SHED_TEXT,
             [BARN]: SHED_TEXT
@@ -399,7 +404,7 @@ describe('the list of ignored paths follows a rename of a canvas (issue 163)', (
     })
 
     test('a rename onto a path that is already on the list gives no second entry', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [SHED]: SHED_TEXT,
             [BARN]: SHED_TEXT
@@ -414,7 +419,7 @@ describe('the list of ignored paths follows a rename of a canvas (issue 163)', (
     })
 
     test('a rename that no line of a journal holds stops every run: nothing of the canvas leaves the vault', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await configure(copy, { denyList: DENY, ignoredPaths: [SHED] })
         const moved = 'Atk/Moved/Shed plan.canvas'

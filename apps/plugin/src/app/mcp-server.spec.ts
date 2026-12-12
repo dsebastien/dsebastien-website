@@ -8,11 +8,13 @@ import {
     FIXTURE_NOTE_TYPES,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores
+    makeMemoryStores,
+    memoryGit,
+    testDevice
 } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toCanonicalJson } from '../publishing/canonical.ts'
-import { fileNoteTypes, nodeDevice } from '../publishing/node/device.ts'
+import { fileNoteTypes } from '../publishing/node/device.ts'
 import type { Device } from '../publishing/ports.ts'
 import { guards, status } from '../publishing/tool.ts'
 import { toggleRow } from '../publishing/center.ts'
@@ -91,7 +93,7 @@ async function setUp(
 ): Promise<Setup> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
-    const device = nodeDevice({
+    const device = testDevice({
         vault,
         contentStore: copy,
         attachmentStorage: stores.attachmentStorage,
@@ -141,6 +143,11 @@ async function setUp(
 const PING = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })
 
 async function lastCommit(copy: string): Promise<string> {
+    // A copy in memory answers as git (issue 247).
+    const memory = await memoryGit(['-C', copy, 'log', '-1', '--format=%B'])
+    if (memory !== undefined) {
+        return memory
+    }
     const child = Bun.spawn(['git', '-C', copy, 'log', '-1', '--format=%B'], {
         env: gitEnvironment(),
         stdout: 'pipe'
@@ -150,7 +157,7 @@ async function lastCommit(copy: string): Promise<string> {
 
 describe('the MCP server of the plugin', () => {
     test('answers on 127.0.0.1 at /mcp with the key', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores)
         try {
             const answer = await send(port, { body: PING })
@@ -165,7 +172,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('refuses a request without the key or with another key', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores)
         try {
             const none = await send(port, { body: PING, headers: { Authorization: '' } })
@@ -189,7 +196,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('refuses every request when this device has no key', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores, null)
         try {
             const answer = await send(port, { body: PING })
@@ -201,7 +208,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('refuses a request of a web page, and a Host that is not 127.0.0.1 at its port', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores)
         try {
             const page = await send(port, {
@@ -232,7 +239,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('takes only a POST of JSON at /mcp, of 1 MiB at most', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores)
         try {
             const read = await send(port, { method: 'GET' })
@@ -264,7 +271,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('a notification gets an empty answer 202', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores)
         try {
             const answer = await send(port, {
@@ -279,7 +286,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('status gives the queue as the status command writes it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, device } = await setUp(stores)
         try {
             const answer = await call('status')
@@ -292,7 +299,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('drives a publication with paths to include, to hold and to remove (TEST-17)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, vault, copy, center } = await setUp(stores)
         try {
             const first = await call('plan', { include: [NOTE, SECOND] })
@@ -354,7 +361,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('a tool error goes to the agent and to the view', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center } = await setUp(stores)
         try {
             const answer = await call('publish', { plan: '0123456789abcdef' })
@@ -369,7 +376,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('a call waits for the run of the view, then runs', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center } = await setUp(stores)
         try {
             await center.check()
@@ -390,7 +397,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('a stopped server frees its port, and a new one takes it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port, center } = await setUp(stores)
         await server.stop()
         expect(server.port).toBeUndefined()
@@ -409,7 +416,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('two calls at one time: the check after the publication still runs', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center } = await setUp(stores)
         try {
             const planned = JSON.parse(
@@ -433,7 +440,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('a new key refuses the old one at once', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server: first, center } = await setUp(stores)
         await first.stop()
         let key = KEY
@@ -463,7 +470,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('a note under a guard cannot be included through the server', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, copy } = await setUp(stores)
         try {
             const before = await lastCommit(copy)
@@ -479,7 +486,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('an action of the author waits for a call that only reads', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, center } = await setUp(stores)
         try {
             await center.check()
@@ -500,7 +507,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('after a run of an agent, a ticked new note that changed is published with its text at the click (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center, vault, copy } = await setUp(stores)
         try {
             await center.check()
@@ -525,7 +532,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('after a run of an agent, a new note that changed and is ticked later is published with its text at the click (issue 223)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center, vault, copy } = await setUp(stores)
         try {
             await center.check()
@@ -549,7 +556,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('the outcome of a run is its result, not the check after it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center } = await setUp(stores)
         try {
             const planned = JSON.parse(
@@ -569,7 +576,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('a read of an agent leaves the error of the author', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, center } = await setUp(stores)
         try {
             await center.publish()
@@ -584,7 +591,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('a body that is not UTF-8 is a message that is not JSON', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port } = await setUp(stores)
         try {
             const answer = await new Promise<string>((resolve, reject) => {
@@ -628,7 +635,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('a port in use is an error that names it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port, center } = await setUp(stores)
         const second = new LocalMcpServer({
             port,
@@ -651,7 +658,7 @@ describe('the MCP server of the plugin', () => {
     }, 60_000)
 
     test('guards and the edits of the guards go through the server, with the face mcp-server (issue 42)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, copy, device, center } = await setUp(stores)
         try {
             const read = await call('guards')
@@ -699,7 +706,7 @@ describe('the MCP server of the plugin', () => {
     }, 120_000)
 
     test('a plan without paths holds changed notes only, and a first publication, an unpublish and a takedown happen only for the named paths (TEST-25)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, call, vault, center } = await setUp(stores)
         try {
             // No path: no new note is published.
@@ -977,7 +984,7 @@ describe('a long call of the MCP server of the plugin (issue 107)', () => {
     })
 
     test('a client that leaves after the first space: the run ends and frees the lock', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { server, port, call, center, device, copy } = await setUp(stores, KEY, 1)
         try {
             const planned = JSON.parse(

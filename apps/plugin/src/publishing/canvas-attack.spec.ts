@@ -4,11 +4,11 @@ import { dirname, join } from 'node:path'
 import {
     copyFixtureVault,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
     rejectionOf,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import { plan, publish, status, takedown, unpublish } from './tool.ts'
 import type { Device } from './ports.ts'
 
@@ -47,7 +47,7 @@ async function setUp(stores: TestStores, boards: Record<string, string> = {}): P
         stores,
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -115,7 +115,7 @@ describe('attack 1: file cards', () => {
                 node(`v${String(index)}`, { type: 'file', file, subpath: '#Variant heading' })
             )
         ]
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, { [BOARD]: board(cards) })
         const recipe = "20 Library/20.02 Recipes/Crème brûlée à l'érable.md"
 
@@ -140,7 +140,7 @@ describe('attack 1: file cards', () => {
     })
 
     test('a card of another canvas is shown only when that canvas is published', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const other = 'Boards/Other.canvas'
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([node('c1', { type: 'file', file: other })]),
@@ -165,7 +165,7 @@ describe('attack 2: a note leaves after the canvas that shows it was published',
     ])
 
     test('an unpublish of the note, in a run that does not select the canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, { [BOARD]: cards })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         await unpublish(device, [COMPOST], LATER)
@@ -175,7 +175,7 @@ describe('attack 2: a note leaves after the canvas that shows it was published',
     })
 
     test('a takedown of the note leaves no path of it in the content store', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, { [BOARD]: cards })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         await takedown(device, [COMPOST], LATER)
@@ -186,7 +186,7 @@ describe('attack 2: a note leaves after the canvas that shows it was published',
     })
 
     test('a forced removal of the note (it comes under a guard) leaves no path of it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, { [BOARD]: cards })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         const source = await readFile(join(vault, COMPOST), 'utf8')
@@ -204,7 +204,7 @@ describe('attack 2: a note leaves after the canvas that shows it was published',
     })
 
     test('control: the next run that selects the canvas cleans it again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, { [BOARD]: cards })
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         await unpublish(device, [COMPOST], LATER)
@@ -217,7 +217,7 @@ describe('attack 2: a note leaves after the canvas that shows it was published',
 
 describe('attack 3 and 4: text cards, links and groups', () => {
     test('a text card with links and embeds of notes that are not published', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const text =
             'See [[Winter plan (draft)#Heading]] and ![[Winter plan (draft)]] and ' +
             '![[shed-key.png]] and [[Greenhouse alarm code]] and [[Neighbour dispute|x]].'
@@ -238,7 +238,7 @@ describe('attack 3 and 4: text cards, links and groups', () => {
     // Issue 179 changed this test: the image of a group that a card could
     // show (a public image) stays, as an attachment of the canvas.
     test('a group with a background that is missing or guarded has no such key; a public one keeps it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([
                 node('g1', { type: 'group', label: 'A', background: LOCKED_IMAGE }),
@@ -262,7 +262,7 @@ describe('attack 3 and 4: text cards, links and groups', () => {
     // The rules keep an address as it is (rule 6 of "The cleaned canvas").
     // An address of Obsidian names a note: this is the reading to judge.
     test('a link card with an obsidian:// address of a private note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const url = 'obsidian://open?vault=Seb&file=90%20Locked%20Shed%2FGreenhouse%20alarm%20code'
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([
@@ -279,7 +279,7 @@ describe('attack 3 and 4: text cards, links and groups', () => {
 
 describe('attack 5: unknown data and odd bytes', () => {
     const held = async (text: string): Promise<string[]> => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores, { [BOARD]: text })
         const planned = await plan(device, { include: [BOARD] })
         return planned.heldCanvases.map((one) => one.reason)
@@ -328,7 +328,7 @@ describe('attack 5: unknown data and odd bytes', () => {
     })
 
     test('keys of a plugin, __proto__, nested data and odd node kinds never reach the store', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const text =
             '{"__proto__":{"polluted":"PRIVATE_A"},"constructor":"PRIVATE_B","meta":{"a":{"b":"PRIVATE_C"}},' +
             '"nodes":[{"id":"n1","type":"text","text":"ok","x":0,"y":0,"width":1,"height":1,' +
@@ -349,7 +349,7 @@ describe('attack 5: unknown data and odd bytes', () => {
     })
 
     test('line ends: a pair becomes a line feed, a lone return stays', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([node('t', { type: 'text', text: 'a\r\nb\rc\r\r\nd' })])
         })
@@ -361,7 +361,7 @@ describe('attack 5: unknown data and odd bytes', () => {
     })
 
     test('a duplicate id of node, an id that is a path, an edge to a missing node', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board(
                 [
@@ -380,7 +380,7 @@ describe('attack 5: unknown data and odd bytes', () => {
 
 describe('attack 7: the selection and the guards', () => {
     test('a canvas in a folder of the deny list is never read or published', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const denied = '90 Locked Shed/Secret board.canvas'
         const { copy, device } = await setUp(stores, {
             [denied]: board([node('t', { type: 'text', text: 'TOP_SECRET' })])
@@ -391,7 +391,7 @@ describe('attack 7: the selection and the guards', () => {
     })
 
     test('a folder named x.canvas, a note a.canvas.md and a name Plan.CANVAS', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             'Boards/a.canvas.md': '# A note that has a canvas name\n',
             'Boards/Upper.CANVAS': board([node('t', { type: 'text', text: 'UPPER' })]),

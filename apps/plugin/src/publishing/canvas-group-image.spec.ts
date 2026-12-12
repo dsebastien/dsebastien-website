@@ -6,11 +6,12 @@ import {
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    memoryGit,
     sealHead,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import { plan, publish, unpublish } from './tool.ts'
 import type { Device } from './ports.ts'
 
@@ -79,7 +80,7 @@ async function setUp(
     return {
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -137,6 +138,10 @@ async function entryOf(copy: string): Promise<Record<string, unknown> | undefine
 }
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
+    // A copy or a content store in memory answers as git (issue 247).
+    if ((await memoryGit(['-C', cwd, ...args])) !== undefined) {
+        return
+    }
     const child = Bun.spawn(['git', ...args], {
         cwd,
         env: gitEnvironment(),
@@ -158,7 +163,7 @@ async function configure(copy: string, value: unknown): Promise<void> {
 
 describe('the image behind a group (issue 179)', () => {
     test('leaves the vault as an attachment of the canvas, in the three styles; an image of the deny list does not', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, THREE_STYLES)
 
         const planned = await plan(device, { include: [BOARD] })
@@ -196,7 +201,7 @@ describe('the image behind a group (issue 179)', () => {
     test.each(REFUSED.map(([why, file]) => [why, file] as const))(
         'never leaves the vault from %s: the group shows with no image',
         async (_why, file) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { copy, device } = await setUp(
                 stores,
                 board([group('g', { background: file, backgroundStyle: 'ratio' })])
@@ -227,7 +232,7 @@ describe('the image behind a group (issue 179)', () => {
     )
 
     test('an image above the size limit holds the canvas, as an image of a card does', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const huge = 'Attachments/huge-field.png'
         const { vault, copy, device } = await setUp(
             stores,
@@ -258,7 +263,7 @@ describe('the image behind a group: the order of time (issue 179)', () => {
     }
 
     test('the author removes the image: the update takes it off the store and the storage, with no withdrawn key', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device, key } = await published(stores)
         await writeFile(join(vault, BOARD), board([group('cover', {})]))
 
@@ -274,7 +279,7 @@ describe('the image behind a group: the order of time (issue 179)', () => {
     })
 
     test('the author changes the image: the new one comes, the old one leaves', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device, key } = await published(stores)
         await writeFile(
             join(vault, BOARD),
@@ -295,7 +300,7 @@ describe('the image behind a group: the order of time (issue 179)', () => {
     })
 
     test('an unpublish of the canvas takes the image off the store and the storage', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await published(stores)
 
         await unpublish(device, [BOARD], LATER)
@@ -309,7 +314,7 @@ describe('the image behind a group: the order of time (issue 179)', () => {
     })
 
     test('a canvas on the ignored paths: its forced removal takes the image too', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await published(stores)
         await configure(copy, { denyList: DENY, ignoredPaths: [BOARD] })
 
@@ -333,7 +338,7 @@ describe('the image behind a group: the order of time (issue 179)', () => {
     ])(
         'an image that comes under a guard leaves the stored canvas and its key is withdrawn (canvas %s)',
         async (_how, hold) => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { vault, copy, device, key } = await published(stores)
             await mkdir(join(vault, '90 Locked Shed/Attachments'), { recursive: true })
             await rename(
@@ -361,7 +366,7 @@ describe('the image behind a group: the order of time (issue 179)', () => {
     )
 
     test('an image deleted from the vault stays with the canvas that is not updated', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device, key } = await published(stores)
         await rm(join(vault, MEADOW))
 

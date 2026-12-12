@@ -5,14 +5,15 @@ import {
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    memoryGit,
     sealHead,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
 import { OLDER_NOT_REFRESHED, refreshAfterRun, SeenNotes, seeingVault } from './after.ts'
 import type { RunChanges } from './after.ts'
 import { queryNamesProperty } from './frozen.ts'
-import { nodeDevice } from './node/device.ts'
 import { sortByCodePoint } from './order.ts'
 import { noteFactsOf } from './stored-state.ts'
 import type { NoteFacts } from './stored-state.ts'
@@ -55,9 +56,12 @@ async function denyAlso(copy: string, folder: string): Promise<void> {
         ['commit', '--quiet', '--message', 'Deny one more folder'],
         ['push', '--quiet', 'origin', 'HEAD:main']
     ]) {
-        const child = Bun.spawn(['git', ...args], { cwd: copy, env: gitEnvironment() })
-        if ((await child.exited) !== 0) {
-            throw new Error(`git ${args.join(' ')} failed`)
+        // A copy in memory answers as git (issue 247).
+        if ((await memoryGit(['-C', copy, ...args])) === undefined) {
+            const child = Bun.spawn(['git', ...args], { cwd: copy, env: gitEnvironment() })
+            if ((await child.exited) !== 0) {
+                throw new Error(`git ${args.join(' ')} failed`)
+            }
         }
         if (args[0] === 'commit') {
             // Sealed, as a commit of the tool of that device (R104).
@@ -114,7 +118,7 @@ async function setUp(stores: TestStores, fails = false): Promise<Setup> {
         }
     }
     const device = {
-        ...nodeDevice({ vault, contentStore: copy, attachmentStorage: stores.attachmentStorage }),
+        ...testDevice({ vault, contentStore: copy, attachmentStorage: stores.attachmentStorage }),
         lists
     }
     return { vault, copy, device, calls }
@@ -174,7 +178,7 @@ describe('a query that names a property of the publication (R84)', () => {
 
 describe('the refresh of the frozen lists after a run (R84)', () => {
     test('after a publication, only the notes whose query names public_note are asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
         const planned = await plan(device, { include: [PLAIN] })
         await publish(device, planned.id, RUN)
@@ -195,7 +199,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     // A refresh would rewrite the older text: its fingerprint would change,
     // and the next plan would take the note by default (R108).
     test('a note that is older than the published version is not asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         const first = await plan(device, { include: [PUBLIC_LIST, PLAIN] })
         await publish(device, first.id, RUN)
@@ -237,7 +241,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     // fingerprint keeps: the note is no older text, and its list is asked
     // (issue 230).
     test('a note whose only change is its date is asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         await note(vault, PUBLIC_LIST, `---\nupdated: 2031-04-01\n---\n${PUBLIC_QUERY}`)
         const first = await plan(device, { include: [PUBLIC_LIST, PLAIN] })
@@ -259,7 +263,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
 
     // A missing configuration is never an empty deny list (R67).
     test('a configuration that is missing asks no note, and says so', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
         const missing: Device = {
             ...device,
@@ -285,7 +289,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     })
 
     test('after an unpublish, the same notes are asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
         const planned = await plan(device, { include: [PLAIN] })
         await publish(device, planned.id, RUN)
@@ -299,7 +303,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('after a takedown, the same notes are asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
         const planned = await plan(device, { include: [PLAIN] })
         await publish(device, planned.id, RUN)
@@ -313,7 +317,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('a published note that the refresh wrote is a changed note for the next plan', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const planned = await plan(device, { include: [PUBLIC_LIST] })
         await publish(device, planned.id, RUN)
@@ -325,7 +329,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('a note under a guard is never asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, vault, calls } = await setUp(stores)
         await note(vault, '90 Locked Shed/Public notes.md', PUBLIC_QUERY)
         await note(
@@ -340,7 +344,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('a note that names no property of the publication is never asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
 
         await refreshAfterRun(device)
@@ -349,7 +353,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('a refresh that fails is reported and throws nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores, true)
 
         const after = await refreshAfterRun(device)
@@ -359,7 +363,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('a refresh that throws is reported for each note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const broken = {
             ...device,
@@ -381,7 +385,7 @@ describe('the refresh of the frozen lists after a run (R84)', () => {
     }, 60_000)
 
     test('without a serializer, nothing is asked and nothing is reported', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const { lists: _lists, ...withoutLists } = device
 
@@ -413,7 +417,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
     })
 
     test('a note whose list cannot change is left out, and counted', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
 
@@ -435,7 +439,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
     }, 60_000)
 
     test('while a refresh is owed, every note is asked, and the result says so', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
 
@@ -453,7 +457,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
 
     // Issue 231: the notes not refreshed to their end stay owed, only them.
     test('the notes that the refresh did not reach are given back, and the others are not', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
         const options = { signal: new AbortController().signal, onProgress: () => {} }
@@ -489,7 +493,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
     }, 60_000)
 
     test('the notes that an earlier refresh left are asked with the notes of the rule, once', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
         const told: (readonly string[])[] = []
@@ -512,7 +516,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
     }, 60_000)
 
     test('a note whose named note a written note links to is asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
 
@@ -528,7 +532,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
     }, 60_000)
 
     test('a note that the rule leaves out is not reported as older than the published version', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
         const check = { seen: new SeenNotes(), older: [SEED_LIST, PUBLIC_LIST] }
@@ -554,7 +558,7 @@ describe('the refresh after a run asks only the notes whose list can change (R13
 
 describe('the refresh after a run reads little and fails closed (R84 review)', () => {
     test('with the notes that the check read, only the notes to refresh are read again', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, calls } = await setUp(stores)
         const seen = new SeenNotes()
         await status({ ...device, vault: seeingVault(device.vault, seen) })
@@ -568,7 +572,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     }, 60_000)
 
     test('a guard added after the check is seen before the call', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, vault, calls } = await setUp(stores)
         const seen = new SeenNotes()
         await status({ ...device, vault: seeingVault(device.vault, seen) })
@@ -580,7 +584,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     }, 60_000)
 
     test('a note whose Obsidian path is the one of a file of the deny list is never asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, vault, copy, calls } = await setUp(stores)
         await denyAlso(copy, DENIED_FOLDER)
         await note(vault, `${DENIED_FOLDER}/Public notes.md`, PUBLIC_QUERY)
@@ -592,7 +596,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     }, 60_000)
 
     test('the twins come from a listing of the vault, not from what the check read', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device, vault, calls } = await setUp(stores)
         await note(vault, PUBLIC_LIST.replace('Public notes', 'Public notes'), PUBLIC_QUERY)
         const seen = new SeenNotes()
@@ -604,7 +608,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     }, 60_000)
 
     test('a note that cannot be read is reported', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device: plain, calls } = await setUp(stores)
         const seen = new SeenNotes()
         await status({ ...plain, vault: seeingVault(plain.vault, seen) })
@@ -622,7 +626,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     }, 60_000)
 
     test('without the check after the run, a note that cannot be read is reported', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device: plain } = await setUp(stores)
         const { device } = counting(plain, PLAIN)
 
@@ -639,7 +643,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     // Review of issue 231: a note of the mark dropped out of it on a read
     // error, which can pass.
     test('a note that cannot be read stays owed, also when an earlier refresh left it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device: plain, calls } = await setUp(stores)
         const { device } = counting(plain, PUBLIC_LIST)
         const links: NoteLinks = {
@@ -663,7 +667,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     // Review of issue 231: the Stop of the author was seen only once the
     // serializer was called, not during the search of the notes.
     test('a stop during the search of the notes ends the refresh at once, and asks nothing', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device: plain, calls } = await setUp(stores)
         let release = (): void => undefined
         const held = new Promise<void>((resolve) => {
@@ -714,7 +718,7 @@ describe('the refresh after a run reads little and fails closed (R84 review)', (
     }, 60_000)
 
     test('the serializer is told that the refresh comes after a run', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
         const moments: (string | undefined)[] = []
         const told = {
@@ -785,7 +789,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     }
 
     test('only the notes that the refresh asks are read', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device: plain, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
         const facts = await factsOfVault(vault)
@@ -805,7 +809,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     }, 60_000)
 
     test('a note whose named note a written note links to is asked, and read', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device: plain, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
         const facts = await factsOfVault(vault)
@@ -819,7 +823,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     }, 60_000)
 
     test('a note that the index does not know is read, and decided on its text', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device: plain, calls } = await setUp(stores)
         const facts = await factsOfVault(vault)
         // Made after the check, and its event not seen yet.
@@ -835,7 +839,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     }, 60_000)
 
     test('with no check after the run, a note that no index holds is read (issue 232, S4)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device: plain, calls } = await setUp(stores)
         const facts = await factsOfVault(vault)
         // The notes of the index of the center, with no check after the run.
@@ -853,7 +857,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     }, 60_000)
 
     test('a note asked from the index is read again: a guard or a list gone since is seen', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device, calls } = await setUp(stores)
         const facts = await factsOfVault(vault)
         await note(vault, PUBLIC_LIST, `---\npublish_ignore: true\n---\n${PUBLIC_QUERY}`)
@@ -865,7 +869,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     }, 60_000)
 
     test('the notes left to do by an earlier refresh are read and asked', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device: plain, calls } = await setUp(stores)
         await note(vault, SEED_LIST, SAFE_QUERY)
         const facts = await factsOfVault(vault)
@@ -885,7 +889,7 @@ describe('the refresh after a run takes the notes with a list from the index of 
     // the author (most lists `FROM #tag AND [[]]`, a few with a folder), and a
     // publication of two notes. It counts the notes read and the notes asked.
     test('on a large invented vault, the refresh reads only the notes that it asks', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device: plain } = await setUp(stores)
         const SELF = 1200
         const FOLDER = 40

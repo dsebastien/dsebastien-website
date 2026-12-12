@@ -4,10 +4,10 @@ import { dirname, join } from 'node:path'
 import {
     copyFixtureVault,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import { plan, publish, unpublish } from './tool.ts'
 import type { Device } from './ports.ts'
 
@@ -42,7 +42,7 @@ async function setUp(
     return {
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -130,7 +130,7 @@ async function moveFile(vault: string, from: string, to: string): Promise<void> 
 
 describe('technical updates of a canvas', () => {
     test('a note of a card that a later run publishes shows only after the next plan updates the canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`)])
         })
@@ -154,7 +154,7 @@ describe('technical updates of a canvas', () => {
     })
 
     test('a card of a canvas follows the state of that canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', SECOND)]),
             [SECOND]: board([text('t', 'words')])
@@ -174,7 +174,7 @@ describe('technical updates of a canvas', () => {
     })
 
     test('a card whose note a text card also links to, when the note leaves this vault', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`), text('t', `[[${COMPOST}]]`)])
         })
@@ -191,7 +191,7 @@ describe('technical updates of a canvas', () => {
     })
 
     test('a hold keeps the technical update out, and the stored canvas as it is', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', SECOND)]),
             [SECOND]: board([text('t', 'words')])
@@ -207,7 +207,7 @@ describe('technical updates of a canvas', () => {
     })
 
     test('a canvas that is no longer JSON is held: the store keeps its last text, and a removal still rewrites it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`), card('b', TRELLIS)])
         })
@@ -226,7 +226,7 @@ describe('technical updates of a canvas', () => {
 
 describe('an unpublished canvas', () => {
     test('keeps no item of links and attachments in its entry', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([
                 card('a', COMPOST, `#${HEAD}`),
@@ -248,7 +248,7 @@ describe('an unpublished canvas', () => {
 
 describe('the fingerprints of a canvas', () => {
     test('an older canvas is not taken by a plan without paths, only by its path', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const first = board([text('t', 'first')])
         const { vault, device, copy } = await setUp(stores, { [BOARD]: first })
         await run(device, { include: [BOARD] }, 1)
@@ -266,7 +266,7 @@ describe('the fingerprints of a canvas', () => {
 
 describe('the renames of a canvas', () => {
     test('a line of the journal moves the canvas with its former path', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([text('t', 'words')])
         })
@@ -285,7 +285,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('a pairing moves a canvas, and never pairs a canvas with a note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([text('t', 'words')])
         })
@@ -311,7 +311,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('two canvases swapped by renames swap their entries', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const one = board([text('t', 'one')])
         const two = board([text('t', 'two')])
         const { vault, copy, device } = await setUp(stores, { [BOARD]: one, [SECOND]: two })
@@ -340,7 +340,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('a canvas moved into a folder of the deny list leaves the store', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([text('t', 'words')])
         })
@@ -357,7 +357,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('a rename of a note of a card leaves no old path, and the card shows the new one', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`)])
         })
@@ -377,7 +377,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('a note of a card moved into a folder of the deny list', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`)])
         })
@@ -394,7 +394,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('a note of a card renamed onto the name of another note', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`), card('b', TRELLIS)])
         })
@@ -413,7 +413,7 @@ describe('the renames of a canvas', () => {
     })
 
     test('a canvas deleted from the vault, then its note unpublished', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`)])
         })
@@ -429,7 +429,7 @@ describe('the renames of a canvas', () => {
 
 describe('a note of the plan that the run leaves out', () => {
     test('is not shown by a canvas of the same run', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores, {
             [BOARD]: board([card('a', COMPOST, `#${HEAD}`)])
         })

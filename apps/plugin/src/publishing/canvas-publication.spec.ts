@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import {
     copyFixtureVault,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
     rejectionOf,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import { plan, publish, status, takedown, unpublish } from './tool.ts'
 import type { Device } from './ports.ts'
 
@@ -126,7 +126,7 @@ async function setUp(stores: TestStores): Promise<Setup> {
         stores,
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -162,7 +162,7 @@ async function entryOf(copy: string, path: string): Promise<Record<string, unkno
 
 describe('the publication of a canvas', () => {
     test('writes the cleaned canvas and an entry with no aliases, and leaves the canvas as it is in the vault', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
 
         // The queue lists no canvas before issue 164; a plan takes one by its path.
@@ -249,7 +249,7 @@ describe('the publication of a canvas', () => {
     // note that is not published, under a guard or missing, and no key or
     // node kind of a plugin, reaches the content store through a canvas.
     test('puts nothing of a withheld card, of a group image or of a plugin into the content store', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
 
         const planned = await plan(device, { include: [BOARD] })
@@ -270,7 +270,7 @@ describe('the publication of a canvas', () => {
     })
 
     test('lists the withheld cards of each canvas in the plan, and never in the stored plan', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
 
         const planned = await plan(device, { include: [BOARD] })
@@ -298,7 +298,7 @@ describe('the publication of a canvas', () => {
     })
 
     test('withholds no card of a note that the same plan publishes', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
 
         const planned = await plan(device, { include: [BOARD, COMPOST] })
@@ -308,7 +308,7 @@ describe('the publication of a canvas', () => {
     })
 
     test('holds a canvas that is not JSON with a reason, and publishes the other notes', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await writeFile(join(vault, 'Boards', 'Broken.canvas'), '{"nodes": [')
         await writeFile(
@@ -334,7 +334,7 @@ describe('the publication of a canvas', () => {
     })
 
     test('holds a canvas whose address a note keeps', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFile(join(vault, `${BOARD}.md`), '# Beds board\n')
 
@@ -345,7 +345,7 @@ describe('the publication of a canvas', () => {
     })
 
     test('refuses a name that ends in .canvas in another letter case', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, device } = await setUp(stores)
         await writeFile(join(vault, 'Boards', 'Wall.CANVAS'), BOARD_TEXT)
 
@@ -358,7 +358,7 @@ describe('the publication of a canvas', () => {
 
 describe('the removal of a canvas', () => {
     test('an unpublish removes the cleaned canvas and keeps the entry as unpublished', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
 
@@ -370,7 +370,7 @@ describe('the removal of a canvas', () => {
     })
 
     test('a takedown removes the cleaned canvas and leaves a gone entry with its paths only', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
         const published = await entryOf(copy, BOARD)
@@ -387,7 +387,7 @@ describe('the removal of a canvas', () => {
     })
 
     test('a canvas moved into a folder of the deny list is a forced removal', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD] })).id, RUN)
         await rename(join(vault, BOARD), join(vault, '90 Locked Shed', 'Beds board.canvas'))
@@ -402,7 +402,7 @@ describe('the removal of a canvas', () => {
     })
 
     test('a takedown of a note withholds its card when the canvas is gone from the vault', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { vault, copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
         await rm(join(vault, BOARD))
@@ -416,7 +416,7 @@ describe('the removal of a canvas', () => {
     })
 
     test('an unpublish of a note withholds its card in the stored canvas, in the same run', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)
         await publish(device, (await plan(device, { include: [BOARD, COMPOST] })).id, RUN)
 
@@ -453,7 +453,7 @@ describe('an image that only a canvas uses', () => {
 
     for (const held of [false, true]) {
         test(`leaves the storage and goes into withdrawn.json when it comes under a guard${held ? ', the canvas held' : ''}`, async () => {
-            await using stores = await makeTestStores()
+            await using stores = await makeMemoryStores()
             const { vault, copy, device } = await setUp(stores)
             await writeFile(join(vault, ONLY_BOARD), ONLY_TEXT)
             // Invented bytes, not those of another file of the vault.

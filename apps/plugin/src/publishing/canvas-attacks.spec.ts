@@ -5,11 +5,12 @@ import {
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
+    makeMemoryStores,
+    memoryGit,
     sealHead,
+    testDevice,
     type TestStores
 } from '@dsebastien-website/testing'
-import { nodeDevice } from './node/device.ts'
 import { plan, publish, takedown } from './tool.ts'
 import type { Device } from './ports.ts'
 
@@ -48,7 +49,7 @@ async function setUp(stores: TestStores): Promise<Setup> {
         stores,
         vault,
         copy,
-        device: nodeDevice({
+        device: testDevice({
             vault,
             contentStore: copy,
             attachmentStorage: stores.attachmentStorage
@@ -57,6 +58,11 @@ async function setUp(stores: TestStores): Promise<Setup> {
 }
 
 async function git(...args: string[]): Promise<string> {
+    // A copy or a content store in memory answers as git (issue 247).
+    const memory = await memoryGit(args)
+    if (memory !== undefined) {
+        return memory.trimEnd()
+    }
     const child = Bun.spawn(['git', ...args], { env: gitEnvironment(), stdout: 'pipe' })
     const stdout = await new Response(child.stdout).text()
     expect(await child.exited).toBe(0)
@@ -119,7 +125,7 @@ async function run(
 
 describe('review of issue 160: the canvas of an older entry', () => {
     test('the canvas file was deleted from the vault before the run: its key is withdrawn all the same', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
         await rm(join(setup.vault, CANVAS))
@@ -133,7 +139,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('the canvas file was renamed in the vault to a name that is no canvas: the old entry still withdraws it', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
         await rename(join(setup.vault, CANVAS), join(setup.vault, '50 Field guide/Bed layout.json'))
@@ -145,7 +151,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('two notes list the canvas, one is updated and one is held: the key is withdrawn and the file goes', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [SECOND, EMBED].sort())
 
@@ -158,7 +164,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('three runs: held, held again, then updated: the key never leaves withdrawn.json and the file never comes back', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
 
@@ -180,7 +186,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 120_000)
 
     test('the held note is moved in the vault (a pairing) in the first run: the key is withdrawn', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
         const moved = '50 Field guide/Embed of a canvas.md'
@@ -194,7 +200,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('an agent face is not stopped for an unpublish of the note that lists the canvas', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
 
@@ -205,7 +211,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('an agent face without accept is stopped for a hold, and keeps nothing public', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
 
@@ -218,7 +224,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('a takedown of the note before any publication of the new version', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
 
@@ -231,7 +237,7 @@ describe('review of issue 160: the canvas of an older entry', () => {
     }, 60_000)
 
     test('a file with the same bytes as the canvas under another name: what is published (known limit)', async () => {
-        await using stores = await makeTestStores()
+        await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await olderCanvasEntries(setup, [EMBED])
         await run(setup, { include: [], hold: [EMBED] })
