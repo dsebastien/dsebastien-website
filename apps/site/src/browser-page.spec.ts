@@ -1284,7 +1284,13 @@ describe('the note header of a note page in a browser', () => {
         const items = await sheetBox
             .locator(':scope > :is(a, button):visible')
             .evaluateAll((all) => all.map((item) => item.textContent.trim()))
-        expect(items).toEqual(['On this page', 'Properties', 'Reader mode', 'Download as Markdown'])
+        expect(items).toEqual([
+            'On this page',
+            'Properties',
+            'Folders',
+            'Reader mode',
+            'Download as Markdown'
+        ])
         expect(await more.getAttribute('aria-expanded')).toBe('true')
         for (const item of await sheetBox.locator(':scope > :is(a, button):visible').all()) {
             expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
@@ -1329,7 +1335,13 @@ describe('the note header of a note page in a browser', () => {
             await page
                 .locator('#more-sheet > :is(a, button):visible')
                 .evaluateAll((all) => all.map((item) => item.textContent.trim()))
-        ).toEqual(['On this page', 'Reader mode', 'Reader settings', 'Download as Markdown'])
+        ).toEqual([
+            'On this page',
+            'Folders',
+            'Reader mode',
+            'Reader settings',
+            'Download as Markdown'
+        ])
         await context.close()
     }, 30_000)
 

@@ -114,7 +114,11 @@ test.describe('the drawer of the folders from the header', () => {
     test('the palette opens it with its command', async ({ page }) => {
         await openPage(page, 'short', 'dark')
         await page.keyboard.press('Control+k')
+        // The palette loads at its first opening: type when it is there.
+        const field = page.locator('dialog.palette input')
+        await expect(field).toBeFocused()
         await page.keyboard.type('>folders')
+        await expect(page.getByRole('option', { name: /Open the folders/u })).toBeVisible()
         await page.keyboard.press('Enter')
         const drawer = page.locator(DRAWER)
         await expect(drawer).toHaveAttribute('open', '')
@@ -157,7 +161,9 @@ test.describe('the drawer of the folders on a phone', () => {
     test('the palette opens it with its command', async ({ page }) => {
         await openPage(page, 'short', 'dark')
         await page.locator('[data-palette]').click()
+        await expect(page.locator('dialog.palette input')).toBeFocused()
         await page.keyboard.type('>folders')
+        await expect(page.getByRole('option', { name: /Open the folders/u })).toBeVisible()
         await page.keyboard.press('Enter')
         await expect(page.locator(DRAWER)).toHaveAttribute('open', '')
     })
