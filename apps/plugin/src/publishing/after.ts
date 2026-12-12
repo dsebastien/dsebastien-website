@@ -83,6 +83,12 @@ function detail(what: string, error: unknown): void {
  */
 export class SeenNotes {
     readonly candidates = new Set<string>()
+    /**
+     * With the facts of the index of facts of the plugin (issue 232, S4): the
+     * notes whose facts it knows. The refresh reads every other note of the
+     * vault. `undefined`: the scan of a check saw every note.
+     */
+    known: Set<string> | undefined
 
     note(path: string, text: string): void {
         if (readsPublication(text)) {
@@ -96,6 +102,14 @@ export class SeenNotes {
      */
     reader(path: string): void {
         this.candidates.add(path)
+    }
+
+    /** A note whose facts the index of facts holds, and whether its list reads a property of the publication. */
+    indexed(path: string, reads: boolean): void {
+        ;(this.known ??= new Set()).add(path)
+        if (reads) {
+            this.candidates.add(path)
+        }
     }
 }
 
@@ -225,9 +239,14 @@ export async function notesToRefreshAfter(
     // now, whatever the check read (R72, issue 115).
     const { notes, others } = await scanVault(vault, configuration)
     let candidates: Iterable<string>
-    if (seen === undefined) {
-        const found: string[] = []
+    // The notes that no scan and no index saw are read (issue 232, S4).
+    const known = seen?.known
+    if (seen === undefined || known !== undefined) {
+        const found: string[] = [...(seen?.candidates ?? [])]
         for (const path of notes) {
+            if (known?.has(path) === true || seen?.candidates.has(path) === true) {
+                continue
+            }
             try {
                 const text = await vault.read(path)
                 if (text !== undefined && readsPublication(text)) {

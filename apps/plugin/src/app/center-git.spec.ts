@@ -21,7 +21,8 @@ import {
     scheduler,
     quietly,
     pending,
-    mainOf
+    mainOf,
+    quietCheckDone
 } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the cases of git itself, on real git:
@@ -75,6 +76,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
         expect(await git('-C', copy, 'rev-parse', 'HEAD')).toBe(after)
         expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main^')).toBe(before)
         expect(center.state.queue?.new ?? []).not.toContain(NOTE)
+        await quietCheckDone(center)
     }, 60_000)
 
     test('a push that did not arrive, while the content store stopped answering, is published once when it answers', async () => {
@@ -105,6 +107,7 @@ describe('a push whose answer was lost, in the publication center (issue 224)', 
         expect(center.state.report?.kind).toBe('publication')
         expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
         expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main^')).toBe(before)
+        await quietCheckDone(center)
     }, 60_000)
 })
 

@@ -864,7 +864,9 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(first?.kind === 'publication' ? first.report.forcedRemoved : []).toEqual([])
         expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
 
-        // The check after the run read the note: the next publication removes it.
+        // The next check reads the note (with a deploy, the quiet check when
+        // it ended, issue 232, S4): the next publication removes it.
+        await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         await center.publish()
 

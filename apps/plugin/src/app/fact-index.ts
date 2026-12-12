@@ -483,6 +483,15 @@ export class FactIndex {
         }
     }
 
+    /**
+     * The check of `recording()` stopped before it saved anything (issue
+     * 232, S4): the index stays as it was, and the canvases that it read go.
+     */
+    abandon(): void {
+        this.#check = undefined
+        this.#canvases.clear()
+    }
+
     /** No index: the click takes the stored state with a stat of each note, until the next check. */
     #drop(): void {
         this.#data = undefined

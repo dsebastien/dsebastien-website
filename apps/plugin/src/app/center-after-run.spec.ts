@@ -1,0 +1,316 @@
+import { describe, expect, test } from 'bun:test'
+import { appendFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { makeMemoryStores } from '@dsebastien-website/testing'
+import type { TestStores } from '@dsebastien-website/testing'
+import { toggleRemoval, toggleRow } from '../publishing/center.ts'
+import type { Device } from '../publishing/ports.ts'
+import type { PublicationCenter } from './center.ts'
+import { NOTE, SECOND, NEW_BED, setUp, fakeDeploy, deployEnd, live } from './center-test-setup.ts'
+
+// No check of the vault after a run (issue 232, item 4b, S4): the lists take
+// the result of the run at once, and a quiet check runs when the deploy has
+// ended (decision of the author of 2026-12-12). A click on Publish stops it
+// and goes first. The status bar follows the step of the run.
+
+/** What the device did: the checks that took the lock, and the files of the stored state saved, with the phase of the test. */
+interface Seen {
+    checks: number
+    saves: { name: string; phase: string }[]
+    phase: string
+    /** Holds the fetch of the next check until the test lets it go. */
+    hold: Promise<void> | undefined
+    /** Tells the test that a check waits on the hold. */
+    holding: (() => void) | undefined
+}
+
+function watching(seen: Seen): (device: Device) => Device {
+    return (device) => ({
+        ...device,
+        local: {
+            ...device.local,
+            lock: async (holder) => {
+                if (holder.command === 'check') {
+                    seen.checks += 1
+                }
+                return await device.local.lock(holder)
+            },
+            ...(device.local.saveCheckState === undefined
+                ? {}
+                : {
+                      saveCheckState: async (name, text) => {
+                          seen.saves.push({ name, phase: seen.phase })
+                          await device.local.saveCheckState?.(name, text)
+                      }
+                  })
+        },
+        store: {
+            ...device.store,
+            verify: async (fetch) => {
+                const hold = seen.hold
+                if (hold !== undefined) {
+                    seen.hold = undefined
+                    seen.holding?.()
+                    await hold
+                }
+                return await device.store.verify(fetch)
+            }
+        }
+    })
+}
+
+function freshSeen(): Seen {
+    return { checks: 0, saves: [], phase: 'before', hold: undefined, holding: undefined }
+}
+
+/** The steps that the state of the center showed, in order, with no repeat. */
+function stepsOf(center: PublicationCenter): (string | undefined)[] {
+    const steps: (string | undefined)[] = []
+    center.subscribe(() => {
+        const { step } = center.state
+        if (steps.at(-1) !== step) {
+            steps.push(step)
+        }
+    })
+    return steps
+}
+
+/** Waits until the quiet check after the deploy ended, at most 15 s. */
+async function quietCheckEnd(center: PublicationCenter, seen: Seen, checks: number): Promise<void> {
+    const end = Date.now() + 15_000
+    while ((seen.checks < checks || center.state.step !== undefined) && Date.now() < end) {
+        await Bun.sleep(5)
+    }
+}
+
+/** The lists of a check of now, for a comparison with the lists of the center. */
+async function listsOfACheck(center: PublicationCenter): Promise<unknown> {
+    await center.check()
+    return center.state.queue
+}
+
+async function published(stores: TestStores) {
+    const seen = freshSeen()
+    const fake = fakeDeploy(live)
+    fake.held = true
+    const setup = await setUp(stores, true, fake.deploy, undefined, watching(seen))
+    await setup.center.check()
+    seen.checks = 0
+    return { ...setup, seen, fake }
+}
+
+describe('the lists after a run come from its result, with no check (issue 232, S4)', () => {
+    test('after a publication of a new note and an update, the lists are the lists of a check, and no check ran', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center, seen, fake } = await published(stores)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        await appendFile(join(vault, NOTE), 'A paragraph for the update.\n')
+        await center.check()
+        // A changed note is ticked by default: only the new note gets a tick.
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        expect(center.label()).toBe('Publish: 1 new, 1 update')
+        seen.checks = 0
+        const lines = center.state.log.length
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(seen.checks).toBe(0)
+        expect(center.state.log.slice(lines).map((line) => line.text)).not.toContainEqual(
+            expect.stringMatching(/^Check/u)
+        )
+        const after = center.state.queue
+        expect(after?.unchanged).toEqual(expect.arrayContaining([NOTE, SECOND]) as string[])
+        expect(after?.new).not.toContain(SECOND)
+        expect(after?.changed).not.toContain(NOTE)
+        expect(center.label()).toBe('Nothing to publish')
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        expect(await listsOfACheck(center)).toEqual(after)
+    }, 60_000)
+
+    test('after a removal at the click, the note is a candidate again, as a check says', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, seen, fake } = await published(stores)
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await center.publish()
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        center.choose((queue, choices) => toggleRemoval(queue, choices, SECOND))
+        seen.checks = 0
+
+        await center.publish()
+
+        expect(center.state.error).toBeUndefined()
+        expect(seen.checks).toBe(0)
+        const after = center.state.queue
+        expect(after?.new).toContain(SECOND)
+        expect(after?.unchanged).not.toContain(SECOND)
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        expect(await listsOfACheck(center)).toEqual(after)
+    }, 60_000)
+
+    test('after a takedown, the lists are the lists of a check, and no check ran after it', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, seen, fake } = await published(stores)
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+        await center.publish()
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        await center.check()
+        seen.checks = 0
+
+        await center.takedown([NOTE])
+
+        expect(center.state.error).toBeUndefined()
+        expect(seen.checks).toBe(0)
+        const after = center.state.queue
+        expect(after?.new).toContain(NOTE)
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        expect(await listsOfACheck(center)).toEqual(after)
+    }, 60_000)
+})
+
+describe('the quiet check after the deploy (decision of the author of 2026-12-12)', () => {
+    test('it runs when the deploy has ended, with no activity, no line and no message in the center, and finds an edit whose event was dropped', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center, seen, fake } = await published(stores)
+        const activities = new Set<string>()
+        center.subscribe(() => activities.add(center.state.activity))
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        // An edit whose event the sync dropped: the center never hears of it.
+        await appendFile(join(vault, NOTE), 'An edit with no event.\n')
+        expect(center.state.queue?.changed).not.toContain(NOTE)
+        expect(seen.checks).toBe(0)
+        const lines = center.state.log.length
+        const outcome = center.state.outcome
+
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+
+        expect(seen.checks).toBe(1)
+        expect(center.state.queue?.changed).toContain(NOTE)
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.progress).toBeUndefined()
+        expect(center.state.outcome).toBe(outcome)
+        // The line of the deploy only: nothing of the check.
+        expect(
+            center.state.log
+                .slice(lines)
+                .map((line) => line.text)
+                .filter((text) => /check/iu.test(text))
+        ).toEqual([])
+        expect([...activities]).not.toContain('checking')
+    }, 60_000)
+
+    test('a click on Publish during it stops it at once and goes first; the stopped check saves nothing', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, seen, fake } = await published(stores)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        // The quiet check waits in its fetch.
+        let letGo = (): void => undefined
+        seen.hold = new Promise<void>((resolve) => {
+            letGo = resolve
+        })
+        const holding = new Promise<void>((resolve) => {
+            seen.holding = resolve
+        })
+        fake.release()
+        await deployEnd(center)
+        await holding
+        expect(center.state.step).toBe('checking')
+        seen.phase = 'quiet'
+        center.subscribe(() => {
+            if (center.state.step === 'preparing') {
+                seen.phase = 'publication'
+            }
+        })
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+
+        const lines = center.state.log.length
+        const publishing = center.publish()
+        letGo()
+        await publishing
+
+        expect(center.state.error).toBeUndefined()
+        const report = center.state.report?.kind === 'publication' ? center.state.report : undefined
+        expect(report?.report.published).toEqual([SECOND])
+        // Nothing of the stored state or of the index from the stopped check.
+        expect(seen.saves.filter((save) => save.phase === 'quiet')).toEqual([])
+        expect(center.state.log.slice(lines).map((line) => line.text)).not.toContainEqual(
+            expect.stringMatching(/^Check/u)
+        )
+        // The deploy of the click ends with a quiet check of its own.
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 2)
+        expect(center.state.queue?.unchanged).toEqual(
+            expect.arrayContaining([NOTE, SECOND]) as string[]
+        )
+    }, 60_000)
+
+    test('a check that the author asks during it stops it and runs in its place', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center, seen, fake } = await published(stores)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        let letGo = (): void => undefined
+        seen.hold = new Promise<void>((resolve) => {
+            letGo = resolve
+        })
+        const holding = new Promise<void>((resolve) => {
+            seen.holding = resolve
+        })
+        fake.release()
+        await deployEnd(center)
+        await holding
+        await appendFile(join(vault, NEW_BED), 'Written after the quiet check began.\n')
+
+        const checking = center.check()
+        letGo()
+        const result = await checking
+
+        expect(result).toEqual({})
+        expect(center.state.queue?.new).toContain(NEW_BED)
+        expect(center.state.log.some((line) => line.text.startsWith('Check done'))).toBe(true)
+    }, 60_000)
+})
+
+describe('the status bar follows the step of a run (issue 232, finding 2 of 2026-12-10)', () => {
+    test('a publication shows preparing, saving, sending and the correction, then the quiet check, then nothing', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, seen, fake } = await published(stores)
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const steps = stepsOf(center)
+
+        await center.publish()
+        expect(center.state.step).toBeUndefined()
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+
+        expect(steps).toEqual([
+            'preparing',
+            'writing',
+            'pushing',
+            'correcting',
+            undefined,
+            'checking',
+            undefined
+        ])
+    }, 60_000)
+})

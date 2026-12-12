@@ -2,15 +2,17 @@ import { describe, expect, test } from 'bun:test'
 import { foldProgress } from '@dsebastien-website/deploy-progress'
 import type { ProgressEvent } from '@dsebastien-website/deploy-progress'
 import {
+    BLOCKED,
     everyMessage,
     onlineNotice,
+    progressStatusText,
     rowsDone,
     rowsOfPlan,
     rowsSaved,
     statusText,
     stepLine
 } from './progress-view.ts'
-import type { ProgressView } from './progress-view.ts'
+import type { ProgressView, RunStep } from './progress-view.ts'
 
 // The texts of the progress (issue 231, rule 23): plain words, no internal term.
 
@@ -50,6 +52,28 @@ describe('the texts of the progress', () => {
         expect(onlineNotice('https://notes.example.org/')).toBe(
             'The site is online: https://notes.example.org/'
         )
+    })
+})
+
+describe('the status bar follows the step of a run (issue 232)', () => {
+    test('each step of a run has its own line, and the deploy goes first while it runs', () => {
+        const at = (step: RunStep | undefined, deploying = false, blocked = false) =>
+            progressStatusText({ deploying, view: building(), step, blocked })
+        expect(at('preparing')).toBe('Publishing: preparing the notes')
+        expect(at('writing')).toBe('Publishing: saving the notes')
+        expect(at('pushing')).toBe('Publishing: sending the notes')
+        expect(at('correcting')).toBe('Publishing: updating the state of the notes')
+        expect(at('checking')).toBe('Looking for changes in the notes')
+        expect(at('correcting', true)).toBe(
+            'Publishing: building 8,400 of 20,777 pages, 6 min left'
+        )
+    })
+
+    test('with no step and no deploy, the line goes, but the line of what blocked', () => {
+        const at = (blocked: boolean) =>
+            progressStatusText({ deploying: false, view: undefined, step: undefined, blocked })
+        expect(at(false)).toBeUndefined()
+        expect(at(true)).toBe(BLOCKED)
     })
 })
 

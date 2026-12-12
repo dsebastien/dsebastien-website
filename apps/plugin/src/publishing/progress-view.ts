@@ -96,6 +96,43 @@ export const STARTING = 'Getting ready'
 /** The status bar line while the notes are written (before the site is built). */
 export const SAVING = 'Publishing: saving the notes'
 
+/**
+ * The step of a run that the status bar shows while no deploy runs (issue
+ * 232, finding 2 of 2026-12-10): the preparation, the write, the push, the
+ * correction of the notes after the push, and the quiet check after the
+ * deploy.
+ */
+export type RunStep = 'preparing' | 'writing' | 'pushing' | 'correcting' | 'checking'
+
+/** The status bar line of each step of a run. */
+export const RUN_STEP_TEXTS: Record<RunStep, string> = {
+    preparing: 'Publishing: preparing the notes',
+    writing: SAVING,
+    pushing: 'Publishing: sending the notes',
+    correcting: 'Publishing: updating the state of the notes',
+    checking: 'Looking for changes in the notes'
+}
+
+/**
+ * The line of the status bar item of a publication (issue 231, issue 232):
+ * the deploy while it runs, else the step of the run, else the line of what
+ * blocked. `undefined`: the item hides.
+ */
+export function progressStatusText(input: {
+    readonly deploying: boolean
+    readonly view: ProgressView | undefined
+    readonly step: RunStep | undefined
+    readonly blocked: boolean
+}): string | undefined {
+    if (input.deploying) {
+        return statusText(input.view)
+    }
+    if (input.step !== undefined) {
+        return RUN_STEP_TEXTS[input.step]
+    }
+    return input.blocked ? BLOCKED : undefined
+}
+
 /** The line when a deploy runs and its progress is not known (no file). */
 export const WORKING = 'Putting the notes online'
 
@@ -160,6 +197,7 @@ export function everyMessage(): string[] {
         STARTING,
         WORKING,
         SAVING,
+        ...Object.values(RUN_STEP_TEXTS),
         'This publication',
         'Stop'
     ]

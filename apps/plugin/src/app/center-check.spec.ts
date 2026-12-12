@@ -531,7 +531,7 @@ describe('the publication center', () => {
             expect(later.pending).toBeDefined()
         }, 60_000)
 
-        test('the check after a publication that succeeded says that the publication is done', async () => {
+        test('a publication that succeeded runs no check after it: no line of the note types (issue 232, S4)', async () => {
             await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, false)
             const { center, kit } = busy
@@ -544,11 +544,8 @@ describe('the publication center', () => {
             expect(center.state.report?.kind).toBe('publication')
             expect(center.state.error).toBeUndefined()
             expect(center.state.failure).toBeUndefined()
-            expect(center.state.notReady).toBe(`The publication is done. ${NOT_READY}`)
-
-            kit.busy = false
-            await retry(busy)
             expect(center.state.notReady).toBeUndefined()
+            expect(center.state.queue?.unchanged).toContain(NOTE)
         }, 60_000)
 
         test('the check after a change of the settings says that the change is done, until a new run', async () => {

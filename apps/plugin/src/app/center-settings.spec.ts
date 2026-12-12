@@ -13,7 +13,16 @@ import {
     sortedForView
 } from './center.ts'
 import type { FileTree } from './fact-index.ts'
-import { NOTE, SECOND, git, renameNote, setUp, treeOf, usingDisk } from './center-test-setup.ts'
+import {
+    NOTE,
+    SECOND,
+    git,
+    quietCheckDone,
+    renameNote,
+    setUp,
+    treeOf,
+    usingDisk
+} from './center-test-setup.ts'
 import type { DiskUse } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): the edits of the guards, the settings
@@ -296,9 +305,12 @@ describe('the settings of the content store in the publication center (R114)', (
         const review = await center.reviewSetting({ action: 'allow', path: 'Gone' })
         if (review === undefined) throw new Error(center.state.error)
         await center.changeSetting(review)
+        // With no lists before the change, the quiet check makes them (issue 232, S4).
+        await quietCheckDone(center)
 
         expect(center.state.error).toBeUndefined()
         expect(center.state.settings?.denyList).toEqual(denyList)
+        expect(center.state.queue).toBeDefined()
     }, 120_000)
 })
 

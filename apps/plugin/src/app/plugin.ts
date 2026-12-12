@@ -44,7 +44,7 @@ import { obsidianLinks } from './note-links.ts'
 import { noteTarget, vaultPathOf, writePathOf } from './note-paths.ts'
 import { addCopyButton } from './copy.ts'
 import { childProcess, deploySettingsOf, deployFiles } from './deploy.ts'
-import { BLOCKED, onlineNotice, SAVING, statusText } from '../publishing/progress-view.ts'
+import { onlineNotice, progressStatusText } from '../publishing/progress-view.ts'
 import { destinationOf } from './destination.ts'
 import { Measures } from './measures.ts'
 import { LocalMcpServer, MCP_HOST } from './mcp-server.ts'
@@ -845,7 +845,7 @@ export class VaultPublishPlugin extends Plugin {
         item.addClass('mod-clickable', 'vault-publish-progress-status')
         let shown = false
         const update = (): void => {
-            const { activity, deployment, deployProgress, attention } = this.center.state
+            const { deployment, deployProgress, attention, step } = this.center.state
             // Read only when something blocked: nothing else needs the leaves.
             const open =
                 attention !== undefined && this.app.workspace.getLeavesOfType(VIEW_TYPE).length > 0
@@ -853,14 +853,13 @@ export class VaultPublishPlugin extends Plugin {
                 this.center.acknowledge()
                 return
             }
-            let text: string | undefined
-            if (deployment?.running === true) {
-                text = statusText(deployProgress)
-            } else if (activity === 'publishing' || activity === 'taking down') {
-                text = SAVING
-            } else if (attention !== undefined) {
-                text = BLOCKED
-            }
+            // The step of the run, its own text each (issue 232): the text ends with the run.
+            const text = progressStatusText({
+                deploying: deployment?.running === true,
+                view: deployProgress,
+                step,
+                blocked: attention !== undefined
+            })
             if (text === undefined) {
                 if (shown) {
                     item.empty()

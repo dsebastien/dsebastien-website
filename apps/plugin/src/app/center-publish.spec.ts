@@ -106,7 +106,10 @@ describe('the publication center', () => {
         expect(SKIP_REASONS.changedAfterCheck).not.toMatch(/\b(plan|check|source|selection)\b/u)
         expect(started.at(-1)).toBe('Publish: 1 new')
         expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain('An edit after')
-        expect(state.queue?.changed).toEqual([NOTE])
+        // No check after the run (issue 232, S4): the note keeps its mark until the next check.
+        expect(center.stateOf(NOTE).label).toContain('(edited since the check)')
+        await center.check()
+        expect(center.state.queue?.changed).toEqual([NOTE])
     }, 60_000)
 
     test('a ticked note that is gone from the vault is not published, and the message names it in plain words (issue 223)', async () => {
@@ -347,7 +350,9 @@ describe('the publication center', () => {
         expect(await Bun.file(join(copy, 'notes', NOTE)).text()).not.toContain(
             'Written after the preparation.'
         )
-        expect(state.queue?.changed).toContain(NOTE)
+        // The edit came with no event: the next check finds it (issue 232, S4).
+        await center.check()
+        expect(center.state.queue?.changed).toContain(NOTE)
     }, 60_000)
 
     test('a ticked new note whose address is the address of another note is left out with what to do, and the others are published (issue 223)', async () => {

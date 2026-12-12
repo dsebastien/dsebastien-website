@@ -398,6 +398,8 @@ describe('the publication that follows a run takes only the ticks made during it
                 'during the run'
             )
         }
+        // No check after a run (issue 232, S4): the edits show at the next check.
+        await center.check()
         expect(center.plan()?.update).toEqual(expect.arrayContaining(EDITED) as string[])
     }, 60_000)
 
@@ -414,6 +416,7 @@ describe('the publication that follows a run takes only the ticks made during it
         await settled(center)
 
         expect(started).toEqual(['Publish: 1 new'])
+        await center.check()
         expect(center.plan()?.update).toEqual(expect.arrayContaining(EDITED) as string[])
     }, 60_000)
 

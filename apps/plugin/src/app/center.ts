@@ -15,7 +15,7 @@ import {
     STOP_WAITS,
     STOPPED
 } from '../publishing/progress-view.ts'
-import type { ProgressView, PublicationRow } from '../publishing/progress-view.ts'
+import type { ProgressView, PublicationRow, RunStep } from '../publishing/progress-view.ts'
 import { toCanonicalJson } from '../publishing/canonical.ts'
 import {
     changedTicks,
@@ -142,6 +142,9 @@ import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
 import { FactIndex } from './fact-index.ts'
+import { queueAfterRefresh, queueAfterRun } from './lists-after-run.ts'
+import type { PushResult } from './lists-after-run.ts'
+import { CheckStop, CheckStopped } from './stoppable.ts'
 import type { Click, FileTree } from './fact-index.ts'
 import type { RefreshOwed } from './settings.ts'
 import type { Destination } from './destination.ts'
@@ -651,6 +654,11 @@ export interface CenterState {
     readonly attention?: true
     /** True when a takedown of this device waits for a deploy that succeeds. */
     readonly takedownWaits?: boolean
+    /**
+     * The step of the run that works now, or `checking` during the quiet
+     * check after a deploy (issue 232): the status bar says it.
+     */
+    readonly step?: RunStep
     readonly log: readonly LogLine[]
     /**
      * The last line of the log of the last activity, before the check that
@@ -1502,6 +1510,17 @@ export class PublicationCenter {
         | undefined
 
     /**
+     * The results of the pushes of the run that works now (issue 232, S4):
+     * the lists take them at its end, with no check. `unknown` when a push
+     * of the run has no report: the run checks at its end, as before.
+     */
+    #pushResults: PushResult[] | 'unknown' | undefined
+    /** True when a quiet check is owed: after a deploy, or after a quiet check that an action stopped (issue 232, S4). */
+    #checkOwed = false
+    /** The quiet check that runs now, with its stop. */
+    #quietCheck: { readonly stop: AbortController; readonly done: Promise<void> } | undefined
+
+    /**
      * The index of facts of the vault (issue 232, item 4b), once a check
      * filled it or a click read it from the device. The events of Obsidian
      * keep it up to date, one at a time.
@@ -1787,6 +1806,9 @@ export class PublicationCenter {
                         throw new Error('the author cancelled the publication before its push')
                     }
                     this.#pushInFlight = true
+                    if (this.#onPush !== undefined) {
+                        this.#set({ step: 'pushing' })
+                    }
                     try {
                         await store.commitAndPush(...args)
                     } finally {
@@ -2050,15 +2072,16 @@ export class PublicationCenter {
         this.#set(report === undefined ? {} : { report: { ...report, lists } })
         // The notes that the refresh wrote differ from their published text
         // now: a check shows them in their list, so the next click publishes
-        // what the author sees (R140, issue 224).
+        // what the author sees (R140, issue 224): the lists take them at once,
+        // and the quiet check follows, at the end of the refresh or after the
+        // deploy that runs (issue 232, S4).
         if (lists.listsRefreshed.length > 0) {
-            try {
-                await this.#check()
-            } catch (error) {
-                console.warn(
-                    `Vault Publish: the check after the refresh of the lists failed: ${messageOf(error)}`
-                )
+            const { queue } = this.#state
+            if (queue !== undefined) {
+                const next = queueAfterRefresh(queue, lists.listsRefreshed)
+                this.#set({ queue: next, choices: reconcile(next, this.#state.choices) })
             }
+            this.#checkOwed = true
         }
     }
 
@@ -2489,8 +2512,11 @@ export class PublicationCenter {
         this.host.timings?.take()
         const started = performance.now()
         let pushedAt: number | undefined
+        this.#set({ step: 'writing' })
         this.#onPush = () => {
             pushedAt = performance.now()
+            // The correction of the notes after the push (issue 232).
+            this.#set({ step: 'correcting' })
             // The marker of a takedown is written before the push: the deploy
             // of the push runs with --takedown.
             this.#pushDeployed = true
@@ -2801,8 +2827,95 @@ export class PublicationCenter {
                 this.#deploying = undefined
                 this.#stopDeploy = undefined
             }
+            // The quiet check after the deploy (issue 232, S4).
+            this.#startOwedCheck()
         })
         return running
+    }
+
+    /**
+     * Starts the quiet check that is owed (issue 232, S4, decision of the
+     * author of 2026-12-12), when nothing else runs: no activity, no deploy
+     * and no check. It catches an edit whose event Obsidian dropped, so the
+     * exception of rule 4 lasts one publication at most. It blocks nothing:
+     * it is no activity, the view stays as it is, and any action of the
+     * author stops it at once (`#run`). It writes no line and shows no
+     * message (rule 23); the status bar says it quietly. Its result updates
+     * the lists when it ends.
+     */
+    #startOwedCheck(): void {
+        if (
+            !this.#checkOwed ||
+            this.#stopped ||
+            this.#quietCheck !== undefined ||
+            this.#checking !== undefined ||
+            this.#state.activity !== 'idle' ||
+            this.#busy() !== undefined ||
+            this.#pendingDeploy !== undefined
+        ) {
+            return
+        }
+        this.#checkOwed = false
+        const stop = new AbortController()
+        const check = new CheckStop(stop.signal)
+        this.#set({ step: 'checking' })
+        const done = (async (): Promise<void> => {
+            try {
+                await this.#check(false, false, check)
+            } catch (error) {
+                if (error instanceof CheckStopped) {
+                    // The action of the author went first: the check goes on after it.
+                    this.#checkOwed = true
+                } else {
+                    // A check that fails blocks nothing: the console only (rule 23).
+                    console.warn(
+                        `Vault Publish: the check after the deploy failed: ${messageOf(error)}`
+                    )
+                }
+            } finally {
+                this.#quietCheck = undefined
+                if (this.#state.step === 'checking') {
+                    this.#drop('step')
+                }
+            }
+        })()
+        this.#quietCheck = { stop, done }
+    }
+
+    /** Stops the quiet check that runs, and waits for its end: nothing of it stays half done. */
+    async #stopQuietCheck(): Promise<void> {
+        const quiet = this.#quietCheck
+        if (quiet === undefined) {
+            return
+        }
+        quiet.stop.abort()
+        await quiet.done
+    }
+
+    /**
+     * The notes whose list can read the state property, for the refresh after
+     * a run with no check (issue 232, S4): from the index of facts, with the
+     * notes edited since the last check; a note that the index does not hold
+     * is read. `undefined` with no index: the refresh reads every note.
+     */
+    async #seenOfIndex(): Promise<SeenNotes | undefined> {
+        const index = await this.#loadedIndex()
+        if (index === undefined || index.notes === 0) {
+            return undefined
+        }
+        const seen = new SeenNotes()
+        // Every note that the index does not hold is read, also when it holds none.
+        seen.known = new Set()
+        for (const [path, entry] of index.entries()) {
+            if (entry.facts !== undefined) {
+                seen.indexed(path, entry.facts.readsPublication)
+            }
+        }
+        // The refresh reads each of these again, and keeps only the readers.
+        for (const path of this.#changed) {
+            seen.reader(path)
+        }
+        return seen
     }
 
     /**
@@ -2843,6 +2956,8 @@ export class PublicationCenter {
         }
         this.#log(deployLogLine(report))
         await this.refreshTakedowns()
+        // A quiet check follows the deploy, once it is over (issue 232, S4).
+        this.#checkOwed = true
     }
 
     /**
@@ -2850,11 +2965,15 @@ export class PublicationCenter {
      * with a line of the log otherwise. A request of an agent that only
      * reads is waited for: it never holds the author back (issue 41).
      *
-     * With `after`, a check runs at the end, in the same activity, also when
-     * the work failed: a run that changed the copy makes the queue old, and
-     * no other activity may start between the run and its check. A check
-     * that fails keeps the failure of the run when there is one. After a run
-     * of an agent, the check keeps the marks of the ticked notes.
+     * With `after`, the lists take the results of the pushes of the run at
+     * its end, with no check of the vault (issue 232, S4): the quiet check
+     * after the deploy reads the vault again. A run that failed, or whose
+     * push has no report, or that pushed nothing (an edit of an agent),
+     * checks at the end instead, in the same activity: no other activity may
+     * start between the run and its check. A check that fails keeps the
+     * failure of the run when there is one. After a run of an agent, the
+     * check keeps the marks of the ticked notes. A quiet check that runs is
+     * stopped first: the action of the author goes first.
      */
     async #run(
         activity: Activity,
@@ -2862,6 +2981,10 @@ export class PublicationCenter {
         work: () => Promise<void>,
         after: 'none' | 'author' | 'agent' = 'none'
     ): Promise<RunResult> {
+        // The quiet check after a deploy blocks nothing (issue 232, S4).
+        while (this.#quietCheck !== undefined) {
+            await this.#stopQuietCheck()
+        }
         while (this.#state.activity === 'answering' && activity !== 'answering') {
             await this.#current
         }
@@ -2886,7 +3009,8 @@ export class PublicationCenter {
             const { error: _old, confirmHead: _head, failure: kept, ...rest } = this.#state
             this.#state = pushes || kept === undefined ? rest : { ...rest, failure: kept }
         }
-        this.#set({ activity: activity })
+        this.#set(pushes ? { activity, step: 'preparing' } : { activity })
+        this.#pushResults = pushes ? [] : undefined
         let failure: string | undefined
         // A publication, a takedown and an edit of the guards write into the
         // notes: the events of their writes wait for the end of the work,
@@ -2973,7 +3097,37 @@ export class PublicationCenter {
                 }
                 owed = this.#owed
                 this.#owed = undefined
-                if (after !== 'none') {
+                const results = this.#pushResults
+                this.#pushResults = undefined
+                const { queue } = this.#state
+                if (
+                    after !== 'none' &&
+                    failure === undefined &&
+                    Array.isArray(results) &&
+                    results.length > 0 &&
+                    queue !== undefined
+                ) {
+                    // No check after a run (issue 232, S4): the lists take its result at once.
+                    const next = queueAfterRun(queue, results)
+                    // A publication marks the edits of the guards as shown, and keeps
+                    // the hash of the configuration (R69, issue 108).
+                    const published = results.some((result) => result.kind === 'publication')
+                    this.#set({
+                        queue: next,
+                        choices: reconcile(next, this.#state.choices),
+                        ...(published
+                            ? {
+                                  edits: [],
+                                  configurationChanged: false,
+                                  configurationFolders: undefined
+                              }
+                            : {})
+                    })
+                    this.#fresh = true
+                    if (owed !== undefined) {
+                        seen = await this.#seenOfIndex()
+                    }
+                } else if (after !== 'none') {
                     this.#seen = owed === undefined ? undefined : new SeenNotes()
                     try {
                         await this.#check(after === 'agent')
@@ -3003,6 +3157,11 @@ export class PublicationCenter {
                 if (activity === 'checking') {
                     this.#checking = undefined
                 }
+                this.#pushResults = undefined
+                // The text of the step ends with the run (issue 232).
+                if (pushes) {
+                    this.#drop('step')
+                }
                 this.#set({ activity: 'idle' })
             }
             // The refresh after the run is its own activity: the deploy and
@@ -3013,6 +3172,8 @@ export class PublicationCenter {
                     this.#refreshAfter(written, seen, owedBefore)
                 )
             }
+            // A quiet check that an action stopped goes on when it ended.
+            this.#startOwedCheck()
         })()
         this.#current = running
         await running
@@ -3047,11 +3208,12 @@ export class PublicationCenter {
      * notes, the moved notes whose text changed, the notes that are older
      * than the published version and the notes that the author ticked stay
      * marked as edited since the check: the author did not look at the
-     * lists.
+     * lists. With `stop`, it is the quiet check after a deploy (issue 232,
+     * S4): no line, no progress, and an action of the author stops it.
      */
-    async #check(keepTicked = false, full = false): Promise<void> {
+    async #check(keepTicked = false, full = false, stop?: CheckStop): Promise<void> {
         const startedAt = this.host.now()
-        if (!this.#quiet) {
+        if (!this.#quiet && stop === undefined) {
             this.#log(full ? 'Full check started' : 'Check started', startedAt)
         }
         // The edits before this check: they are marks again when it fails.
@@ -3062,10 +3224,13 @@ export class PublicationCenter {
         try {
             await this.#checkWith(
                 undefined,
-                (progress) => {
-                    this.#progress(progress, startedAt)
-                },
-                full
+                stop === undefined
+                    ? (progress) => {
+                          this.#progress(progress, startedAt)
+                      }
+                    : () => {},
+                full,
+                stop
             )
         } catch (error) {
             for (const path of before) {
@@ -3321,11 +3486,14 @@ export class PublicationCenter {
                 })
                 this.#log(`${name} done: ${countsOf(report)}`)
                 this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
+                this.#pushed({ kind: 'publication', report })
             }
         } else {
             await this.#wrote([...settled.propertySet, ...settled.propertyRemoved])
             this.#log(`${name} done: the content store has it`)
             this.#oweRefresh(device, settled.propertySet, settled.propertyRemoved)
+            // No report of what it did: the run checks at its end.
+            this.#pushed('unknown')
         }
         // A takedown that waits makes the deploy a takedown (business rule 16).
         const takedown = unknown?.run === 'takedown' || (await this.refreshTakedowns())
@@ -3350,6 +3518,7 @@ export class PublicationCenter {
      */
     stopRetries(): void {
         this.#stopped = true
+        this.#quietCheck?.stop.abort()
         this.#retry?.()
         this.#retry = undefined
         this.#wake?.()
@@ -3380,16 +3549,23 @@ export class PublicationCenter {
         this.#set({ progress: { ...progress, startedAt } })
     }
 
-    /** With no device, the check takes the device of the settings, as its first prerequisite. */
+    /**
+     * With no device, the check takes the device of the settings, as its
+     * first prerequisite. With `stop`, it reads through ports that stop when
+     * an action of the author asks (issue 232, S4); a stop before its save
+     * leaves the stored state and the index of facts as they were.
+     */
     async #checkWith(
         given: Device | undefined,
         progress: ProgressListener = () => {},
-        full = false
+        full = false,
+        stop?: CheckStop
     ): Promise<void> {
         // The prerequisites first (issue 149): the settings of the device,
         // then the Starter Kit, before the fetch and the read of the vault.
         progress({ step: 'testing the prerequisites' })
-        const device = given ?? this.#device()
+        const plain = given ?? this.#device()
+        const device = stop === undefined ? plain : stop.device(plain)
         // The first check of this load shows the last known lists at once,
         // marked, while it runs (R121, PERF-01).
         if (this.#state.queue === undefined) {
@@ -3409,7 +3585,8 @@ export class PublicationCenter {
         try {
             // A push of an earlier run whose result was not known is settled
             // first (issue 224): the check reads the copy as it is after it.
-            await this.#settleUnknown(device)
+            // A settle writes: no stop cuts it.
+            await this.#settleUnknown(plain)
             status = await statusWithEdits(index === undefined ? device : index.recording(device), {
                 fetch: 'try',
                 full,
@@ -3419,15 +3596,24 @@ export class PublicationCenter {
                     this.#set({ settings })
                 }
             })
+            // A stop asked during the reads: nothing was saved (issue 232, S4).
+            stop?.check()
         } catch (error) {
+            // The stop can come wrapped in the error of a step of the check.
+            if (error instanceof CheckStopped || stop?.stopped === true) {
+                index?.abandon()
+                throw error instanceof CheckStopped ? error : new CheckStopped()
+            }
             // A check that stopped before it read the configuration (a run
             // that stopped halfway, a rename journal that is not valid)
             // still shows the settings, read as the guards read them.
             if (!read.settings) {
-                await this.#readSettings(device)
+                await this.#readSettings(plain)
             }
             throw error
         }
+        // A check that ends pays the quiet check that was owed.
+        this.#checkOwed = false
         if (index !== undefined) {
             await index.fill()
             await this.#saveIndex()
@@ -3452,7 +3638,7 @@ export class PublicationCenter {
         }
         // The new and changed notes whose properties the build of the site
         // cannot read: they cannot be ticked (issue 224).
-        const blocked = await this.#blockedOf(device.vault, [...queue.new, ...queue.changed])
+        const blocked = await this.#blockedOf(plain.vault, [...queue.new, ...queue.changed])
         this.#fresh = true
         // The note types are ready again: the line goes, and so does the retry (issue 219).
         this.#ready()
@@ -3484,6 +3670,10 @@ export class PublicationCenter {
             const { listsAsOf: _known, ...rest } = this.#state
             this.#state = rest
             this.#set({})
+        }
+        // The quiet check after a deploy writes no line (rule 23).
+        if (stop !== undefined) {
+            return
         }
         const { counts } = queue
         this.#log(
@@ -3629,6 +3819,11 @@ export class PublicationCenter {
                                 removals === undefined && only === undefined ? undefined : clicked,
                                 only
                             )
+                            // The note types answered: the line of a wait goes (issue 232, S4).
+                            if (this.#state.notReady === PUBLICATION_WAITS) {
+                                this.#ready()
+                                this.#set({})
+                            }
                             break
                         } catch (error) {
                             if (!(await this.#waitForIndex(error))) {
@@ -3868,6 +4063,7 @@ export class PublicationCenter {
         let changedTicks = 0
         let started = false
         for (;;) {
+            this.#set({ step: 'preparing' })
             const { prepared, selection, left } = await this.#planAtClick(
                 device,
                 first,
@@ -4001,6 +4197,20 @@ export class PublicationCenter {
         })
         this.#log(`Publication done: ${countsOf(report)}`)
         this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
+        this.#pushed({ kind: 'publication', report })
+    }
+
+    /** Keeps the result of a push of the run that works now, for its lists (issue 232, S4). */
+    #pushed(result: PushResult | 'unknown'): void {
+        const results = this.#pushResults
+        if (results === undefined || results === 'unknown') {
+            return
+        }
+        if (result === 'unknown') {
+            this.#pushResults = 'unknown'
+        } else {
+            results.push(result)
+        }
     }
 
     /**
@@ -4084,6 +4294,8 @@ export class PublicationCenter {
             for (const path of marks) {
                 this.#changed.add(path)
             }
+            // The steps of this takedown were shown during the refresh: they end with it.
+            this.#drop('step')
         })()
         this.#refreshTakedown = run
         runs.push(run)
@@ -4143,6 +4355,7 @@ export class PublicationCenter {
         this.#set({ report: { kind: 'takedown', report, addresses: [] } })
         this.#log(`Takedown done: ${String(report.takenDown.length)} taken down`)
         this.#oweRefresh(device, [], report.propertyRemoved)
+        this.#pushed({ kind: 'takedown', report })
         if (ticked) {
             // A removal of a click says nothing of the storage (rule 23):
             // every deploy deletes the files of every removal again.
@@ -4324,6 +4537,7 @@ export class PublicationCenter {
                 })
                 this.#log(`Agent publication done: ${countsOf(report)}`)
                 this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
+                this.#pushed({ kind: 'publication', report })
                 return outcomeOfPublication(report)
             }
             case 'takedown': {
@@ -4342,6 +4556,7 @@ export class PublicationCenter {
                 await this.#wrote(report.propertyRemoved)
                 this.#set({ report: { kind: 'takedown', report, addresses: [] } })
                 this.#oweRefresh(device, [], report.propertyRemoved)
+                this.#pushed({ kind: 'takedown', report })
                 this.#log(`Agent takedown done: ${String(report.takenDown.length)} taken down`)
                 return outcomeOfTakedown(report)
             }
@@ -4467,16 +4682,18 @@ export class PublicationCenter {
      * computed from the copy after the change and from the index of facts,
      * with no check of the vault. Only the notes that join the new or the
      * changed notes are read, for the properties that the build cannot read
-     * (issue 224). With no index, or when the lists cannot be made so, a
-     * check makes them, as after any run. It never throws: a failure is the
-     * line of a check after a run (`done` when the change succeeded).
+     * (issue 224). With no index, or when the lists cannot be made so, the
+     * quiet check makes them (issue 232, S4). It never throws: a failure is
+     * the line of a check after a run (`done` when the change succeeded).
      */
     async #listsAfterSetting(click: Click | undefined, done: boolean): Promise<void> {
         try {
             if (click !== undefined && (await this.#listsFromIndex(click))) {
                 return
             }
-            await this.#check()
+            // No check after a run (issue 232, S4): the quiet check makes the
+            // lists, at the end of this run, or when the deploy that runs ended.
+            this.#checkOwed = true
         } catch (error) {
             const text = done ? DONE.editing : undefined
             const plain = this.#plain(
@@ -4650,7 +4867,7 @@ export class PublicationCenter {
      * the dialog showed (R114): when the change would do something else now,
      * nothing is applied. The lists then follow the change, from the index of
      * facts, with no scan of the vault (issue 220); without an index, or
-     * when they cannot be made so, a check makes them.
+     * when they cannot be made so, the quiet check makes them (issue 232, S4).
      */
     async changeSetting(review: StoreSettingReview): Promise<void> {
         await this.#run('editing', 'Settings', async () => {

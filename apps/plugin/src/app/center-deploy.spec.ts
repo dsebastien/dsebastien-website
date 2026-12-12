@@ -61,7 +61,7 @@ import {
 // `center-test-setup.ts`.
 
 describe('the deploy starts at the push (issue 231)', () => {
-    test('a publication deploys at its push, while the check after the run still runs', async () => {
+    test('a publication deploys at its push, and its run ends with no check while the deploy runs (issue 232, S4)', async () => {
         await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
         fake.held = true
@@ -69,15 +69,16 @@ describe('the deploy starts at the push (issue 231)', () => {
         const { center } = await setUp(stores, true, fake.deploy, undefined, hold.wrap)
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        // A check after the push would wait here: none comes.
         hold.arm()
 
-        const publishing = center.publish()
-        await deployAsked(fake)
+        await center.publish()
 
         expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
-        expect(center.state.activity).toBe('publishing')
+        expect(center.state.activity).toBe('idle')
+        expect(center.state.deployment?.running).toBe(true)
+        expect(center.state.queue?.unchanged).toContain(NOTE)
         hold.letGo()
-        await publishing
         fake.release()
         await deployEnd(center)
         // One deploy: the end of the run asks for no second one.

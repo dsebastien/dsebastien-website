@@ -600,3 +600,18 @@ export function usingDisk(vault: Vault, use: DiskUse): Vault {
         forRun: () => usingDisk(vault.forRun(), use)
     }
 }
+
+/**
+ * Waits for the end of the quiet check after a deploy (issue 232, S4), at
+ * most 15 s: a test on real git removes its folders only after it.
+ */
+export async function quietCheckDone(center: PublicationCenter): Promise<void> {
+    const end = Date.now() + 15_000
+    await Bun.sleep(20)
+    while (
+        (center.state.step !== undefined || center.state.deployment?.running === true) &&
+        Date.now() < end
+    ) {
+        await Bun.sleep(5)
+    }
+}
