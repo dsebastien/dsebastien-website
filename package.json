@@ -27,6 +27,8 @@
         "format:check": "prettier --check .",
         "test": "bun test --isolate",
         "test:watch": "bun test --isolate --watch",
+        "test:affected": "bun scripts/test-affected.ts",
+        "test:wsl": "bun scripts/test-wsl.ts",
         "rust:format": "cargo fmt --all",
         "rust:format:check": "cargo fmt --all --check",
         "rust:lint": "cargo clippy --workspace --all-targets --locked -- --deny warnings",
