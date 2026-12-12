@@ -174,18 +174,18 @@ export function serialCommand(run: TestRun, bun = process.execPath): string[] | 
     return command
 }
 
-/** Removes the cache folders of the builds of test processes that ended. */
+/** Removes the cache folders of the site builds of test processes that ended. */
 function removeEndedCaches(): void {
-    const folder = join(ROOT, '.cache', 'site-cache')
+    const folder = join(ROOT, 'apps', 'site', 'node_modules')
     let names: string[]
     try {
-        names = readdirSync(folder)
+        names = readdirSync(folder).filter((name) => /^\.astro-\d+$/u.test(name))
     } catch {
         return
     }
     for (const name of names) {
         try {
-            process.kill(Number(name), 0)
+            process.kill(Number(name.slice('.astro-'.length)), 0)
         } catch {
             rmSync(join(folder, name), { recursive: true, force: true })
         }

@@ -26,11 +26,13 @@ process.env['LINK_PREVIEWS'] = ''
 
 // The test files run in several processes at the same time (`scripts/test.ts`):
 // the builds of the site that the tests of one process start get a cache
-// folder of that process (`.cache/site-cache/<process id>`), so that two
-// builds never share the data store or the dependencies of Vite. The runner
+// folder of that process, next to the default one of Astro
+// (`apps/site/node_modules/.astro-<process id>`, where the packages of the
+// site resolve), so that two builds never share the data store or the
+// dependencies of Vite. The runner
 // removes the folder after the run. A value that is already set stays: the
 // runner sets it empty for its serial group, whose builds use the default
 // cache of Astro. The name is read by `apps/site/astro.config.ts`.
 process.env['SITE_CACHE_FOLDER'] ??= fileURLToPath(
-    new URL(`../.cache/site-cache/${String(process.pid)}`, import.meta.url)
+    new URL(`../apps/site/node_modules/.astro-${String(process.pid)}`, import.meta.url)
 )
