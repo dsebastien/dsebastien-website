@@ -144,6 +144,13 @@ export class PushNotKnown extends Error {}
 export class StoreMoved extends Error {}
 
 /**
+ * A ticked note that got the ignore property between the preparation of a
+ * click and its write (issue 232, rule 4): nothing is written, and the click
+ * prepares again from its text of now, with its guards.
+ */
+export class TicksChanged extends Error {}
+
+/**
  * A confirmation of the state whose push has no known result (issue 224). It
  * has no run journal, so its commit was taken back: the author confirms
  * again, and when it arrived, the next run asks for a pull first.

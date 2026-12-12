@@ -11,6 +11,7 @@ import {
     utimes,
     writeFile
 } from 'node:fs/promises'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
     ageVault,
@@ -7874,6 +7875,35 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         expect(heads).not.toContain(later)
         expect(await git('--git-dir', stores.contentStore, 'rev-parse', 'main')).toBe(later)
         // The later state is not sealed: the next refused push stops there (rule 21).
+        expect(center.state.error).toBeDefined()
+    }, 120_000)
+
+    test('a ticked note that gets the ignore property between the preparation and the write is not published (rule 4)', async () => {
+        await using stores = await makeTestStores()
+        let vaultFolder = ''
+        const { vault, copy, center } = await setUp(stores, true, undefined, undefined, undefined, {
+            // The author adds the ignore property while the click prepares.
+            started: () => {
+                const file = join(vaultFolder, NOTE)
+                const text = readFileSync(file, 'utf8')
+                writeFileSync(file, text.replace('---\n', '---\npublish_ignore: true\n'))
+            }
+        })
+        vaultFolder = vault
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            await center.publish()
+        } finally {
+            warned.mockRestore()
+        }
+
+        expect(await Bun.file(join(copy, 'notes', NOTE)).exists()).toBe(false)
+        expect(
+            await git('--git-dir', stores.contentStore, 'ls-tree', '-r', '--name-only', 'main')
+        ).not.toContain(NOTE)
         expect(center.state.error).toBeDefined()
     }, 120_000)
 

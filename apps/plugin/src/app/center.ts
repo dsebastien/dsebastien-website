@@ -53,7 +53,7 @@ import {
 } from '../publishing/after.ts'
 import type { ListsAfterRun } from '../publishing/after.ts'
 import type { NoteLinks } from '../publishing/changed-lists.ts'
-import { StoreMoved } from '../publishing/ports.ts'
+import { StoreMoved, TicksChanged } from '../publishing/ports.ts'
 import type { Device, RefreshProgress, RefreshResult } from '../publishing/ports.ts'
 import {
     DEFAULT_TIMEOUT_MINUTES,
@@ -1049,6 +1049,10 @@ const MOVED_RETRIES = 3
 /** The line of a click whose push was refused after its quiet tries again (decision of the author of 2026-12-11, issue 232). */
 export const STORE_MOVED =
     'Another publication changed the site at the same time. Your ticks are kept: click Publish again.'
+
+/** The line of a click whose ticked notes kept getting the ignore property between its preparation and its write (issue 232, rule 4). */
+export const TICKS_KEPT_CHANGING =
+    'A ticked note changed while it was being published, again and again. Nothing was published, and your ticks are kept: click Publish again when you are done with the note.'
 
 /** True when git refused the push of a run because the content store moved (issue 232): the run left nothing. */
 function isStoreMoved(error: unknown): boolean {
@@ -3807,6 +3811,8 @@ export class PublicationCenter {
         const tries = { left: CLICK_PLANS }
         // The pushes that the content store refused because it moved.
         let refused = 0
+        // The writes stopped because a ticked note changed after the preparation.
+        let changedTicks = 0
         let started = false
         for (;;) {
             const { prepared, selection, left } = await this.#planAtClick(
@@ -3878,6 +3884,17 @@ export class PublicationCenter {
                     if (settled.result === 'pushed') {
                         return
                     }
+                    continue
+                }
+                // A ticked note got the ignore property after the
+                // preparation (issue 232, rule 4): nothing was written, and
+                // the click prepares again from its text of now, with its guards.
+                if (!done.pushed && error instanceof TicksChanged) {
+                    console.warn(`Vault Publish: ${error.message}`)
+                    if (changedTicks === MOVED_RETRIES) {
+                        throw new Error(TICKS_KEPT_CHANGING, { cause: error })
+                    }
+                    changedTicks += 1
                     continue
                 }
                 // The push is the conditional write (issue 232, item 4b):

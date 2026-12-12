@@ -531,7 +531,12 @@ export class FactIndex {
      */
     click(given: Device, tree: FileTree | undefined, fresh: Iterable<string>): Click {
         const always = new Set(fresh)
-        const vault = clickVault(given.vault, tree, (path) => this.#clickEntry(path, always))
+        const vault = clickVault(
+            given.vault,
+            tree,
+            (path) => this.#clickEntry(path, always),
+            (path) => always.has(path)
+        )
         let last: { records: CheckRecords; copied: Copied } | undefined
         return {
             device: { ...given, vault },
@@ -729,7 +734,9 @@ interface ClickEntry {
 function clickVault(
     given: Vault,
     tree: FileTree | undefined,
-    known: (path: string) => ClickEntry | undefined
+    known: (path: string) => ClickEntry | undefined,
+    /** True for a ticked note: its stat comes from the disk, never from the file tree, which can lag. */
+    ticked: (path: string) => boolean
 ): Vault {
     const run = given.forRun()
     const runStat = run.stat?.bind(run)
@@ -745,7 +752,7 @@ function clickVault(
         if (index?.trusted === true) {
             return fileStatOf(index.entry)
         }
-        const found = await currentStat(path)
+        const found = ticked(path) ? await runStat?.(path) : await currentStat(path)
         if (found === undefined) {
             return undefined
         }

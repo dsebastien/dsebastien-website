@@ -76,7 +76,7 @@ import {
 } from './plan.ts'
 import type { NormalSelection, PublicationPlan, Selection } from './plan.ts'
 import { hasListToRefresh, listsNotRefreshed, liveQueries } from './frozen.ts'
-import { PushNotKnown, StoreMoved } from './ports.ts'
+import { PushNotKnown, StoreMoved, TicksChanged } from './ports.ts'
 import type {
     Device,
     Fetch,
@@ -1647,6 +1647,39 @@ export async function checkFetchedState(given: Device): Promise<string | undefin
 }
 
 /**
+ * Under the lock, just before the write of a click (issue 232, rule 4): each
+ * ticked note that the plan writes is read again, a read that the vault of a
+ * click gives from its cache while the stat of the disk is the same. The text
+ * of the click goes (R140), but a note whose text of now has the ignore
+ * property, for example one that got it while the Starter Kit answered,
+ * throws `TicksChanged`: nothing is written, and the click prepares again,
+ * so the guard wins.
+ */
+async function refuseChangedTicks(device: Device, computed: Computed): Promise<void> {
+    const changed: string[] = []
+    for (const path of computed.selection.include) {
+        const texts = computed.texts.get(path)
+        // A canvas has no property: no guard of its own text.
+        if (texts === undefined || isCanvasFile(path)) {
+            continue
+        }
+        const text = await device.vault.read(path).catch(() => undefined)
+        if (
+            text !== undefined &&
+            contentHash(text) !== texts.textHash &&
+            namesInProperties(text, IGNORE_PROPERTY)
+        ) {
+            changed.push(path)
+        }
+    }
+    if (changed.length > 0) {
+        throw new TicksChanged(
+            `the ticked notes ${changed.map((path) => `"${path}"`).join(', ')} got the ignore property since the publication was prepared`
+        )
+    }
+}
+
+/**
  * Prepares the publication of a click on Publish (issue 232, item 4b): the
  * run journal first (a publication that stopped halfway is put back), then
  * the plan of the selection from the copy as it is, with no fetch, and from
@@ -1736,6 +1769,7 @@ export async function publishPrepared(
         }
         // Only the author lets an agent take an entry away (rule 10).
         refuseUnaccepted(prepared.computed.plan, prepared.computed.selection, run.face)
+        await refuseChangedTicks(device, prepared.computed)
         return await applyCurrent(device, prepared.stored.id, run, ownLock, owed, prepared.computed)
     })
 }
