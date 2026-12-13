@@ -1,0 +1,749 @@
+import { describe, expect, test } from 'bun:test'
+import type { Page } from 'playwright-core'
+import {
+    GRAPH_PATH,
+    SEARCH_PATH,
+    canonicalPath,
+    folderPath,
+    tagPagePath
+} from '@dsebastien-website/resolver'
+import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
+import {
+    GRAPH_NOTE,
+    KEYBOARD_HEIGHT,
+    LIST_FOLDER,
+    MODES,
+    SCREEN_HEIGHT,
+    WIDE,
+    WIDTHS,
+    atOnce,
+    check,
+    openSheet,
+    phone,
+    phoneSite,
+    screenshot,
+    siteAndChrome,
+    still,
+    usePhoneSite,
+    visit,
+    withPhone
+} from './mobile-phones.ts'
+
+// The mobile rules on the controls of the built fixture site (issue 91): the
+// command palette, the bar of the current section, the reading progress, the
+// newsletter bar, the header, the global and the local graph, the Appearance
+// panel. The phones and the site: `mobile-phones.ts`.
+usePhoneSite()
+
+describe('the mobile rules (issue 91)', () => {
+    test('the site builds and Chrome starts', () => {
+        const { exitCode, browser } = phoneSite()
+        expect(exitCode).toBe(0)
+        expect(browser).toBeDefined()
+    })
+
+    test('the command palette passes, also with the keyboard open', async () => {
+        await atOnce(
+            WIDTHS,
+            (width) => `${String(width)} px, dark`,
+            (width) =>
+                withPhone(width, 'dark', async (page) => {
+                    await visit(page, canonicalPath(WIDE))
+                    await page.locator('[data-palette]').first().tap()
+                    const field = page.getByRole('dialog').getByRole('combobox')
+                    await field.waitFor()
+                    await field.fill('gar')
+                    await page.getByRole('dialog').getByRole('option').first().waitFor()
+                    expect(await check(page)).toEqual([])
+                    await screenshot(page, `${String(width)}-palette`, false)
+                    // The keyboard of a phone takes the bottom of the screen; with
+                    // `interactive-widget=resizes-content`, the page gets the rest.
+                    await page.setViewportSize({ width, height: KEYBOARD_HEIGHT })
+                    const box = await field.boundingBox()
+                    expect(box).not.toBeNull()
+                    expect(box?.y ?? -1).toBeGreaterThanOrEqual(0)
+                    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(KEYBOARD_HEIGHT)
+                    expect(await check(page)).toEqual([])
+                })
+        )
+    }, 300_000)
+
+    // Story 8 (PAGE-04): on a screen without the left rail, a bar under the
+    // header names the current section; a tap on it opens the outline.
+    test('a long note shows the current section in a bar under the header', async () => {
+        await atOnce(
+            WIDTHS,
+            (width) => `${String(width)} px, dark`,
+            (width) =>
+                withPhone(width, 'dark', async (page) => {
+                    await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                    const bar = page.locator('[data-section-bar]')
+                    expect(await bar.isVisible()).toBe(false)
+                    // The bar comes before the parts of the note in the order of the keyboard.
+                    expect(
+                        await page.evaluate(() => {
+                            const button = document.querySelector('[data-section-bar]')
+                            const layout = document.querySelector('.note-layout')
+                            return (
+                                button !== null &&
+                                layout !== null &&
+                                (button.compareDocumentPosition(layout) &
+                                    Node.DOCUMENT_POSITION_FOLLOWING) !==
+                                    0
+                            )
+                        })
+                    ).toBe(true)
+                    // A link of the outline leads to a heading that neither the
+                    // header nor the bar hides.
+                    // On a phone the outline is a sheet that an item of the More sheet opens (issues 141 and 187).
+                    const fold = page.locator('[data-outline="fold"]')
+                    if (width < 640) await openSheet(page, 'outline')
+                    else await fold.locator('summary').tap()
+                    const link = fold.locator('a[href^="#"]').nth(3)
+                    const text = (await link.textContent())?.trim() ?? ''
+                    const id = decodeURIComponent((await link.getAttribute('href'))?.slice(1) ?? '')
+                    await link.tap()
+                    await page.waitForFunction(
+                        (wanted) =>
+                            document
+                                .querySelector('[data-section-bar]')
+                                ?.textContent.includes(wanted),
+                        text
+                    )
+                    expect(await bar.isVisible()).toBe(true)
+                    const barBox = await bar.boundingBox()
+                    const heading = await page.locator(`[id="${id}"]`).boundingBox()
+                    expect(barBox?.height ?? 0).toBeGreaterThanOrEqual(44)
+                    expect(heading?.y ?? 0).toBeGreaterThanOrEqual(
+                        (barBox?.y ?? 0) + (barBox?.height ?? 0)
+                    )
+                    expect(await check(page)).toEqual([])
+                    await screenshot(page, `${String(width)}-section-bar`, false)
+                    // A tap on the bar opens the outline and shows it: the sheet on a phone.
+                    await page.evaluate(() => {
+                        const outline = document.querySelector('[data-outline="fold"]')
+                        if (outline instanceof HTMLDetailsElement) outline.open = false
+                    })
+                    await bar.tap()
+                    expect(
+                        await fold.evaluate((element) => (element as HTMLDetailsElement).open)
+                    ).toBe(true)
+                    await page.waitForFunction(() => {
+                        const outline = document.querySelector('[data-outline="fold"]')
+                        const top = outline?.getBoundingClientRect().top ?? -1
+                        return top >= 0 && top < innerHeight
+                    })
+                    // Back at the top of the page, the bar goes away.
+                    await page.evaluate(() => {
+                        scrollTo({ top: 0, behavior: 'instant' })
+                    })
+                    await page.waitForFunction(
+                        () =>
+                            document.querySelector<HTMLElement>('[data-section-bar]')?.hidden ===
+                            true
+                    )
+                })
+        )
+    }, 300_000)
+
+    // Issue 240: on a note page the strip of the header shows the reading
+    // progress, the part of the text above the bottom of the screen in its full
+    // color. Other pages, and a reader who asks for less motion, keep the strip
+    // as it was; the header keeps its height.
+    test('the strip of the header shows the reading progress of a note page only', async () => {
+        const read = async (page: Page, at: 'top' | 'middle' | 'end'): Promise<ReadingProgress> => {
+            await page.evaluate((where) => {
+                const text = document.querySelector('article[data-note-body]')
+                if (text === null) throw new Error('no text of a note')
+                const box = text.getBoundingClientRect()
+                const top = scrollY + box.top
+                const tops = {
+                    top: 0,
+                    middle: top + box.height / 2 - innerHeight,
+                    end: document.documentElement.scrollHeight
+                }
+                scrollTo({ top: tops[where], behavior: 'instant' })
+            }, at)
+            await page.evaluate(
+                () =>
+                    new Promise((done) => {
+                        requestAnimationFrame(() => requestAnimationFrame(done))
+                    })
+            )
+            return page.evaluate(READING_PROGRESS)
+        }
+        const home = await phone(390, 'dark')
+        let height: number
+        try {
+            const page = await home.newPage()
+            await visit(page, '/')
+            const progress = await page.evaluate(READING_PROGRESS)
+            expect(progress.read).toBeNull()
+            height = progress.header
+            expect(height).toBeGreaterThan(0)
+            for (const path of [folderPath(LIST_FOLDER), tagPagePath('garden', 1), GRAPH_PATH]) {
+                await visit(page, path)
+                expect((await page.evaluate(READING_PROGRESS)).read, path).toBeNull()
+            }
+        } finally {
+            await home.close()
+        }
+        for (const mode of MODES) {
+            const context = await phone(390, mode)
+            try {
+                const page = await context.newPage()
+                await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                const top = await read(page, 'top')
+                const middle = await read(page, 'middle')
+                const end = await read(page, 'end')
+                expect(top.read ?? -1, mode).toBeGreaterThanOrEqual(0)
+                expect(top.read ?? 1, mode).toBeLessThan(0.25)
+                expect(middle.read ?? 0, mode).toBeCloseTo(0.5, 1)
+                expect(end.read, mode).toBe(1)
+                for (const at of [top, middle, end]) expect(at.header, mode).toBe(height)
+                expect(await check(page)).toEqual([])
+            } finally {
+                await context.close()
+            }
+        }
+        const reduced = await phone(390, 'dark', true)
+        try {
+            const page = await reduced.newPage()
+            await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+            expect((await read(page, 'middle')).read).toBeNull()
+        } finally {
+            await reduced.close()
+        }
+    }, 300_000)
+
+    // The newsletter bar (NEWS-01) is hidden when the page loads: the rules
+    // run again once it shows, after 30 percent of the note.
+    test('the newsletter bar passes once it shows', async () => {
+        const phones = WIDTHS.flatMap((width) => MODES.map((mode) => ({ width, mode })))
+        await atOnce(
+            phones,
+            ({ width, mode }) => `${String(width)} px, ${mode}`,
+            ({ width, mode }) =>
+                withPhone(width, mode, async (page) => {
+                    await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+                    await page.evaluate(() => {
+                        const note = document.querySelector('[data-note-body]')
+                        if (note === null) throw new Error('no note body')
+                        const box = note.getBoundingClientRect()
+                        const top = box.top + scrollY + box.height * 0.5 - innerHeight
+                        scrollTo({ top, behavior: 'instant' })
+                    })
+                    await page.locator('[data-newsletter]').waitFor({ state: 'visible' })
+                    expect(await check(page), `${String(width)} px, ${mode}`).toEqual([])
+                })
+        )
+    }, 60_000)
+
+    test('the bar goes away when the screen becomes wide', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            await visit(page, canonicalPath(BUDGET_SAMPLE.long))
+            const bar = page.locator('[data-section-bar]')
+            await page.evaluate(() => {
+                scrollTo({ top: 3000, behavior: 'instant' })
+            })
+            await bar.waitFor({ state: 'visible' })
+            await page.setViewportSize({ width: 1280, height: 800 })
+            await bar.waitFor({ state: 'hidden' })
+            expect(await page.locator('[data-outline="rail"]').isVisible()).toBe(true)
+        } finally {
+            await context.close()
+        }
+    }, 120_000)
+
+    // Issue 100, points 3 and 13: on a phone the controls of the header (the
+    // Appearance button of issue 138, the search link) are 44 px high, as the
+    // rows of the results; they stay on one line with the site name, which
+    // gives way with an ellipsis, and nothing goes past the edge. With a mouse
+    // on a wide screen the switch of the theme, the switch of the mode and the
+    // search link are 36 px, the look of the mockups.
+    test('the header keeps its controls whole on one line at 320 and 390 px', async () => {
+        for (const width of [320, 390]) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                for (const path of ['/', canonicalPath(WIDE), `${SEARCH_PATH}?q=garden`]) {
+                    await visit(page, path)
+                    await page.locator('[data-appearance-button]').waitFor()
+                    const header = await page.evaluate(HEADER_BOXES)
+                    const where = `${path} at ${String(width)} px`
+                    expect(
+                        header.controls.map((control) => control.name),
+                        where
+                    ).toEqual(['appearance', 'graph', 'search'])
+                    expect(header.row.height, where).toBe(64)
+                    for (const control of header.controls) {
+                        expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
+                            44
+                        )
+                        expect(control.width, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
+                            44
+                        )
+                        expect(control.top, `${where}: ${control.name}`).toBeGreaterThanOrEqual(0)
+                        expect(control.bottom, `${where}: ${control.name}`).toBeLessThanOrEqual(64)
+                        expect(control.right, `${where}: ${control.name}`).toBeLessThanOrEqual(
+                            width
+                        )
+                    }
+                    // No control covers the next one.
+                    for (const [index, control] of header.controls.entries()) {
+                        const before = header.controls[index - 1]
+                        if (before === undefined) continue
+                        expect(control.left, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
+                            before.right
+                        )
+                    }
+                    expect(header.name.text, where).toBe('Sébastien’s Notes')
+                    expect(header.name.right, where).toBeLessThanOrEqual(
+                        header.controls[0]?.left ?? 0
+                    )
+                    expect(header.name.lines, where).toBe(1)
+                    expect(header.pageWidth, where).toBeLessThanOrEqual(width)
+                }
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+
+    // Issue 138: on a phone the mode button is hidden, and the command of the
+    // palette that clicks it still switches the mode.
+    test('the palette switches the mode on a phone, where the mode button is hidden', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            await visit(page, '/')
+            await page.locator('[data-appearance-button]').waitFor()
+            expect(await page.locator('[data-mode-switch]').isVisible()).toBe(false)
+            await page.locator('[data-search-link]').click()
+            const field = page.locator('dialog[open] input')
+            await field.waitFor()
+            await field.fill('>light')
+            await page.getByRole('option', { name: /Switch to the light mode/u }).waitFor()
+            await field.press('Enter')
+            await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+            await page.waitForFunction(() => document.documentElement.dataset['theme'] === 'light')
+            expect(
+                await page.evaluate(() => [
+                    document.documentElement.dataset['theme'],
+                    localStorage.getItem('mode'),
+                    document.querySelector<HTMLInputElement>('[data-mode-choice][value="light"]')
+                        ?.checked
+                ])
+            ).toEqual(['light', 'light', true])
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    test('the header keeps its controls at 36 px with a mouse on a wide screen', async () => {
+        const { browser, server } = siteAndChrome()
+        const context = await browser.newContext({
+            viewport: { width: 1280, height: 800 },
+            colorScheme: 'dark',
+            baseURL: server.url
+        })
+        try {
+            const page = await context.newPage()
+            await visit(page, '/')
+            await page.locator('[data-design-switch]:not(.invisible)').waitFor()
+            await page.locator('[data-mode-switch]:not(.invisible)').waitFor()
+            const header = await page.evaluate(HEADER_BOXES)
+            expect(header.controls.map((control) => [control.name, control.height])).toEqual([
+                ['theme', 36],
+                ['mode', 36],
+                ['folders', 36],
+                ['graph', 36],
+                ['search', 36]
+            ])
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    // Issue 138: the panel opens under the header, inside the screen, with the
+    // focus on the current theme; a choice shows at once; Escape and a tap
+    // outside close it and give the focus back to the button.
+    // Issue 52 (R115): the global graph on a phone, as good as on a desktop.
+    test('the graph fills a phone under the header and the breadcrumb, pinches, pans, and shows a card on a tap', async () => {
+        for (const [width, height] of [
+            [390, SCREEN_HEIGHT],
+            [SCREEN_HEIGHT, 390]
+        ] as const) {
+            const where = `${String(width)} x ${String(height)}`
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                await page.setViewportSize({ width, height })
+                await visit(page, GRAPH_PATH)
+                await page.locator('[data-graph-ready]').waitFor({ state: 'attached' })
+                expect(await check(page), where).toEqual([])
+                const canvas = page.locator('[data-graph-canvas]')
+                const box = await canvas.boundingBox()
+                const bar = await page.locator('.graph-bar').boundingBox()
+                expect(Math.round(box?.width ?? 0), where).toBe(width)
+                const header = await page.locator('header').first().boundingBox()
+                // The row of the breadcrumb (NAV-08, issue 204) is under the header, and
+                // the picture right under it.
+                const trail = await page.locator('.graph-breadcrumb').boundingBox()
+                expect(Math.round(trail?.y ?? 0), where).toBe(
+                    Math.round((header?.y ?? 0) + (header?.height ?? 0))
+                )
+                expect(Math.round(box?.y ?? 0), where).toBe(
+                    Math.round((trail?.y ?? 0) + (trail?.height ?? 0))
+                )
+                // The bar is under the picture, in the screen: it covers nothing of the graph.
+                expect((box?.y ?? 0) + (box?.height ?? 0), where).toBeLessThanOrEqual(
+                    (bar?.y ?? 0) + 1
+                )
+                expect((bar?.y ?? 0) + (bar?.height ?? 0), where).toBeLessThanOrEqual(height + 1)
+                expect(
+                    await canvas.evaluate((element) => getComputedStyle(element).touchAction),
+                    where
+                ).toBe('none')
+                // Two fingers move apart: the graph zooms in, and the page does not move.
+                const zoom = async (): Promise<number> =>
+                    Number(await canvas.getAttribute('data-graph-zoom'))
+                const before = await zoom()
+                const session = await context.newCDPSession(page)
+                const middle = {
+                    x: (box?.x ?? 0) + (box?.width ?? 0) / 2,
+                    y: (box?.y ?? 0) + (box?.height ?? 0) / 2
+                }
+                const touch = async (
+                    type: 'touchStart' | 'touchMove' | 'touchEnd',
+                    spread: number
+                ): Promise<void> => {
+                    await session.send('Input.dispatchTouchEvent', {
+                        type,
+                        touchPoints:
+                            type === 'touchEnd'
+                                ? []
+                                : [
+                                      { x: middle.x - spread, y: middle.y, id: 1 },
+                                      { x: middle.x + spread, y: middle.y, id: 2 }
+                                  ]
+                    })
+                }
+                await touch('touchStart', 20)
+                for (const spread of [40, 60, 80, 100]) await touch('touchMove', spread)
+                await touch('touchEnd', 0)
+                await page.waitForTimeout(100)
+                expect(await zoom(), where).toBeGreaterThan(before * 2)
+                expect(await page.evaluate(() => scrollY), where).toBe(0)
+                // A tap on a node shows its card: the search puts the note in the middle.
+                await page.locator('[data-graph-search]').fill('Rain barrel')
+                // The list of the answers pops (issue 153): a tap waits until it is still, or
+                // Playwright, which finds the answer moving, scrolls the page to tap it.
+                await page.locator('.graph-answer').first().waitFor()
+                await still(page)
+                await page.locator('.graph-answer').first().tap()
+                expect(await page.evaluate(() => scrollY), where).toBe(0)
+                // The camera flies to the note: the canvas is marked until the frame that ends it.
+                await page.waitForFunction(
+                    () =>
+                        !document
+                            .querySelector('[data-graph-canvas]')
+                            ?.hasAttribute('data-graph-moving')
+                )
+                await still(page)
+                await page.locator('[data-graph-card-close]').tap()
+                // The focus goes back to the element that had it: the search field.
+                expect(
+                    await page.evaluate(() =>
+                        document.activeElement?.hasAttribute('data-graph-search')
+                    ),
+                    where
+                ).toBe(true)
+                await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+                await page.waitForFunction(
+                    () =>
+                        !document
+                            .querySelector('[data-graph-canvas]')
+                            ?.hasAttribute('data-graph-moving')
+                )
+                expect(await page.evaluate(() => scrollY), where).toBe(0)
+                await page.touchscreen.tap(middle.x, middle.y)
+                await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+                expect(await page.locator('[data-graph-card-link]').textContent(), where).toBe(
+                    'Rain barrel'
+                )
+                // The filters open over the picture, above the bar, within the screen.
+                await page.locator('[data-graph-filters] > summary').tap()
+                const panel = await page.locator('.graph-filter-panel').boundingBox()
+                expect(panel?.x ?? -1, where).toBeGreaterThanOrEqual(0)
+                expect((panel?.x ?? 0) + (panel?.width ?? 0), where).toBeLessThanOrEqual(width)
+                expect(panel?.y ?? -1, where).toBeGreaterThanOrEqual(64)
+                expect(await check(page), where).toEqual([])
+                await screenshot(page, `graph-${String(width)}x${String(height)}`, false)
+                // A tap outside closes the panel, and so does Escape.
+                const filters = page.locator('[data-graph-filters]')
+                await page.locator('[data-graph-status]').tap()
+                expect(await filters.getAttribute('open'), where).toBeNull()
+                await page.locator('[data-graph-filters] > summary').tap()
+                expect(await filters.getAttribute('open'), where).toBe('')
+                await page.keyboard.press('Escape')
+                expect(await filters.getAttribute('open'), where).toBeNull()
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+
+    // Issue 52: a graph opened on a note shows its card; closing it gives the
+    // focus to the canvas, never to the search field (a phone would open its keyboard).
+    test('the card of a graph opened on a note gives the focus back to the canvas', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            await visit(
+                page,
+                `${GRAPH_PATH}?note=${encodeURIComponent(canonicalPath('10 Garden/Rain barrel.md'))}`
+            )
+            await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+            await page.locator('[data-graph-card-close]').tap()
+            await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+            expect(
+                await page.evaluate(() => document.activeElement?.hasAttribute('data-graph-canvas'))
+            ).toBe(true)
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    // Issue 206: a tap on a node shows its card and opens nothing; a double tap opens its note.
+    test('a double tap on a node of the graph opens its note', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const note = canonicalPath('10 Garden/Rain barrel.md')
+            await visit(page, `${GRAPH_PATH}?note=${encodeURIComponent(note)}`)
+            await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+            await page.locator('[data-graph-card-close]').tap()
+            await page.locator('[data-graph-card]').waitFor({ state: 'hidden' })
+            await page.waitForFunction(
+                () =>
+                    !document
+                        .querySelector('[data-graph-canvas]')
+                        ?.hasAttribute('data-graph-moving')
+            )
+            const box = await page.locator('[data-graph-canvas]').boundingBox()
+            const x = (box?.x ?? 0) + (box?.width ?? 0) / 2
+            const y = (box?.y ?? 0) + (box?.height ?? 0) / 2
+            const graph = page.url()
+            await page.touchscreen.tap(x, y)
+            await page.locator('[data-graph-card]').waitFor({ state: 'visible' })
+            await page.waitForTimeout(700)
+            expect(page.url()).toBe(graph)
+            await page.touchscreen.tap(x, y)
+            await page.touchscreen.tap(x, y)
+            await page.waitForURL((url) => url.pathname === note)
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    // Issue 52: only the graph covers the safe areas, and pads its edges.
+    test('only the graph page covers the safe areas of a phone', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const viewportOf = async (path: string): Promise<string | null> => {
+                await visit(page, path)
+                return page.locator('meta[name="viewport"]').getAttribute('content')
+            }
+            expect(await viewportOf(GRAPH_PATH)).toContain('viewport-fit=cover')
+            expect(await page.locator('html[data-safe-areas]').count()).toBe(1)
+            for (const path of ['/', canonicalPath(WIDE), SEARCH_PATH]) {
+                expect(await viewportOf(path), path).not.toContain('viewport-fit')
+                expect(await page.locator('html[data-safe-areas]').count(), path).toBe(0)
+            }
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    test('the local graph of a note is a sheet on a phone, with its picture and its list under it', async () => {
+        for (const mode of MODES) {
+            const context = await phone(390, mode)
+            try {
+                const page = await context.newPage()
+                await visit(page, canonicalPath(GRAPH_NOTE))
+                await openSheet(page, 'graph')
+                const sheet = page.locator('[data-local-graph]')
+                await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+                expect(await sheet.evaluate((element) => getComputedStyle(element).position)).toBe(
+                    'fixed'
+                )
+                const canvas = await sheet.locator('canvas').boundingBox()
+                const list = await sheet.locator('[data-graph-neighbors]').boundingBox()
+                expect(canvas?.height ?? 0).toBeGreaterThan(100)
+                expect(list?.y ?? 0).toBeGreaterThanOrEqual(
+                    (canvas?.y ?? 0) + (canvas?.height ?? 0) - 1
+                )
+                expect(await check(page), mode).toEqual([])
+                await screenshot(page, `local-graph-${mode}`, false)
+                await page.keyboard.press('Escape')
+                await sheet.waitFor({ state: 'hidden' })
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+
+    test('the Appearance panel of a phone opens, chooses and closes', async () => {
+        for (const width of [320, 390]) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                await visit(page, canonicalPath(WIDE))
+                const button = page.getByRole('button', { name: 'Appearance' })
+                await button.waitFor()
+                const where = `${String(width)} px`
+                const focused = (): Promise<string | null | undefined> =>
+                    page.evaluate(() =>
+                        document.activeElement?.hasAttribute('data-appearance-button')
+                            ? 'button'
+                            : document.activeElement?.getAttribute('value')
+                    )
+                expect(await button.getAttribute('aria-expanded'), where).toBe('false')
+                await button.click()
+                const panel = page.locator('[data-appearance-panel]')
+                await panel.waitFor({ state: 'visible' })
+                // The panel pops (issue 153): it is measured once it is still.
+                await still(page)
+                expect(await button.getAttribute('aria-expanded'), where).toBe('true')
+                expect(await focused(), where).toBe('aurora')
+                const box = await panel.boundingBox()
+                expect(box?.x ?? -1, where).toBeGreaterThanOrEqual(0)
+                expect((box?.x ?? 0) + (box?.width ?? 0), where).toBeLessThanOrEqual(width)
+                expect(box?.y ?? 0, where).toBeGreaterThanOrEqual(64)
+                for (const name of ['Aurora', 'Signal', 'Dark', 'Light']) {
+                    const row = page.locator('.appearance-choice', { hasText: name })
+                    const height = (await row.boundingBox())?.height ?? 0
+                    expect(height, `${where}: ${name}`).toBeGreaterThanOrEqual(44)
+                }
+                await page.getByRole('radio', { name: 'Signal' }).click()
+                await page.waitForFunction(
+                    () => document.documentElement.dataset['design'] === 'signal'
+                )
+                await page.getByRole('radio', { name: 'Light' }).click()
+                // With the motion, a change shows at the end of its reveal (issue 153).
+                await page.waitForFunction(
+                    () => document.documentElement.dataset['theme'] === 'light'
+                )
+                expect(
+                    await page.evaluate(() => [
+                        document.documentElement.dataset['design'],
+                        document.documentElement.dataset['theme'],
+                        localStorage.getItem('design'),
+                        localStorage.getItem('mode')
+                    ]),
+                    where
+                ).toEqual(['signal', 'light', 'signal', 'light'])
+                await page.keyboard.press('Escape')
+                await panel.waitFor({ state: 'hidden' })
+                expect(await button.getAttribute('aria-expanded'), where).toBe('false')
+                expect(await focused(), where).toBe('button')
+                await button.click()
+                await panel.waitFor({ state: 'visible' })
+                await page.mouse.click(10, 300)
+                await panel.waitFor({ state: 'hidden' })
+                expect(await focused(), where).toBe('button')
+                const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+                expect(pageWidth, where).toBeLessThanOrEqual(width)
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
+})
+
+interface ReadingProgress {
+    /** The share of the strip in its full color, from 0 to 1; null when the strip shows no progress. */
+    read: number | null
+    /** The height of the header. */
+    header: number
+}
+
+/**
+ * The reading progress of the strip of the header (issue 240): its muted part
+ * is the pseudo-element before the header, scaled down from the right as the
+ * reader goes through the text.
+ */
+function READING_PROGRESS(): ReadingProgress {
+    const header = document.querySelector('.site-header')
+    if (header === null) throw new Error('the page has no header')
+    const muted = getComputedStyle(header, '::before')
+    const height = header.getBoundingClientRect().height
+    if (muted.content === 'none' || muted.content === 'normal')
+        return { read: null, header: height }
+    const scale = muted.scale === 'none' ? 1 : parseFloat(muted.scale)
+    return { read: Math.round((1 - scale) * 1000) / 1000, header: height }
+}
+
+/** The boxes of the header of the page: its row, the site name, and each shown control. */
+function HEADER_BOXES(): {
+    row: { height: number }
+    name: { text: string; right: number; lines: number }
+    controls: {
+        name: string
+        top: number
+        bottom: number
+        left: number
+        right: number
+        width: number
+        height: number
+    }[]
+    pageWidth: number
+} {
+    const header = document.querySelector('.site-header')
+    const row = header?.firstElementChild
+    const name = row?.querySelector('a[href="/"] .display')
+    if (!(row instanceof HTMLElement) || !(name instanceof HTMLElement)) {
+        throw new Error('the header has no row or no site name')
+    }
+    const named: [string, string][] = [
+        ['appearance', '[data-appearance-button]'],
+        ['theme', '[data-design-switch]'],
+        ['mode', '[data-mode-switch]'],
+        // The links to the folder tree (issue 205) and to the graph.
+        ['folders', '[data-folders-link]'],
+        ['graph', '[data-graph-link]'],
+        ['search', '[data-search-link]']
+    ]
+    const controls = []
+    for (const [label, selector] of named) {
+        const control = row.querySelector(selector)
+        // A control that its script did not show yet, or that the size of the screen hides.
+        if (!(control instanceof HTMLElement) || !control.checkVisibility()) continue
+        const box = control.getBoundingClientRect()
+        controls.push({
+            name: label,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            width: box.width,
+            height: box.height
+        })
+    }
+    const box = name.getBoundingClientRect()
+    const lineHeight = parseFloat(getComputedStyle(name).lineHeight)
+    return {
+        row: { height: row.getBoundingClientRect().height },
+        name: {
+            text: name.textContent.trim(),
+            right: box.right,
+            lines: Math.round(box.height / lineHeight)
+        },
+        controls,
+        pageWidth: document.documentElement.scrollWidth
+    }
+}

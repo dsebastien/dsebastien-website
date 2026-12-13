@@ -1,23 +1,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
-import {
-    BUDGET_SAMPLE,
-    FIXTURE_NOTE_TYPES,
-    FIXTURE_STORE_CATALOG,
-    copyFixtureVault,
-    launchChrome,
-    makeContentStoreCopy,
-    makeTestStores,
-    writeBudgetSample,
-    type TestStores
-} from '@dsebastien-website/testing'
+import { BUDGET_SAMPLE, launchChrome } from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
-import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
-import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
+import { useSampleSite, type SampleSite } from './sample-site.ts'
 
 // The wide right rail of a note page (issue 158, R130): from 1440 px the
 // right rail follows the screen, from 288 px at 1440 to 480 px from 1920; the
@@ -27,7 +13,6 @@ import { startServer, type Server } from '../server/serve.ts'
 // reader mode keeps its layout. The rules are in the one style sheet of the
 // page (R57), so they apply before the first paint. The page of the built
 // fixture site in the installed Chrome, as a desktop with a mouse.
-const SITE = fileURLToPath(new URL('..', import.meta.url))
 /** A note with an outline and a local graph (the long note of the budget sample). */
 const WITH_OUTLINE = BUDGET_SAMPLE.long
 /** A note with properties and a local graph, but no outline. */
@@ -51,62 +36,32 @@ function stageOf(width: number): number {
     return width < 1440 ? 320 : Math.max(320, railOf(width) * 0.9)
 }
 
-let stores: TestStores | undefined
-let outDir: string | undefined
+let site: SampleSite | undefined
 let server: Server | undefined
 let browser: Browser | undefined
-let exitCode = -1
 
 // A page of Chrome, its graph and its full screen take more than the default 5 s.
 setDefaultTimeout(60_000)
 
+// The built fixture site with the budget sample, which the mobile rules read
+// too (`sample-site.ts`): one build for the files of a run. Chrome starts
+// while the site is built or found.
 beforeAll(async () => {
-    stores = await makeTestStores()
-    const vault = await copyFixtureVault(stores)
-    await writeBudgetSample(vault)
-    const contentStore = await makeContentStoreCopy(stores)
-    const device = nodeDevice({
-        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
-        vault,
-        contentStore,
-        attachmentStorage: stores.attachmentStorage
-    })
-    const queue = await status(device)
-    const planned = await plan(device, { include: queue.new })
-    await publish(device, planned.id, {
-        time: '2031-05-01T00:00:00Z',
-        device: 'wide-desk',
-        face: 'command-line'
-    })
-    const cache = join(SITE, '.cache')
-    await mkdir(cache, { recursive: true })
-    outDir = await mkdtemp(join(cache, 'wide-rail-spec-'))
-    const dist = join(outDir, 'dist')
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', dist], {
-        cwd: SITE,
-        env: {
-            ...process.env,
-            CONTENT_STORE: contentStore,
-            STORE_CATALOG: FIXTURE_STORE_CATALOG,
-            STORE_CATALOG_COPY: join(outDir, 'store-catalog.json')
-        },
-        stdout: 'ignore',
-        stderr: 'inherit'
-    })
-    exitCode = await child.exited
-    if (exitCode !== 0) return
-    server = await startServer({ dist, port: 0, attachments: stores.attachmentStorage })
-    browser = await launchChrome()
+    const [built, chrome] = await Promise.allSettled([useSampleSite(), launchChrome()])
+    if (built.status === 'fulfilled') site = built.value
+    if (chrome.status === 'fulfilled') browser = chrome.value
+    if (built.status === 'rejected') throw built.reason
+    if (chrome.status === 'rejected') throw chrome.reason
+    if (site?.exitCode !== 0) return
+    server = await startServer({ dist: site.dist, port: 0, attachments: site.attachments })
 }, 600_000)
 
+// The last file of the site removes it (several thousand files), on a busy machine.
 afterAll(async () => {
     await browser?.close()
     await server?.stop()
-    if (outDir !== undefined) {
-        await rm(outDir, { recursive: true, force: true })
-    }
-    await stores?.remove()
-})
+    await site?.release()
+}, 120_000)
 
 /** A desktop screen of this width with a mouse; `reader` turns the reader mode on before the page loads. */
 async function desktop(width: number, reader = false): Promise<BrowserContext> {
@@ -240,7 +195,7 @@ const NOTES = [
 
 describe('the wide right rail of a note page (issue 158, R130)', () => {
     test('the site builds and Chrome starts', () => {
-        expect(exitCode).toBe(0)
+        expect(site?.exitCode ?? -1).toBe(0)
         expect(browser).toBeDefined()
     })
 

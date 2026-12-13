@@ -1219,7 +1219,7 @@ The source of the catalog (issue 56): `products-light.json` on the `www` host of
 
 ### 15.1.1 The mobile rules
 
-What "works on a phone" means (PAGE-07, DES-11, issue 91, R95). Every page type holds them at 320, 390 and 768 px wide, in both modes: `apps/site/src/mobile-page.spec.ts` runs `apps/site/src/mobile-rules.ts` on the built fixture site in the installed Chrome, as a phone with a touch screen.
+What "works on a phone" means (PAGE-07, DES-11, issue 91, R95). Every page type holds them at 320, 390 and 768 px wide, in both modes: the spec files `apps/site/src/mobile-*.spec.ts` run `apps/site/src/mobile-rules.ts` on the built fixture site in the installed Chrome, as a phone with a touch screen.
 
 1. No sideways scroll from 320 px. A long word breaks inside the text of a note, a chip and an item of a list property; a wide table, a code block, math and a diagram scroll inside their own box; an image is never wider than its column; a link alone on its line breaks anywhere (a long address). The fixture note `Wide content` holds a word of more than 60 letters, a table of 9 columns, a code line of more than 120 characters, an image of 2,400 px, a long nested tag and a long alias.
 2. On a device with a touch screen (`any-pointer: coarse`, so also a laptop with a touch screen and a mouse) every control is 44 by 44 px at least, at any width: the header, the chips, the buttons, the type badge, the links of the outline and of the properties panel, a link alone on its line. A link in a sentence and a link in the text of a note keep the height of their line (the inline exception of WCAG 2.5.8). With no touch screen at all, the controls of the header are 36 px from the small breakpoint (R93).
