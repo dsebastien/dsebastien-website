@@ -445,7 +445,8 @@ export async function checkNotePage(
     )
 
     const measure: PageMeasure = {
-        html: brotliSize(encoder.encode(html)),
+        // Off the main thread, as each page is new: the checks of many pages run at once.
+        html: await brotliSizeAt(encoder.encode(html), 11),
         backlinks: elements.filter((element) => element.properties['dataBacklink'] !== undefined)
             .length,
         stylesheets: sheets.length,
@@ -824,9 +825,9 @@ export interface PageBudgetReport {
 
 /**
  * The size of these bytes with Brotli at a quality, off the main thread. Not
- * `brotliSize()`: the report of the HTML budget compresses many pages at once
- * on the thread pool, at two qualities, and each page once, so nothing to
- * remember.
+ * `brotliSize()`: the report of the HTML budget and the check of a note page
+ * compress many pages at once on the thread pool, each page once, so nothing
+ * to remember.
  */
 function brotliSizeAt(bytes: Uint8Array, quality: number): Promise<number> {
     return new Promise((resolve, reject) => {

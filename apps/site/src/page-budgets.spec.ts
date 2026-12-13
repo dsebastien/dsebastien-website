@@ -34,6 +34,7 @@ import {
 import { writePreviewSample } from './link-previews/preview-sample.ts'
 import { FRAME_IDS } from './rendering/anchors.ts'
 import { listPageFile } from './site-files.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The budgets of the note page in CI (issue 47, PERF-20, PERF-22, R57): the
 // tool publishes every note of a copy of the fixture vault, which holds a
@@ -159,7 +160,55 @@ function repeatedIds(page: Root): string[] {
     return [...repeated]
 }
 
-beforeAll(async () => {
+/**
+ * The longest set-up of the file: publish, build, check and parse every page.
+ * A set-up that runs past it fails with one message that names the step that
+ * it was at, a few seconds before the limit of its hook, and stops at its next
+ * step once the end of the file removed its folders.
+ */
+const SET_UP_LIMIT_MS = 300_000
+/** The pages that the set-up checks at once. */
+const CHECKS_AT_ONCE = 8
+const SET_UP_MESSAGE_MS = SET_UP_LIMIT_MS - 5_000
+/** The step of the set-up that runs, for the message of a late set-up. */
+let step = 'the stores and the publication'
+/** True once the end of the file ran: a late set-up then stops quietly. */
+let ended = false
+
+/** Starts the next step of the set-up, unless the end of the file ran. */
+function startStep(name: string): void {
+    if (ended) throw new Error('the file ended')
+    step = name
+}
+
+/**
+ * The checks of the pages of a folder, in the order of their names. Several
+ * at once: the check compresses the HTML of a page with Brotli at quality 11
+ * on the thread pool, about 20 s for the note pages one after the other on
+ * Windows, and 3 s eight at a time.
+ */
+async function checkPages(
+    folder: string,
+    read: (address: string) => Promise<Uint8Array>
+): Promise<[string, PageCheck][]> {
+    const names = await readdir(folder)
+    const found: [string, PageCheck][] = []
+    let next = 0
+    const work = async (): Promise<void> => {
+        while (next < names.length) {
+            const index = next
+            next += 1
+            const name = names[index] ?? ''
+            const html = await readFile(join(folder, name), 'utf8')
+            found[index] = [name, await checkNotePage(html, read, { analytics: TEST_ANALYTICS })]
+        }
+    }
+    await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, work))
+    return found
+}
+
+/** Publishes the fixture vault with the samples, builds the site, and checks and parses its pages. */
+async function setUp(): Promise<void> {
     stores = await makeTestStores()
     const vault = await copyFixtureVault(stores)
     await writeBudgetSample(vault)
@@ -202,17 +251,16 @@ beforeAll(async () => {
         device: 'garden-shed',
         face: 'command-line'
     })
+    startStep('the build of the site')
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'page-budgets-spec-'))
     // The previews of the link cards (issue 86): the images of the cards count.
     previews = `${outDir}-previews`
     await writePreviewSample(previews)
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
+    const child = startSiteBuild(outDir, {
         // The analytics of a target (AN-01): the budgets measure the page as it ships.
         env: {
-            ...process.env,
             CONTENT_STORE: contentStore,
             SITE_ANALYTICS: JSON.stringify(TEST_ANALYTICS),
             LINK_PREVIEWS: 'cache',
@@ -223,23 +271,25 @@ beforeAll(async () => {
     })
     exitCode = await child.exited
     if (exitCode !== 0) return
+    startStep('the checks of the note pages')
     const dist = outDir
     const read = async (address: string): Promise<Uint8Array> =>
         new Uint8Array(await readFile(join(dist, decodeURIComponent(address))))
-    for (const name of await readdir(join(dist, '-', 'note'))) {
-        const html = await readFile(join(dist, '-', 'note', name), 'utf8')
-        checks.set(name, await checkNotePage(html, read, { analytics: TEST_ANALYTICS }))
+    for (const [name, check] of await checkPages(join(dist, '-', 'note'), read)) {
+        checks.set(name, check)
     }
+    startStep('the checks of the canvas pages')
     // The page of a canvas (issue 165): a new kind of page, measured as a note page.
-    for (const name of await readdir(join(dist, '-', 'canvas'))) {
-        const html = await readFile(join(dist, '-', 'canvas', name), 'utf8')
-        canvasChecks.set(name, await checkNotePage(html, read, { analytics: TEST_ANALYTICS }))
+    for (const [name, check] of await checkPages(join(dist, '-', 'canvas'), read)) {
+        canvasChecks.set(name, check)
     }
+    startStep('the parse of every page')
     for (const entry of await readdir(dist, { recursive: true, withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith('.html')) continue
         const file = join(entry.parentPath, entry.name)
         pages.set(relative(dist, file), fromHtml(await readFile(file, 'utf8')))
     }
+    startStep('the manifest')
     const manifest = join(contentStore, 'manifest')
     for (const name of await readdir(manifest)) {
         const entry = JSON.parse(await readFile(join(manifest, name), 'utf8')) as {
@@ -248,9 +298,33 @@ beforeAll(async () => {
         }
         sampleFiles = { ...sampleFiles, [entry.path]: `${entry.id}.html` }
     }
-}, 300_000)
+}
+
+beforeAll(async () => {
+    // A late set-up goes on after the failure: once the end of the file
+    // removed its folders, its errors (ENOENT) say nothing more.
+    const running = setUp().catch((error: unknown) => {
+        if (!ended) throw error
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+            reject(
+                new Error(
+                    `the set-up of the page budgets did not end in ${String(SET_UP_MESSAGE_MS / 1000)} s: it was at ${step}`
+                )
+            )
+        }, SET_UP_MESSAGE_MS)
+    })
+    try {
+        await Promise.race([running, late])
+    } finally {
+        clearTimeout(timer)
+    }
+}, SET_UP_LIMIT_MS)
 
 afterAll(async () => {
+    ended = true
     // Remove only the folders that this test made.
     if (outDir !== undefined) {
         await rm(outDir, { recursive: true, force: true })
