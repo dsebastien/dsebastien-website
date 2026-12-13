@@ -1,4 +1,4 @@
-import { expect } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, readdir, rm, truncate, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,11 +26,12 @@ import { edit, guards, plan, publish, status, takedown, unlock, unpublish } from
 import type { Face, GuardsReport, Run } from './tool.ts'
 
 // The set-up of the tests of the publication queue (issue 33), shared by
-// `queue.spec.ts` (on the content store in memory, issue 247) and
-// `queue-git.spec.ts` (on real git): the runner of the shared scenarios of
-// `fixtures/canonical/queue.json`, the constants of the fixture vault, the
-// set-up of a device and the helpers that write into the copy. `setUp` and
-// `git` work on both kinds of stores.
+// `queue.spec.ts` (on the content store in memory, issue 247) and the files on
+// real git: `queue-git.spec.ts`, `queue-git-manifest.spec.ts`,
+// `queue-git-halfway-publication.spec.ts` and `queue-git-halfway-other.spec.ts`.
+// It holds the runner of the shared scenarios of `fixtures/canonical/queue.json`,
+// the constants of the fixture vault, the set-up of a device and the helpers
+// that write into the copy. `setUp` and `git` work on both kinds of stores.
 
 // The shared scenarios. The Rust tests run the same file (`cli/tests/queue.rs`).
 export const SCENARIOS = fileURLToPath(
@@ -311,13 +312,31 @@ export function stopsHalfway(scenario: Scenario): boolean {
     return scenario.steps.some((step) => step.do === 'crash')
 }
 
-/**
- * A scenario of a publication that stops halfway and runs again, by its name:
- * `queue-git-halfway-publication.spec.ts` runs these, and
- * `queue-git-halfway-other.spec.ts` the other scenarios that stop halfway.
- */
-export function stopsAPublication(scenario: Scenario): boolean {
+/** A scenario of a publication that stops halfway and runs again, by its name. */
+function stopsAPublication(scenario: Scenario): boolean {
     return scenario.name.startsWith('a publication ')
+}
+
+/**
+ * Declares the tests of the scenarios that stop halfway, on real git (issue
+ * 247): those of a publication that runs again (`publication`, in
+ * `queue-git-halfway-publication.spec.ts`), or the others (in
+ * `queue-git-halfway-other.spec.ts`), after `makeTemplates()`.
+ */
+export function describeHalfwayScenarios(publication: boolean): void {
+    beforeAll(makeTemplates, 60_000)
+    describe.each(
+        scenarios
+            .filter(
+                (scenario) => stopsHalfway(scenario) && stopsAPublication(scenario) === publication
+            )
+            .map((scenario) => [scenario.name, scenario] as const)
+    )('scenario of the publication queue: %s', (_name, scenario) => {
+        test('every step gives what the shared file states', async () => {
+            await using stores = await makeTestStores()
+            await runScenario(stores, scenario)
+        }, 120_000)
+    })
 }
 
 /** Runs every step of a scenario on these stores, and checks what each step states. */
