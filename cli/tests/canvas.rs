@@ -3,7 +3,7 @@
 //! the withheld cards in the plan, a canvas that is not JSON, the unpublish,
 //! the takedown and the forced removal. The same scenarios run in the
 //! TypeScript tool (`apps/plugin/src/publishing/canvas-publication.spec.ts`),
-//! and `parity/publication.spec.ts` compares the two.
+//! and `parity/publication-canvas.spec.ts` compares the two.
 
 mod support;
 

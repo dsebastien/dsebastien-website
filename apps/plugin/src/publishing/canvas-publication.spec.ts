@@ -16,7 +16,7 @@ import type { Device } from './ports.ts'
 // the tool on a copy of the fixture vault: the cleaned canvas and its entry,
 // the withheld cards in the plan, a canvas that is not JSON, the unpublish,
 // the takedown and the forced removal. The Rust program runs the same
-// scenarios (`cli/tests/canvas.rs`), and `parity/publication.spec.ts`
+// scenarios (`cli/tests/canvas.rs`), and `parity/publication-canvas.spec.ts`
 // compares the two.
 
 const RUN = { time: '2031-04-01T08:00:00Z', device: 'garden-shed', face: 'plugin' } as const

@@ -5,7 +5,6 @@ import {
     copyFixtureVault,
     crashingStore,
     FIXTURE_NOTE_TYPES,
-    gitEnvironment,
     makeContentStoreCopy,
     makeTestStores,
     rejectionOf,
@@ -14,25 +13,33 @@ import {
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { CanonicalValue } from '../apps/plugin/src/publishing/canonical.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
-import type { Selection } from '../apps/plugin/src/publishing/plan.ts'
+import { plan, publish, unlock } from '../apps/plugin/src/publishing/tool.ts'
+import { runRustProgram } from './harness.ts'
 import {
-    plan,
-    publish,
-    status,
-    takedown,
-    unlock,
-    unpublish
-} from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+    buildProgram,
+    DEVICE,
+    filesOf,
+    git,
+    IMAGE,
+    IMAGE_KEY,
+    LATER,
+    PLAN,
+    resultOf,
+    rust,
+    rustProgram,
+    rustTool,
+    storageOf,
+    TIME,
+    typescript,
+    typescriptTool
+} from './publication-test-setup.ts'
+import type { Implementation, Result, Tool } from './publication-test-setup.ts'
 
 // The parity rule (ADR 0009, TEST-03 of the spec): for the same input, the
 // TypeScript and the Rust implementation write the same bytes in the canonical
 // form: the publication plan without its id, the cleaned notes and the
 // manifest. The vault after the publication is compared too (SEAM-02). A
 // failure here blocks a release.
-
-const TIME = '2031-04-01T08:00:00Z'
-const DEVICE = 'garden-shed'
 
 // Notes that give the comparison something to disagree on: a plain note, a
 // note at the root, a note whose property is removed by the cleaning step, a
@@ -158,110 +165,6 @@ async function craft(vault: string): Promise<void> {
 /** Every note that both implementations publish in the parity run. */
 const PUBLISHED = [...NOTES, ...Object.keys(CRAFTED)]
 
-/** What one implementation left behind: each file as text, by its path. */
-interface Result {
-    /** The stored plans, without their ids: the records, sorted. */
-    plans: string[]
-    /** The files of the content store, the git folder left out. */
-    store: Record<string, string>
-    /** The files of the vault. Attachments are compared as their bytes in hexadecimal. */
-    vault: Record<string, string>
-    /** The files of the attachment storage, by their names, as their bytes in hexadecimal. */
-    storage: Record<string, string>
-}
-
-async function filesOf(folder: string): Promise<Record<string, string>> {
-    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
-    const files: Record<string, string> = {}
-    for (const entry of entries) {
-        const path = join(entry.parentPath, entry.name)
-        const name = path.slice(folder.length + 1).replaceAll('\\', '/')
-        // A symbolic link is not a file here: `isFile` is false for it.
-        if (entry.isFile() && !name.startsWith('.git/')) {
-            const bytes = await Bun.file(path).bytes()
-            // With the byte order mark kept: it is a part of what the implementations write.
-            files[name] = name.endsWith('.png')
-                ? bytes.toHex()
-                : new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
-        }
-    }
-    return Object.fromEntries(Object.entries(files).sort(([one], [two]) => (one < two ? -1 : 1)))
-}
-
-/** The files of the attachment storage of a copy, by their names, as their bytes in hexadecimal. */
-async function storageFilesOf(copy: string): Promise<Record<string, string>> {
-    const files: Record<string, string> = {}
-    for (const entry of await readdir(storageOf(copy), { withFileTypes: true })) {
-        files[entry.name] = entry.isFile()
-            ? (await Bun.file(join(storageOf(copy), entry.name)).bytes()).toHex()
-            : 'not a file'
-    }
-    return Object.fromEntries(Object.entries(files).sort(([one], [two]) => (one < two ? -1 : 1)))
-}
-
-async function resultOf(vault: string, copy: string): Promise<Result> {
-    const plans = await filesOf(join(copy, '.git', 'vault-publish', 'plans'))
-    return {
-        plans: Object.values(plans).sort(),
-        store: await filesOf(copy),
-        vault: await filesOf(vault),
-        storage: await storageFilesOf(copy)
-    }
-}
-
-/**
- * The attachment storage of the test of a copy: `makeTestStores` makes it
- * next to the copy, in the folder of the test.
- */
-function storageOf(copy: string): string {
-    return join(dirname(copy), 'attachment-storage')
-}
-
-type Implementation = (
-    vault: string,
-    copy: string,
-    include: readonly string[],
-    time?: string
-) => Promise<void>
-
-const typescript: Implementation = async (vault, copy, include, time = TIME) => {
-    const device = nodeDevice({
-        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
-        vault,
-        contentStore: copy,
-        attachmentStorage: storageOf(copy)
-    })
-    const planned = await plan(device, { include })
-    await publish(device, planned.id, { time, device: DEVICE, face: 'command-line' })
-}
-
-let program: string
-
-const rust: Implementation = async (vault, copy, include, time = TIME) => {
-    const places = ['--vault', vault, '--content-store', copy]
-    const planned = await runRustProgram(program, [
-        'plan',
-        ...places,
-        ...include.flatMap((path) => ['--include', path])
-    ])
-    expect(withoutListWarnings(planned.stderr)).toBe('')
-    const output: unknown = JSON.parse(new TextDecoder().decode(planned.stdout))
-    const id = typeof output === 'object' && output !== null && 'id' in output ? output.id : ''
-    const published = await runRustProgram(program, [
-        'publish',
-        ...places,
-        '--attachment-storage',
-        storageOf(copy),
-        '--no-deploy',
-        '--plan',
-        String(id),
-        '--time',
-        time
-    ])
-    expect(published.stderr).toBe('')
-}
-
-/** Runs one implementation on stores of its own and gives what it left behind. */
 async function run(implementation: Implementation, include: readonly string[]): Promise<Result> {
     await using stores = await makeTestStores()
     const vault = await copyFixtureVault(stores)
@@ -271,9 +174,7 @@ async function run(implementation: Implementation, include: readonly string[]): 
     return await resultOf(vault, copy)
 }
 
-beforeAll(async () => {
-    program = await buildRustProgram()
-}, 600_000)
+beforeAll(buildProgram, 600_000)
 
 describe('parity of a first publication', () => {
     let fromTypeScript: Result
@@ -379,235 +280,11 @@ describe('parity of a first publication', () => {
 // another device do, then the queue, a plan with paths to include, to hold and
 // to remove, and its publication.
 
-const LATER = '2031-04-02T09:00:00Z'
-
-/** One implementation on one vault and one copy of the content store. Every result is text in the canonical form. */
-interface Tool {
-    status(): Promise<string>
-    /** Makes the plan of a selection, applies it, and gives the plan and the lists of paths of the report. */
-    publish(
-        selection: Selection,
-        time: string
-    ): Promise<{ plan: string; lists: string; report: string }>
-    /** Unpublishes the notes in one step, and gives the lists of paths of the report. */
-    unpublish(paths: readonly string[], time: string): Promise<string>
-    /** Takes the notes down, and gives the lists of paths of the report. */
-    takedown(paths: readonly string[], time: string): Promise<string>
-}
-
-/** The lists of paths of a report: the texts for a person are outside the parity rule. */
-function reportLists(report: Record<string, unknown>): string {
-    const pathsOf = (list: unknown): string[] =>
-        Array.isArray(list)
-            ? list.map((item: unknown) => {
-                  if (typeof item === 'string') {
-                      return item
-                  }
-                  // A move: its two paths (R66).
-                  const { path, from, to } = item as { path?: string; from?: string; to?: string }
-                  return path ?? `${from ?? ''} -> ${to ?? ''}`
-              })
-            : []
-    return toCanonicalJson(
-        Object.fromEntries(Object.keys(report).map((key) => [key, pathsOf(report[key])]))
-    )
-}
-
-function typescriptTool(vault: string, copy: string): Tool {
-    const device = nodeDevice({
-        noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
-        vault,
-        contentStore: copy,
-        attachmentStorage: storageOf(copy)
-    })
-    return {
-        status: async () => toCanonicalJson(await status(device)),
-        async publish(selection, time) {
-            const planned = await plan(device, selection)
-            const report = await publish(device, planned.id, {
-                time,
-                device: DEVICE,
-                face: 'command-line'
-            })
-            return {
-                plan: toCanonicalJson(planned.plan),
-                // The frozen lists of the plan (R71) and its notes held for the
-                // size limit of an attachment (issue 72), compared too.
-                lists: toCanonicalJson({
-                    // The attachments that leave the site (issue 135).
-                    attachmentsRemoved: planned.attachmentsRemoved,
-                    // A change of configuration.json by hand (issue 108).
-                    configurationChanged: planned.configurationChanged,
-                    listsNotRefreshed: planned.listsNotRefreshed,
-                    liveQueries: planned.liveQueries,
-                    tooLarge: planned.tooLarge,
-                    // The canvases of the plan (issue 161): the reasons are
-                    // texts for a person, so only the held paths.
-                    withheldCards: planned.withheldCards,
-                    heldCanvases: planned.heldCanvases.map((held) => held.path)
-                }),
-                report: reportLists(report)
-            }
-        },
-        async unpublish(paths, time) {
-            const run = { time, device: DEVICE, face: 'command-line' } as const
-            return reportLists(await unpublish(device, paths, run))
-        },
-        async takedown(paths, time) {
-            const run = { time, device: DEVICE, face: 'command-line' } as const
-            return reportLists(await takedown(device, paths, run))
-        }
-    }
-}
-
-/**
- * The error output of the Rust program without the warnings of a plan about
- * its frozen lists (R71) and a change of the configuration by hand (issue
- * 108): the TypeScript face has no such output, and the values themselves
- * are compared.
- */
-function withoutListWarnings(stderr: string): string {
-    return stderr
-        .split('\n')
-        .filter(
-            (line) =>
-                !/^warning: \d+ notes of the plan have (Dataview lists|a live Dataview or Bases block)/u.test(
-                    line
-                ) &&
-                // The warning of configurationChanged (issue 108): the value
-                // itself is compared.
-                !line.startsWith(
-                    'warning: configuration.json changed since the last publication'
-                ) &&
-                // A takedown with --no-deploy waits for its deploy (issue 32):
-                // status says so, outside its report.
-                !line.startsWith('warning: a takedown waits for a deploy that succeeds') &&
-                // The canvases of a plan (issue 161): the values themselves
-                // are compared.
-                !/^warning: ".*" (is held|has \d+ withheld cards?)/u.test(line)
-        )
-        .join('\n')
-}
-
-function rustTool(vault: string, copy: string): Tool {
-    const places = ['--vault', vault, '--content-store', copy]
-    const run = async (command: string, args: readonly string[]): Promise<string> => {
-        const result = await runRustProgram(program, [command, ...places, ...args])
-        expect(withoutListWarnings(result.stderr), command).toBe('')
-        return new TextDecoder().decode(result.stdout)
-    }
-    return {
-        status: () => run('status', []),
-        async publish(selection, time) {
-            const planned = JSON.parse(
-                await run('plan', [
-                    ...selection.include.map((path) => `--include=${path}`),
-                    ...(selection.hold ?? []).map((path) => `--hold=${path}`),
-                    ...(selection.remove ?? []).map((path) => `--remove=${path}`),
-                    ...(selection.pair ?? []).flatMap((pairing) => [
-                        '--pair',
-                        pairing.from,
-                        pairing.to
-                    ]),
-                    ...(selection.accept ?? []).map((path) => `--accept=${path}`)
-                ])
-            ) as {
-                id: string
-                plan: Record<string, CanonicalValue>
-                attachmentsRemoved: CanonicalValue
-                configurationChanged: boolean
-                listsNotRefreshed: string[]
-                liveQueries: string[]
-                tooLarge: CanonicalValue
-                withheldCards: CanonicalValue
-                heldCanvases: { path: string }[]
-            }
-            const report = JSON.parse(
-                await run('publish', [
-                    '--attachment-storage',
-                    storageOf(copy),
-                    '--no-deploy',
-                    '--plan',
-                    planned.id,
-                    '--time',
-                    time,
-                    '--device',
-                    DEVICE
-                ])
-            ) as Record<string, unknown>
-            return {
-                plan: toCanonicalJson(planned.plan),
-                // The frozen lists of the plan (R71) and its notes held for the
-                // size limit of an attachment (issue 72), compared too.
-                lists: toCanonicalJson({
-                    // The attachments that leave the site (issue 135).
-                    attachmentsRemoved: planned.attachmentsRemoved,
-                    // A change of configuration.json by hand (issue 108).
-                    configurationChanged: planned.configurationChanged,
-                    listsNotRefreshed: planned.listsNotRefreshed,
-                    liveQueries: planned.liveQueries,
-                    tooLarge: planned.tooLarge,
-                    // The canvases of the plan (issue 161): the reasons are
-                    // texts for a person, so only the held paths.
-                    withheldCards: planned.withheldCards,
-                    heldCanvases: planned.heldCanvases.map((held) => held.path)
-                }),
-                report: reportLists(report)
-            }
-        },
-        async unpublish(paths, time) {
-            const output = await run('unpublish', [
-                '--attachment-storage',
-                storageOf(copy),
-                '--no-deploy',
-                ...paths.map((path) => `--path=${path}`),
-                '--time',
-                time,
-                '--device',
-                DEVICE
-            ])
-            return reportLists(JSON.parse(output) as Record<string, unknown>)
-        },
-        async takedown(paths, time) {
-            const result = await runRustProgram(program, [
-                'takedown',
-                '--vault',
-                vault,
-                '--content-store',
-                copy,
-                '--attachment-storage',
-                storageOf(copy),
-                '--no-deploy',
-                ...paths.map((path) => `--path=${path}`),
-                '--time',
-                time,
-                '--device',
-                DEVICE
-            ])
-            expect(result.stderr, 'takedown').toBe('')
-            return reportLists(
-                JSON.parse(new TextDecoder().decode(result.stdout)) as Record<string, unknown>
-            )
-        }
-    }
-}
-
-async function git(cwd: string, ...args: string[]): Promise<void> {
-    const child = Bun.spawn(['git', ...args], { cwd, env: gitEnvironment(), stderr: 'pipe' })
-    const errors = await new Response(child.stderr).text()
-    if ((await child.exited) !== 0) {
-        throw new Error(`git ${args.join(' ')} failed: ${errors.trim()}`)
-    }
-}
-
-const IMAGE = 'Attachments/garden-plan.png'
-const IMAGE_KEY = 'a9526809f9da4f3a083bceb07247ac2633b41de1ddf9cad8d37e0a518b550a33'
 /** A PNG of 32 by 24 pixels: its first chunk only, which is all that the tool reads. */
 const REDRAWN = Uint8Array.fromHex(
     '89504e470d0a1a0a0000000d49484452000000200000001808020000000000000000'
 )
 const REDRAWN_KEY = 'f4ce26a633c530efc831188f555500004d8f10597a9a70e4ad518868e2e8fdca'
-const PLAN = '10 Garden/Garden plan.md'
 const TOUR = '10 Garden/Tool shed tour.md'
 const EDITED = '10 Garden/Frost dates explained.md'
 const EDITED_WINDOWS = 'Crafted/Windows line ends.md'
@@ -1127,7 +804,7 @@ describe('parity of an empty plan', () => {
             )
         }, [])
         const fromRust = await run(async (vault, copy) => {
-            const planned = await runRustProgram(program, [
+            const planned = await runRustProgram(rustProgram(), [
                 'plan',
                 '--vault',
                 vault,
@@ -1180,7 +857,7 @@ describe('parity of the guards', () => {
             return outcomes
         }
         const rustOrThrow: Implementation = async (vault, copy, include) => {
-            const planned = await runRustProgram(program, [
+            const planned = await runRustProgram(rustProgram(), [
                 'plan',
                 '--vault',
                 vault,
@@ -1212,237 +889,6 @@ describe('parity of the guards', () => {
             [...refused, NOT_UTF8, 'Welcome.md'].map(() => false)
         )
     }, 120_000)
-})
-
-// Issue 120: a held note still lists an image that came under a guard. Both
-// implementations delete it from the attachment storage and write the same
-// withdrawn.json into the content store, so every deployment deletes it from
-// the object storage of the host.
-describe('parity of the withdrawn keys', () => {
-    async function withdrawStory(toolOf: (vault: string, copy: string) => Tool): Promise<Result> {
-        await using stores = await makeTestStores()
-        const vault = await copyFixtureVault(stores)
-        const copy = await makeContentStoreCopy(stores)
-        const tool = toolOf(vault, copy)
-        await tool.publish({ include: [PLAN] }, TIME)
-        await rename(join(vault, IMAGE), join(vault, '90 Locked Shed', 'garden-plan.png'))
-        await tool.publish({ include: [], hold: [PLAN], accept: [PLAN] }, LATER)
-        return await resultOf(vault, copy)
-    }
-
-    test('both implementations write the same withdrawn.json, with the key only', async () => {
-        const fromTypeScript = await withdrawStory(typescriptTool)
-        const fromRust = await withdrawStory(rustTool)
-
-        expect(fromRust.store).toEqual(fromTypeScript.store)
-        expect(fromRust.storage).toEqual(fromTypeScript.storage)
-        expect(fromTypeScript.store['withdrawn.json']).toBe(
-            `{\n  "keys": [\n    "${IMAGE_KEY}"\n  ]\n}\n`
-        )
-        expect(fromTypeScript.storage).toEqual({})
-    }, 240_000)
-
-    // Issue 160: an entry that an older version wrote lists a canvas, which
-    // is no attachment now. Both implementations delete it from the
-    // attachment storage and write its key into withdrawn.json, whether the
-    // note is held, updated or unpublished in that first publication.
-    const EMBED = '50 Field guide/Embeds/Embed of a canvas.md'
-    const CANVAS = '50 Field guide/Bed layout.canvas'
-    const CANVAS_KEY = 'fd4bd178fbad7f98a3c17cf6c3b96409a06b46f284a6f8c11aa48faebdc7dad6'
-
-    async function canvasStory(
-        toolOf: (vault: string, copy: string) => Tool,
-        way: 'held' | 'updated' | 'unpublished'
-    ): Promise<Result & { status: string }> {
-        await using stores = await makeTestStores()
-        const vault = await copyFixtureVault(stores)
-        const copy = await makeContentStoreCopy(stores)
-        const tool = toolOf(vault, copy)
-        await tool.publish({ include: [EMBED] }, TIME)
-        const folder = join(copy, 'manifest')
-        for (const name of await readdir(folder)) {
-            const text = await Bun.file(join(folder, name)).text()
-            await writeFile(
-                join(folder, name),
-                text.replace(
-                    '"attachments": [],',
-                    `"attachments": [
-    {
-      "hash": "sha256:${CANVAS_KEY}",
-      "link": "Bed layout.canvas",
-      "path": "${CANVAS}",
-      "size": 206
-    }
-  ],`
-                )
-            )
-        }
-        await git(copy, 'add', '--all')
-        await git(copy, 'commit', '--quiet', '--message', 'An entry of an older version')
-        await sealHead(copy)
-        await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
-        await writeFile(
-            join(storageOf(copy), CANVAS_KEY),
-            await Bun.file(join(vault, CANVAS)).bytes()
-        )
-        const queue = await tool.status()
-        if (way === 'held') {
-            await tool.publish({ include: [], hold: [EMBED], accept: [EMBED] }, LATER)
-        } else if (way === 'updated') {
-            // The update drops the canvas, and the plan still names the entry
-            // in guardedAttachments, as for a file under a guard.
-            await tool.publish({ include: [], accept: [EMBED] }, LATER)
-        } else {
-            await tool.unpublish([EMBED], LATER)
-        }
-        return { ...(await resultOf(vault, copy)), status: queue }
-    }
-
-    test.each(['held', 'updated', 'unpublished'] as const)(
-        'both implementations withdraw the canvas of an older entry whose note is %s',
-        async (way) => {
-            const fromTypeScript = await canvasStory(typescriptTool, way)
-            const fromRust = await canvasStory(rustTool, way)
-
-            expect(fromRust.status).toEqual(fromTypeScript.status)
-            expect(fromRust.store).toEqual(fromTypeScript.store)
-            expect(fromRust.storage).toEqual(fromTypeScript.storage)
-            expect(fromTypeScript.store['withdrawn.json']).toBe(
-                `{
-  "keys": [
-    "${CANVAS_KEY}"
-  ]
-}
-`
-            )
-            expect(fromTypeScript.storage).toEqual({})
-            expect(JSON.parse(fromTypeScript.status)).toMatchObject({
-                technicalUpdates: [EMBED]
-            })
-            // Only a held entry, until its update, still names the canvas: an
-            // unpublished entry keeps the paths of its note only (issue 224).
-            const naming = Object.entries(fromTypeScript.store).filter(
-                ([path, text]) => path.startsWith('manifest/') && text.includes(CANVAS)
-            )
-            expect(naming.length).toBe(way === 'held' ? 1 : 0)
-        },
-        240_000
-    )
-
-    // The scenarios of the review of issue 160 (canvas-attacks.spec.ts), in
-    // both implementations. Each compares the queue before and after the
-    // runs, the content store and the attachment folder.
-    const SECOND = '10 Garden/Compost basics.md'
-    const MOVED = '50 Field guide/Embed of a canvas.md'
-
-    type Sequence = (tool: Tool, vault: string, copy: string) => Promise<void>
-
-    const SEQUENCES: Record<string, { notes: string[]; runs: Sequence }> = {
-        'the canvas file was deleted from the vault before the run': {
-            notes: [EMBED],
-            runs: async (tool, vault) => {
-                await rm(join(vault, CANVAS))
-                await tool.publish({ include: [], hold: [EMBED], accept: [EMBED] }, LATER)
-            }
-        },
-        'the canvas file was renamed in the vault to a name that is no canvas': {
-            notes: [EMBED],
-            runs: async (tool, vault) => {
-                await rename(join(vault, CANVAS), join(vault, '50 Field guide/Bed layout.json'))
-                await tool.publish({ include: [], hold: [EMBED], accept: [EMBED] }, LATER)
-            }
-        },
-        'two notes list the canvas, one is updated and one is held': {
-            notes: [SECOND, EMBED],
-            runs: async (tool) => {
-                await tool.publish(
-                    { include: [], hold: [SECOND], accept: [SECOND, EMBED].sort() },
-                    LATER
-                )
-            }
-        },
-        'three runs: held, held again with the file put back in the folder, then updated': {
-            notes: [EMBED],
-            runs: async (tool, vault, copy) => {
-                await tool.publish({ include: [], hold: [EMBED], accept: [EMBED] }, LATER)
-                await writeFile(
-                    join(storageOf(copy), CANVAS_KEY),
-                    await Bun.file(join(vault, CANVAS)).bytes()
-                )
-                await tool.publish(
-                    { include: [SECOND], hold: [EMBED], accept: [EMBED] },
-                    '2031-04-03T09:00:00Z'
-                )
-                await tool.publish({ include: [], accept: [EMBED] }, '2031-04-04T09:00:00Z')
-            }
-        },
-        'the held note is moved in the first run': {
-            notes: [EMBED],
-            runs: async (tool, vault) => {
-                await rename(join(vault, EMBED), join(vault, MOVED))
-                await tool.publish(
-                    { include: [], pair: [{ from: EMBED, to: MOVED }], accept: [MOVED] },
-                    LATER
-                )
-            }
-        }
-    }
-
-    async function sequenceStory(
-        toolOf: (vault: string, copy: string) => Tool,
-        name: string
-    ): Promise<Result & { before: string; after: string }> {
-        const sequence = SEQUENCES[name]
-        if (sequence === undefined) {
-            throw new Error(`no sequence ${name}`)
-        }
-        await using stores = await makeTestStores()
-        const vault = await copyFixtureVault(stores)
-        const copy = await makeContentStoreCopy(stores)
-        const tool = toolOf(vault, copy)
-        await tool.publish({ include: [...sequence.notes].sort() }, TIME)
-        const folder = join(copy, 'manifest')
-        for (const file of await readdir(folder)) {
-            const text = await Bun.file(join(folder, file)).text()
-            await writeFile(
-                join(folder, file),
-                text.replace(
-                    '"attachments": [],',
-                    `"attachments": [{ "hash": "sha256:${CANVAS_KEY}", "link": "Bed layout.canvas", "path": "${CANVAS}", "size": 206 }],`
-                )
-            )
-        }
-        await git(copy, 'add', '--all')
-        await git(copy, 'commit', '--quiet', '--message', 'Entries of an older version')
-        await sealHead(copy)
-        await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
-        await writeFile(
-            join(storageOf(copy), CANVAS_KEY),
-            await Bun.file(join(vault, CANVAS)).bytes()
-        )
-        const before = await tool.status()
-        await sequence.runs(tool, vault, copy)
-        const after = await tool.status()
-        return { ...(await resultOf(vault, copy)), before, after }
-    }
-
-    test.each(Object.keys(SEQUENCES))(
-        'both implementations withdraw the canvas of an older entry: %s',
-        async (name) => {
-            const fromTypeScript = await sequenceStory(typescriptTool, name)
-            const fromRust = await sequenceStory(rustTool, name)
-
-            expect(fromRust.before).toEqual(fromTypeScript.before)
-            expect(fromRust.after).toEqual(fromTypeScript.after)
-            expect(fromRust.store).toEqual(fromTypeScript.store)
-            expect(fromRust.storage).toEqual(fromTypeScript.storage)
-            expect(fromTypeScript.store['withdrawn.json']).toBe(
-                `{\n  "keys": [\n    "${CANVAS_KEY}"\n  ]\n}\n`
-            )
-            expect(fromTypeScript.storage).toEqual({})
-        },
-        480_000
-    )
 })
 
 // A run that stops halfway (issue 36): each implementation must put back what
@@ -1491,16 +937,17 @@ describe('parity of a publication that stops halfway', () => {
             const stopped = crashingStore(device.store, copy, 'commit')
             void publish({ ...device, store: stopped.store }, planned.id, later)
             await stopped.reached
-            lockedPlan = (await runRustProgram(program, ['plan', ...places, ...include])).stderr
+            lockedPlan = (await runRustProgram(rustProgram(), ['plan', ...places, ...include]))
+                .stderr
             unlocked = new TextDecoder().decode(
-                (await runRustProgram(program, ['unlock', '--content-store', copy])).stdout
+                (await runRustProgram(rustProgram(), ['unlock', '--content-store', copy])).stdout
             )
             await rust(vault, copy, SECOND, later.time)
         } else if (stopper === 'rust') {
-            const planned = await runRustProgram(program, ['plan', ...places, ...include])
+            const planned = await runRustProgram(rustProgram(), ['plan', ...places, ...include])
             const { id } = JSON.parse(new TextDecoder().decode(planned.stdout)) as { id: string }
             const stopped = await runRustProgram(
-                program,
+                rustProgram(),
                 [
                     'publish',
                     ...places,
@@ -1544,114 +991,4 @@ describe('parity of a publication that stops halfway', () => {
         )
         expect(Object.keys(neverStopped.storage)).toEqual([IMAGE_KEY])
     }, 120_000)
-})
-
-// The publication of a canvas (R129, issue 161) in both implementations: the
-// cleaned canvas with its withheld cards, the entry, the lists of the plan,
-// a canvas that is not JSON, a technical update after an unpublish, a
-// takedown and a forced removal. Every step compares the queue, the plan,
-// its lists, the report, the content store, the vault and the attachments.
-describe('parity of a canvas', () => {
-    const BOARD = 'Boards/Beds board.canvas'
-    const SMALL = 'Boards/Small board.canvas'
-    const BROKEN = 'Boards/Broken.canvas'
-    const COMPOST = '10 Garden/Compost basics.md'
-    const DRAFT = '10 Garden/Winter plan (draft).md'
-    const node = (id: string, extra: Record<string, unknown>): Record<string, unknown> => ({
-        id,
-        x: 0,
-        y: 0,
-        width: 200,
-        height: 100,
-        ...extra
-    })
-    const BOARD_TEXT = `${JSON.stringify({
-        nodes: [
-            node('g1', {
-                type: 'group',
-                label: 'North bed',
-                background: '90 Locked Shed/Attachments/shed-key.png'
-            }),
-            node('t1', {
-                type: 'text',
-                text: 'Turn the [[Compost basics]].\r\nSee ![[garden-plan.png]] and [[Winter plan (draft)]].'
-            }),
-            node('f1', { type: 'file', file: COMPOST, subpath: '#Compost basics' }),
-            node('f2', { type: 'file', file: DRAFT, subpath: '#A heading', color: '5' }),
-            node('f3', { type: 'file', file: '90 Locked Shed/Greenhouse alarm code.md' }),
-            node('f4', { type: 'file', file: '10 Garden/Neighbour dispute.md' }),
-            node('f5', { type: 'file', file: 'Attachments/garden-plan.png' }),
-            node('f6', { type: 'file', file: SMALL }),
-            node('f7', { type: 'file', file: 'Attachments/none.png' }),
-            node('p1', { type: 'mindmap', file: DRAFT }),
-            node('l1', { type: 'link', url: 'https://example.org/beds', extra: DRAFT })
-        ],
-        edges: [
-            {
-                id: 'e1',
-                fromNode: 't1',
-                toNode: 'f2',
-                label: 'later',
-                fromSide: 'right',
-                toEnd: 'arrow'
-            },
-            { id: 'e2', fromNode: 't1', toNode: 'p1' }
-        ],
-        pluginData: DRAFT
-    })}\n`
-
-    async function story(toolOf: (vault: string, copy: string) => Tool): Promise<unknown[]> {
-        await using stores = await makeTestStores()
-        const vault = await copyFixtureVault(stores)
-        const copy = await makeContentStoreCopy(stores)
-        await mkdir(join(vault, 'Boards'), { recursive: true })
-        await writeFile(join(vault, BOARD), BOARD_TEXT)
-        await writeFile(join(vault, SMALL), '{"nodes":[],"edges":[]}')
-        await writeFile(join(vault, BROKEN), '{"nodes": [{"id": "a"')
-        const tool = toolOf(vault, copy)
-        const steps: unknown[] = [await tool.status()]
-        const record = async (step: unknown): Promise<void> => {
-            steps.push(step, await tool.status(), await resultOf(vault, copy))
-        }
-        // The board, the small board and the broken one, with one note of a card.
-        await record(await tool.publish({ include: [BOARD, BROKEN, COMPOST, SMALL] }, TIME))
-        // The note of a card leaves: the board is a technical update.
-        await record(await tool.unpublish([COMPOST], LATER))
-        await record(await tool.publish({ include: [] }, '2031-04-03T09:00:00Z'))
-        // The small board moves into a folder of the deny list: a forced removal.
-        await rename(join(vault, SMALL), join(vault, '90 Locked Shed', 'Small board.canvas'))
-        await record(await tool.publish({ include: [], accept: [SMALL] }, '2031-04-04T09:00:00Z'))
-        await record(await tool.takedown([BOARD], '2031-04-05T09:00:00Z'))
-        return steps
-    }
-
-    test('both implementations publish, update and remove a canvas in the same way', async () => {
-        const fromTypeScript = await story(typescriptTool)
-        const fromRust = await story(rustTool)
-
-        expect(fromRust.length).toBe(fromTypeScript.length)
-        for (const [index, step] of fromTypeScript.entries()) {
-            expect(fromRust[index], `step ${String(index)}`).toEqual(step)
-        }
-        // The comparison has something to compare: the cleaned board of the
-        // first publication, with its withheld cards.
-        const first = fromTypeScript[3] as Result
-        const cleaned = first.store[`canvases/${BOARD}`] ?? ''
-        expect(cleaned).toContain('"type": "withheld"')
-        for (const secret of [
-            'Winter plan (draft).md',
-            'A heading',
-            'Greenhouse',
-            'Neighbour',
-            'mindmap',
-            'shed-key',
-            'none.png'
-        ]) {
-            expect(cleaned).not.toContain(secret)
-        }
-        expect(Object.keys(first.store).filter((path) => path.startsWith('canvases/'))).toEqual([
-            `canvases/${BOARD}`,
-            `canvases/${SMALL}`
-        ])
-    }, 480_000)
 })
