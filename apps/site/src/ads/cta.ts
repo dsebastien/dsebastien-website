@@ -1,4 +1,5 @@
-// The click of an ad (AN-02, decision R9): the event `cta_clicked` keeps its
+// The click of an ad (AN-02, decision R9), and of a link of the footer to the
+// store (issue 201, position `footer`): the event `cta_clicked` keeps its
 // name and its five properties, `product`, `position`, `slot`, `page` and
 // `href`, so that ad clicks stay comparable with the baseline. Each link of an
 // ad carries the first four in data attributes; `href` is the address of the
@@ -16,6 +17,9 @@ export const CTA_EVENT = 'cta_clicked'
 
 /** The position of the ad at the end of a note. */
 export const END_POSITION = 'end'
+
+/** The position of a link of the footer to the store (issue 201): the main site sends no event for its other links. */
+export const FOOTER_POSITION = 'footer'
 
 /** The data attributes of the link of an ad, from the product, the position, the slot and the page. */
 export function ctaAttributes(

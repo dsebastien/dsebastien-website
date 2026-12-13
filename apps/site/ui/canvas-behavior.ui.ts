@@ -531,18 +531,21 @@ test.describe('the board on a touch screen (issue 167)', () => {
         if (box === null || bar === null) throw new Error('no picture')
         const x = box.x + box.width / 2
         const y = box.y + box.height / 2
+        const scrolled = await page.evaluate(() => scrollY)
         const sent = await fingers(page, [[[x, y]], [[x, y - 20]], [[x, y - 40]]])
         test.skip(!sent, 'this engine makes no touch event in a page')
         await expect(hint).toHaveText(
             'Use two fingers to move the canvas, or open it in full screen'
         )
-        // Over the picture, inside the screen, and nothing moved: no shift of the layout.
+        // Over the picture, inside the screen, and nothing moved in the page (the
+        // drag may scroll it, when the page is long enough): no shift of the layout.
         const shown = await hint.boundingBox()
         const after = await page.locator(PICTURE).boundingBox()
         const barAfter = await page.locator('[data-cv-controls]').boundingBox()
+        const scroll = (await page.evaluate(() => scrollY)) - scrolled
         expect(shown).not.toBeNull()
-        expect(after?.y).toBeCloseTo(box.y, 0)
-        expect(barAfter?.y).toBeCloseTo(bar.y, 0)
+        expect((after?.y ?? 0) + scroll).toBeCloseTo(box.y, 0)
+        expect((barAfter?.y ?? 0) + scroll).toBeCloseTo(bar.y, 0)
         expect(shown?.y ?? 0).toBeGreaterThanOrEqual(after?.y ?? 0)
         expect((shown?.y ?? 0) + (shown?.height ?? 0)).toBeLessThanOrEqual(
             (after?.y ?? 0) + (after?.height ?? 0)

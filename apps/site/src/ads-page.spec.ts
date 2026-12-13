@@ -12,7 +12,7 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
-import { ctaScript } from './ads/cta.ts'
+import { ctaScript, END_POSITION } from './ads/cta.ts'
 import { startSiteBuild } from './test-build.ts'
 
 // The ads of the built fixture site (issue 56, SEAM-05): a note about a topic
@@ -175,12 +175,12 @@ describe('the ads of the built site', () => {
         expect(ad).not.toMatch(/<(img|picture|iframe|script|video)\b/u)
     })
 
-    test('a note that matches no product has no ad and no script of the ads', () => {
+    // The store links of the footer (issue 201) carry the event on every page, with their own position.
+    test('a note that matches no product has no ad, and no link with the position of the ad', () => {
         const html = pageOf('/10 Garden/Frost dates explained')
         expect(adOf(html)).toBeUndefined()
-        expect(html).not.toContain('data-cta-product')
-        expect(html).not.toContain(ctaScript)
-        expect(/data-parts="([^"]*)"/u.exec(html)?.[1]?.split(' ')).not.toContain('cta')
+        expect(html).not.toContain(`data-cta-position="${END_POSITION}"`)
+        expect(html).toContain('data-cta-position="footer"')
     })
 })
 

@@ -275,11 +275,13 @@ describe('page of a note whose link targets are not published', () => {
         )
         // The download links of the note (issue 137, the row of the header and the More
         // sheet of a phone, issue 187) and the alternate link of its head (issue 212) name
-        // a Markdown file; no other link may.
+        // a Markdown file; no other link may. The `page` of the store links of the
+        // footer (issue 201) is the vault path of the note: no link.
         expect(
             html
                 .replace(/<a [^>]*data-(?:more-|markdown-)download[^>]*>/gu, '')
                 .replace(/<link rel="alternate" type="text\/markdown"[^>]*>/gu, '')
+                .replace(/ data-cta-page="[^"]*"/gu, '')
         ).not.toContain('.md"')
         expect(html).not.toContain('garden.example/second')
     })

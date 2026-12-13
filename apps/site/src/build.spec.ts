@@ -93,7 +93,7 @@ describe('build of the empty site', () => {
         expect(exitCode).toBe(0)
     })
 
-    test('writes the home page as plain HTML, with the scripts of the mode, of the palette, of the folders and of the network', async () => {
+    test('writes the home page as plain HTML, with the scripts of the mode, of the store links of the footer, of the palette, of the folders and of the network', async () => {
         const html = await readOutput('index.html')
         expect(html).toContain('<html lang="en"')
         expect(html).toContain('<h1')
@@ -105,7 +105,7 @@ describe('build of the empty site', () => {
         const [head = '', shared = '', palette = '', folders = '', network = '', ...rest] =
             scriptsOf(html)
         const sharedTag = SHARED_SCRIPT.exec(shared)
-        expect(sharedTag?.[2]).toBe('mode-switch')
+        expect(sharedTag?.[2]).toBe('cta mode-switch')
         expect(await readOutput(sharedTag?.[1] ?? '-')).toContain(modeSwitchScript)
         expect(palette).toMatch(PALETTE_LOADER)
         expect(folders).toMatch(FOLDERS_LOADER)
@@ -337,7 +337,7 @@ describe('error pages', () => {
         expect(html).toMatch(/<title>[^<]*Sébastien’s Notes<\/title>/u)
     })
 
-    test('the gone page offers the search with an empty field, and runs only the scripts of the mode, of the palette and of the folders', async () => {
+    test('the gone page offers the search with an empty field, and runs only the scripts of the mode, of the store links of the footer, of the palette and of the folders', async () => {
         const html = await readOutput('410.html')
         const form = /<form role="search"[^>]*action="\/-\/search"[\s\S]*?<\/form>/u.exec(html)
         expect(form).not.toBeNull()
@@ -345,7 +345,7 @@ describe('error pages', () => {
         expect(form?.[0] ?? '').not.toMatch(/<input[^>]*\svalue=/u)
         // The loader of the palette names nothing of a note (issue 122).
         const [shared = '', palette = '', folders = '', ...rest] = scriptsOf(html).slice(1)
-        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('mode-switch')
+        expect(SHARED_SCRIPT.exec(shared)?.[2]).toBe('cta mode-switch')
         expect(palette).toMatch(PALETTE_LOADER)
         expect(folders).toMatch(FOLDERS_LOADER)
         expect(rest).toEqual([])

@@ -183,7 +183,7 @@ describe('the built site in a browser', () => {
     // part of the shared script (issue 232) that the page names.
     test('the gone page sends its view as /410', async () => {
         const shared = /<script defer src="([^"]+)" data-parts="([^"]*)">/u.exec(site.gonePage)
-        expect(shared?.[2]).toBe('gone-view mode-switch')
+        expect(shared?.[2]).toBe('gone-view cta mode-switch')
         const file = join(site.dist ?? '', ...(shared?.[1] ?? '-').split('/'))
         expect(await Bun.file(file).text()).toContain(pageViewScript('gone'))
     })
@@ -216,6 +216,49 @@ describe('the built site in a browser', () => {
             expect(traffic.refused.every((url) => url.startsWith('https://store.example/'))).toBe(
                 true
             )
+            await context.close()
+        },
+        BROWSER_TEST_LIMIT_MS
+    )
+
+    // Issue 201 (business rule 9): a link of the footer to the store sends the
+    // event of today with the position `footer`, on a page with no ad too; the
+    // `page` of a page that is no note is its path.
+    test(
+        'a click on a store link of the footer sends cta_clicked with the position footer',
+        async () => {
+            const traffic = noTraffic()
+            const context = await contextOf(traffic)
+            const page = await context.newPage()
+            const path = recentPath('added', 1)
+            await page.goto(`${ORIGIN}${path}`)
+            expect(await page.locator('[data-ad]').count()).toBe(0)
+            const link = page.locator('footer a[data-cta-position]').first()
+            const href = await link.getAttribute('href')
+            expect(href).toBe('https://www.store.dsebastien.net/product/knowii-community/')
+            await link.click()
+
+            const click = await eventWhere(traffic, (event) => event['n'] === 'cta_clicked')
+            expect(click).toMatchObject({
+                d: TEST_ANALYTICS.siteId,
+                p: { product: 'knowii-community', position: 'footer', slot: '0', page: path, href }
+            })
+            await context.close()
+        },
+        BROWSER_TEST_LIMIT_MS
+    )
+
+    test(
+        'on a note page, the footer names the vault path of the note in its event, as the ad',
+        async () => {
+            const context = await contextOf(noTraffic())
+            const page = await context.newPage()
+            await page.goto(`${ORIGIN}${pathOf(BUDGET_SAMPLE.long)}`)
+            const pages = await page
+                .locator('footer a[data-cta-position]')
+                .evaluateAll((links) => links.map((link) => link.getAttribute('data-cta-page')))
+            expect(pages.length).toBeGreaterThan(0)
+            expect(new Set(pages)).toEqual(new Set([BUDGET_SAMPLE.long]))
             await context.close()
         },
         BROWSER_TEST_LIMIT_MS

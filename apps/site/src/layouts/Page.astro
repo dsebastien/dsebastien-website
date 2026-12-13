@@ -69,6 +69,8 @@ interface Props {
     here?: { folder: string; note: string }
     /** The path of the Markdown form of a note page: the head names it for agents (issue 212). */
     markdown?: string
+    /** On a note page: its vault path, the `page` of the store links of the footer, as of the ad (issue 201). */
+    vaultPath?: string
     /**
      * True on a page that fills the screen to its edges (the graph, issue 52):
      * the viewport covers the safe areas (`viewport-fit=cover`), and the root
@@ -78,7 +80,8 @@ interface Props {
     safeAreas?: boolean
     /**
      * The parts of the shared script that the page runs, besides those of the
-     * frame (the page view and the switch of the mode), issue 232.
+     * frame (the page view, the store links of the footer and the switch of
+     * the mode), issue 232.
      */
     parts?: readonly PagePart[]
 }
@@ -97,6 +100,7 @@ const {
     foldersPage = false,
     here,
     markdown,
+    vaultPath,
     safeAreas = false,
     parts = []
 } = Astro.props
@@ -108,11 +112,15 @@ const views: Readonly<Record<PageViewKind, PagePart>> = {
     'not-found': 'not-found-view',
     'gone': 'gone-view'
 }
+// The footer has links to the store, which send `cta_clicked` (issue 201).
 const pageParts = partsAttribute([
     ...(analytics === undefined ? [] : [views[pageView]]),
     ...parts,
+    'cta',
     'mode-switch'
 ])
+// The `page` of the events of the footer: the vault path of a note, else the path of the page.
+const eventPage = vaultPath ?? path ?? Astro.url.pathname.replace(/\.html$/u, '')
 ---
 
 <!doctype html>
@@ -191,6 +199,6 @@ const pageParts = partsAttribute([
         >
             <slot />
         </main>
-        <Footer />
+        <Footer page={eventPage} />
     </body>
 </html>

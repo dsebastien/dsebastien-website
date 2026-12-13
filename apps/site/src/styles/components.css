@@ -219,6 +219,11 @@
         @apply absolute inset-y-0 left-1/2 w-full min-w-11 -translate-x-1/2 content-[''];
     }
 
+    /* A link of the footer (issue 201): quiet until the pointer is on it, 44 px at least on a touch screen (R95). */
+    .footer-link {
+        @apply text-muted transition-colors hover:text-primary any-pointer-coarse:inline-flex any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11 any-pointer-coarse:items-center;
+    }
+
     /* On a touch screen a chip, a button and a badge that is a link are 44 px at least (issue 91, R95). */
     .chip {
         @apply inline-flex items-center justify-center gap-1 rounded-pill bg-well px-3 py-1 max-w-full text-sm text-primary wrap-anywhere any-pointer-coarse:min-h-11 any-pointer-coarse:min-w-11;

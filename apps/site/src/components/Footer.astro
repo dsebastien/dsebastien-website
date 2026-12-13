@@ -1,12 +1,232 @@
 ---
-import { LICENSE, SITE_NAME } from '../site.ts'
+import {
+    FOLDERS_PATH,
+    GRAPH_PATH,
+    LLMS_PATH,
+    RECENT_PATH,
+    SEARCH_PATH,
+    TAGS_PATH,
+    TYPES_PATH
+} from '@dsebastien-website/resolver'
+import { ctaAttributes, FOOTER_POSITION } from '../ads/cta.ts'
+import { AUTHOR, LICENSE, SITE_NAME } from '../site.ts'
+
+// The footer of every page (issue 201), close to the one of the main site
+// (`ghost-theme-dsebastien`), by the decision of the author on the issue: the
+// name, a tagline and the social accounts of the main site as icons, each
+// with a name; the links of this site (no feed link until the site has
+// feeds); the links of the main footer for the products and the free
+// resources, as they are, with absolute addresses; the main site; then the
+// copyright, the license and the pages of the author. No emoji (business rule
+// 11) and no newsletter form: the bar of the note page stays. A link to the
+// store sends `cta_clicked` with the position `footer` (business rule 9); the
+// other links send nothing, as on the main site. `page` is the property
+// `page` of that event: the vault path of a note, else the path of the page.
+interface Props {
+    page: string
+}
+
+const { page } = Astro.props
+const MAIN = 'https://www.dsebastien.net'
+const STORE = 'https://www.store.dsebastien.net'
+
+interface FooterLink {
+    readonly name: string
+    readonly href: string
+    /** The `product` of `cta_clicked`: a link to the store has one. */
+    readonly product?: string
+}
+
+const groups: readonly { readonly title: string; readonly links: readonly FooterLink[] }[] = [
+    {
+        title: 'This site',
+        links: [
+            { name: 'Search', href: SEARCH_PATH },
+            { name: 'Graph', href: GRAPH_PATH },
+            { name: 'Recently updated', href: RECENT_PATH },
+            { name: 'Tags', href: TAGS_PATH },
+            { name: 'Note types', href: TYPES_PATH },
+            { name: 'Folders', href: FOLDERS_PATH },
+            { name: 'For AI agents', href: LLMS_PATH }
+        ]
+    },
+    {
+        title: 'Products',
+        links: [
+            {
+                name: 'Knowii Community',
+                href: `${STORE}/product/knowii-community/`,
+                product: 'knowii-community'
+            },
+            {
+                name: 'Obsidian Starter Kit',
+                href: `${STORE}/product/obsidian-starter-kit/`,
+                product: 'obsidian-starter-kit'
+            },
+            {
+                name: 'Knowledge Worker Kit',
+                href: `${STORE}/product/knowledge-worker-kit/`,
+                product: 'knowledge-worker-kit'
+            },
+            { name: 'KM for Beginners', href: 'https://knowledge-management-for-beginners.com' },
+            { name: 'Browse All Products', href: STORE, product: 'all-products' },
+            { name: 'Learning Paths for Customers', href: 'https://learn.knowii.net' }
+        ]
+    },
+    {
+        title: 'Free resources',
+        links: [
+            {
+                name: 'Beginner’s Guide to Obsidian',
+                href: `${MAIN}/free-beginners-guide-to-mastering-obsidian/`
+            },
+            {
+                name: 'Knowledge System Checklist',
+                href: `${MAIN}/free-knowledge-management-system-checklist/`
+            },
+            { name: 'PKM Tools Database', href: `${MAIN}/free-pkm-tools-database/` },
+            {
+                name: 'Obsidian Search Cheat Sheet',
+                href: `${MAIN}/free-obsidian-search-cheat-sheet/`
+            },
+            { name: 'Concepts & Frameworks', href: 'https://concepts.dsebastien.net' }
+        ]
+    },
+    {
+        title: 'Sébastien',
+        links: [
+            { name: 'Main site', href: `${MAIN}/` },
+            { name: 'Articles', href: `${MAIN}/blog/` },
+            { name: 'Newsletter', href: `${MAIN}/newsletter/` }
+        ]
+    }
+]
+/** The slot of each link to the store: its rank among them. */
+const slots = new Map(
+    groups
+        .flatMap((group) => group.links)
+        .filter((link) => link.product !== undefined)
+        .map((link, slot) => [link, slot])
+)
+const eventOf = (link: FooterLink): Record<string, string> => {
+    const slot = slots.get(link)
+    return link.product === undefined || slot === undefined
+        ? {}
+        : ctaAttributes(link.product, FOOTER_POSITION, slot, page)
+}
+
+/**
+ * The social accounts of the main site, with the icon of each there: its view
+ * box, its path, and a line in place of a fill for GitHub.
+ */
+const accounts = [
+    {
+        name: 'X',
+        href: 'https://x.com/@dsebastien',
+        view: '0 0 24 24',
+        icon: 'M16.99 0h2.87l-6.27 7.17L21 18.6h-6.01l-4.55-5.93L5.03 18.6H2.17l6.71-7.66L1.76 0h6.16l4.11 5.39L16.99 0zm-1.04 16.74h1.59L6.92 1.9H5.22l10.73 14.84z'
+    },
+    {
+        name: 'Bluesky',
+        href: 'https://bsky.app/profile/dsebastien.net',
+        view: '0 0 600 600',
+        icon: 'm135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.108 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z'
+    },
+    {
+        name: 'YouTube',
+        href: 'https://www.youtube.com/@dsebastien',
+        view: '0 0 24 24',
+        icon: 'M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z'
+    },
+    {
+        name: 'LinkedIn',
+        href: 'https://www.linkedin.com/in/sebastiend',
+        view: '0 0 24 24',
+        icon: 'M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z'
+    },
+    {
+        name: 'GitHub',
+        href: 'https://github.com/dsebastien',
+        view: '0 0 24 24',
+        icon: 'M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22',
+        line: true
+    }
+]
+const year = new Date().getUTCFullYear()
 ---
 
 <footer class='mt-20 border-t border-border bg-well'>
-    <div class='mx-auto max-w-7xl px-4 py-10 text-sm text-muted sm:px-6'>
-        <p>
-            <span class='font-semibold text-primary'>{SITE_NAME}</span>. Text under {LICENSE},
-            unless a note says otherwise.
-        </p>
+    <div class='mx-auto max-w-7xl px-4 py-12 text-sm text-muted sm:px-6'>
+        <div class='grid gap-10 lg:grid-cols-[1fr_2fr]'>
+            <div>
+                <p class='display text-lg text-primary'>{SITE_NAME}</p>
+                <p class='mt-2 max-w-sm'>
+                    The public notes of Sébastien Dubois: knowledge management, Obsidian, AI and
+                    personal organization.
+                </p>
+                <ul class='-ml-3 mt-4 flex gap-1'>
+                    {accounts.map((account) => (
+                        <li>
+                            <a
+                                class='footer-link inline-flex h-11 w-11 items-center justify-center'
+                                href={account.href}
+                                aria-label={account.name}
+                            >
+                                <svg
+                                    class='h-5 w-5'
+                                    viewBox={account.view}
+                                    fill={account.line === true ? 'none' : 'currentColor'}
+                                    stroke={account.line === true ? 'currentColor' : undefined}
+                                    stroke-width={account.line === true ? '2' : undefined}
+                                    stroke-linecap={account.line === true ? 'round' : undefined}
+                                    stroke-linejoin={account.line === true ? 'round' : undefined}
+                                    aria-hidden='true'
+                                >
+                                    <path d={account.icon} />
+                                </svg>
+                            </a>
+                        </li>
+                    ))}
+                </ul>
+            </div>
+            <nav aria-label='Footer' class='grid grid-cols-2 gap-x-8 gap-y-10 md:grid-cols-4'>
+                {groups.map((group) => (
+                    <div>
+                        <h2 class='section-title'>{group.title}</h2>
+                        <ul class='space-y-2'>
+                            {group.links.map((link) => (
+                                <li>
+                                    <a class='footer-link' href={link.href} {...eventOf(link)}>
+                                        {link.name}
+                                    </a>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+            </nav>
+        </div>
+        <div class='mt-12 flex flex-col gap-4 border-t border-border pt-6 md:flex-row md:items-center md:justify-between'>
+            <p>
+                © {year} {AUTHOR}. Text under {LICENSE}, unless a note says otherwise.
+            </p>
+            <ul class='flex gap-6'>
+                <li>
+                    <a class='footer-link' href={`${MAIN}/about/`}>
+                        About
+                    </a>
+                </li>
+                <li>
+                    <a class='footer-link' href={`${MAIN}/now/`}>
+                        Now
+                    </a>
+                </li>
+                <li>
+                    <a class='footer-link' href={`${MAIN}/knowii-affiliate-program/`}>
+                        Affiliates
+                    </a>
+                </li>
+            </ul>
+        </div>
     </div>
 </footer>

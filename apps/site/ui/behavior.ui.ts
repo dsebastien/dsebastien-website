@@ -1109,6 +1109,111 @@ test.describe('the header', () => {
     })
 })
 
+// Issue 201: the footer of every page, close to the one of the main site
+// (the decision of the author on the issue, item by item).
+test.describe('the footer (issue 201)', () => {
+    /** The groups of links, in their order. */
+    const GROUPS = ['This site', 'Products', 'Free resources', 'Sébastien']
+    /** The social accounts of the main site: icons, each with a name. */
+    const ACCOUNTS = ['X', 'Bluesky', 'YouTube', 'LinkedIn', 'GitHub']
+    /** The links of the site itself. No feed link until the site has feeds. */
+    const SITE_LINKS = [
+        ['Search', '/-/search'],
+        ['Graph', '/-/graph'],
+        ['Recently updated', '/-/recent'],
+        ['Tags', '/-/tags'],
+        ['Note types', '/-/types'],
+        ['Folders', '/-/folders'],
+        ['For AI agents', '/llms.txt']
+    ] as const
+    /** The store: its links send `cta_clicked` with the position `footer` (business rule 9). */
+    const STORE = 'https://www.store.dsebastien.net'
+
+    for (const type of [
+        'short',
+        'hub',
+        'home',
+        'notFound'
+    ] as const satisfies readonly PageType[]) {
+        test(`${type}: the groups, the accounts, the store events and the bottom bar, within the screen`, async ({
+            page
+        }, info) => {
+            await openPage(page, type, 'dark')
+            const footer = page.getByRole('contentinfo')
+            await footer.scrollIntoViewIfNeeded()
+            const nav = footer.getByRole('navigation', { name: 'Footer' })
+            await expect(nav.getByRole('heading', { level: 2 })).toHaveText(GROUPS)
+            for (const name of ACCOUNTS) {
+                await expect(footer.getByRole('link', { name, exact: true })).toHaveAttribute(
+                    'href',
+                    /^https:\/\//u
+                )
+            }
+            for (const [name, href] of SITE_LINKS) {
+                await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute(
+                    'href',
+                    href
+                )
+            }
+            // The main site: absolute addresses, also for the links that are relative there.
+            for (const name of [
+                'Main site',
+                'Articles',
+                'Newsletter',
+                'Beginner’s Guide to Obsidian'
+            ]) {
+                await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute(
+                    'href',
+                    /^https:\/\/www\.dsebastien\.net\//u
+                )
+            }
+            for (const name of ['About', 'Now', 'Affiliates']) {
+                await expect(footer.getByRole('link', { name, exact: true })).toHaveAttribute(
+                    'href',
+                    /^https:\/\/www\.dsebastien\.net\//u
+                )
+            }
+            await expect(footer).toContainText(
+                'Sébastien Dubois. Text under CC BY-NC-SA 4.0, unless a note says otherwise.'
+            )
+            // Every link has a name; no emoji (business rule 11).
+            for (const link of await footer.getByRole('link').all()) {
+                expect(
+                    (
+                        await link.evaluate(
+                            (element) => element.getAttribute('aria-label') ?? element.textContent
+                        )
+                    ).trim()
+                ).not.toBe('')
+            }
+            expect(await footer.innerText()).not.toMatch(/\p{Emoji_Presentation}|\u{FE0F}/u)
+            // Only the links to the store carry the event, numbered in their order.
+            const events = footer.locator('a[data-cta-position]')
+            const store = footer.locator(`a[href^="${STORE}"]`)
+            expect(await events.count()).toBe(await store.count())
+            expect(await store.count()).toBeGreaterThan(0)
+            for (const [slot, link] of (await store.all()).entries()) {
+                await expect(link).toHaveAttribute('data-cta-position', 'footer')
+                await expect(link).toHaveAttribute('data-cta-slot', String(slot))
+                await expect(link).toHaveAttribute('data-cta-product', /^[a-z-]+$/u)
+            }
+            // A desktop has the four groups side by side; a phone two by two.
+            const tops = await nav
+                .getByRole('heading')
+                .evaluateAll((headings) =>
+                    headings.map((heading) => Math.round(heading.getBoundingClientRect().top))
+                )
+            if (isDesktop(info.project.name)) expect(new Set(tops).size).toBe(1)
+            else {
+                expect(tops[1]).toBe(tops[0])
+                expect(tops[3]).toBe(tops[2])
+                expect(tops[2] ?? 0).toBeGreaterThan(tops[0] ?? 0)
+            }
+            expect(await outsideTheScreen(page)).toEqual([])
+        })
+    }
+})
+
 test.describe('the keyboard', () => {
     // Safari, and so WebKit, leaves links out of the order of Tab unless the
     // reader turns that setting on: the skip link and the site name are links.
@@ -1152,6 +1257,24 @@ test.describe('the keyboard', () => {
         expect(order.at(-1)).toBe('content')
         expect(order.slice(1, -1).every((place) => place === 'header')).toBe(true)
         expect(order.length).toBeGreaterThan(3)
+    })
+
+    // Issue 201: Tab walks the links of the footer in their order, each with the ring of the focus.
+    test('Tab walks the links of the footer in their order, each with a visible focus', async ({
+        page
+    }) => {
+        await openPage(page, 'home', 'dark')
+        const links = page.locator('body > footer a')
+        const count = await links.count()
+        expect(count).toBeGreaterThan(20)
+        await links.first().focus()
+        for (let index = 1; index < count; index += 1) {
+            await page.keyboard.press('Tab')
+            await expect(links.nth(index)).toBeFocused()
+            expect(
+                await links.nth(index).evaluate((element) => getComputedStyle(element).outlineStyle)
+            ).not.toBe('none')
+        }
     })
 })
 
