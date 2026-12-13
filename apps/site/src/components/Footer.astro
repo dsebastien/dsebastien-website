@@ -9,7 +9,8 @@ import {
     TYPES_PATH
 } from '@dsebastien-website/resolver'
 import { ctaAttributes, FOOTER_POSITION } from '../ads/cta.ts'
-import { AUTHOR, LICENSE, SITE_NAME } from '../site.ts'
+import { MEMBERS_SITE } from '../newsletter/signup.ts'
+import { AUTHOR, LICENSE, SITE_NAME, STORE_CATALOG_URL } from '../site.ts'
 
 // The footer of every page (issue 201), close to the one of the main site
 // (`ghost-theme-dsebastien`), by the decision of the author on the issue: the
@@ -27,8 +28,10 @@ interface Props {
 }
 
 const { page } = Astro.props
-const MAIN = 'https://www.dsebastien.net'
-const STORE = 'https://www.store.dsebastien.net'
+/** The main site: the host of the members API of the newsletter. */
+const MAIN = MEMBERS_SITE
+/** The store: the host of its catalog. */
+const STORE = new URL(STORE_CATALOG_URL).origin
 
 interface FooterLink {
     readonly name: string
@@ -43,7 +46,7 @@ const groups: readonly { readonly title: string; readonly links: readonly Footer
         links: [
             { name: 'Search', href: SEARCH_PATH },
             { name: 'Graph', href: GRAPH_PATH },
-            { name: 'Recently updated', href: RECENT_PATH },
+            { name: 'Recent', href: RECENT_PATH },
             { name: 'Tags', href: TAGS_PATH },
             { name: 'Note types', href: TYPES_PATH },
             { name: 'Folders', href: FOLDERS_PATH },

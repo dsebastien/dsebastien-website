@@ -36,7 +36,11 @@ test.describe('screenshots', () => {
                 }
                 await expect(page).toHaveScreenshot(`${type}-${mode}.png`, {
                     // The photos of a note are noise: a flat box keeps their place and size.
-                    mask: [page.locator('main img, main video')],
+                    // The line of the copyright holds the year of the build (issue 201).
+                    mask: [
+                        page.locator('main img, main video'),
+                        page.locator('body > footer p').filter({ hasText: '©' })
+                    ],
                     maskColor: MASK
                 })
             })

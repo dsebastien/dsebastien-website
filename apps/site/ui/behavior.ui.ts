@@ -1120,7 +1120,7 @@ test.describe('the footer (issue 201)', () => {
     const SITE_LINKS = [
         ['Search', '/-/search'],
         ['Graph', '/-/graph'],
-        ['Recently updated', '/-/recent'],
+        ['Recent', '/-/recent'],
         ['Tags', '/-/tags'],
         ['Note types', '/-/types'],
         ['Folders', '/-/folders'],
@@ -1212,6 +1212,19 @@ test.describe('the footer (issue 201)', () => {
             expect(await outsideTheScreen(page)).toEqual([])
         })
     }
+
+    // Every link of the footer is 44 px at least on a touch screen (R95), as the controls of DES-11.
+    test('on a phone, every link of the footer is 44 px at least', async ({ page }, info) => {
+        test.skip(isDesktop(info.project.name), 'the sizes of a touch screen')
+        await openPage(page, 'home', 'dark')
+        const links = await page.locator('body > footer a').all()
+        expect(links.length).toBeGreaterThan(20)
+        for (const link of links) {
+            const box = await link.boundingBox()
+            expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+            expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+        }
+    })
 })
 
 test.describe('the keyboard', () => {
