@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { BAR_MEDIA, modeScript, modeSwitchScript } from './mode.ts'
 import { APP_BACKGROUND, BAR_COLORS } from './styles/themes/aurora-bar.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // Acceptance criterion of issue 16: an empty Astro and Tailwind site builds.
 // The test runs the build script of the site and reads the files of the output.
@@ -39,8 +40,7 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'build-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
+    const child = startSiteBuild(outDir, {
         stdout: 'ignore',
         stderr: 'ignore'
     })

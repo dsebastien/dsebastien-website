@@ -15,6 +15,7 @@ import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { SEARCH_PATH } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
 import { createWorker, type StaticFiles } from '../worker/worker.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The attachments of a note, from the vault to a served page (issue 35,
 // SEAM-05 of the spec): the tool publishes notes with an image, an image of a
@@ -251,9 +252,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'attachments-page-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'ignore'
     })

@@ -11,6 +11,7 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../../plugin/src/publishing/tool.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The attack review of issue 175 on a built site: a published canvas whose
 // text cards are one embed that cannot show (a chip), and one card whose
@@ -129,9 +130,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'canvas-attack-175-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'ignore'
     })

@@ -17,6 +17,7 @@ import {
 import { canonicalPath, type ResolverMap } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../../plugin/src/publishing/tool.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // Issue 241: the page of a folder note lists, under its text, the published
 // canvases whose file sits directly in its folder, with the switch of the
@@ -109,9 +110,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'folder-canvases-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })

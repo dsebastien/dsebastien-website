@@ -16,6 +16,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The rendering of a note (issue 45), on the corpus of the Markdown forms
 // (issue 26): the tool publishes every new note of the fixture vault, the
@@ -74,9 +75,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'rendering-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })

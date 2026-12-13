@@ -31,6 +31,7 @@ import { FULL_TEXT_BASE, TITLES_FOLDER } from './search/paths.ts'
 import { siteSources } from './search/site-sources.ts'
 import { foldedWords, partFileName, type TitleRow } from './search/titles.ts'
 import { startServer } from '../server/serve.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The search on the built site (issue 51, SRCH-01, SRCH-02, decision R63):
 // the search page, the links and the forms that lead to it, the title index
@@ -200,9 +201,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'search-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'pipe'
     })

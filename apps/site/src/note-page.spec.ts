@@ -22,6 +22,7 @@ import { propertiesScript } from './properties-panel.ts'
 import { noteSheetsScript } from './note-sheets.ts'
 import { oldAnchorScript } from './rendering/anchors.ts'
 import { hashSource } from './page-policy.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The first slice (issue 31), from the content store to a served page: the
 // build makes one page from a published note, and a plain local server serves
@@ -88,9 +89,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'note-page-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'ignore'
     })

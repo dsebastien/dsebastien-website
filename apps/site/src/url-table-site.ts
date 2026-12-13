@@ -1,6 +1,5 @@
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import {
     FIXTURE_NOTE_TYPES,
     copyFixtureVault,
@@ -11,6 +10,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import type { UrlTable, UrlTableNote } from './url-table.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The site of the URL table (issue 43, SEAM-04 of the spec): the publishing
 // tool publishes the notes of the table from a copy of the fixture vault,
@@ -18,8 +18,6 @@ import type { UrlTable, UrlTableNote } from './url-table.ts'
 // the site is built from that content store. The test of the URL table and
 // the command that runs the table on a host (`scripts/url-table.ts`) both
 // build it here, so both check the same site.
-
-const SITE = fileURLToPath(new URL('..', import.meta.url))
 
 /** The built site of the URL table, with the content store that it was built from. */
 export interface BuiltUrlTableSite {
@@ -125,9 +123,8 @@ export async function buildUrlTableSite(
                 `${JSON.stringify(table.redirects, null, 4)}\n`
             )
         }
-        const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-            cwd: SITE,
-            env: { ...process.env, CONTENT_STORE: contentStore },
+        const child = startSiteBuild(outDir, {
+            env: { CONTENT_STORE: contentStore },
             stdout: 'ignore',
             stderr: 'ignore'
         })

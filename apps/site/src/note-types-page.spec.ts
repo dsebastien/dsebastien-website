@@ -24,6 +24,7 @@ import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publis
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { SITE_NAME } from './site.ts'
 import { TYPE_FAMILIES } from './type-labels.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The generated pages on the built site: the note types (issue 49, decision
 // R61) and the home page, the recent pages and the 404 page (issue 50, R62).
@@ -145,9 +146,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'note-types-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'pipe',
         stderr: 'inherit'
     })

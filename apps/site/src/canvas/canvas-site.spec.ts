@@ -18,6 +18,7 @@ import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
 import { createSearch } from '../search/engine.ts'
 import { pagefindEngine } from '../search/full-text.ts'
 import { partFileName, type TitleRow } from '../search/titles.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // A published canvas is found and listed as a page of the site (issue 173,
 // D18, D20, R103): the title index and the full-text index, the sitemaps,
@@ -212,9 +213,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'canvas-site-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'pipe'
     })

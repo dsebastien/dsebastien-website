@@ -29,6 +29,7 @@ import { graphDataFrom, graphPathsOf } from './graph/graph-format.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { brotliSize, FIRST_FOLDERS_BROTLI, withFixedHashes } from './budgets.ts'
 import { pinnedHeadScript } from './folders/pin.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The parts of a note page that come from data (issue 48, PAGE-02 to PAGE-04,
 // R59): the properties panel, the backlinks with the sentence around each
@@ -128,9 +129,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'note-parts-spec-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })

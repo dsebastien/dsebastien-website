@@ -15,6 +15,7 @@ import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../../server/serve.ts'
 import { oversizedPages } from '../budgets.ts'
 import { inlineCodeOf } from '../page-policy.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The embed and the link of a canvas in a note (issue 166, D16), on a built
 // site: the fixture vault, with invented notes and canvases that the test
@@ -166,9 +167,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'canvas-embed-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })

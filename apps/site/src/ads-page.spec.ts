@@ -13,6 +13,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { ctaScript } from './ads/cta.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The ads of the built fixture site (issue 56, SEAM-05): a note about a topic
 // of a product of the recorded store catalog ends with an ad for it (AD-01);
@@ -39,10 +40,8 @@ async function build(
     folder: string,
     catalog: string
 ): Promise<{ exitCode: number; output: string; pages: Map<string, string> }> {
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(folder, 'dist')], {
-        cwd: SITE,
+    const child = startSiteBuild(join(folder, 'dist'), {
         env: {
-            ...process.env,
             CONTENT_STORE: contentStore,
             STORE_CATALOG: catalog,
             STORE_CATALOG_COPY: join(folder, 'store-catalog.json')

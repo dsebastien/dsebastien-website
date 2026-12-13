@@ -12,6 +12,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../../plugin/src/publishing/tool.ts'
 import { createWorker, type StaticFiles } from '../../worker/worker.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The attack review of issue 165 on a built site: one published canvas with a
 // hostile stale cleaned canvas, one unpublished canvas, and notes that the
@@ -133,9 +134,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'canvas-attack-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'ignore'
     })

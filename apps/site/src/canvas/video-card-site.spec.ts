@@ -23,6 +23,7 @@ import { checkNotePage } from '../budgets.ts'
 import { SAMPLE_VIDEO_TITLE, writePreviewSample } from '../link-previews/preview-sample.ts'
 import { videoPlayerScript } from '../link-previews/player.ts'
 import { playerAddress } from '../link-previews/video.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The video card of a link card of a video on a built site (issue 169, D24,
 // CARD-09, point 15 of "The build" of the canonical form): the fixture
@@ -64,10 +65,8 @@ beforeAll(async () => {
     outDir = await mkdtemp(join(parent, 'video-card-spec-'))
     const cache = join(outDir, 'previews')
     await writePreviewSample(cache)
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(outDir, 'dist')], {
-        cwd: SITE,
+    const child = startSiteBuild(join(outDir, 'dist'), {
         env: {
-            ...process.env,
             CONTENT_STORE: contentStore,
             LINK_PREVIEWS: 'cache',
             LINK_PREVIEWS_CACHE: cache

@@ -19,6 +19,7 @@ import { SITE_CHECKS_MODE } from './site-checks.ts'
 import { testCacheFolder } from './test-cache.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { partFileName, type TitleRow } from './search/titles.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // A takedown on the built site (issue 38, TEST-16, PUB-82, PUB-83, URL-27,
 // URL-28): the tool publishes the fixture vault but one note, and the site is
@@ -97,9 +98,9 @@ async function build(
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     const dir = await mkdtemp(join(cache, `takedown-spec-${name}-`))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', dir], {
-        cwd: SITE,
-        env: { ...environment, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(dir, {
+        base: environment,
+        env: { CONTENT_STORE: contentStore },
         stdout: 'pipe',
         stderr: 'inherit'
     })

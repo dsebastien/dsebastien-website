@@ -9,6 +9,7 @@ import {
     takeLock
 } from './content-sync-lock.ts'
 import { TEST_CACHE_VARIABLE } from './test-cache.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // Builds of the site that tests start at the same time (`bun run test` runs
 // the spec files in several processes). Each process has its own cache of
@@ -60,9 +61,8 @@ async function build(name: string, token: string): Promise<Result> {
     if (folder === undefined) throw new Error('no folder')
     const cache = join(SITE, 'node_modules', `.astro-${String(process.pid)}-${name}`)
     caches.push(cache)
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(folder, name)], {
-        cwd: SITE,
-        env: { ...process.env, [TEST_CACHE_VARIABLE]: cache, [SYNC_TOKEN_VARIABLE]: token },
+    const child = startSiteBuild(join(folder, name), {
+        env: { [TEST_CACHE_VARIABLE]: cache, [SYNC_TOKEN_VARIABLE]: token },
         stdout: 'pipe',
         stderr: 'pipe'
     })

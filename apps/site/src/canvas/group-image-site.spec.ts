@@ -18,6 +18,7 @@ import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/d
 import { plan, publish } from '../../../plugin/src/publishing/tool.ts'
 import { writeReleaseVariants } from '../../worker/image-variants.ts'
 import { startServer, type Server } from '../../server/serve.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The image behind a group and the images of the cards on a built site
 // (issue 179, D10, D8): the fixture canvas `Shade map.canvas` has an image
@@ -124,9 +125,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'group-image-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(outDir, 'dist')], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(join(outDir, 'dist'), {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })

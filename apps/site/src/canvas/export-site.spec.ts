@@ -18,6 +18,7 @@ import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/d
 import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../../server/serve.ts'
 import { pngLimits, pngSize } from './export-rules.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The pictures of a canvas on a built site, in Chrome (issue 170, D29, point
 // 12 of "The build" of the canonical form), as a reviewer attacks them: the
@@ -197,9 +198,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'canvas-export-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(outDir, 'dist')], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(join(outDir, 'dist'), {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })

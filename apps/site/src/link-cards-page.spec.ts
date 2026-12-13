@@ -19,6 +19,7 @@ import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
 import { SAMPLE_VIDEO_TITLE, writePreviewSample } from './link-previews/preview-sample.ts'
 import { playerAddress } from './link-previews/video.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The link cards with their previews on the built site (issue 86, CARD-03,
 // CARD-06, CARD-07, CARD-09): the cache of the preview sample, made with a fake web, a
@@ -64,10 +65,8 @@ beforeAll(async () => {
     const cache = join(outDir, 'previews')
     await writePreviewSample(cache)
     const dist = join(outDir, 'dist')
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', dist], {
-        cwd: SITE,
+    const child = startSiteBuild(dist, {
         env: {
-            ...process.env,
             CONTENT_STORE: contentStore,
             LINK_PREVIEWS: 'cache',
             LINK_PREVIEWS_CACHE: cache

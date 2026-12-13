@@ -10,6 +10,7 @@ import {
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // The site of the attack review of issue 166 (the embed and the link of a
 // canvas in a note): the fixture vault with invented notes and canvases
@@ -304,9 +305,8 @@ export async function buildEmbedAttackSite(
     const manifest = join(contentStore, 'manifest')
     await writeFile(join(manifest, `${SHADOW_ID}.json`), entry(SHADOW_ID, SHADOW, 'published'))
     await writeFile(join(manifest, `${REMOVED_ID}.json`), entry(REMOVED_ID, REMOVED, 'unpublished'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(outDir, {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'ignore'
     })

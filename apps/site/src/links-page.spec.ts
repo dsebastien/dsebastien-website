@@ -14,6 +14,7 @@ import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/devi
 import type { Selection } from '../../plugin/src/publishing/plan.ts'
 import { plan, publish, type PublicationReport } from '../../plugin/src/publishing/tool.ts'
 import { startServer } from '../server/serve.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The links between notes, from the vault to a served page (issue 34): TEST-13
 // and TEST-18 of the spec, through the tool, the build and the plain server.
@@ -86,9 +87,8 @@ async function build(contentStore: string): Promise<Build> {
     await mkdir(cache, { recursive: true })
     const outDir = await mkdtemp(join(cache, 'links-page-spec-'))
     try {
-        const child = Bun.spawn(['bun', 'run', 'build', '--outDir', outDir], {
-            cwd: SITE,
-            env: { ...process.env, CONTENT_STORE: contentStore },
+        const child = startSiteBuild(outDir, {
+            env: { CONTENT_STORE: contentStore },
             stdout: 'ignore',
             stderr: 'ignore'
         })

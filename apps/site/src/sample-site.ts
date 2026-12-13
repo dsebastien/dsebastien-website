@@ -20,6 +20,7 @@ import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/devi
 import { plan, publish, status, unpublish } from '../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../server/serve.ts'
 import { processRuns, takeLock } from './content-sync-lock.ts'
+import { startSiteBuild } from './test-build.ts'
 
 // The built fixture site with the budget sample, shared by the browser specs
 // that only read it (the mobile rules, the wide right rail): every new note
@@ -115,15 +116,8 @@ async function build(site: string): Promise<number> {
         } as const
         await publish(device, planned.id, run)
         await unpublish(device, [GONE_NOTE], run)
-        const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(site, 'dist')], {
-            cwd: SITE,
+        const child = startSiteBuild(join(site, 'dist'), {
             env: {
-                ...process.env,
-                // `bun test` sets NODE_ENV to `test`, and the build inherits it. For
-                // this fixture, the two values gave the same site, byte for byte (the
-                // two output folders compared), and `test` took three times as long
-                // (35 s against 10 s alone on Windows). A deploy builds with `production`.
-                NODE_ENV: 'production',
                 CONTENT_STORE: contentStore,
                 STORE_CATALOG: FIXTURE_STORE_CATALOG,
                 STORE_CATALOG_COPY: join(site, 'store-catalog.json')
