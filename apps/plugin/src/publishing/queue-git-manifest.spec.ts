@@ -11,7 +11,7 @@ import {
     NOTE_ID,
     setUp,
     makeTemplates,
-    publishNotes
+    setUpPublished
 } from './queue-test-setup.ts'
 
 // The publication queue (issue 33) on real git (`makeTestStores()`, issue 247):
@@ -20,7 +20,12 @@ import {
 // the status. The other cases of git are in `queue-git.spec.ts`; the set-up is in
 // `queue-test-setup.ts`.
 
-beforeAll(makeTemplates, 60_000)
+// The templates, with the one of a published note, before the first test.
+beforeAll(async () => {
+    await makeTemplates()
+    await using stores = await makeTestStores()
+    await setUpPublished(stores)
+}, 60_000)
 
 describe('manifest in a form that only one reader of JSON would take', () => {
     test.skipIf(process.platform === 'win32')(
@@ -80,8 +85,7 @@ describe('manifest in a form that only one reader of JSON would take', () => {
     // does not show, and a configuration that is missing.
     test('a file of the manifest or the configuration that is missing from the copy stops the status', async () => {
         await using stores = await makeTestStores()
-        const setup = await setUp(stores)
-        await publishNotes(setup, { include: [NOTE] })
+        const setup = await setUpPublished(stores)
         await git(setup.copy, 'update-index', '--skip-worktree', `manifest/${NOTE_ID}.json`)
         await rm(join(setup.copy, 'manifest'), { recursive: true })
         expect(await git(setup.copy, 'status', '--porcelain')).toBe('')
@@ -103,8 +107,7 @@ describe('manifest in a form that only one reader of JSON would take', () => {
     // that differs from the commit only in its line ends is the same file.
     test('a copy that converts line ends is the copy of its last commit', async () => {
         await using stores = await makeTestStores()
-        const setup = await setUp(stores)
-        await publishNotes(setup, { include: [NOTE] })
+        const setup = await setUpPublished(stores)
         await git(setup.copy, 'config', 'core.autocrlf', 'true')
         await rm(join(setup.copy, 'manifest'), { recursive: true })
         await rm(join(setup.copy, 'configuration.json'))
@@ -219,8 +222,7 @@ describe('manifest in a form that only one reader of JSON would take', () => {
         'a copy that differs from its last commit stops the status: %s',
         async (_name, change) => {
             await using stores = await makeTestStores()
-            const setup = await setUp(stores)
-            await publishNotes(setup, { include: [NOTE] })
+            const setup = await setUpPublished(stores)
             await writeFile(
                 join(setup.vault, NOTE),
                 '---\npublish_ignore: true\n---\nA text that must never go out\n'
@@ -266,10 +268,17 @@ describe('manifest in a form that only one reader of JSON would take', () => {
         await using stores = await makeTestStores()
         const setup = await setUp(stores)
         const other = join(stores.root, 'other')
-        await git(stores.root, 'clone', '--quiet', stores.contentStore, other)
-        await git(other, 'config', 'user.name', 'Test')
-        await git(other, 'config', 'user.email', 'test@example.invalid')
-        await git(other, 'config', 'commit.gpgsign', 'false')
+        // The settings of the clone with it: one git process, not four.
+        await git(
+            stores.root,
+            'clone',
+            '--quiet',
+            '--config=user.name=Test',
+            '--config=user.email=test@example.invalid',
+            '--config=commit.gpgsign=false',
+            stores.contentStore,
+            other
+        )
         await pushToStore(other, { 'manifest/a.json': '{}\n' })
         await writeFile(
             join(setup.copy, 'configuration.json'),

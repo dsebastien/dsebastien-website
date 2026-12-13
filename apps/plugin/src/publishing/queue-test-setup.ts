@@ -3,6 +3,7 @@ import { mkdir, readdir, rm, truncate, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+    changedSetUp,
     copyFixtureVault,
     crashingStore,
     type CrashPoint,
@@ -621,6 +622,33 @@ export async function setUp(stores: TestStores): Promise<Setup> {
 export async function makeTemplates(): Promise<void> {
     await using stores = await makeTestStores()
     await setUp(stores)
+}
+
+/**
+ * `setUp()`, then the publication of NOTE (`publishNotes()`). On git, the
+ * plan and the publication run one time per test file (`changedSetUp()`): in
+ * a test, they were about 50 git processes of the 66 of a test of
+ * `queue-git-manifest.spec.ts` (1.5 s alone on Windows, more than 5 s on the
+ * loaded machine of a whole run).
+ */
+export async function setUpPublished(stores: TestStores): Promise<Setup> {
+    const { vault, copy } = await changedSetUp(
+        stores,
+        'published-note',
+        async (vault, copy, attachmentStorage) => {
+            const device = testDevice({ vault, contentStore: copy, attachmentStorage })
+            await publishNotes({ vault, copy, device }, { include: [NOTE] })
+        }
+    )
+    return {
+        vault,
+        copy,
+        device: testDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+    }
 }
 
 export async function publishNotes(setup: Setup, selection: Selection, run: Run = RUN) {

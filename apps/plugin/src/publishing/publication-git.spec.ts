@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -19,6 +19,7 @@ import {
     IGNORED_NOTE,
     NOTE_TEXT,
     setUp,
+    setUpPublished,
     git,
     exists,
     picture
@@ -30,6 +31,14 @@ import {
 // skips, a copy with no commit, and folders that are no copy of the content
 // store. The other cases are in `publication.spec.ts`, on the content store in
 // memory; the set-up is in `publication-test-setup.ts`.
+
+// The templates of the set-up (`makeFromTemplate()`), with the one of a
+// published note, before the first test: else the first test that needs one
+// makes it, within its own time limit.
+beforeAll(async () => {
+    await using stores = await makeTestStores()
+    await setUpPublished(stores)
+}, 60_000)
 
 // The guards never open by accident (business rules 2 to 4). Each case here
 // was a way around a guard before it was closed.
@@ -348,8 +357,7 @@ describe('failure cases after the first review', () => {
     // removal would stage nothing.
     test('a cleaned note that git skips stops the run', async () => {
         await using stores = await makeTestStores()
-        const setup = await setUp(stores)
-        await publish(setup.device, (await plan(setup.device, { include: [NOTE] })).id, RUN)
+        const setup = await setUpPublished(stores)
         await git('-C', setup.copy, 'update-index', '--skip-worktree', '--', `notes/${NOTE}`)
         await rm(join(setup.copy, 'notes', NOTE))
 
@@ -389,10 +397,16 @@ describe('a run journal with no head, which an older build left', () => {
     /** A copy of an empty content store, where a run wrote its files and its journal. */
     async function stoppedFirstRun(stores: TestStores, commit: boolean): Promise<string> {
         const copy = join(stores.root, 'first')
-        await git('clone', '--quiet', stores.contentStore, copy)
-        await git('-C', copy, 'config', 'user.name', 'Test')
-        await git('-C', copy, 'config', 'user.email', 'test@example.invalid')
-        await git('-C', copy, 'config', 'commit.gpgsign', 'false')
+        // The settings of the copy with its clone: one git process, not four.
+        await git(
+            'clone',
+            '--quiet',
+            '--config=user.name=Test',
+            '--config=user.email=test@example.invalid',
+            '--config=commit.gpgsign=false',
+            stores.contentStore,
+            copy
+        )
         await git('-C', copy, 'checkout', '--quiet', '-B', 'main')
         for (const path of FILES) {
             await mkdir(join(copy, path, '..'), { recursive: true })

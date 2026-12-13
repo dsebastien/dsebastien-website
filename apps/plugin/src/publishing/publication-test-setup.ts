@@ -2,6 +2,7 @@ import { expect } from 'bun:test'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+    changedSetUp,
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
@@ -11,6 +12,7 @@ import {
     type TestStores
 } from '@dsebastien-website/testing'
 import type { Device, Vault } from './ports.ts'
+import { plan, publish } from './tool.ts'
 
 // The set-up of the tests of a publication (issue 31), shared by
 // `publication.spec.ts` (on the content store in memory, issue 247) and
@@ -124,6 +126,33 @@ export interface Setup {
 export async function setUp(stores: TestStores): Promise<Setup> {
     const vault = await copyFixtureVault(stores)
     const copy = await makeContentStoreCopy(stores)
+    return {
+        stores,
+        vault,
+        copy,
+        device: testDevice({
+            vault,
+            contentStore: copy,
+            attachmentStorage: stores.attachmentStorage
+        })
+    }
+}
+
+/**
+ * `setUp()`, then the publication of NOTE. On git, the plan and the
+ * publication run one time per test file (`changedSetUp()`): in a test, they
+ * were about 50 git processes (1.5 s alone on Windows, more than 5 s on the
+ * loaded machine of a whole run).
+ */
+export async function setUpPublished(stores: TestStores): Promise<Setup> {
+    const { vault, copy } = await changedSetUp(
+        stores,
+        'published-note',
+        async (vault, copy, attachmentStorage) => {
+            const device = testDevice({ vault, contentStore: copy, attachmentStorage })
+            await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+        }
+    )
     return {
         stores,
         vault,

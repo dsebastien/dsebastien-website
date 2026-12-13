@@ -22,6 +22,7 @@ export {
 export {
     ageVault,
     anotherDevicePushesFirst,
+    changedSetUp,
     commitSealed,
     copyFixtureVault,
     makeContentStoreCopy,

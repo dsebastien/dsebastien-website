@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, utimes, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import {
     parseTreeListing,
     sealedFiles,
@@ -179,7 +179,10 @@ export async function commitSealed(
  * Copies the fixture vault into the folder of the test and returns the path
  * of the copy. A test never writes into the fixture vault itself.
  */
-export async function copyFixtureVault(stores: TestStores, name = 'vault'): Promise<string> {
+export async function copyFixtureVault(
+    stores: Pick<TestStores, 'root'>,
+    name = 'vault'
+): Promise<string> {
     const vault = join(stores.root, name)
     await copyFolder(FIXTURE_VAULT, vault)
     return vault
@@ -192,10 +195,44 @@ export async function copyFixtureVault(stores: TestStores, name = 'vault'): Prom
  * the configuration of the tool lives in the content store (GATE-04). It is
  * sealed with the key of the tests (R104).
  */
-export async function makeContentStoreCopy(stores: TestStores, name = 'copy'): Promise<string> {
+export async function makeContentStoreCopy(
+    stores: Pick<TestStores, 'root' | 'contentStore'>,
+    name = 'copy'
+): Promise<string> {
     const copy = join(stores.root, name)
     await makeFromTemplate(stores, copy, 'first-commit', makeFirstCommit)
     return copy
+}
+
+/**
+ * Makes the vault (`copyFixtureVault()`) and the copy of the content store
+ * (`makeContentStoreCopy()`) of a test, both in the state that `change`
+ * gives them, for example after a publication. On git, `change` runs one
+ * time per test file and name, on a template (`makeFromTemplate()`), and each
+ * test copies the vault, the copy, the content store and the attachment
+ * storage: far fewer git processes than a plan and a publication per test.
+ */
+export async function changedSetUp(
+    stores: TestStores,
+    name: string,
+    change: (vault: string, copy: string, attachmentStorage: string) => Promise<void>
+): Promise<{ readonly vault: string; readonly copy: string }> {
+    const copy = join(stores.root, 'copy')
+    const storage = relative(stores.root, stores.attachmentStorage)
+    await makeFromTemplate(
+        stores,
+        copy,
+        name,
+        async (template, made) => {
+            const vault = await copyFixtureVault(template)
+            await makeContentStoreCopy(template)
+            const attachmentStorage = join(template.root, storage)
+            await mkdir(attachmentStorage, { recursive: true })
+            await change(vault, made, attachmentStorage)
+        },
+        ['vault', storage]
+    )
+    return { vault: join(stores.root, 'vault'), copy }
 }
 
 /** True when the content store of git has no branch yet: as `makeTestStores()` makes it. */
@@ -226,7 +263,7 @@ async function withoutGitLocks(folder: string): Promise<void> {
 /** The templates of `makeFromTemplate()` of this test file, by name. */
 const templates = new Map<
     string,
-    Promise<{ readonly contentStore: string; readonly copy: string }>
+    Promise<{ readonly root: string; readonly contentStore: string; readonly copy: string }>
 >()
 
 /**
@@ -235,14 +272,17 @@ const templates = new Map<
  * file on a store of its own (the template), and each test copies the result,
  * which is faster than the git commands of `make`: the objects and the
  * branches of the template are added to the store, whose files stay as they
- * are (nothing is removed), and the copy gets its own origin. Else (a store
- * in memory, or one with a commit) `make` runs on the stores of the test.
+ * are (nothing is removed), and the copy gets its own origin. The `folders`
+ * that `make` writes next to the copy (names under the root, as the vault)
+ * are copied too. Else (a store in memory, or one with a commit) `make` runs
+ * on the stores of the test.
  */
 export async function makeFromTemplate(
     stores: Pick<TestStores, 'root' | 'contentStore'>,
     copy: string,
     name: string,
-    make: (stores: Pick<TestStores, 'root' | 'contentStore'>, copy: string) => Promise<void>
+    make: (stores: Pick<TestStores, 'root' | 'contentStore'>, copy: string) => Promise<void>,
+    folders: readonly string[] = []
 ): Promise<void> {
     if (
         memoryRemoteAt(stores.contentStore) !== undefined ||
@@ -263,11 +303,11 @@ export async function makeFromTemplate(
             // Git can run its upkeep in the background after a commit or a
             // push (`git maintenance run --auto`): copy no folder while it holds a lock.
             await withoutGitLocks(root)
-            return { contentStore, copy: made }
+            return { root, contentStore, copy: made }
         })()
         templates.set(name, template)
     }
-    let made: { readonly contentStore: string; readonly copy: string }
+    let made: { readonly root: string; readonly contentStore: string; readonly copy: string }
     try {
         made = await template
     } catch (error) {
@@ -276,6 +316,9 @@ export async function makeFromTemplate(
     }
     await copyFolder(made.contentStore, stores.contentStore, { keepExisting: true })
     await copyFolder(made.copy, copy)
+    for (const folder of folders) {
+        await copyFolder(join(made.root, folder), join(stores.root, folder))
+    }
     await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
 }
 
