@@ -4237,9 +4237,14 @@ async function scansOfOneRead(
             ...(records === undefined ? {} : { records })
         })
     }
+    // One set of records for every note that `facts` takes: a set copies the
+    // records of the whole vault, so a set for each note grew with the square
+    // of the notes (issue 250).
+    let factRecords: Promise<CheckRecords | undefined> | undefined
     const facts = async (path: string): Promise<NoteFacts | undefined> => {
         if (!isCanvasFile(path)) {
-            return await noteFactsAt(vault, path, fingerprintIgnored, await recordsOf())
+            factRecords ??= recordsOf()
+            return await noteFactsAt(vault, path, fingerprintIgnored, await factRecords)
         }
         // A canvas has no file record: its text comes from its bytes, which
         // the vault of a change gives from the index of facts (issue 220).
