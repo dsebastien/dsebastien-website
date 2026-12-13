@@ -451,32 +451,16 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
         expect(center.state.queue?.new.some((path) => path.startsWith(`${LOCKED}/`))).toBe(true)
     }, 180_000)
 
-    test('the review of an allow takes the records of the index of facts once per scan, not once per note (issue 250)', async () => {
+    test('the review of an allow names what the folder opens from the facts of the index, with one set of records for every note (issue 250)', async () => {
         await using stores = await makeMemoryStores()
-        // Each set of records of the index starts at the time of the file
-        // clock, which writes a file into the copy: one ask is one set.
-        const clock = { asks: 0 }
+        const use: DiskUse = { reads: [], stats: [], lists: [] }
         const tree: { now?: FileTree } = {}
         const setup = await setUp(
             stores,
             true,
             undefined,
             undefined,
-            (device) => {
-                const raced = withTestRacyMargin(device)
-                const fileClock = raced.local.fileClock?.bind(raced.local)
-                if (fileClock === undefined) throw new Error('no file clock')
-                return {
-                    ...raced,
-                    local: {
-                        ...raced.local,
-                        fileClock: async () => {
-                            clock.asks += 1
-                            return await fileClock()
-                        }
-                    }
-                }
-            },
+            (device) => ({ ...withTestRacyMargin(device), vault: usingDisk(device.vault, use) }),
             {
                 files: {
                     stat: (path) => tree.now?.stat(path),
@@ -486,27 +470,33 @@ describe('a change of the settings with no scan of the vault (issue 220)', () =>
         )
         const { vault, center } = setup
         await plant(vault)
+        // A published note and a candidate outside the folder, both linking to a file of it.
+        const shed = `${ORCHARD}/Shed.md`
+        const gate = `${ORCHARD}/Gate.md`
+        await writeFile(join(vault, rowOf(1), 'Ledger.txt'), 'An invented ledger\n')
+        await writeFile(join(vault, shed), '# Shed\n\nThe ledger: [[Ledger.txt]]\n')
+        await writeFile(join(vault, gate), '# Gate\n\nThe ledger: [[Ledger.txt]]\n')
         await center.check()
         const published = [treeAt(1, 1), treeAt(1, 2)]
-        for (const path of published) {
+        for (const path of [...published, shed]) {
             center.choose((queue, choices) => toggleRow(queue, choices, path))
         }
         await center.publish()
         await agedCheck(setup)
         tree.now = await treeOf(vault)
         const deny = await center.reviewSetting({ action: 'deny', path: rowOf(1) })
+        expect(deny).toMatchObject({ removes: published, affects: [shed] })
         if (deny === undefined) throw new Error(center.state.error)
         await center.changeSetting(deny)
         expect(center.state.error).toBeUndefined()
-        clock.asks = 0
+        use.reads.length = 0
 
         const allow = await center.reviewSetting({ action: 'allow', path: rowOf(1) })
 
-        expect(allow).toMatchObject({ inside: published, opens: [], linkingCandidates: [] })
-        // The candidates outside the folder are more than a thousand notes:
-        // a set of records for each of them took minutes on a full vault.
+        expect(allow).toMatchObject({ inside: published, opens: [shed], linkingCandidates: [gate] })
+        // Every note, the more than a thousand candidates too, comes from the index: none is read.
         expect(center.state.queue?.new.length).toBeGreaterThan(1_000)
-        expect(clock.asks).toBeLessThanOrEqual(8)
+        expect(use.reads).toEqual([])
     }, 180_000)
 
     test('the lists follow the change at once, with no check of the vault after it', async () => {

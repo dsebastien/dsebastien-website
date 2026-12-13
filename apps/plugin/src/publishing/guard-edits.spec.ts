@@ -889,6 +889,37 @@ describe('the settings of the content store, from the publication center (R114)'
         expect((await guards(device)).denyList).toEqual([])
     }, 60_000)
 
+    test('the review of an allow makes as many sets of records with 5 or 25 candidate notes: one per scan and one for the facts, never one per note (issue 250)', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, device } = await setUp(stores)
+        // Each call of the option makes a set: a copy of the records of the
+        // whole vault (the index of facts of the plugin gives them).
+        const sets = { made: 0 }
+        const records = (): Promise<undefined> => {
+            sets.made += 1
+            return Promise.resolve(undefined)
+        }
+        const setsOfReview = async (candidates: number): Promise<number> => {
+            for (let note = 1; note <= candidates; note += 1) {
+                await writeFile(join(vault, 'Notes', `Field ${String(note)}.md`), 'A field\n')
+            }
+            sets.made = 0
+            const review = await reviewStoreSetting(
+                device,
+                { action: 'allow', path: 'Locked' },
+                { records }
+            )
+            expect(review).toMatchObject({ opens: [], linkingCandidates: [] })
+            return sets.made
+        }
+
+        const few = await setsOfReview(5)
+        const many = await setsOfReview(25)
+
+        expect(few).toBeGreaterThan(0)
+        expect(many).toBe(few)
+    }, 60_000)
+
     test('the review refuses what the edit refuses', async () => {
         await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)
