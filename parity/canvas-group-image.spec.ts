@@ -218,8 +218,7 @@ async function sequence(tool: Tool): Promise<Snapshot[]> {
 
 describe('parity of the image behind a group (issue 179)', () => {
     test('both implementations write the same bytes and keep the same keys after each run', async () => {
-        const ts = await sequence(viaTypeScript)
-        const rs = await sequence(viaRust)
+        const [ts, rs] = await Promise.all([sequence(viaTypeScript), sequence(viaRust)])
 
         expect(rs.length).toBe(ts.length)
         for (const [index, one] of ts.entries()) {

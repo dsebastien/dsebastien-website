@@ -90,8 +90,10 @@ describe('parity of a canvas', () => {
     }
 
     test('both implementations publish, update and remove a canvas in the same way', async () => {
-        const fromTypeScript = await story(typescriptTool)
-        const fromRust = await story(rustTool)
+        const [fromTypeScript, fromRust] = await Promise.all([
+            story(typescriptTool),
+            story(rustTool)
+        ])
 
         expect(fromRust.length).toBe(fromTypeScript.length)
         for (const [index, step] of fromTypeScript.entries()) {

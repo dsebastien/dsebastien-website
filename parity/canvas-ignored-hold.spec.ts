@@ -11,7 +11,7 @@ setDefaultTimeout(600_000)
 
 beforeAll(buildProgram, 600_000)
 
-describe('parity of the hold of an unignored canvas (issue 164)', () => {
+describe.concurrent('parity of the hold of an unignored canvas (issue 164)', () => {
     test('a plan without paths holds the edit of a canvas taken off the list, until the author names it', async () => {
         const PRIVATE = 'Private words of the shed'
         const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${CARD_BOX}}],"edges":[]}`

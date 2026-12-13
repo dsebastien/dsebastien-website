@@ -202,10 +202,12 @@ async function outcomeOf(toolOf: (vault: string, copy: string) => Tool): Promise
     }
 }
 
-describe('parity of the edits of the guards', () => {
+describe.concurrent('parity of the edits of the guards', () => {
     test('both implementations write the same events, files, queue, plan and guards', async () => {
-        const fromTypeScript = await outcomeOf(typescriptTool)
-        const fromRust = await outcomeOf(rustTool)
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcomeOf(typescriptTool),
+            outcomeOf(rustTool)
+        ])
 
         expect(fromRust).toEqual(fromTypeScript)
         // What the edits did, so that two implementations that agree on a wrong
@@ -264,8 +266,10 @@ describe('parity of the edits of the guards', () => {
                 guards: await tool.guards()
             }
         }
-        const fromTypeScript = await outcome(typescriptTool)
-        const fromRust = await outcome(rustTool)
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcome(typescriptTool),
+            outcome(rustTool)
+        ])
 
         expect(fromRust).toEqual(fromTypeScript)
         expect(JSON.parse(fromTypeScript.event)).toMatchObject({
@@ -304,8 +308,10 @@ describe('parity of the edits of the guards', () => {
                 guards: await tool.guards()
             }
         }
-        const fromTypeScript = await outcome(typescriptTool)
-        const fromRust = await outcome(rustTool)
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcome(typescriptTool),
+            outcome(rustTool)
+        ])
 
         expect(fromRust).toEqual(fromTypeScript)
         const { edit } = JSON.parse(fromTypeScript.event) as {
@@ -320,7 +326,7 @@ describe('parity of the edits of the guards', () => {
 // R114: the edits of the noindex folders. Both implementations apply them
 // from the command line, refuse the same ones, and write the same events and
 // the same configuration.json and edits.json.
-describe('parity of the edits of the noindex folders (R114)', () => {
+describe.concurrent('parity of the edits of the noindex folders (R114)', () => {
     const NOINDEX_EDITS: readonly {
         action: EditAction
         path: string
@@ -373,8 +379,10 @@ describe('parity of the edits of the noindex folders (R114)', () => {
                 }
             }
         }
-        const fromTypeScript = await outcome(typescriptTool)
-        const fromRust = await outcome(rustTool)
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcome(typescriptTool),
+            outcome(rustTool)
+        ])
 
         expect(fromRust).toEqual(fromTypeScript)
         const states = fromTypeScript.events.map((event) =>
@@ -432,7 +440,7 @@ async function writeConfiguration(copy: string, text: string): Promise<void> {
 // R103: the list `noindexFolders` is for the site build. Both implementations
 // accept it, keep it when they write the configuration, and refuse a wrong
 // list with the same message.
-describe('parity of the noindex folders of the configuration', () => {
+describe.concurrent('parity of the noindex folders of the configuration', () => {
     test('both keep the list through a deny, and refuse a wrong list the same way', async () => {
         const outcome = async (
             toolOf: (vault: string, copy: string) => Tool,
@@ -454,24 +462,26 @@ describe('parity of the noindex folders of the configuration', () => {
             )
             return { event, configuration, refused: await refusalOf(vault, copy) }
         }
-        const fromTypeScript = await outcome(typescriptTool, async (vault, copy) => {
-            try {
-                await typescriptTool(vault, copy).guards()
-                return 'accepted'
-            } catch (error) {
-                return error instanceof Error ? error.message : ''
-            }
-        })
-        const fromRust = await outcome(rustTool, async (vault, copy) => {
-            const result = await runRustProgram(program, [
-                'guards',
-                '--vault',
-                vault,
-                '--content-store',
-                copy
-            ])
-            return result.exitCode === 0 ? 'accepted' : result.stderr
-        })
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcome(typescriptTool, async (vault, copy) => {
+                try {
+                    await typescriptTool(vault, copy).guards()
+                    return 'accepted'
+                } catch (error) {
+                    return error instanceof Error ? error.message : ''
+                }
+            }),
+            outcome(rustTool, async (vault, copy) => {
+                const result = await runRustProgram(program, [
+                    'guards',
+                    '--vault',
+                    vault,
+                    '--content-store',
+                    copy
+                ])
+                return result.exitCode === 0 ? 'accepted' : result.stderr
+            })
+        ])
 
         expect(fromRust.event).toBe(fromTypeScript.event)
         expect(fromRust.configuration).toBe(fromTypeScript.configuration)
@@ -565,7 +575,7 @@ async function agentEdit(
 // R114, review of issue 136: the edits of the noindex folders in the cases
 // that the review named. Each side runs on its own stores; the outcomes must
 // be the same bytes.
-describe('parity of the noindex folders in the cases of the review (R114)', () => {
+describe.concurrent('parity of the noindex folders in the cases of the review (R114)', () => {
     const BASE = { denyList: ['80 Templates', '90 Locked Shed'] }
 
     async function compare(
@@ -584,8 +594,10 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
                 await readFile(join(copy, 'edits.json'), 'utf8').catch(() => 'no edits.json')
             ]
         }
-        const fromTypeScript = await outcome('typescript')
-        const fromRust = await outcome('rust')
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcome('typescript'),
+            outcome('rust')
+        ])
         expect(fromRust).toEqual(fromTypeScript)
         return fromTypeScript
     }
@@ -806,7 +818,7 @@ describe('parity of the noindex folders in the cases of the review (R114)', () =
 
 // R117: the plan names the folders that left or joined the deny list and the
 // noindex folders since the last publication, with the same bytes.
-describe('parity of the folders of a change of the configuration (R117)', () => {
+describe.concurrent('parity of the folders of a change of the configuration (R117)', () => {
     test('both name the same folders in the plan, after a change by hand and an edit', async () => {
         const outcome = async (side: 'typescript' | 'rust'): Promise<string[]> => {
             await using stores = await makeTestStores()
@@ -851,8 +863,10 @@ describe('parity of the folders of a change of the configuration (R117)', () => 
             await tool.edit('noindex', '40 Writing', '2031-04-02T08:01:00Z')
             return [before, changed, await planOutput()]
         }
-        const fromTypeScript = await outcome('typescript')
-        const fromRust = await outcome('rust')
+        const [fromTypeScript, fromRust] = await Promise.all([
+            outcome('typescript'),
+            outcome('rust')
+        ])
 
         expect(fromRust).toEqual(fromTypeScript)
         const [before, changed, after] = fromTypeScript.map(

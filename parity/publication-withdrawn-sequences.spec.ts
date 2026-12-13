@@ -26,7 +26,7 @@ import { buildProgram } from './harness.ts'
 
 beforeAll(buildProgram, 600_000)
 
-describe('parity of the withdrawn keys', () => {
+describe.concurrent('parity of the withdrawn keys', () => {
     // The scenarios of the review of issue 160 (canvas-attacks.spec.ts), in
     // both implementations. Each compares the queue before and after the
     // runs, the content store and the attachment folder.
@@ -127,8 +127,10 @@ describe('parity of the withdrawn keys', () => {
     test.each(Object.keys(SEQUENCES))(
         'both implementations withdraw the canvas of an older entry: %s',
         async (name) => {
-            const fromTypeScript = await sequenceStory(typescriptTool, name)
-            const fromRust = await sequenceStory(rustTool, name)
+            const [fromTypeScript, fromRust] = await Promise.all([
+                sequenceStory(typescriptTool, name),
+                sequenceStory(rustTool, name)
+            ])
 
             expect(fromRust.before).toEqual(fromTypeScript.before)
             expect(fromRust.after).toEqual(fromTypeScript.after)

@@ -284,9 +284,15 @@ async function run(toolOf: (vault: string, copy: string) => Tool, steps: readonl
     return { outcomes, store: await storeOf(copy) } satisfies Outcome
 }
 
+/**
+ * Runs the steps on both sides and compares them. The two sides run at the
+ * same time, each on stores of its own: they share no file and no step.
+ */
 export async function bothSides(steps: readonly Step[]): Promise<Outcome> {
-    const fromTypeScript = await run(typescriptTool, steps)
-    const fromRust = await run(rustTool, steps)
+    const [fromTypeScript, fromRust] = await Promise.all([
+        run(typescriptTool, steps),
+        run(rustTool, steps)
+    ])
     expect(fromRust.outcomes).toEqual(fromTypeScript.outcomes)
     expect(Object.keys(fromRust.store).sort()).toEqual(Object.keys(fromTypeScript.store).sort())
     for (const [name, text] of Object.entries(fromTypeScript.store)) {

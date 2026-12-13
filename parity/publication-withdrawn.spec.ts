@@ -33,7 +33,7 @@ beforeAll(buildProgram, 600_000)
 // implementations delete it from the attachment storage and write the same
 // withdrawn.json into the content store, so every deployment deletes it from
 // the object storage of the host.
-describe('parity of the withdrawn keys', () => {
+describe.concurrent('parity of the withdrawn keys', () => {
     async function withdrawStory(toolOf: (vault: string, copy: string) => Tool): Promise<Result> {
         await using stores = await makeTestStores()
         const vault = await copyFixtureVault(stores)
@@ -46,8 +46,10 @@ describe('parity of the withdrawn keys', () => {
     }
 
     test('both implementations write the same withdrawn.json, with the key only', async () => {
-        const fromTypeScript = await withdrawStory(typescriptTool)
-        const fromRust = await withdrawStory(rustTool)
+        const [fromTypeScript, fromRust] = await Promise.all([
+            withdrawStory(typescriptTool),
+            withdrawStory(rustTool)
+        ])
 
         expect(fromRust.store).toEqual(fromTypeScript.store)
         expect(fromRust.storage).toEqual(fromTypeScript.storage)
@@ -112,8 +114,10 @@ describe('parity of the withdrawn keys', () => {
     test.each(['held', 'updated', 'unpublished'] as const)(
         'both implementations withdraw the canvas of an older entry whose note is %s',
         async (way) => {
-            const fromTypeScript = await canvasStory(typescriptTool, way)
-            const fromRust = await canvasStory(rustTool, way)
+            const [fromTypeScript, fromRust] = await Promise.all([
+                canvasStory(typescriptTool, way),
+                canvasStory(rustTool, way)
+            ])
 
             expect(fromRust.status).toEqual(fromTypeScript.status)
             expect(fromRust.store).toEqual(fromTypeScript.store)

@@ -289,11 +289,13 @@ const sequences: Sequence[] = [
     }
 ]
 
-describe('parity of the order of time of a canvas (issue 163)', () => {
+describe.concurrent('parity of the order of time of a canvas (issue 163)', () => {
     for (const sequence of sequences) {
         test(sequence.name, async () => {
-            const ts = await play(sequence, viaTypeScript)
-            const rs = await play(sequence, viaRust)
+            const [ts, rs] = await Promise.all([
+                play(sequence, viaTypeScript),
+                play(sequence, viaRust)
+            ])
             for (const [index, step] of sequence.steps.entries()) {
                 const one = ts[index] ?? {}
                 const two = rs[index] ?? {}
@@ -315,7 +317,7 @@ describe('parity of the order of time of a canvas (issue 163)', () => {
 // Attack review of issue 164: the key holdCanvases left the TypeScript logic.
 // A stored plan of an older build of the plugin, and a plan of the center
 // with canvases, given to each implementation and each face.
-describe('attack: the stored plans of the center after issue 164', () => {
+describe.concurrent('attack: the stored plans of the center after issue 164', () => {
     type Side = 'plugin' | 'command-line' | 'rust'
 
     /** A vault with a published canvas that is edited since, and a new canvas. */
@@ -379,41 +381,42 @@ describe('attack: the stored plans of the center after issue 164', () => {
 
     for (const old of [true, false]) {
         test(`a plan ${old ? 'stored by an older build, with holdCanvases' : 'of the center now'}: same outcome and bytes on every side`, async () => {
-            const outcomes: string[] = []
-            const results: Record<string, string>[] = []
-            for (const side of ['plugin', 'command-line', 'rust'] as const) {
-                await using stores = await makeTestStores()
-                const { vault, copy, device } = await prepared(stores)
-                const made = await plan(device, { include: [SECOND] })
-                let id = made.id
-                if (old) {
-                    const record = (await device.local.load(made.id)) ?? ''
-                    const value = JSON.parse(record) as {
-                        selection: Record<string, unknown>
-                        plan: { update: string[]; publish: string[] }
+            // The three sides run at the same time, each on stores of its own.
+            const sides = await Promise.all(
+                (['plugin', 'command-line', 'rust'] as const).map(async (side) => {
+                    await using stores = await makeTestStores()
+                    const { vault, copy, device } = await prepared(stores)
+                    const made = await plan(device, { include: [SECOND] })
+                    let id = made.id
+                    if (old) {
+                        const record = (await device.local.load(made.id)) ?? ''
+                        const value = JSON.parse(record) as {
+                            selection: Record<string, unknown>
+                            plan: { update: string[]; publish: string[] }
+                        }
+                        value.selection['holdCanvases'] = true
+                        value.plan.update = value.plan.update.filter(
+                            (path) => !path.endsWith('.canvas')
+                        )
+                        value.plan.publish = value.plan.publish.filter(
+                            (path) => !path.endsWith('.canvas')
+                        )
+                        const text = toCanonicalJson(value as never)
+                        id = sha256Hex(text).slice(0, 16)
+                        await device.local.save(id, text)
                     }
-                    value.selection['holdCanvases'] = true
-                    value.plan.update = value.plan.update.filter(
-                        (path) => !path.endsWith('.canvas')
-                    )
-                    value.plan.publish = value.plan.publish.filter(
-                        (path) => !path.endsWith('.canvas')
-                    )
-                    const text = toCanonicalJson(value as never)
-                    id = sha256Hex(text).slice(0, 16)
-                    await device.local.save(id, text)
-                }
-                const before = await storeOf(copy)
-                outcomes.push(
-                    `${side}: ${(await publishOn(side, stores, vault, copy, device, id)).replace(id, '<id>')}`
-                )
-                const after = await storeOf(copy)
-                if (old) {
-                    expect(after).toEqual(before)
-                }
-                results.push(after)
-                if (old) expect(JSON.stringify(after)).not.toContain('second edit')
-            }
+                    const before = await storeOf(copy)
+                    const outcome = `${side}: ${(await publishOn(side, stores, vault, copy, device, id)).replace(id, '<id>')}`
+                    const after = await storeOf(copy)
+                    if (old) {
+                        expect(after).toEqual(before)
+                    }
+                    if (old) expect(JSON.stringify(after)).not.toContain('second edit')
+                    return { outcome, after }
+                })
+            )
+            const outcomes = sides.map(({ outcome }) => outcome)
+            const results = sides.map(({ after }) => after)
             const expected = old
                 ? 'refused: the plan <id> is stale: a note of the plan, the publication queue, a rename journal, the configuration or the content store changed'
                 : 'done'

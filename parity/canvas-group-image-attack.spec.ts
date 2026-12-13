@@ -257,8 +257,7 @@ async function sequence(runner: Runner, steps: readonly Step[]): Promise<Result>
 
 /** Runs both sides, checks that they write the same bytes, and gives the TypeScript side. */
 async function bothSides(steps: readonly Step[]): Promise<Result> {
-    const ts = await sequence(viaTypeScript, steps)
-    const rs = await sequence(viaRust, steps)
+    const [ts, rs] = await Promise.all([sequence(viaTypeScript, steps), sequence(viaRust, steps)])
     expect(rs.snapshots.length).toBe(ts.snapshots.length)
     for (const [index, one] of ts.snapshots.entries()) {
         const other = rs.snapshots[index]
@@ -283,7 +282,7 @@ function need(keys: ReadonlyMap<string, string>, path: string): string {
 const stored = (snapshot: Snapshot | undefined, path: string): string =>
     snapshot?.store[`canvases/${path}`] ?? ''
 
-describe('attacks on the image behind a group: shared uses (issue 179)', () => {
+describe.concurrent('attacks on the image behind a group: shared uses (issue 179)', () => {
     test('an image of a group and of a note: one use leaves, the key stays for the other', async () => {
         const { snapshots, keys } = await bothSides([
             { kind: 'write', path: BOARD, text: board([group('g', { background: MEADOW })]) },
@@ -353,7 +352,7 @@ describe('attacks on the image behind a group: shared uses (issue 179)', () => {
     })
 })
 
-describe('attacks on the image behind a group: the order of time (issue 179)', () => {
+describe.concurrent('attacks on the image behind a group: the order of time (issue 179)', () => {
     test('new bytes under the same name: the new key comes and the old one leaves', async () => {
         const { snapshots, keys } = await bothSides([
             { kind: 'write', path: BOARD, text: board([group('g', { background: MEADOW })]) },
@@ -423,7 +422,7 @@ describe('attacks on the image behind a group: the order of time (issue 179)', (
 
 const LOCKED = '90 Locked Shed/Attachments/shed-key.png'
 
-describe('attacks on the image behind a group: the forms of a path (issue 179)', () => {
+describe.concurrent('attacks on the image behind a group: the forms of a path (issue 179)', () => {
     test('no other spelling of a path, no twin and no junction takes a file out', async () => {
         const nfd = 'Attachments/cafe\u0301-meadow.png'
         const forms = [

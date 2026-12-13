@@ -255,10 +255,12 @@ async function story(tool: Tool, extra: (vault: string, copy: string) => Promise
     return outcome
 }
 
-describe('parity of hostile canvases', () => {
+describe.concurrent('parity of hostile canvases', () => {
     test('both implementations hold the same canvases and write the same bytes', async () => {
-        const ts = await story(viaTypeScript, async () => {})
-        const rs = await story(viaRust, async () => {})
+        const [ts, rs] = await Promise.all([
+            story(viaTypeScript, async () => {}),
+            story(viaRust, async () => {})
+        ])
 
         expect(rs.plans).toEqual(ts.plans)
         expect(Object.keys(rs.store).sort()).toEqual(Object.keys(ts.store).sort())
@@ -296,7 +298,7 @@ describe('parity of hostile canvases', () => {
     })
 })
 
-describe('parity of the order of time', () => {
+describe.concurrent('parity of the order of time', () => {
     const run = async (
         tool: Tool,
         step: (device: ReturnType<typeof nodeDevice>, vault: string) => Promise<void>
@@ -335,8 +337,7 @@ describe('parity of the order of time', () => {
                 face: 'command-line'
             })
         }
-        const ts = await run(viaTypeScript, unpub)
-        const rs = await run(viaRust, unpub)
+        const [ts, rs] = await Promise.all([run(viaTypeScript, unpub), run(viaRust, unpub)])
         expect(Object.keys(rs).sort()).toEqual(Object.keys(ts).sort())
         const board = ts['canvases/Atk/c.canvas'] ?? ''
         expect(board).not.toContain(HIDDEN)
@@ -364,7 +365,7 @@ describe('parity of the order of time', () => {
     })
 })
 
-describe('what the hostile canvases give', () => {
+describe.concurrent('what the hostile canvases give', () => {
     test('the shared plan holds the canvases that the rules hold, and publishes the others', async () => {
         const ts = await story(viaTypeScript, async () => {})
         const record = JSON.parse(ts.plans[0] ?? '{}') as {
@@ -379,7 +380,7 @@ describe('what the hostile canvases give', () => {
     })
 })
 
-describe('parity of link cards and of the rewrite after a removal', () => {
+describe.concurrent('parity of link cards and of the rewrite after a removal', () => {
     const urls = [
         'https://example.org/a',
         'HTTP://example.org',
@@ -498,9 +499,10 @@ describe('parity of link cards and of the rewrite after a removal', () => {
 
     for (const removal of ['none', 'unpublish', 'takedown', 'guard'] as const) {
         test(`both sides write the same store: ${removal}`, async () => {
-            const ts = await sequence(viaTypeScript, removal)
-            const rs =
-                removal === 'none' ? await sequence(viaRust, 'none') : await rustRemoval(removal)
+            const [ts, rs] = await Promise.all([
+                sequence(viaTypeScript, removal),
+                removal === 'none' ? sequence(viaRust, 'none') : rustRemoval(removal)
+            ])
             expect(Object.keys(rs).sort()).toEqual(Object.keys(ts).sort())
             for (const [name, text] of Object.entries(ts)) {
                 expect(rs[name], name).toBe(text)

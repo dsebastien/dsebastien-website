@@ -252,8 +252,10 @@ async function run(toolOf: (vault: string, copy: string) => Tool, steps: readonl
 }
 
 async function bothSides(steps: readonly Step[]): Promise<Outcome> {
-    const fromTypeScript = await run(typescriptTool, steps)
-    const fromRust = await run(rustTool, steps)
+    const [fromTypeScript, fromRust] = await Promise.all([
+        run(typescriptTool, steps),
+        run(rustTool, steps)
+    ])
     expect(fromRust.outcomes).toEqual(fromTypeScript.outcomes)
     expect(Object.keys(fromRust.store).sort()).toEqual(Object.keys(fromTypeScript.store).sort())
     for (const [name, text] of Object.entries(fromTypeScript.store)) {
@@ -274,7 +276,7 @@ const LIVE: Step = {
 const raw = (text: string): Step => ({ do: 'configuration', value: undefined, raw: text })
 const NEW_SHED = 'Atk/Moved plan.canvas'
 
-describe('the attacks on the list of ignored paths (issue 162, second look)', () => {
+describe.concurrent('the attacks on the list of ignored paths (issue 162, second look)', () => {
     test('a run without the confirmation of a forced removal stops on both sides, then the removal', async () => {
         const outcome = await bothSides([
             LIVE,

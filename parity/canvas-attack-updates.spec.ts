@@ -295,11 +295,13 @@ const sequences: (Sequence & { never: string[]; from: number })[] = [
     }
 ]
 
-describe('parity of the attacks on canvas updates and renames (issue 163)', () => {
+describe.concurrent('parity of the attacks on canvas updates and renames (issue 163)', () => {
     for (const sequence of sequences) {
         test(sequence.name, async () => {
-            const ts = await play(sequence, viaTypeScript)
-            const rs = await play(sequence, viaRust)
+            const [ts, rs] = await Promise.all([
+                play(sequence, viaTypeScript),
+                play(sequence, viaRust)
+            ])
             for (const [index, step] of sequence.steps.entries()) {
                 const one = ts[index] ?? {}
                 const two = rs[index] ?? {}
