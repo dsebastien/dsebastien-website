@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import type { Element, Root, RootContent } from 'hast'
 import { fromHtml } from 'hast-util-from-html'
-import type { Browser, Route } from 'playwright-core'
+import type { Browser, Page, Route } from 'playwright-core'
 import {
     FIXTURE_NOTE_TYPES,
     copyFixtureVault,
@@ -234,6 +234,10 @@ describe('link cards with their previews (issue 86)', () => {
         expect(parts(READING)).not.toContain('video-player')
     })
 
+    // Two page loads through the routes of the test, a scroll and a click in
+    // Chrome: 1 to 2 s alone, and up to the default 5 s of a test on a busy
+    // part of CI, which stopped it three times. The limit of the other browser
+    // tests of the site.
     test('in a browser, the page asks no other host; a click loads the player of the host without cookies, which the policy allows', async () => {
         if (browser === undefined) throw new Error('no browser')
         // No service worker (issue 109): its requests would pass the routes of the test.
@@ -241,6 +245,29 @@ describe('link cards with their previews (issue 86)', () => {
             viewport: { width: 390, height: 800 },
             serviceWorkers: 'block'
         })
+        // The requests of the page and of its frames that did not end yet.
+        let pending = 0
+        context.on('request', () => {
+            pending += 1
+        })
+        const ended = (): void => {
+            pending -= 1
+        }
+        context.on('requestfinished', ended)
+        context.on('requestfailed', ended)
+        /**
+         * Waits until the page drew two frames, so that what came into view
+         * started to load (the lazy images), then until every request ended.
+         */
+        const settled = async (page: Page): Promise<void> => {
+            await page.evaluate(
+                () =>
+                    new Promise((done) => {
+                        requestAnimationFrame(() => requestAnimationFrame(done))
+                    })
+            )
+            while (pending > 0) await Bun.sleep(10)
+        }
         const asked: string[] = []
         const violations: string[] = []
         await context.exposeFunction('__blocked', (text: string) => {
@@ -278,7 +305,7 @@ describe('link cards with their previews (issue 86)', () => {
             await page.evaluate(() => {
                 window.scrollTo(0, document.body.scrollHeight)
             })
-            await page.waitForTimeout(300)
+            await settled(page)
         }
         expect(asked).toEqual([])
         expect(await page.locator('iframe').count()).toBe(0)
@@ -286,9 +313,11 @@ describe('link cards with their previews (issue 86)', () => {
         const frame = page.locator('iframe.link-card-player')
         await frame.waitFor()
         expect(await frame.getAttribute('src')).toBe(playerAddress({ id: 'GardenTour1' }))
-        await page.waitForTimeout(500)
+        // The player loaded in its frame, and nothing else is on its way.
+        await page.frameLocator('iframe.link-card-player').locator('p').waitFor()
+        await settled(page)
         expect(asked).toEqual([playerAddress({ id: 'GardenTour1' })])
         expect(violations).toEqual([])
         await context.close()
-    })
+    }, 60_000)
 })
