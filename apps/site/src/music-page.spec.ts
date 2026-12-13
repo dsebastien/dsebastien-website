@@ -18,6 +18,7 @@ import { brotliSize, MUSIC_BUDGET } from './budgets.ts'
 import { MOBILE_RULES } from './mobile-rules.ts'
 import { MUSIC_LANGUAGES } from './music/languages.ts'
 import { SOUNDS_PATH } from './music/sounds.ts'
+import { HOOK_END_LIMIT_MS } from './browser-site.ts'
 import { startSiteBuild } from './test-build.ts'
 
 // The music notation of a note page (Story 11, REN-07, PERF-21, issue 53), on
@@ -77,10 +78,6 @@ beforeAll(async () => {
     browser = await launchChrome()
 }, 300_000)
 
-// Chrome closes, the server stops and the folders go. The ends of the browser
-// files of the site took 0.6 to 15 s next to busy workers on Windows (Chrome
-// alone up to 14 s to close): the default 5 s of a hook stopped this one in
-// three runs of the heavy site files out of four.
 afterAll(async () => {
     await browser?.close()
     await server?.stop()
@@ -88,7 +85,7 @@ afterAll(async () => {
         await rm(outDir, { recursive: true, force: true })
     }
     await stores?.remove()
-}, 60_000)
+}, HOOK_END_LIMIT_MS)
 
 function titleOf(note: string): string {
     return note.split('/').at(-1)?.replace(/\.md$/u, '') ?? note

@@ -21,8 +21,14 @@ import { MESSAGES } from './newsletter/newsletter-bar.ts'
 
 // The parts of a note page in the built fixture site in Chrome
 // (`browser-site.ts`): the newsletter bar, the section links and the note
-// header. The rest of the site is in `browser-page.spec.ts`.
-useBrowserSite()
+// header. The rest of the site is in `browser-page.spec.ts`. This file can be
+// the one of the run that builds the site: a failed build is one failure here.
+const site = useBrowserSite()
+
+test('the site builds', () => {
+    expect(site.exitCode).toBe(0)
+    expect(site.paths.size).toBe(NOTES.length)
+})
 
 describe('the newsletter bar in a browser', () => {
     test(

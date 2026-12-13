@@ -40,10 +40,13 @@ import { startSiteBuild } from './test-build.ts'
 // site with no running user (its run ended or was stopped) is never used
 // again: it is removed, and a later file builds it anew. The build itself is a
 // build that a test starts: its own cache folder, and the lock of the content
-// sync of `content-sync-lock.ts`, which is another folder.
+// sync of `content-sync-lock.ts`, which is another folder. Another site that
+// several files read is shared the same way, in a folder of its own name
+// (`useSharedSite()`): the site of the browser tests (`browser-site.ts`).
 
 const SITE = fileURLToPath(new URL('..', import.meta.url))
-const FOLDER = join(SITE, '.cache', 'sample-site')
+/** The folder of the shared sites: one folder per name, with its sites and its lock. */
+const SHARED = join(SITE, '.cache')
 /** The longest wait for the lock: a build of the site next to busy workers, a few times. */
 const LOCK_WAIT_MS = 540_000
 /** The file of a site whose build ended well. */
@@ -141,17 +144,31 @@ async function build(site: string): Promise<number> {
  * another spec file built it already, or a new build. Call `release()` at the
  * end of the file (`afterAll`), also after a failed build.
  */
-export async function useSampleSite(): Promise<SampleSite> {
-    const site = join(FOLDER, `run-${String(process.ppid)}`)
+export function useSampleSite(): Promise<SampleSite> {
+    return useSharedSite('sample-site', build)
+}
+
+/**
+ * A built site that the spec files of one run share, as the sample site: in
+ * `apps/site/.cache/<name>/run-<pid>`, under the lock of that folder, built
+ * by `build` into the folder that it gets (its output in `dist/`) when no file
+ * of the run built it yet. Call `release()` at the end of the file.
+ */
+export async function useSharedSite(
+    name: string,
+    build: (site: string) => Promise<number>
+): Promise<SampleSite> {
+    const folder = join(SHARED, name)
+    const site = join(folder, `run-${String(process.ppid)}`)
     const user = join(site, USERS, `${String(process.pid)}-${Math.random().toString(36).slice(2)}`)
     let exitCode = 0
     let released = false
-    const lock = await takeLock(join(FOLDER, 'lock'), { waitMs: LOCK_WAIT_MS })
+    const lock = await takeLock(join(folder, 'lock'), { waitMs: LOCK_WAIT_MS })
     try {
         // The sites of runs whose files all ended, and this one when it has no running user.
-        for (const name of readdirSync(FOLDER)) {
-            const other = join(FOLDER, name)
-            if (!name.startsWith('run-') || runningUsers(other).length > 0) continue
+        for (const entry of readdirSync(folder)) {
+            const other = join(folder, entry)
+            if (!entry.startsWith('run-') || runningUsers(other).length > 0) continue
             await removeQuietly(other)
         }
         if (!existsSync(join(site, READY))) {
@@ -176,7 +193,7 @@ export async function useSampleSite(): Promise<SampleSite> {
         release: async () => {
             if (released || exitCode !== 0) return
             released = true
-            const held = await takeLock(join(FOLDER, 'lock'), { waitMs: LOCK_WAIT_MS })
+            const held = await takeLock(join(folder, 'lock'), { waitMs: LOCK_WAIT_MS })
             try {
                 await removeQuietly(user)
                 if (runningUsers(site).length === 0) await removeQuietly(site)

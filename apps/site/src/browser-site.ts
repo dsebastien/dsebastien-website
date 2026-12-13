@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, expect } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { Browser, BrowserContext, Page, Route } from 'playwright-core'
 import {
     BUDGET_SAMPLE,
@@ -15,13 +14,13 @@ import {
     launchChrome,
     makeContentStoreCopy,
     makeTestStores,
-    writeBudgetSample,
-    type TestStores
+    writeBudgetSample
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
+import { useSharedSite, type SampleSite } from './sample-site.ts'
 import { startSiteBuild } from './test-build.ts'
 
 // The browser seam of the tests (issue 57): the built fixture site in the
@@ -31,12 +30,10 @@ import { startSiteBuild } from './test-build.ts'
 // events never reach the network, the signup service is a stub, and any other
 // host is refused and recorded. The script of the analytics is the pinned copy
 // of `packages/testing` (`bun run analytics:script` compares it with the live
-// one): no test reaches the proxy. Two spec files read it, each with its own
-// build of the same site: `browser-page.spec.ts` (the analytics, the policy,
-// the lists, the breadcrumb, the PWA and the search form) and
-// `browser-note-page.spec.ts` (the newsletter bar, the section links and the
-// note header of a note page).
-const SITE = fileURLToPath(new URL('..', import.meta.url))
+// one): no test reaches the proxy. Two spec files read one build of the site
+// per run: `browser-page.spec.ts` (the analytics, the policy, the lists, the
+// breadcrumb, the PWA and the search form) and `browser-note-page.spec.ts`
+// (the newsletter bar, the section links and the note header of a note page).
 export const ORIGIN = 'https://notes.example'
 export const MEMBERS = 'https://www.dsebastien.net/members/api/'
 /** The longest wait for an event of a page: the 10 s that the polling loop had. */
@@ -50,22 +47,17 @@ const EVENT_LIMIT_MS = 10_000
  * later test of the file fails.
  */
 export const BROWSER_TEST_LIMIT_MS = 30_000
-/** The longest end of a spec file: Chrome closes, the server stops and the folders go. */
-const HOOK_END_LIMIT_MS = 60_000
+/**
+ * The longest end of a spec file that drives Chrome: Chrome closes, the
+ * server stops and the built site goes. The ends of the browser files of the
+ * site took 0.6 to 15 s next to busy workers on Windows (Chrome alone up to
+ * 14 s to close): the default 5 s of a hook stopped them in whole runs.
+ */
+export const HOOK_END_LIMIT_MS = 60_000
 
 /** A folder note, with a canvas of its folder that its page lists (issue 241). */
 export const FOLDER_NOTE = FOLDER_NOTE_CANVASES.folderNote
 export const NOTES = ['10 Garden/Drip irrigation.md', BUDGET_SAMPLE.long, FOLDER_NOTE]
-
-let stores: TestStores | undefined
-let outDir: string | undefined
-let server: Server | undefined
-let browser: Browser | undefined
-let exitCode = -1
-/** The path of the page of each note, by its vault path. */
-const paths = new Map<string, string>()
-/** The gone page of the build. */
-let gonePage = ''
 
 /** The built site in Chrome, for the tests of one spec file. */
 export interface BrowserSite {
@@ -75,20 +67,33 @@ export interface BrowserSite {
     readonly paths: ReadonlyMap<string, string>
     /** The gone page of the build. */
     readonly gonePage: string
-    /** The folder of the build: the site is in its folder `dist`. */
-    readonly outDir: string | undefined
+    /** The built site, once it is there. */
+    readonly dist: string | undefined
     readonly server: Server | undefined
     readonly browser: Browser | undefined
 }
 
-/**
- * The hooks of a spec file that reads the site in Chrome: before its tests,
- * the publication, the build, a server and Chrome; after them, Chrome and the
- * server stop and the folders go. Call it at the top of the file.
- */
-export function useBrowserSite(): BrowserSite {
-    beforeAll(async () => {
-        stores = await makeTestStores()
+/** The state of this spec file: set by the hooks of `useBrowserSite()`, read by the tests and the helpers below. */
+const site: {
+    exitCode: number
+    paths: Map<string, string>
+    gonePage: string
+    dist: string | undefined
+    server: Server | undefined
+    browser: Browser | undefined
+} = {
+    exitCode: -1,
+    paths: new Map(),
+    gonePage: '',
+    dist: undefined,
+    server: undefined,
+    browser: undefined
+}
+
+/** Publishes the notes of the browser tests from a copy of the fixture vault, and builds their site into `folder`. */
+async function buildBrowserSite(folder: string): Promise<number> {
+    const stores = await makeTestStores()
+    try {
         const vault = await copyFixtureVault(stores)
         await writeBudgetSample(vault)
         const contentStore = await makeContentStoreCopy(stores)
@@ -105,70 +110,66 @@ export function useBrowserSite(): BrowserSite {
             device: 'garden-shed',
             face: 'plugin'
         })
-        const cache = join(SITE, '.cache')
-        await mkdir(cache, { recursive: true })
-        outDir = await mkdtemp(join(cache, 'browser-page-spec-'))
-        const dist = join(outDir, 'dist')
-        const child = startSiteBuild(dist, {
+        const child = startSiteBuild(join(folder, 'dist'), {
             env: {
                 CONTENT_STORE: contentStore,
                 STORE_CATALOG: FIXTURE_STORE_CATALOG,
-                STORE_CATALOG_COPY: join(outDir, 'store-catalog.json'),
+                STORE_CATALOG_COPY: join(folder, 'store-catalog.json'),
                 SITE_ANALYTICS: JSON.stringify(TEST_ANALYTICS)
             },
             stdout: 'ignore',
             stderr: 'inherit'
         })
-        exitCode = await child.exited
-        if (exitCode !== 0) return
+        return await child.exited
+    } finally {
+        await stores.remove()
+    }
+}
+
+/**
+ * The hooks of a spec file that reads the site in Chrome: before its tests,
+ * the site (built by the first file of the run that needs it, `useSharedSite()`
+ * of `sample-site.ts`), a server of it and Chrome, which starts meanwhile;
+ * after them, Chrome and the server stop and the file ends its use of the
+ * site. Call it at the top of the file.
+ */
+export function useBrowserSite(): BrowserSite {
+    let shared: SampleSite | undefined
+    beforeAll(async () => {
+        const [built, chrome] = await Promise.allSettled([
+            useSharedSite('browser-site', buildBrowserSite),
+            launchChrome()
+        ])
+        if (built.status === 'fulfilled') shared = built.value
+        if (chrome.status === 'fulfilled') site.browser = chrome.value
+        if (built.status === 'rejected') throw built.reason
+        if (chrome.status === 'rejected') throw chrome.reason
+        site.exitCode = shared?.exitCode ?? -1
+        if (shared?.exitCode !== 0) return
+        const dist = shared.dist
         for (const file of await readdir(join(dist, '-', 'note'))) {
             const html = await Bun.file(join(dist, '-', 'note', file)).text()
             const canonical = /<link rel="canonical" href="https:\/\/[^/]+([^"]+)"/u.exec(html)?.[1]
             const vaultPath = /data-cta-page="([^"]+)"/u.exec(html)?.[1]
             if (canonical === undefined) continue
             // A page with no ad names no vault path: the canonical path of a note of the list tells.
-            paths.set(
+            site.paths.set(
                 vaultPath ??
                     NOTES.find((note) => canonicalPath(note) === canonical) ??
                     BUDGET_SAMPLE.long,
                 canonical
             )
         }
-        gonePage = await Bun.file(join(dist, '410.html')).text()
-        server = await startServer({ dist, port: 0 })
-        browser = await launchChrome()
+        site.gonePage = await Bun.file(join(dist, '410.html')).text()
+        site.dist = dist
+        site.server = await startServer({ dist, port: 0 })
     }, 300_000)
-
-    // Chrome closes, the server stops and the folders go. The ends of the
-    // browser files of the site took 0.6 to 15 s next to busy workers on
-    // Windows (Chrome alone up to 14 s to close): the default 5 s of a hook
-    // stopped them in a whole run.
     afterAll(async () => {
-        await browser?.close()
-        await server?.stop()
-        if (outDir !== undefined) {
-            await rm(outDir, { recursive: true, force: true })
-        }
-        await stores?.remove()
+        await site.browser?.close()
+        await site.server?.stop()
+        await shared?.release()
     }, HOOK_END_LIMIT_MS)
-    return {
-        get exitCode() {
-            return exitCode
-        },
-        paths,
-        get gonePage() {
-            return gonePage
-        },
-        get outDir() {
-            return outDir
-        },
-        get server() {
-            return server
-        },
-        get browser() {
-            return browser
-        }
-    }
+    return site
 }
 
 /** What a page sent while a test ran. */
@@ -181,9 +182,10 @@ export interface Traffic {
     refused: string[]
     /** What the Content Security Policy of a page blocked (SEC-01). */
     violations: string[]
-    /** Called after each event that reaches the proxy. */
-    arrived: Set<() => void>
 }
+
+/** What waits for the next event of each record of the traffic (`eventWhere()`). */
+const listeners = new WeakMap<Traffic, Set<() => void>>()
 
 /** The answer of the stub of the signup service. */
 export type MembersStub = (
@@ -200,6 +202,7 @@ export async function contextOf(
     traffic: Traffic,
     options: { mobile?: boolean; members?: MembersStub; scripts?: boolean } = {}
 ): Promise<BrowserContext> {
+    const browser = site.browser
     if (browser === undefined) throw new Error('no browser')
     // No service worker (issue 109): its requests would pass the routes of
     // the test. The worker has its own test below, with no route.
@@ -230,14 +233,17 @@ export async function contextOf(
         const url = request.url()
         if (url.startsWith(`${ORIGIN}/`)) {
             const local = new URL(url)
-            const answer = await fetch(`${server?.url ?? ''}${local.pathname}${local.search}`, {
-                method: request.method(),
-                redirect: 'manual'
-            })
+            const answer = await fetch(
+                `${site.server?.url ?? ''}${local.pathname}${local.search}`,
+                {
+                    method: request.method(),
+                    redirect: 'manual'
+                }
+            )
             const headers = Object.fromEntries(answer.headers.entries())
             const location = headers['location']
-            if (location !== undefined && server !== undefined) {
-                headers['location'] = location.replace(server.url, ORIGIN)
+            if (location !== undefined && site.server !== undefined) {
+                headers['location'] = location.replace(site.server.url, ORIGIN)
             }
             await route.fulfill({
                 status: answer.status,
@@ -251,7 +257,7 @@ export async function contextOf(
             })
         } else if (url === TEST_ANALYTICS.event) {
             traffic.events.push(JSON.parse(request.postData() ?? '{}') as Record<string, unknown>)
-            for (const arrived of traffic.arrived) arrived()
+            for (const arrived of listeners.get(traffic) ?? []) arrived()
             await route.fulfill({ status: 202, body: 'ok' })
         } else if (url.startsWith(MEMBERS) && options.members !== undefined) {
             const body = request.postData()
@@ -273,11 +279,11 @@ export async function contextOf(
 }
 
 export function noTraffic(): Traffic {
-    return { events: [], members: [], refused: [], violations: [], arrived: new Set() }
+    return { events: [], members: [], refused: [], violations: [] }
 }
 
 export function pathOf(note: string): string {
-    const path = paths.get(note)
+    const path = site.paths.get(note)
     if (path === undefined) throw new Error(`no page for ${note}`)
     return path
 }
@@ -289,19 +295,25 @@ export async function eventWhere(
 ): Promise<Record<string, unknown>> {
     const found = traffic.events.find(check)
     if (found !== undefined) return found
+    let waiting = listeners.get(traffic)
+    if (waiting === undefined) {
+        waiting = new Set()
+        listeners.set(traffic, waiting)
+    }
+    const set = waiting
     return await new Promise((resolve, reject) => {
         const arrived = (): void => {
             const event = traffic.events.find(check)
             if (event === undefined) return
             clearTimeout(timer)
-            traffic.arrived.delete(arrived)
+            set.delete(arrived)
             resolve(event)
         }
         const timer = setTimeout(() => {
-            traffic.arrived.delete(arrived)
+            set.delete(arrived)
             reject(new Error(`no such event, the page sent ${JSON.stringify(traffic.events)}`))
         }, EVENT_LIMIT_MS)
-        traffic.arrived.add(arrived)
+        set.add(arrived)
     })
 }
 

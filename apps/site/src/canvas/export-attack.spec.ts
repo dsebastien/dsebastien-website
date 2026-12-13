@@ -17,6 +17,7 @@ import { canonicalPath } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../../server/serve.ts'
+import { HOOK_END_LIMIT_MS } from '../browser-site.ts'
 import { startSiteBuild } from '../test-build.ts'
 
 // Attacks on the pictures of a canvas (issue 170, D29, point 11 of "The
@@ -30,8 +31,6 @@ import { startSiteBuild } from '../test-build.ts'
 
 const SITE = fileURLToPath(new URL('../..', import.meta.url))
 const TIME = '2031-06-01T08:00:00Z'
-/** The longest end of the file: Chrome closes, the server stops and the folders go. */
-const HOOK_END_LIMIT_MS = 60_000
 const FOLDER = '50 Field guide'
 const HOSTILE = `${FOLDER}/Hostile board.canvas`
 const ONE = `${FOLDER}/One card.canvas`
@@ -255,10 +254,6 @@ beforeAll(async () => {
     browser = await launchChrome()
 }, 900_000)
 
-// Chrome closes, the server stops and the folders go. The ends of the browser
-// files of the site took 0.6 to 15 s next to busy workers on Windows (Chrome
-// alone up to 14 s to close): the default 5 s of a hook stopped this one in a
-// whole run.
 afterAll(async () => {
     await browser?.close()
     await server?.stop()
@@ -505,6 +500,7 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
                         console.warn(`file ${String(index)} as an image: ${decoded}`)
                         expect(decoded).toEndWith('wide')
                     }
+                    // A request or a dialog would come later: no event says that none comes.
                     await page.waitForTimeout(300)
                     expect(requests.filter((url) => url !== address)).toEqual([])
                     expect(dialogs).toEqual([])
@@ -631,6 +627,7 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
                 for (const choice of [svg[3], svg[3], svg[2]]) choice?.click()
             })
             await settled(page)
+            // A second file would come later: no event says that none comes.
             await page.waitForTimeout(1500)
             expect(downloads).toBe(1)
         } finally {
@@ -704,7 +701,14 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
                 await route.abort()
             })
             await page.getByRole('button', { name: 'Picture' }).click()
-            await page.waitForTimeout(1500)
+            // The line says that the script failed: the button takes a press again.
+            await page.waitForFunction(
+                () =>
+                    document.querySelector('[data-cv-status]')?.textContent ===
+                    'The picture could not be made. Try again.',
+                undefined,
+                { timeout: 10_000 }
+            )
             await context.unroute(/\/export\.[\w-]+\.js$/u)
             await page.getByRole('button', { name: 'Picture' }).click()
             await page
@@ -738,6 +742,7 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
         const note = await opened('10 Garden/Compost basics')
         try {
             await note.page.mouse.move(200, 200)
+            // A load of the script would come later: no event says that none comes.
             await note.page.waitForTimeout(500)
             expect(note.requests.filter((url) => /\/export\.[\w-]+\.js$/u.test(url))).toEqual([])
         } finally {
@@ -749,7 +754,19 @@ describe('attacks on the pictures of a canvas (issue 170)', () => {
             await openChoices(page)
             await take(page, 'Download SVG')
             await take(page, 'Download PNG')
-            await page.waitForTimeout(500)
+            // Each address is revoked 0.1 s after its download (RECORD): wait for both.
+            await page
+                .waitForFunction(
+                    () => {
+                        const { made, revoked } = (
+                            window as unknown as { __blobs: { made: string[]; revoked: string[] } }
+                        ).__blobs
+                        return revoked.length >= made.length
+                    },
+                    undefined,
+                    { timeout: 10_000 }
+                )
+                .catch(() => undefined)
             const blobs = await page.evaluate(
                 () =>
                     (window as unknown as { __blobs: { made: string[]; revoked: string[] } })
