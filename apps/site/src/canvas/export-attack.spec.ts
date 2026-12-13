@@ -17,6 +17,7 @@ import { canonicalPath } from '@dsebastien-website/resolver'
 import { fileNoteTypes, nodeDevice } from '../../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../../plugin/src/publishing/tool.ts'
 import { startServer, type Server } from '../../server/serve.ts'
+import { startSiteBuild } from '../test-build.ts'
 
 // Attacks on the pictures of a canvas (issue 170, D29, point 11 of "The
 // build" of the canonical form), by a reviewer, in Chrome on a built site. The
@@ -29,6 +30,8 @@ import { startServer, type Server } from '../../server/serve.ts'
 
 const SITE = fileURLToPath(new URL('../..', import.meta.url))
 const TIME = '2031-06-01T08:00:00Z'
+/** The longest end of the file: Chrome closes, the server stops and the folders go. */
+const HOOK_END_LIMIT_MS = 60_000
 const FOLDER = '50 Field guide'
 const HOSTILE = `${FOLDER}/Hostile board.canvas`
 const ONE = `${FOLDER}/One card.canvas`
@@ -237,9 +240,8 @@ beforeAll(async () => {
     const cache = join(SITE, '.cache')
     await mkdir(cache, { recursive: true })
     outDir = await mkdtemp(join(cache, 'canvas-export-attack-'))
-    const child = Bun.spawn(['bun', 'run', 'build', '--outDir', join(outDir, 'dist')], {
-        cwd: SITE,
-        env: { ...process.env, CONTENT_STORE: contentStore },
+    const child = startSiteBuild(join(outDir, 'dist'), {
+        env: { CONTENT_STORE: contentStore },
         stdout: 'ignore',
         stderr: 'inherit'
     })
@@ -253,12 +255,16 @@ beforeAll(async () => {
     browser = await launchChrome()
 }, 900_000)
 
+// Chrome closes, the server stops and the folders go. The ends of the browser
+// files of the site took 0.6 to 15 s next to busy workers on Windows (Chrome
+// alone up to 14 s to close): the default 5 s of a hook stopped this one in a
+// whole run.
 afterAll(async () => {
     await browser?.close()
     await server?.stop()
     if (outDir !== '') await rm(outDir, { recursive: true, force: true })
     await stores?.remove()
-})
+}, HOOK_END_LIMIT_MS)
 
 /** Records the SVG of each picture that the page draws, and the blob: addresses. */
 const RECORD = `(() => {
