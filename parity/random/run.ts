@@ -167,7 +167,13 @@ class Templates {
         const bare = join(this.stores.root, `store-${name}.git`)
         await copyFolder(this.stores.contentStore, bare)
         const copy = join(this.stores.root, `copy-${name}`)
+        // No upkeep of git after a commit, a fetch or a push: each would start
+        // one more process, on both sides, in each step of each case. The
+        // stores of a case are small and live for one case.
+        await git(bare, 'config', 'receive.autogc', 'false')
+        await git(bare, 'config', 'maintenance.auto', 'false')
         await git(this.stores.root, 'clone', '--quiet', bare, copy)
+        await git(copy, 'config', 'maintenance.auto', 'false')
         await git(copy, 'config', 'user.name', 'Test')
         await git(copy, 'config', 'user.email', 'test@example.invalid')
         await git(copy, 'config', 'commit.gpgsign', 'false')
