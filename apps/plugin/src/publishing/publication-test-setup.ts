@@ -198,15 +198,20 @@ export async function exists(path: string): Promise<boolean> {
     }
 }
 
-/** Every file of a folder with a hash of its bytes: a picture to compare before and after. */
+/**
+ * Every file of a folder but its git folder, by its path with slashes, with a
+ * hash of its bytes: a picture to compare before and after.
+ */
 export async function picture(folder: string): Promise<Record<string, string>> {
     const entries = await readdir(folder, { recursive: true, withFileTypes: true })
     const files: Record<string, string> = {}
     for (const entry of entries) {
         const path = join(entry.parentPath, entry.name)
-        if (entry.isFile() && !path.includes(`${folder}/.git/`)) {
+        // The path inside the folder with slashes: on Windows the separator is a backslash.
+        const name = path.slice(folder.length + 1).replaceAll('\\', '/')
+        if (entry.isFile() && !name.startsWith('.git/')) {
             const hash = new Bun.CryptoHasher('sha256').update(await Bun.file(path).bytes())
-            files[path.slice(folder.length + 1)] = hash.digest('hex')
+            files[name] = hash.digest('hex')
         }
     }
     return files

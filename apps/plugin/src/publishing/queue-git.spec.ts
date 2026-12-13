@@ -184,7 +184,10 @@ describe('commit that fails', () => {
     /** Every file of the copy but its git folder, with a hash of its bytes. */
     async function filesOf(copy: string): Promise<Record<string, string>> {
         return Object.fromEntries(
-            Object.entries(await picture(copy)).filter(([path]) => !path.startsWith('.git/'))
+            Object.entries(await picture(copy)).filter(
+                // The paths of the picture have the separator of the system.
+                ([path]) => !path.replaceAll('\\', '/').startsWith('.git/')
+            )
         )
     }
 
