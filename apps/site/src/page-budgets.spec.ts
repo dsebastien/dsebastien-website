@@ -182,7 +182,7 @@ function startStep(name: string): void {
 }
 
 /**
- * The checks of the pages of a folder, in the order of their names. Several
+ * The checks of the pages of a folder, in the order of `readdir()`. Several
  * at once: the check compresses the HTML of a page with Brotli at quality 11
  * on the thread pool, about 20 s for the note pages one after the other on
  * Windows, and 3 s eight at a time.

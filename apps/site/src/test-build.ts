@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 // for byte, with both values.
 
 /** The folder of the site, where its build runs. */
-export const SITE = fileURLToPath(new URL('..', import.meta.url))
+const SITE = fileURLToPath(new URL('..', import.meta.url))
 
 type Output = 'ignore' | 'pipe' | 'inherit'
 
