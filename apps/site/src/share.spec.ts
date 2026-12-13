@@ -5,7 +5,7 @@ import { shareScript, shareTargets } from './share.ts'
 // The share button of a note page (issue 187): the share addresses of each
 // network, and the part `share` of the shared script, which opens the share
 // sheet of the system when it exists. The menus, the copy and the focus are
-// tested in the browser (`browser-page.spec.ts`).
+// tested in the browser (`browser-note-page.spec.ts`).
 
 describe('the share addresses', () => {
     test('lead to the share address of each network, in the order of the main site', () => {
