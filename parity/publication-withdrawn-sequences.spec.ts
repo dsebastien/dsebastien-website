@@ -8,7 +8,6 @@ import {
     sealHead
 } from '@dsebastien-website/testing'
 import {
-    buildProgram,
     CANVAS,
     CANVAS_KEY,
     EMBED,
@@ -21,6 +20,7 @@ import {
     typescriptTool
 } from './publication-test-setup.ts'
 import type { Result, Tool } from './publication-test-setup.ts'
+import { buildProgram } from './harness.ts'
 
 // The parity rule of `publication.spec.ts`, with its set-up in `publication-test-setup.ts`.
 

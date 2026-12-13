@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { base, bothSides, buildProgram, LIVE, SHED } from './canvas-ignored-test-setup.ts'
+import { bothSides, CARD_BOX, LIVE, SHED } from './canvas-ignored-test-setup.ts'
+import { buildProgram } from './harness.ts'
 
 // The attack review of issue 162: the list of ignored paths, the guard of one
 // canvas (R129), through both implementations. Each sequence runs the same
@@ -13,7 +14,7 @@ beforeAll(buildProgram, 600_000)
 describe('parity of the hold of an unignored canvas (issue 164)', () => {
     test('a plan without paths holds the edit of a canvas taken off the list, until the author names it', async () => {
         const PRIVATE = 'Private words of the shed'
-        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${base}}],"edges":[]}`
+        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${CARD_BOX}}],"edges":[]}`
         const outcome = await bothSides([
             LIVE,
             { do: 'setting', action: 'ignore', path: SHED, time: '2031-09-04T08:00:00Z' },
@@ -44,7 +45,7 @@ describe('parity of the hold of an unignored canvas (issue 164)', () => {
 
     test('a publication without paths after the unignore writes no private card on either side', async () => {
         const PRIVATE = 'Private words of the shed'
-        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${base}}],"edges":[]}`
+        const edited = `{"nodes":[{"id":"t","type":"text","text":"${PRIVATE}",${CARD_BOX}}],"edges":[]}`
         const outcome = await bothSides([
             LIVE,
             { do: 'setting', action: 'ignore', path: SHED, time: '2031-09-04T08:00:00Z' },

@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
     bothSides,
-    buildProgram,
     CAFE,
     DENIED,
     listOf,
@@ -11,6 +10,7 @@ import {
     SHED
 } from './canvas-ignored-test-setup.ts'
 import type { Step } from './canvas-ignored-test-setup.ts'
+import { buildProgram } from './harness.ts'
 
 // The attack review of issue 162: the list of ignored paths, the guard of one
 // canvas (R129), through both implementations. Each sequence runs the same

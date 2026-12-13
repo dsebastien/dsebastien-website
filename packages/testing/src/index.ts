@@ -16,6 +16,7 @@ export { gitEnvironment, makeTestStores, rejectionOf, type TestStores } from './
 export {
     ageVault,
     anotherDevicePushesFirst,
+    commitSealed,
     copyFixtureVault,
     makeContentStoreCopy,
     makeFromTemplate,

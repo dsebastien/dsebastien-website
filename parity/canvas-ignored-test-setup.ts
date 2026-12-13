@@ -2,22 +2,16 @@ import { expect } from 'bun:test'
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
+    commitSealed,
     copyFixtureVault,
     FIXTURE_NOTE_TYPES,
     gitEnvironment,
     makeContentStoreCopy,
-    makeTestStores,
-    testSealKey
+    makeTestStores
 } from '@dsebastien-website/testing'
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { EditAction } from '../apps/plugin/src/publishing/edits.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
-import {
-    parseTreeListing,
-    sealedFiles,
-    sealOf,
-    withSeal
-} from '../apps/plugin/src/publishing/seal.ts'
 import {
     changeStoreSetting,
     edit,
@@ -26,7 +20,7 @@ import {
     publish,
     reviewStoreSetting
 } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { runRustProgram, rustProgram } from './harness.ts'
 
 // The shared set-up of the parity tests of the list of ignored paths (issue 162):
 // the two implementations as tools, and the sequences of steps that run on both
@@ -44,25 +38,11 @@ export const SECRET = 'Shed secret words'
 export const DENIED = ['80 Templates', '90 Locked Shed']
 const JOURNAL = '.obsidian/plugins/dsebastien-vault-publish/renames/00000000000000ab.jsonl'
 
-let program: string | undefined
-
-/** Builds the Rust program: in a `beforeAll` of each spec file, as cargo can take minutes. */
-export async function buildProgram(): Promise<void> {
-    program = await buildRustProgram()
-}
-
-/** The Rust program that `buildProgram()` built. */
-function rustProgram(): string {
-    if (program === undefined) {
-        throw new Error('buildProgram() must run in a beforeAll of the spec file')
-    }
-    return program
-}
-
-export const base = '"x":0,"y":0,"width":10,"height":10'
-const SHED_TEXT = `{"nodes":[{"id":"t","type":"text","text":"${SECRET}",${base}}],"edges":[]}`
+/** The place and the size of a card of a canvas: the same for every card of these tests. */
+export const CARD_BOX = '"x":0,"y":0,"width":10,"height":10'
+const SHED_TEXT = `{"nodes":[{"id":"t","type":"text","text":"${SECRET}",${CARD_BOX}}],"edges":[]}`
 // A card of the canvas of the list, and a card of a published note.
-const OPEN_TEXT = `{"nodes":[{"id":"s","type":"file","file":"${SHED}",${base}},{"id":"c","type":"file","file":"${COMPOST}",${base}}],"edges":[]}`
+const OPEN_TEXT = `{"nodes":[{"id":"s","type":"file","file":"${SHED}",${CARD_BOX}},{"id":"c","type":"file","file":"${COMPOST}",${CARD_BOX}}],"edges":[]}`
 
 /** One step of a sequence, and the part of its refusal that both sides write. */
 export type Step =
@@ -205,43 +185,30 @@ function rustTool(vault: string, copy: string): Tool {
     }
 }
 
-/** Runs git in a folder and gives its output. The input goes to its standard input. */
-async function git(cwd: string, args: readonly string[], input = ''): Promise<string> {
+async function git(cwd: string, ...args: string[]): Promise<void> {
     const child = Bun.spawn(['git', ...args], {
         cwd,
         env: gitEnvironment(),
-        stdin: new TextEncoder().encode(input),
-        stdout: 'pipe',
+        stdout: 'ignore',
         stderr: 'pipe'
     })
-    const [output, errors] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text()
-    ])
+    const errors = await new Response(child.stderr).text()
     if ((await child.exited) !== 0) {
         throw new Error(`git ${args.join(' ')} failed: ${errors.trim()}`)
     }
-    return output
 }
 
 /**
  * The author, or another device, writes the configuration by hand: a sealed
- * commit, pushed. The commit is the one of `git commit` and `sealHead()`, made
- * from the index with its seal at once: a list of wrong configurations makes
- * dozens of them, and each git process counts on Windows.
+ * commit, pushed. A list of wrong configurations makes dozens of them:
+ * `commitSealed()` makes each one with fewer git processes than `git commit`
+ * and `sealHead()`, and fails as `git commit` does when nothing changed.
  */
 async function writeConfiguration(copy: string, value: unknown): Promise<void> {
     await writeFile(join(copy, 'configuration.json'), JSON.stringify(value))
-    await git(copy, ['add', '--', 'configuration.json'])
-    const tree = (await git(copy, ['write-tree'])).trim()
-    const head = (await git(copy, ['rev-parse', 'HEAD'])).trim()
-    const listing = await git(copy, ['ls-tree', '-r', '-z', '--full-tree', tree])
-    const key = Uint8Array.from(Buffer.from(testSealKey(), 'hex'))
-    const seal = sealOf(key, [head], sealedFiles(parseTreeListing(listing)))
-    const message = withSeal('The configuration, by hand', seal)
-    const commit = (await git(copy, ['commit-tree', tree, '-p', head, '-F', '-'], message)).trim()
-    await git(copy, ['update-ref', 'HEAD', commit, head])
-    await git(copy, ['push', '--quiet', 'origin', 'HEAD:main'])
+    await git(copy, 'add', '--', 'configuration.json')
+    await commitSealed(copy, 'The configuration, by hand')
+    await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
 }
 
 async function storeOf(copy: string): Promise<Record<string, string>> {

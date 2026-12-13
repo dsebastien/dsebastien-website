@@ -14,9 +14,8 @@ import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { CanonicalValue } from '../apps/plugin/src/publishing/canonical.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { plan, publish, unlock } from '../apps/plugin/src/publishing/tool.ts'
-import { runRustProgram } from './harness.ts'
+import { buildProgram, runRustProgram, rustProgram } from './harness.ts'
 import {
-    buildProgram,
     DEVICE,
     filesOf,
     git,
@@ -26,7 +25,6 @@ import {
     PLAN,
     resultOf,
     rust,
-    rustProgram,
     rustTool,
     storageOf,
     TIME,

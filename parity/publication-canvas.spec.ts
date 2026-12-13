@@ -2,15 +2,9 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { copyFixtureVault, makeContentStoreCopy, makeTestStores } from '@dsebastien-website/testing'
-import {
-    buildProgram,
-    LATER,
-    resultOf,
-    rustTool,
-    TIME,
-    typescriptTool
-} from './publication-test-setup.ts'
+import { LATER, resultOf, rustTool, TIME, typescriptTool } from './publication-test-setup.ts'
 import type { Result, Tool } from './publication-test-setup.ts'
+import { buildProgram } from './harness.ts'
 
 // The parity rule of `publication.spec.ts`, with its set-up in `publication-test-setup.ts`.
 

@@ -142,6 +142,40 @@ export async function sealHead(copy: string, key = testSealKey()): Promise<void>
 }
 
 /**
+ * Commits the index of the copy as a sealed commit (R104), as `git commit`
+ * and then `sealHead()` do, with fewer git processes: the tree of the index,
+ * its seal and the commit at once, for a test that makes many commits by
+ * hand. Like `git commit`, it fails when the index holds no change. The copy
+ * must have a commit; the commit must not be pushed yet.
+ */
+export async function commitSealed(
+    copy: string,
+    message: string,
+    key = testSealKey()
+): Promise<void> {
+    if (memoryCopyAt(copy) !== undefined) {
+        await git(copy, 'commit', '--quiet', '--message', message)
+        await sealHead(copy, key)
+        return
+    }
+    const tree = (await gitOutput(copy, ['write-tree'])).trim()
+    const [head = '', headTree] = (await gitOutput(copy, ['rev-parse', 'HEAD', 'HEAD^{tree}']))
+        .trim()
+        .split('\n')
+    if (tree === headTree) {
+        throw new Error(`git commit failed: nothing to commit in ${copy}`)
+    }
+    const files = sealedFiles(
+        parseTreeListing(await gitOutput(copy, ['ls-tree', '-r', '-z', '--full-tree', tree]))
+    )
+    const seal = sealOf(Uint8Array.from(Buffer.from(key, 'hex')), [head], files)
+    const sealed = (
+        await gitOutput(copy, ['commit-tree', tree, '-p', head, '-F', '-'], withSeal(message, seal))
+    ).trim()
+    await gitOutput(copy, ['update-ref', 'HEAD', sealed, head])
+}
+
+/**
  * Copies the fixture vault into the folder of the test and returns the path
  * of the copy. A test never writes into the fixture vault itself.
  */

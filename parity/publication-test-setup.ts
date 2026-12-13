@@ -7,7 +7,7 @@ import type { CanonicalValue } from '../apps/plugin/src/publishing/canonical.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import type { Selection } from '../apps/plugin/src/publishing/plan.ts'
 import { plan, publish, status, takedown, unpublish } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { runRustProgram, rustProgram } from './harness.ts'
 
 // The shared set-up of the parity tests of a publication: the two
 // implementations as tools with the same faces, and what each one left behind.
@@ -98,21 +98,6 @@ export const typescript: Implementation = async (vault, copy, include, time = TI
     const planned = await plan(device, { include })
     await publish(device, planned.id, { time, device: DEVICE, face: 'command-line' })
 }
-let program: string | undefined
-
-/** Builds the Rust program: in a `beforeAll` of each spec file, as cargo can take minutes. */
-export async function buildProgram(): Promise<void> {
-    program = await buildRustProgram()
-}
-
-/** The Rust program that `buildProgram()` built. */
-export function rustProgram(): string {
-    if (program === undefined) {
-        throw new Error('buildProgram() must run in a beforeAll of the spec file')
-    }
-    return program
-}
-
 export const rust: Implementation = async (vault, copy, include, time = TIME) => {
     const places = ['--vault', vault, '--content-store', copy]
     const planned = await runRustProgram(rustProgram(), [

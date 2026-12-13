@@ -62,6 +62,24 @@ export async function buildRustProgram(): Promise<string> {
     return program
 }
 
+let program: string | undefined
+
+/**
+ * Builds the Rust program for the spec file that calls it, in its
+ * `beforeAll` (cargo can take minutes): `rustProgram()` then gives its path.
+ */
+export async function buildProgram(): Promise<void> {
+    program = await buildRustProgram()
+}
+
+/** The Rust program that `buildProgram()` built for this spec file. */
+export function rustProgram(): string {
+    if (program === undefined) {
+        throw new Error('buildProgram() must run in a beforeAll of the spec file')
+    }
+    return program
+}
+
 /** What a run of the Rust program gave. The output is bytes: the parity rule compares bytes. */
 export interface RustRun {
     exitCode: number
