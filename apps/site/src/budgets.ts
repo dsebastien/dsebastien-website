@@ -84,7 +84,9 @@ export const FIRST_FOLDERS_BROTLI = 30_000
 /**
  * The HTML budgets of the parents of the lists (issue 236), with Brotli, each
  * from its size on the fixture site with the budget sample (measured on
- * 2026-12-10) and a margin of about 15 percent; every other budget of a page
+ * 2026-12-10) and a margin of about 15 percent, the ones of the types and the
+ * recent lists raised for the footer of every page (issue 201, R149: about 280
+ * bytes of room); every other budget of a page
  * (`PAGE_BUDGET`) holds for them too. The page of the tag index is measured
  * on a letter of 450 invented tags (`page-budgets.spec.ts`), about the
  * busiest letter of the 2,940 tags of the real site; it stays within the HTML
@@ -92,12 +94,12 @@ export const FIRST_FOLDERS_BROTLI = 30_000
  * type hub: the ones of a page.
  */
 export const LIST_PARENT_BUDGET = {
-    /** `/-/types`: every note type with its count; 3,101 bytes measured. */
-    typesHtmlBrotli: 3_600,
+    /** `/-/types`: every note type with its count, and the footer (issue 201, R149); 4,920 bytes measured. */
+    typesHtmlBrotli: 5_200,
     /** A page of the tag index: the bar of the letters and the tags of one letter; 6,513 bytes for 540 tags. */
     tagsHtmlBrotli: 7_500,
-    /** `/-/recent`: the 10 newest notes of each recent list; 3,360 bytes measured. */
-    recentHtmlBrotli: 3_900
+    /** `/-/recent`: the 10 newest notes of each recent list, and the footer (issue 201, R149); 5,039 bytes measured. */
+    recentHtmlBrotli: 5_300
 } as const
 
 /**
