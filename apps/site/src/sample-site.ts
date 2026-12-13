@@ -1,7 +1,9 @@
+import { afterAll, beforeAll } from 'bun:test'
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Browser } from 'playwright-core'
 import {
     BUDGET_SAMPLE_CANVAS,
     FIXTURE_CANVASES,
@@ -9,12 +11,14 @@ import {
     FIXTURE_STORE_CATALOG,
     GONE_NOTE,
     copyFixtureVault,
+    launchChrome,
     makeContentStoreCopy,
     makeTestStores,
     writeBudgetSample
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status, unpublish } from '../../plugin/src/publishing/tool.ts'
+import { startServer, type Server } from '../server/serve.ts'
 import { processRuns, takeLock } from './content-sync-lock.ts'
 
 // The built fixture site with the budget sample, shared by the browser specs
@@ -45,6 +49,25 @@ const LOCK_WAIT_MS = 540_000
 const READY = 'ready'
 const USERS = 'users'
 const USER = /^(\d+)-[0-9a-z]+$/u
+/**
+ * The longest end of a file that reads the site: Chrome closes, and the last
+ * file removes the site (several thousand files), on a busy machine.
+ */
+const RELEASE_TIMEOUT_MS = 120_000
+
+/**
+ * Removes a folder of the sample site. Windows refuses to remove a file that
+ * another process holds open (EBUSY, EPERM): what stays is a site with no
+ * running user, which the next file that takes the lock removes (as a lock
+ * file of `content-sync-lock.ts` that Windows keeps stays below the highest).
+ */
+async function removeQuietly(path: string): Promise<void> {
+    try {
+        await rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    } catch {
+        // Harmless: a site with no running user is never read, and goes at the next try.
+    }
+}
 
 /** The built site for one spec file; `release()` ends its use, once. */
 export interface SampleSite {
@@ -96,9 +119,10 @@ async function build(site: string): Promise<number> {
             cwd: SITE,
             env: {
                 ...process.env,
-                // `bun test` sets NODE_ENV to `test`, and the build inherits it: the
-                // same site, byte for byte, in three times the time (10 s against
-                // 35 s alone on Windows). A deploy builds with `production`.
+                // `bun test` sets NODE_ENV to `test`, and the build inherits it. For
+                // this fixture, the two values gave the same site, byte for byte (the
+                // two output folders compared), and `test` took three times as long
+                // (35 s against 10 s alone on Windows). A deploy builds with `production`.
                 NODE_ENV: 'production',
                 CONTENT_STORE: contentStore,
                 STORE_CATALOG: FIXTURE_STORE_CATALOG,
@@ -134,14 +158,15 @@ export async function useSampleSite(): Promise<SampleSite> {
         for (const name of readdirSync(FOLDER)) {
             const other = join(FOLDER, name)
             if (!name.startsWith('run-') || runningUsers(other).length > 0) continue
-            await rm(other, { recursive: true, force: true })
+            await removeQuietly(other)
         }
         if (!existsSync(join(site, READY))) {
-            await rm(site, { recursive: true, force: true })
+            // A part of a build that stopped: it must go before this build (no quiet removal).
+            await rm(site, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
             await mkdir(site, { recursive: true })
             exitCode = await build(site)
             if (exitCode === 0) writeFileSync(join(site, READY), '')
-            else await rm(site, { recursive: true, force: true })
+            else await removeQuietly(site)
         }
         if (exitCode === 0) {
             await mkdir(join(site, USERS), { recursive: true })
@@ -159,12 +184,61 @@ export async function useSampleSite(): Promise<SampleSite> {
             released = true
             const held = await takeLock(join(FOLDER, 'lock'), { waitMs: LOCK_WAIT_MS })
             try {
-                await rm(user, { force: true })
-                if (runningUsers(site).length === 0)
-                    await rm(site, { recursive: true, force: true })
+                await removeQuietly(user)
+                if (runningUsers(site).length === 0) await removeQuietly(site)
             } finally {
                 held.release()
             }
+        }
+    }
+}
+
+/** The sample site, its server and Chrome, for the tests of one spec file. */
+export interface SampleSiteInChrome {
+    /** The exit code of the build of the site: -1 before it ends. */
+    readonly exitCode: number
+    /** The built site, once it is there. */
+    readonly dist: string | undefined
+    readonly server: Server | undefined
+    readonly browser: Browser | undefined
+}
+
+/**
+ * The hooks of a spec file that reads the sample site in Chrome: before its
+ * tests, the site (`useSampleSite()`), a server of it and Chrome, which starts
+ * while the site is built or found; after them, Chrome and the server stop
+ * and the file ends its use of the site. Call it at the top of the file.
+ */
+export function useSampleSiteInChrome(): SampleSiteInChrome {
+    let site: SampleSite | undefined
+    let server: Server | undefined
+    let browser: Browser | undefined
+    beforeAll(async () => {
+        const [built, chrome] = await Promise.allSettled([useSampleSite(), launchChrome()])
+        if (built.status === 'fulfilled') site = built.value
+        if (chrome.status === 'fulfilled') browser = chrome.value
+        if (built.status === 'rejected') throw built.reason
+        if (chrome.status === 'rejected') throw chrome.reason
+        if (site?.exitCode !== 0) return
+        server = await startServer({ dist: site.dist, port: 0, attachments: site.attachments })
+    }, 600_000)
+    afterAll(async () => {
+        await browser?.close()
+        await server?.stop()
+        await site?.release()
+    }, RELEASE_TIMEOUT_MS)
+    return {
+        get exitCode() {
+            return site?.exitCode ?? -1
+        },
+        get dist() {
+            return site?.exitCode === 0 ? site.dist : undefined
+        },
+        get server() {
+            return server
+        },
+        get browser() {
+            return browser
         }
     }
 }

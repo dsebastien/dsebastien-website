@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect } from 'bun:test'
+import { expect } from 'bun:test'
 import { mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
@@ -6,8 +6,7 @@ import {
     BUDGET_SAMPLE,
     BUDGET_SAMPLE_CANVAS,
     FIXTURE_CANVASES,
-    GONE_NOTE,
-    launchChrome
+    GONE_NOTE
 } from '@dsebastien-website/testing'
 import {
     FOLDERS_PATH,
@@ -25,9 +24,9 @@ import {
     typeHubPath,
     TYPES_PATH
 } from '@dsebastien-website/resolver'
-import { startServer, type Server } from '../server/serve.ts'
+import type { Server } from '../server/serve.ts'
 import { MOBILE_RULES, type MobileFinding } from './mobile-rules.ts'
-import { useSampleSite, type SampleSite } from './sample-site.ts'
+import { useSampleSiteInChrome, type SampleSiteInChrome } from './sample-site.ts'
 
 // The phones of the mobile rules (issue 91, PAGE-07, DES-11, R95): every page
 // type of the built fixture site, in the installed Chrome, as a phone with a
@@ -61,52 +60,33 @@ const SCREENSHOTS = process.env['MOBILE_SCREENSHOTS']
 /** The address of the gone page (410): `GONE_NOTE`, which a second publication unpublishes. */
 const GONE = canonicalPath(GONE_NOTE)
 
-/**
- * The longest end of a file: Chrome closes, and the last file of the site
- * removes it (several thousand files), on a busy machine.
- */
-const RELEASE_TIMEOUT_MS = 120_000
-
-let site: SampleSite | undefined
-let server: Server | undefined
-let browser: Browser | undefined
+let sample: SampleSiteInChrome | undefined
 
 /**
- * The built site and Chrome for the tests of a spec file: the hooks of the
- * file start them, and stop them at its end. Chrome starts while the site is
- * built or found.
+ * The built site and Chrome for the tests of a spec file: the hooks of
+ * `useSampleSiteInChrome()` start them before the tests, and stop them at the
+ * end of the file.
  */
 export function usePhoneSite(): void {
-    beforeAll(async () => {
-        const [built, chrome] = await Promise.allSettled([useSampleSite(), launchChrome()])
-        if (built.status === 'fulfilled') site = built.value
-        if (chrome.status === 'fulfilled') browser = chrome.value
-        if (built.status === 'rejected') throw built.reason
-        if (chrome.status === 'rejected') throw chrome.reason
-        if (site?.exitCode !== 0) return
-        server = await startServer({ dist: site.dist, port: 0, attachments: site.attachments })
-    }, 600_000)
-
-    afterAll(async () => {
-        await browser?.close()
-        await server?.stop()
-        await site?.release()
-    }, RELEASE_TIMEOUT_MS)
+    sample = useSampleSiteInChrome()
 }
 
 /** The exit code of the build of the site (-1 before it ends), and Chrome once it started. */
 export function phoneSite(): { exitCode: number; browser: Browser | undefined } {
-    return { exitCode: site?.exitCode ?? -1, browser }
+    return { exitCode: sample?.exitCode ?? -1, browser: sample?.browser }
 }
 
 /** The one Chrome of the file; it throws when Chrome did not start. */
 export function chrome(): Browser {
+    const browser = sample?.browser
     if (browser === undefined) throw new Error('Chrome did not start')
     return browser
 }
 
 /** The one Chrome and the server of the site; it throws when the site was not built or Chrome did not start. */
 export function siteAndChrome(): { browser: Browser; server: Server } {
+    const browser = sample?.browser
+    const server = sample?.server
     if (browser === undefined || server === undefined) {
         throw new Error('the site was not built or Chrome did not start')
     }
@@ -115,10 +95,11 @@ export function siteAndChrome(): { browser: Browser; server: Server } {
 
 /** The canonical path of every note page of the build, sorted. */
 export async function notePaths(): Promise<string[]> {
-    if (site === undefined || site.exitCode !== 0) return []
+    const dist = sample?.dist
+    if (dist === undefined) return []
     const paths: string[] = []
-    for (const file of await readdir(join(site.dist, '-', 'note'))) {
-        const html = await Bun.file(join(site.dist, '-', 'note', file)).text()
+    for (const file of await readdir(join(dist, '-', 'note'))) {
+        const html = await Bun.file(join(dist, '-', 'note', file)).text()
         const canonical = /<link rel="canonical" href="https:\/\/[^/]+([^"]+)"/u.exec(html)?.[1]
         if (canonical !== undefined) paths.push(canonical)
     }
@@ -135,9 +116,7 @@ export async function phone(
     mode: (typeof MODES)[number],
     reduced = false
 ): Promise<BrowserContext> {
-    if (browser === undefined || server === undefined) {
-        throw new Error('the site was not built or Chrome did not start')
-    }
+    const { browser, server } = siteAndChrome()
     const context = await browser.newContext({
         viewport: { width, height: SCREEN_HEIGHT },
         deviceScaleFactor: 2,

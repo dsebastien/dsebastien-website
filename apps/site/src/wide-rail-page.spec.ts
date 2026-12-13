@@ -1,9 +1,8 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import type { Browser, BrowserContext, Page } from 'playwright-core'
-import { BUDGET_SAMPLE, launchChrome } from '@dsebastien-website/testing'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
+import type { BrowserContext, Page } from 'playwright-core'
+import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
-import { startServer, type Server } from '../server/serve.ts'
-import { useSampleSite, type SampleSite } from './sample-site.ts'
+import { useSampleSiteInChrome } from './sample-site.ts'
 
 // The wide right rail of a note page (issue 158, R130): from 1440 px the
 // right rail follows the screen, from 288 px at 1440 to 480 px from 1920; the
@@ -36,35 +35,19 @@ function stageOf(width: number): number {
     return width < 1440 ? 320 : Math.max(320, railOf(width) * 0.9)
 }
 
-let site: SampleSite | undefined
-let server: Server | undefined
-let browser: Browser | undefined
-
 // A page of Chrome, its graph and its full screen take more than the default 5 s.
 setDefaultTimeout(60_000)
 
-// The built fixture site with the budget sample, which the mobile rules read
-// too (`sample-site.ts`): one build for the files of a run. Chrome starts
-// while the site is built or found.
-beforeAll(async () => {
-    const [built, chrome] = await Promise.allSettled([useSampleSite(), launchChrome()])
-    if (built.status === 'fulfilled') site = built.value
-    if (chrome.status === 'fulfilled') browser = chrome.value
-    if (built.status === 'rejected') throw built.reason
-    if (chrome.status === 'rejected') throw chrome.reason
-    if (site?.exitCode !== 0) return
-    server = await startServer({ dist: site.dist, port: 0, attachments: site.attachments })
-}, 600_000)
-
-// The last file of the site removes it (several thousand files), on a busy machine.
-afterAll(async () => {
-    await browser?.close()
-    await server?.stop()
-    await site?.release()
-}, 120_000)
+// The site is the shared sample site of the run (`sample-site.ts`), which the
+// mobile rules read too: the same notes as before, with the canvases of the
+// fixture vault and of the budget sample, and the gone note. Those pages are
+// not the two note pages that these tests open and measure, so no assertion
+// changes. Chrome starts while the site is built or found.
+const sample = useSampleSiteInChrome()
 
 /** A desktop screen of this width with a mouse; `reader` turns the reader mode on before the page loads. */
 async function desktop(width: number, reader = false): Promise<BrowserContext> {
+    const { browser, server } = sample
     if (browser === undefined || server === undefined) {
         throw new Error('the site was not built or Chrome did not start')
     }
@@ -195,8 +178,8 @@ const NOTES = [
 
 describe('the wide right rail of a note page (issue 158, R130)', () => {
     test('the site builds and Chrome starts', () => {
-        expect(site?.exitCode ?? -1).toBe(0)
-        expect(browser).toBeDefined()
+        expect(sample.exitCode).toBe(0)
+        expect(sample.browser).toBeDefined()
     })
 
     for (const note of NOTES) {
