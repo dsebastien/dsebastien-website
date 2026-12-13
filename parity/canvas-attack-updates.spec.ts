@@ -10,7 +10,7 @@ import {
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { plan, publish, unpublish } from '../apps/plugin/src/publishing/tool.ts'
 import type { Selection } from '../apps/plugin/src/publishing/plan.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // Issue 163, the attack review: sequences of runs through both implementations. After each step
 // the two content stores hold the same bytes, and no stored canvas shows a
@@ -298,10 +298,10 @@ const sequences: (Sequence & { never: string[]; from: number })[] = [
 describe.concurrent('parity of the attacks on canvas updates and renames (issue 163)', () => {
     for (const sequence of sequences) {
         test(sequence.name, async () => {
-            const [ts, rs] = await Promise.all([
-                play(sequence, viaTypeScript),
-                play(sequence, viaRust)
-            ])
+            const [ts, rs] = await bothSidesAtOnce(
+                () => play(sequence, viaTypeScript),
+                () => play(sequence, viaRust)
+            )
             for (const [index, step] of sequence.steps.entries()) {
                 const one = ts[index] ?? {}
                 const two = rs[index] ?? {}

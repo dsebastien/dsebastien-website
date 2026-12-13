@@ -12,7 +12,7 @@ import { plan, publish, unpublish } from '../apps/plugin/src/publishing/tool.ts'
 import type { Selection } from '../apps/plugin/src/publishing/plan.ts'
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import { sha256Hex } from '../apps/plugin/src/publishing/hash.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // Issue 163: the technical updates, the renames and the fingerprints of a
 // canvas, as sequences of runs through both implementations. After each step
@@ -292,10 +292,10 @@ const sequences: Sequence[] = [
 describe.concurrent('parity of the order of time of a canvas (issue 163)', () => {
     for (const sequence of sequences) {
         test(sequence.name, async () => {
-            const [ts, rs] = await Promise.all([
-                play(sequence, viaTypeScript),
-                play(sequence, viaRust)
-            ])
+            const [ts, rs] = await bothSidesAtOnce(
+                () => play(sequence, viaTypeScript),
+                () => play(sequence, viaRust)
+            )
             for (const [index, step] of sequence.steps.entries()) {
                 const one = ts[index] ?? {}
                 const two = rs[index] ?? {}

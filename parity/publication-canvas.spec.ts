@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { copyFixtureVault, makeContentStoreCopy, makeTestStores } from '@dsebastien-website/testing'
 import { LATER, resultOf, rustTool, TIME, typescriptTool } from './publication-test-setup.ts'
 import type { Result, Tool } from './publication-test-setup.ts'
-import { buildProgram } from './harness.ts'
+import { bothSidesAtOnce, buildProgram } from './harness.ts'
 
 // The parity rule of `publication.spec.ts`, with its set-up in `publication-test-setup.ts`.
 
@@ -90,10 +90,10 @@ describe('parity of a canvas', () => {
     }
 
     test('both implementations publish, update and remove a canvas in the same way', async () => {
-        const [fromTypeScript, fromRust] = await Promise.all([
-            story(typescriptTool),
-            story(rustTool)
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => story(typescriptTool),
+            () => story(rustTool)
+        )
 
         expect(fromRust.length).toBe(fromTypeScript.length)
         for (const [index, step] of fromTypeScript.entries()) {

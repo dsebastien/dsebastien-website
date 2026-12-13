@@ -20,7 +20,7 @@ import {
     typescriptTool
 } from './publication-test-setup.ts'
 import type { Result, Tool } from './publication-test-setup.ts'
-import { buildProgram } from './harness.ts'
+import { bothSidesAtOnce, buildProgram } from './harness.ts'
 
 // The parity rule of `publication.spec.ts`, with its set-up in `publication-test-setup.ts`.
 
@@ -127,10 +127,10 @@ describe.concurrent('parity of the withdrawn keys', () => {
     test.each(Object.keys(SEQUENCES))(
         'both implementations withdraw the canvas of an older entry: %s',
         async (name) => {
-            const [fromTypeScript, fromRust] = await Promise.all([
-                sequenceStory(typescriptTool, name),
-                sequenceStory(rustTool, name)
-            ])
+            const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+                () => sequenceStory(typescriptTool, name),
+                () => sequenceStory(rustTool, name)
+            )
 
             expect(fromRust.before).toEqual(fromTypeScript.before)
             expect(fromRust.after).toEqual(fromTypeScript.after)

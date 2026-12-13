@@ -71,7 +71,7 @@ export interface DeviceState {
     lock: boolean
     /** The text of the run journal, or null when there is none. */
     journal: string | null
-    /** The tree of the branch `main` of the content store (`main^{tree}`). */
+    /** The tree of the branch `main` of the content store (`refs/heads/main^{tree}`). */
     tree: string
 }
 
@@ -143,6 +143,12 @@ async function pushToStore(copy: string, files: Record<string, string>): Promise
     await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
 }
 
+/** The settings of git that turn its upkeep off: no maintenance and no gc after a command. */
+const UPKEEP_OFF = [
+    ['maintenance.auto', 'false'],
+    ['gc.auto', '0']
+] as const
+
 /**
  * The content stores that every case starts from, one for each deny list: a
  * bare repository with the configuration, and a copy of it. A case copies
@@ -169,11 +175,16 @@ class Templates {
         const copy = join(this.stores.root, `copy-${name}`)
         // No upkeep of git after a commit, a fetch or a push: each would start
         // one more process, on both sides, in each step of each case. The
-        // stores of a case are small and live for one case.
+        // stores of a case are small and live for one case. `maintenance.auto`
+        // is for git 2.29 and later, `gc.auto` for an older git.
+        for (const [key, value] of UPKEEP_OFF) {
+            await git(bare, 'config', key, value)
+        }
         await git(bare, 'config', 'receive.autogc', 'false')
-        await git(bare, 'config', 'maintenance.auto', 'false')
         await git(this.stores.root, 'clone', '--quiet', bare, copy)
-        await git(copy, 'config', 'maintenance.auto', 'false')
+        for (const [key, value] of UPKEEP_OFF) {
+            await git(copy, 'config', key, value)
+        }
         await git(copy, 'config', 'user.name', 'Test')
         await git(copy, 'config', 'user.email', 'test@example.invalid')
         await git(copy, 'config', 'commit.gpgsign', 'false')
@@ -285,7 +296,7 @@ async function deviceState(places: Places): Promise<DeviceState> {
 }
 
 /**
- * The tree of the branch `main` of a bare repository (`main^{tree}`). After
+ * The tree of the branch `main` of a bare repository (`refs/heads/main^{tree}`). After
  * each step of each side: it reads the branch and its commit from their files
  * when git keeps them as loose files (a push of a few objects does), with no
  * process; else, when the branch is packed or the commit is in a pack, it asks git.
@@ -310,7 +321,7 @@ async function treeOfMain(bare: string): Promise<string> {
             }
         }
     }
-    return await git(bare, 'rev-parse', 'main^{tree}')
+    return await git(bare, 'rev-parse', 'refs/heads/main^{tree}')
 }
 
 /** Data as the canonical form writes it, read back: a plain value that both sides can compare. */

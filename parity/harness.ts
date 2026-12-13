@@ -80,6 +80,20 @@ export function rustProgram(): string {
     return program
 }
 
+/**
+ * Runs the TypeScript side and the Rust side of a parity test at the same
+ * time, and gives what each one gave. Each side works on stores of its own:
+ * the two share no file and no step, so the order of their steps does not
+ * matter. Most of their time is the git processes of both implementations,
+ * which wait more than they compute.
+ */
+export async function bothSidesAtOnce<T>(
+    typescript: () => Promise<T>,
+    rust: () => Promise<T>
+): Promise<[typescript: T, rust: T]> {
+    return await Promise.all([typescript(), rust()])
+}
+
 /** What a run of the Rust program gave. The output is bytes: the parity rule compares bytes. */
 export interface RustRun {
     exitCode: number

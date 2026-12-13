@@ -13,7 +13,7 @@ import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import type { EditAction } from '../apps/plugin/src/publishing/edits.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { edit, guards, plan, publish } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // The attack review of issue 162: the list of ignored paths, the guard of one
 // canvas (R129), through both implementations. Each sequence runs the same
@@ -252,10 +252,10 @@ async function run(toolOf: (vault: string, copy: string) => Tool, steps: readonl
 }
 
 async function bothSides(steps: readonly Step[]): Promise<Outcome> {
-    const [fromTypeScript, fromRust] = await Promise.all([
-        run(typescriptTool, steps),
-        run(rustTool, steps)
-    ])
+    const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+        () => run(typescriptTool, steps),
+        () => run(rustTool, steps)
+    )
     expect(fromRust.outcomes).toEqual(fromTypeScript.outcomes)
     expect(Object.keys(fromRust.store).sort()).toEqual(Object.keys(fromTypeScript.store).sort())
     for (const [name, text] of Object.entries(fromTypeScript.store)) {

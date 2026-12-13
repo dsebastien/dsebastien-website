@@ -20,7 +20,7 @@ import {
     publish,
     reviewStoreSetting
 } from '../apps/plugin/src/publishing/tool.ts'
-import { runRustProgram, rustProgram } from './harness.ts'
+import { bothSidesAtOnce, runRustProgram, rustProgram } from './harness.ts'
 
 // The shared set-up of the parity tests of the list of ignored paths (issue 162):
 // the two implementations as tools, and the sequences of steps that run on both
@@ -289,10 +289,10 @@ async function run(toolOf: (vault: string, copy: string) => Tool, steps: readonl
  * same time, each on stores of its own: they share no file and no step.
  */
 export async function bothSides(steps: readonly Step[]): Promise<Outcome> {
-    const [fromTypeScript, fromRust] = await Promise.all([
-        run(typescriptTool, steps),
-        run(rustTool, steps)
-    ])
+    const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+        () => run(typescriptTool, steps),
+        () => run(rustTool, steps)
+    )
     expect(fromRust.outcomes).toEqual(fromTypeScript.outcomes)
     expect(Object.keys(fromRust.store).sort()).toEqual(Object.keys(fromTypeScript.store).sort())
     for (const [name, text] of Object.entries(fromTypeScript.store)) {

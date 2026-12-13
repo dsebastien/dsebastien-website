@@ -23,7 +23,7 @@ import {
     publish,
     status
 } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // The parity rule for the edits of the guards (issue 42, R69): the same edits
 // through the TypeScript and the Rust implementation give the same events, the
@@ -204,10 +204,10 @@ async function outcomeOf(toolOf: (vault: string, copy: string) => Tool): Promise
 
 describe.concurrent('parity of the edits of the guards', () => {
     test('both implementations write the same events, files, queue, plan and guards', async () => {
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcomeOf(typescriptTool),
-            outcomeOf(rustTool)
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcomeOf(typescriptTool),
+            () => outcomeOf(rustTool)
+        )
 
         expect(fromRust).toEqual(fromTypeScript)
         // What the edits did, so that two implementations that agree on a wrong
@@ -266,10 +266,10 @@ describe.concurrent('parity of the edits of the guards', () => {
                 guards: await tool.guards()
             }
         }
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcome(typescriptTool),
-            outcome(rustTool)
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
 
         expect(fromRust).toEqual(fromTypeScript)
         expect(JSON.parse(fromTypeScript.event)).toMatchObject({
@@ -308,10 +308,10 @@ describe.concurrent('parity of the edits of the guards', () => {
                 guards: await tool.guards()
             }
         }
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcome(typescriptTool),
-            outcome(rustTool)
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
 
         expect(fromRust).toEqual(fromTypeScript)
         const { edit } = JSON.parse(fromTypeScript.event) as {
@@ -379,10 +379,10 @@ describe.concurrent('parity of the edits of the noindex folders (R114)', () => {
                 }
             }
         }
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcome(typescriptTool),
-            outcome(rustTool)
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
 
         expect(fromRust).toEqual(fromTypeScript)
         const states = fromTypeScript.events.map((event) =>
@@ -462,26 +462,28 @@ describe.concurrent('parity of the noindex folders of the configuration', () => 
             )
             return { event, configuration, refused: await refusalOf(vault, copy) }
         }
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcome(typescriptTool, async (vault, copy) => {
-                try {
-                    await typescriptTool(vault, copy).guards()
-                    return 'accepted'
-                } catch (error) {
-                    return error instanceof Error ? error.message : ''
-                }
-            }),
-            outcome(rustTool, async (vault, copy) => {
-                const result = await runRustProgram(program, [
-                    'guards',
-                    '--vault',
-                    vault,
-                    '--content-store',
-                    copy
-                ])
-                return result.exitCode === 0 ? 'accepted' : result.stderr
-            })
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () =>
+                outcome(typescriptTool, async (vault, copy) => {
+                    try {
+                        await typescriptTool(vault, copy).guards()
+                        return 'accepted'
+                    } catch (error) {
+                        return error instanceof Error ? error.message : ''
+                    }
+                }),
+            () =>
+                outcome(rustTool, async (vault, copy) => {
+                    const result = await runRustProgram(program, [
+                        'guards',
+                        '--vault',
+                        vault,
+                        '--content-store',
+                        copy
+                    ])
+                    return result.exitCode === 0 ? 'accepted' : result.stderr
+                })
+        )
 
         expect(fromRust.event).toBe(fromTypeScript.event)
         expect(fromRust.configuration).toBe(fromTypeScript.configuration)
@@ -594,10 +596,10 @@ describe.concurrent('parity of the noindex folders in the cases of the review (R
                 await readFile(join(copy, 'edits.json'), 'utf8').catch(() => 'no edits.json')
             ]
         }
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcome('typescript'),
-            outcome('rust')
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome('typescript'),
+            () => outcome('rust')
+        )
         expect(fromRust).toEqual(fromTypeScript)
         return fromTypeScript
     }
@@ -863,10 +865,10 @@ describe.concurrent('parity of the folders of a change of the configuration (R11
             await tool.edit('noindex', '40 Writing', '2031-04-02T08:01:00Z')
             return [before, changed, await planOutput()]
         }
-        const [fromTypeScript, fromRust] = await Promise.all([
-            outcome('typescript'),
-            outcome('rust')
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome('typescript'),
+            () => outcome('rust')
+        )
 
         expect(fromRust).toEqual(fromTypeScript)
         const [before, changed, after] = fromTypeScript.map(

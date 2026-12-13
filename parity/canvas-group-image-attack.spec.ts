@@ -22,7 +22,7 @@ import {
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { plan, publish, unpublish } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // Attacks on the image behind a group (issue 179): the order of time of an
 // image that a group shares with a note, a file card or another canvas, a
@@ -257,7 +257,10 @@ async function sequence(runner: Runner, steps: readonly Step[]): Promise<Result>
 
 /** Runs both sides, checks that they write the same bytes, and gives the TypeScript side. */
 async function bothSides(steps: readonly Step[]): Promise<Result> {
-    const [ts, rs] = await Promise.all([sequence(viaTypeScript, steps), sequence(viaRust, steps)])
+    const [ts, rs] = await bothSidesAtOnce(
+        () => sequence(viaTypeScript, steps),
+        () => sequence(viaRust, steps)
+    )
     expect(rs.snapshots.length).toBe(ts.snapshots.length)
     for (const [index, one] of ts.snapshots.entries()) {
         const other = rs.snapshots[index]

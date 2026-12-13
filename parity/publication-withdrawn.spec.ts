@@ -23,7 +23,7 @@ import {
     typescriptTool
 } from './publication-test-setup.ts'
 import type { Result, Tool } from './publication-test-setup.ts'
-import { buildProgram } from './harness.ts'
+import { bothSidesAtOnce, buildProgram } from './harness.ts'
 
 // The parity rule of `publication.spec.ts`, with its set-up in `publication-test-setup.ts`.
 
@@ -46,10 +46,10 @@ describe.concurrent('parity of the withdrawn keys', () => {
     }
 
     test('both implementations write the same withdrawn.json, with the key only', async () => {
-        const [fromTypeScript, fromRust] = await Promise.all([
-            withdrawStory(typescriptTool),
-            withdrawStory(rustTool)
-        ])
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => withdrawStory(typescriptTool),
+            () => withdrawStory(rustTool)
+        )
 
         expect(fromRust.store).toEqual(fromTypeScript.store)
         expect(fromRust.storage).toEqual(fromTypeScript.storage)
@@ -114,10 +114,10 @@ describe.concurrent('parity of the withdrawn keys', () => {
     test.each(['held', 'updated', 'unpublished'] as const)(
         'both implementations withdraw the canvas of an older entry whose note is %s',
         async (way) => {
-            const [fromTypeScript, fromRust] = await Promise.all([
-                canvasStory(typescriptTool, way),
-                canvasStory(rustTool, way)
-            ])
+            const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+                () => canvasStory(typescriptTool, way),
+                () => canvasStory(rustTool, way)
+            )
 
             expect(fromRust.status).toEqual(fromTypeScript.status)
             expect(fromRust.store).toEqual(fromTypeScript.store)

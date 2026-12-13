@@ -10,7 +10,7 @@ import {
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { plan, publish, takedown, unpublish } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // The attack review of issue 161: the same hostile canvases through both
 // implementations. The two content stores must hold the same bytes, and no
@@ -257,10 +257,10 @@ async function story(tool: Tool, extra: (vault: string, copy: string) => Promise
 
 describe.concurrent('parity of hostile canvases', () => {
     test('both implementations hold the same canvases and write the same bytes', async () => {
-        const [ts, rs] = await Promise.all([
-            story(viaTypeScript, async () => {}),
-            story(viaRust, async () => {})
-        ])
+        const [ts, rs] = await bothSidesAtOnce(
+            () => story(viaTypeScript, async () => {}),
+            () => story(viaRust, async () => {})
+        )
 
         expect(rs.plans).toEqual(ts.plans)
         expect(Object.keys(rs.store).sort()).toEqual(Object.keys(ts.store).sort())
@@ -337,7 +337,10 @@ describe.concurrent('parity of the order of time', () => {
                 face: 'command-line'
             })
         }
-        const [ts, rs] = await Promise.all([run(viaTypeScript, unpub), run(viaRust, unpub)])
+        const [ts, rs] = await bothSidesAtOnce(
+            () => run(viaTypeScript, unpub),
+            () => run(viaRust, unpub)
+        )
         expect(Object.keys(rs).sort()).toEqual(Object.keys(ts).sort())
         const board = ts['canvases/Atk/c.canvas'] ?? ''
         expect(board).not.toContain(HIDDEN)
@@ -499,10 +502,10 @@ describe.concurrent('parity of link cards and of the rewrite after a removal', (
 
     for (const removal of ['none', 'unpublish', 'takedown', 'guard'] as const) {
         test(`both sides write the same store: ${removal}`, async () => {
-            const [ts, rs] = await Promise.all([
-                sequence(viaTypeScript, removal),
-                removal === 'none' ? sequence(viaRust, 'none') : rustRemoval(removal)
-            ])
+            const [ts, rs] = await bothSidesAtOnce(
+                () => sequence(viaTypeScript, removal),
+                () => (removal === 'none' ? sequence(viaRust, 'none') : rustRemoval(removal))
+            )
             expect(Object.keys(rs).sort()).toEqual(Object.keys(ts).sort())
             for (const [name, text] of Object.entries(ts)) {
                 expect(rs[name], name).toBe(text)

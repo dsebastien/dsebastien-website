@@ -10,7 +10,7 @@ import {
 import { toCanonicalJson } from '../apps/plugin/src/publishing/canonical.ts'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
 import { plan, publish, unpublish } from '../apps/plugin/src/publishing/tool.ts'
-import { buildRustProgram, runRustProgram } from './harness.ts'
+import { bothSidesAtOnce, buildRustProgram, runRustProgram } from './harness.ts'
 
 // The image behind a group (issue 179, D10): one sequence of runs through both
 // implementations, from the first publication to the unpublish. After each
@@ -218,7 +218,10 @@ async function sequence(tool: Tool): Promise<Snapshot[]> {
 
 describe('parity of the image behind a group (issue 179)', () => {
     test('both implementations write the same bytes and keep the same keys after each run', async () => {
-        const [ts, rs] = await Promise.all([sequence(viaTypeScript), sequence(viaRust)])
+        const [ts, rs] = await bothSidesAtOnce(
+            () => sequence(viaTypeScript),
+            () => sequence(viaRust)
+        )
 
         expect(rs.length).toBe(ts.length)
         for (const [index, one] of ts.entries()) {
