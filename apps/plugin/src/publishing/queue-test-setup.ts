@@ -310,6 +310,15 @@ export function stopsHalfway(scenario: Scenario): boolean {
     return scenario.steps.some((step) => step.do === 'crash')
 }
 
+/**
+ * A scenario of a publication that stops halfway and runs again, by its name:
+ * `queue-git-halfway-publication.spec.ts` runs these, and
+ * `queue-git-halfway-other.spec.ts` the other scenarios that stop halfway.
+ */
+export function stopsAPublication(scenario: Scenario): boolean {
+    return scenario.name.startsWith('a publication ')
+}
+
 /** Runs every step of a scenario on these stores, and checks what each step states. */
 export async function runScenario(stores: TestStores, scenario: Scenario): Promise<void> {
     const vault = join(stores.root, 'vault')
