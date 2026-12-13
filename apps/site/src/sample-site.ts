@@ -96,6 +96,10 @@ async function build(site: string): Promise<number> {
             cwd: SITE,
             env: {
                 ...process.env,
+                // `bun test` sets NODE_ENV to `test`, and the build inherits it: the
+                // same site, byte for byte, in three times the time (10 s against
+                // 35 s alone on Windows). A deploy builds with `production`.
+                NODE_ENV: 'production',
                 CONTENT_STORE: contentStore,
                 STORE_CATALOG: FIXTURE_STORE_CATALOG,
                 STORE_CATALOG_COPY: join(site, 'store-catalog.json')
