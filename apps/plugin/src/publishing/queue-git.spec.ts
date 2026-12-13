@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { chmod, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import {
@@ -20,6 +20,7 @@ import {
     RUN,
     EDIT,
     setUp,
+    makeTemplates,
     publishNotes,
     append,
     picture,
@@ -33,6 +34,8 @@ import {
 // the scenarios of a run that stops halfway in `queue-git-halfway-*.spec.ts`. The
 // other cases are in `queue.spec.ts`, on the content store in memory; the set-up is
 // in `queue-test-setup.ts`.
+
+beforeAll(makeTemplates, 60_000)
 
 describe('commit of a publication of the queue', () => {
     // A note name can hold the characters of a git pattern.

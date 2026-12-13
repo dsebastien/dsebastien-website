@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeTestStores, rejectionOf, sealHead } from '@dsebastien-website/testing'
@@ -10,6 +10,7 @@ import {
     NOTE,
     NOTE_ID,
     setUp,
+    makeTemplates,
     publishNotes
 } from './queue-test-setup.ts'
 
@@ -18,6 +19,8 @@ import {
 // symbolic links, line ends, the index and the filters of git, and the advice of
 // the status. The other cases of git are in `queue-git.spec.ts`; the set-up is in
 // `queue-test-setup.ts`.
+
+beforeAll(makeTemplates, 60_000)
 
 describe('manifest in a form that only one reader of JSON would take', () => {
     test.skipIf(process.platform === 'win32')(

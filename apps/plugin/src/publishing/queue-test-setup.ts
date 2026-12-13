@@ -9,6 +9,7 @@ import {
     gitEnvironment,
     makeContentStoreCopy,
     makeFromTemplate,
+    makeTestStores,
     memoryGit,
     rejectionOf,
     sealHead,
@@ -591,6 +592,16 @@ export async function setUp(stores: TestStores): Promise<Setup> {
             attachmentStorage: stores.attachmentStorage
         })
     }
+}
+
+/**
+ * Makes the templates of `setUp()` (`makeFromTemplate()`) in a `beforeAll`,
+ * before the first test of a file on real git: else that test makes them,
+ * and goes over the time limit of a test on a busy machine.
+ */
+export async function makeTemplates(): Promise<void> {
+    await using stores = await makeTestStores()
+    await setUp(stores)
 }
 
 export async function publishNotes(setup: Setup, selection: Selection, run: Run = RUN) {
