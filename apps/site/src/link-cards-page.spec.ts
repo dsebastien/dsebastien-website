@@ -30,6 +30,8 @@ const ORIGIN = 'https://notes.example'
 
 const READING = '40 Writing/Reading list.md'
 const VIDEO = '50 Field guide/Queries/Video URL line.md'
+/** The longest wait of the browser test for a page to settle after a scroll or a click. */
+const SETTLE_LIMIT_MS = 15_000
 const NOTES = [READING, VIDEO, '10 Garden/Compost basics.md', '10 Garden/Rain barrel.md']
 
 let stores: TestStores | undefined
@@ -84,6 +86,8 @@ beforeAll(async () => {
     browser = await launchChrome()
 }, 300_000)
 
+// Chrome closes and the built site goes: past the default 5 s once on a busy
+// Windows machine.
 afterAll(async () => {
     await browser?.close()
     await server?.stop()
@@ -91,7 +95,7 @@ afterAll(async () => {
         await rm(outDir, { recursive: true, force: true })
     }
     await stores?.remove()
-})
+}, 60_000)
 
 function elementsOf(tree: Root): Element[] {
     const found: Element[] = []
@@ -235,9 +239,9 @@ describe('link cards with their previews (issue 86)', () => {
     })
 
     // Two page loads through the routes of the test, a scroll and a click in
-    // Chrome: 1 to 2 s alone, and up to the default 5 s of a test on a busy
-    // part of CI, which stopped it three times. The limit of the other browser
-    // tests of the site.
+    // Chrome: 1 to 2 s alone on Windows, and 2 to 4 s of work on a busy part of
+    // CI, where the default 5 s of a test stopped it three times at 5.0 s (with
+    // 1.1 s of fixed waits then). The limit of the other browser tests of the site.
     test('in a browser, the page asks no other host; a click loads the player of the host without cookies, which the policy allows', async () => {
         if (browser === undefined) throw new Error('no browser')
         // No service worker (issue 109): its requests would pass the routes of the test.
@@ -257,16 +261,47 @@ describe('link cards with their previews (issue 86)', () => {
         context.on('requestfailed', ended)
         /**
          * Waits until the page drew two frames, so that what came into view
-         * started to load (the lazy images), then until every request ended.
+         * started to load (the lazy images), then until every image that
+         * started loaded or failed, every frame loaded and every request
+         * ended, and at least `floor` ms: the fixed wait that the test had, so
+         * the test never reads `asked` sooner than before. It fails
+         * after SETTLE_LIMIT_MS, with what still loads.
          */
-        const settled = async (page: Page): Promise<void> => {
+        const settled = async (page: Page, floor: number): Promise<void> => {
+            const until = Date.now() + SETTLE_LIMIT_MS
+            const left = (): number => Math.max(1, until - Date.now())
+            const late = (what: string): Error =>
+                new Error(`the page did not settle in ${String(SETTLE_LIMIT_MS / 1000)} s: ${what}`)
+            const minimum = Bun.sleep(floor)
             await page.evaluate(
                 () =>
                     new Promise((done) => {
                         requestAnimationFrame(() => requestAnimationFrame(done))
                     })
             )
-            while (pending > 0) await Bun.sleep(10)
+            // A lazy image that did not start (no current source) asks nothing yet.
+            await page
+                .waitForFunction(
+                    () =>
+                        [...document.images].every(
+                            (image) => image.complete || image.currentSrc === ''
+                        ),
+                    undefined,
+                    { timeout: left() }
+                )
+                .catch(() => {
+                    throw late('an image still loads')
+                })
+            for (const frame of page.frames()) {
+                await frame.waitForLoadState('load', { timeout: left() }).catch(() => {
+                    throw late(`the frame ${frame.url()} still loads`)
+                })
+            }
+            while (pending > 0) {
+                if (Date.now() > until) throw late(`${String(pending)} request(s) still run`)
+                await Bun.sleep(10)
+            }
+            await minimum
         }
         const asked: string[] = []
         const violations: string[] = []
@@ -305,7 +340,7 @@ describe('link cards with their previews (issue 86)', () => {
             await page.evaluate(() => {
                 window.scrollTo(0, document.body.scrollHeight)
             })
-            await settled(page)
+            await settled(page, 300)
         }
         expect(asked).toEqual([])
         expect(await page.locator('iframe').count()).toBe(0)
@@ -315,7 +350,7 @@ describe('link cards with their previews (issue 86)', () => {
         expect(await frame.getAttribute('src')).toBe(playerAddress({ id: 'GardenTour1' }))
         // The player loaded in its frame, and nothing else is on its way.
         await page.frameLocator('iframe.link-card-player').locator('p').waitFor()
-        await settled(page)
+        await settled(page, 500)
         expect(asked).toEqual([playerAddress({ id: 'GardenTour1' })])
         expect(violations).toEqual([])
         await context.close()
