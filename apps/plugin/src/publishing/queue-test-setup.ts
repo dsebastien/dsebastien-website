@@ -3,7 +3,6 @@ import { mkdir, readdir, rm, truncate, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-    changedSetUp,
     copyFixtureVault,
     crashingStore,
     type CrashPoint,
@@ -25,6 +24,10 @@ import type { RemovedAttachment, TooLarge } from './attachments.ts'
 import type { PublicationQueue } from './queue.ts'
 import { edit, guards, plan, publish, status, takedown, unlock, unpublish } from './tool.ts'
 import type { Face, GuardsReport, Run } from './tool.ts'
+
+// Shared with the tests of a publication: the picture of a folder, and the set-up of a
+// copy with a published note (the constants NOTE and RUN are the same in both files).
+export { picture, setUpPublished } from './publication-test-setup.ts'
 
 // The set-up of the tests of the publication queue (issue 33), shared by
 // `queue.spec.ts` (on the content store in memory, issue 247) and the files on
@@ -624,33 +627,6 @@ export async function makeTemplates(): Promise<void> {
     await setUp(stores)
 }
 
-/**
- * `setUp()`, then the publication of NOTE (`publishNotes()`). On git, the
- * plan and the publication run one time per test file (`changedSetUp()`): in
- * a test, they were about 50 git processes of the 66 of a test of
- * `queue-git-manifest.spec.ts` (1.5 s alone on Windows, more than 5 s on the
- * loaded machine of a whole run).
- */
-export async function setUpPublished(stores: TestStores): Promise<Setup> {
-    const { vault, copy } = await changedSetUp(
-        stores,
-        'published-note',
-        async (vault, copy, attachmentStorage) => {
-            const device = testDevice({ vault, contentStore: copy, attachmentStorage })
-            await publishNotes({ vault, copy, device }, { include: [NOTE] })
-        }
-    )
-    return {
-        vault,
-        copy,
-        device: testDevice({
-            vault,
-            contentStore: copy,
-            attachmentStorage: stores.attachmentStorage
-        })
-    }
-}
-
 export async function publishNotes(setup: Setup, selection: Selection, run: Run = RUN) {
     const planned = await plan(setup.device, selection)
     return await publish(setup.device, planned.id, run)
@@ -658,20 +634,6 @@ export async function publishNotes(setup: Setup, selection: Selection, run: Run 
 
 export async function append(path: string, text: string): Promise<void> {
     await writeFile(path, (await Bun.file(path).text()) + text)
-}
-
-/** Every file of a folder with a hash of its bytes: a picture to compare before and after. */
-export async function picture(folder: string): Promise<Record<string, string>> {
-    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
-    const files: Record<string, string> = {}
-    for (const entry of entries) {
-        const path = join(entry.parentPath, entry.name)
-        if (entry.isFile()) {
-            const hash = new Bun.CryptoHasher('sha256').update(await Bun.file(path).bytes())
-            files[path.slice(folder.length + 1)] = hash.digest('hex')
-        }
-    }
-    return files
 }
 
 export function hashOf(text: string): string {

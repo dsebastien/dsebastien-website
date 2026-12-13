@@ -181,16 +181,6 @@ describe('commit that fails', () => {
         expect(queue.unchanged).toEqual([])
     })
 
-    /** Every file of the copy but its git folder, with a hash of its bytes. */
-    async function filesOf(copy: string): Promise<Record<string, string>> {
-        return Object.fromEntries(
-            Object.entries(await picture(copy)).filter(
-                // The paths of the picture have the separator of the system.
-                ([path]) => !path.replaceAll('\\', '/').startsWith('.git/')
-            )
-        )
-    }
-
     // A step of the undo that fails must not stop the later steps. Here git
     // cannot write its index, so neither the commit nor its undo can use it.
     test('puts every file back when git cannot write its index', async () => {
@@ -200,11 +190,11 @@ describe('commit that fails', () => {
         await append(join(setup.vault, 'Welcome.md'), EDIT)
         const planned = await plan(setup.device, { include: [NOTE] })
         await writeFile(join(setup.copy, '.git', 'index.lock'), '')
-        const before = await filesOf(setup.copy)
+        const before = await picture(setup.copy)
 
         expect(await rejectionOf(publish(setup.device, planned.id, RUN))).toContain('commit')
 
-        expect(await filesOf(setup.copy)).toEqual(before)
+        expect(await picture(setup.copy)).toEqual(before)
         await rm(join(setup.copy, '.git', 'index.lock'))
         expect(await git(setup.copy, 'status', '--porcelain')).toBe('')
         const queue = await status(setup.device)

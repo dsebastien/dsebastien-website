@@ -34,7 +34,8 @@ import {
 
 // The templates of the set-up (`makeFromTemplate()`), with the one of a
 // published note, before the first test: else the first test that needs one
-// makes it, within its own time limit.
+// makes it, within its own time limit. They took 2.1 s alone on Windows and
+// 4.4 s beside a load of the parity tests in WSL: the limit is far above.
 beforeAll(async () => {
     await using stores = await makeTestStores()
     await setUpPublished(stores)
@@ -272,8 +273,7 @@ describe('takedown', () => {
 
     test('a refused push takes nothing down and leaves everything as it was', async () => {
         await using stores = await makeTestStores()
-        const setup = await setUp(stores)
-        await publish(setup.device, (await plan(setup.device, { include: [NOTE] })).id, RUN)
+        const setup = await setUpPublished(stores)
         await refusePushes(stores.contentStore)
         const before = {
             vault: await picture(setup.vault),

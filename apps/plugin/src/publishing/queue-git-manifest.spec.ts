@@ -21,6 +21,8 @@ import {
 // `queue-test-setup.ts`.
 
 // The templates, with the one of a published note, before the first test.
+// They took 2.7 s alone on Windows and 3.2 s beside a load of the parity
+// tests in WSL: the limit is far above.
 beforeAll(async () => {
     await makeTemplates()
     await using stores = await makeTestStores()

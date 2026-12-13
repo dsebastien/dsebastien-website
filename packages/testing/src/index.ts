@@ -22,17 +22,18 @@ export {
 export {
     ageVault,
     anotherDevicePushesFirst,
-    changedSetUp,
     commitSealed,
     copyFixtureVault,
     makeContentStoreCopy,
     makeFromTemplate,
+    placesFromTemplate,
     refusePushes,
     setNetwork,
     type Network,
     sealHead,
     sealOfCommit,
-    testSealKey
+    testSealKey,
+    type TestPlaces
 } from './publication-setup.ts'
 export { crashingStore, type CrashPoint } from './crash.ts'
 export {

@@ -2,11 +2,11 @@ import { expect } from 'bun:test'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-    changedSetUp,
     copyFixtureVault,
     gitEnvironment,
     makeContentStoreCopy,
     memoryGit,
+    placesFromTemplate,
     testDevice,
     sealHead,
     type TestStores
@@ -139,30 +139,19 @@ export async function setUp(stores: TestStores): Promise<Setup> {
 }
 
 /**
- * `setUp()`, then the publication of NOTE. On git, the plan and the
- * publication run one time per test file (`changedSetUp()`): in a test, they
- * were about 50 git processes (1.5 s alone on Windows, more than 5 s on the
+ * `setUp()`, then the publication of NOTE: the set-up of the tests of a copy
+ * with a published note, here and in `queue-test-setup.ts`. On git, the plan
+ * and the publication run one time per test file (`placesFromTemplate()`): in
+ * a test, they were about 50 git processes of the 66 of a test of
+ * `queue-git-manifest.spec.ts` (1.5 s alone on Windows, more than 5 s on the
  * loaded machine of a whole run).
  */
 export async function setUpPublished(stores: TestStores): Promise<Setup> {
-    const { vault, copy } = await changedSetUp(
-        stores,
-        'published-note',
-        async (vault, copy, attachmentStorage) => {
-            const device = testDevice({ vault, contentStore: copy, attachmentStorage })
-            await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
-        }
-    )
-    return {
-        stores,
-        vault,
-        copy,
-        device: testDevice({
-            vault,
-            contentStore: copy,
-            attachmentStorage: stores.attachmentStorage
-        })
-    }
+    const places = await placesFromTemplate(stores, 'published-note', async (template) => {
+        const device = testDevice(template)
+        await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+    })
+    return { stores, vault: places.vault, copy: places.contentStore, device: testDevice(places) }
 }
 
 /**
@@ -199,17 +188,21 @@ export async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * Every file of a folder but its git folder, by its path with slashes, with a
- * hash of its bytes: a picture to compare before and after.
+ * Every file of a folder, by its path with slashes, with a hash of its bytes:
+ * a picture to compare before and after. The files of a git folder `.git` at
+ * its root are left out, unless `git` is true.
  */
-export async function picture(folder: string): Promise<Record<string, string>> {
+export async function picture(
+    folder: string,
+    options: { readonly git?: boolean } = {}
+): Promise<Record<string, string>> {
     const entries = await readdir(folder, { recursive: true, withFileTypes: true })
     const files: Record<string, string> = {}
     for (const entry of entries) {
         const path = join(entry.parentPath, entry.name)
         // The path inside the folder with slashes: on Windows the separator is a backslash.
         const name = path.slice(folder.length + 1).replaceAll('\\', '/')
-        if (entry.isFile() && !name.startsWith('.git/')) {
+        if (entry.isFile() && (options.git === true || !name.startsWith('.git/'))) {
             const hash = new Bun.CryptoHasher('sha256').update(await Bun.file(path).bytes())
             files[name] = hash.digest('hex')
         }

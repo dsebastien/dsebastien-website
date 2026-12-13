@@ -204,35 +204,47 @@ export async function makeContentStoreCopy(
     return copy
 }
 
+/** The places of a test that a device works on: the shape that `testDevice()` takes. */
+export interface TestPlaces {
+    readonly vault: string
+    readonly contentStore: string
+    readonly attachmentStorage: string
+}
+
 /**
  * Makes the vault (`copyFixtureVault()`) and the copy of the content store
- * (`makeContentStoreCopy()`) of a test, both in the state that `change`
- * gives them, for example after a publication. On git, `change` runs one
- * time per test file and name, on a template (`makeFromTemplate()`), and each
- * test copies the vault, the copy, the content store and the attachment
- * storage: far fewer git processes than a plan and a publication per test.
+ * (`makeContentStoreCopy()`) of a test from a template in the state that
+ * `change` gives them, for example after a publication. On git, `change`
+ * runs one time per test file and name, on the places of the template
+ * (`makeFromTemplate()`), and each test copies the vault, the copy, the
+ * content store and the attachment storage: far fewer git processes than a
+ * plan and a publication per test.
  */
-export async function changedSetUp(
+export async function placesFromTemplate(
     stores: TestStores,
     name: string,
-    change: (vault: string, copy: string, attachmentStorage: string) => Promise<void>
-): Promise<{ readonly vault: string; readonly copy: string }> {
+    change: (places: TestPlaces) => Promise<void>
+): Promise<TestPlaces> {
     const copy = join(stores.root, 'copy')
     const storage = relative(stores.root, stores.attachmentStorage)
     await makeFromTemplate(
         stores,
         copy,
         name,
-        async (template, made) => {
+        async (template, templateCopy) => {
             const vault = await copyFixtureVault(template)
             await makeContentStoreCopy(template)
             const attachmentStorage = join(template.root, storage)
             await mkdir(attachmentStorage, { recursive: true })
-            await change(vault, made, attachmentStorage)
+            await change({ vault, contentStore: templateCopy, attachmentStorage })
         },
         ['vault', storage]
     )
-    return { vault: join(stores.root, 'vault'), copy }
+    return {
+        vault: join(stores.root, 'vault'),
+        contentStore: copy,
+        attachmentStorage: stores.attachmentStorage
+    }
 }
 
 /** True when the content store of git has no branch yet: as `makeTestStores()` makes it. */
@@ -298,26 +310,26 @@ export async function makeFromTemplate(
             const contentStore = join(root, 'content-store.git')
             await mkdir(root)
             await makeEmptyContentStore(contentStore)
-            const made = join(root, 'copy')
-            await make({ root, contentStore }, made)
+            const templateCopy = join(root, 'copy')
+            await make({ root, contentStore }, templateCopy)
             // Git can run its upkeep in the background after a commit or a
             // push (`git maintenance run --auto`): copy no folder while it holds a lock.
             await withoutGitLocks(root)
-            return { root, contentStore, copy: made }
+            return { root, contentStore, copy: templateCopy }
         })()
         templates.set(name, template)
     }
-    let made: { readonly root: string; readonly contentStore: string; readonly copy: string }
+    let ready: { readonly root: string; readonly contentStore: string; readonly copy: string }
     try {
-        made = await template
+        ready = await template
     } catch (error) {
         templates.delete(name)
         throw error
     }
-    await copyFolder(made.contentStore, stores.contentStore, { keepExisting: true })
-    await copyFolder(made.copy, copy)
+    await copyFolder(ready.contentStore, stores.contentStore, { keepExisting: true })
+    await copyFolder(ready.copy, copy)
     for (const folder of folders) {
-        await copyFolder(join(made.root, folder), join(stores.root, folder))
+        await copyFolder(join(ready.root, folder), join(stores.root, folder))
     }
     await git(copy, 'remote', 'set-url', 'origin', stores.contentStore)
 }

@@ -115,7 +115,10 @@ describe('status of the fixture vault', () => {
         await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
         await publishNotes(setup, { include: [NOTE] })
-        const before = { vault: await picture(setup.vault), copy: await picture(setup.copy) }
+        const before = {
+            vault: await picture(setup.vault),
+            copy: await picture(setup.copy, { git: true })
+        }
 
         await status(setup.device)
 
@@ -123,7 +126,7 @@ describe('status of the fixture vault', () => {
         // The stored state of a check is a file of the device, outside the
         // tracked files of the copy (issue 151, R121).
         const stored = /^\.git[\\/]vault-publish[\\/]check-(?:files|lists|state)\.json$/u
-        const after = await picture(setup.copy)
+        const after = await picture(setup.copy, { git: true })
         expect(Object.keys(after).filter((path) => stored.test(path))).toHaveLength(3)
         expect(
             Object.fromEntries(Object.entries(after).filter(([path]) => !stored.test(path)))
