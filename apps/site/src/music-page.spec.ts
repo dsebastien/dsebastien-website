@@ -170,24 +170,58 @@ async function open(context: BrowserContext, note: string, traffic: Traffic): Pr
 }
 
 /**
- * Scrolls through the page, as a reader does, until every music block is
- * drawn or failed: a block draws when it comes near the screen.
+ * The longest wait of `waitForBlocks()` for all the blocks of a page: far
+ * above their drawing (a whole test that waits for them took 2 s at most
+ * alone on Windows), and below the limit of each test that waits.
+ */
+const BLOCKS_LIMIT_MS = 40_000
+
+/**
+ * Brings each music block that is not drawn yet onto the screen, as a reader
+ * does, until every block is drawn or failed: a block draws when it comes
+ * near the screen. A blind scroll could pass a block before it drew, and
+ * leave it undrawn below the screen.
  */
 async function waitForBlocks(page: Page): Promise<void> {
-    const done = (): Promise<boolean> =>
+    /** The blocks that are not drawn or failed yet, each as its language and its place. */
+    const pending = (): Promise<string[]> =>
         page.evaluate(() =>
-            [...document.querySelectorAll('pre > code[class*="language-"]')].every((code) => {
-                const state = (code.parentElement as HTMLElement).dataset['mpRendered']
-                return state === 'done' || state === 'error'
-            })
+            [...document.querySelectorAll('pre > code[class*="language-"]')].flatMap(
+                (code, index) => {
+                    const state = (code.parentElement as HTMLElement).dataset['mpRendered']
+                    return state === 'done' || state === 'error'
+                        ? []
+                        : [`${code.className} (block ${String(index + 1)})`]
+                }
+            )
         )
-    for (let step = 0; step < 300 && !(await done()); step += 1) {
-        await page.evaluate(() => {
-            window.scrollBy({ top: window.innerHeight / 2, behavior: 'instant' })
-        })
-        await page.waitForTimeout(100)
+    // At each check, the first block that is not drawn comes onto the screen,
+    // and stays there while it draws (a block above it that draws can push it away).
+    const drawn = await page
+        .waitForFunction(
+            () => {
+                const pre = [...document.querySelectorAll('pre > code[class*="language-"]')]
+                    .map((code) => code.parentElement as HTMLElement)
+                    .find((one) => !['done', 'error'].includes(one.dataset['mpRendered'] ?? ''))
+                if (pre === undefined) return true
+                const box = pre.getBoundingClientRect()
+                if (box.bottom < 0 || box.top > window.innerHeight) {
+                    pre.scrollIntoView({ block: 'center', behavior: 'instant' })
+                }
+                return false
+            },
+            undefined,
+            { timeout: BLOCKS_LIMIT_MS, polling: 100 }
+        )
+        .then(
+            () => true,
+            () => false
+        )
+    if (!drawn) {
+        const left = (await pending()).join(', ')
+        throw new Error(`music blocks not drawn after ${String(BLOCKS_LIMIT_MS)} ms: ${left}`)
     }
-    expect(await done()).toBe(true)
+    expect(await pending()).toEqual([])
 }
 
 /** The size with Brotli of the files of the site that some paths name. */
