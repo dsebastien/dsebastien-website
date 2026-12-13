@@ -1,6 +1,8 @@
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { inflateSync } from 'node:zlib'
 import {
+    copyFolder,
     gitEnvironment,
     makeTestStores,
     sealHead,
@@ -163,7 +165,7 @@ class Templates {
 
     private async make(denyList: readonly string[], name: string) {
         const bare = join(this.stores.root, `store-${name}.git`)
-        await cp(this.stores.contentStore, bare, { recursive: true })
+        await copyFolder(this.stores.contentStore, bare)
         const copy = join(this.stores.root, `copy-${name}`)
         await git(this.stores.root, 'clone', '--quiet', bare, copy)
         await git(copy, 'config', 'user.name', 'Test')
@@ -182,13 +184,16 @@ class Templates {
  */
 async function placesOf(root: string, templates: Templates, given: Case): Promise<Places> {
     const vault = join(root, 'vault')
-    await mkdir(vault)
-    await writeFiles(vault, given.vault)
-    const template = await templates.of(given.denyList)
     const bare = join(root, 'content-store.git')
-    await cp(template.bare, bare, { recursive: true })
     const copy = join(root, 'copy')
-    await cp(template.copy, copy, { recursive: true })
+    const template = await templates.of(given.denyList)
+    // The three at the same time, and `copyFolder()` copies the files side by
+    // side: many times faster than `cp` on Windows.
+    await Promise.all([
+        mkdir(vault).then(() => writeFiles(vault, given.vault)),
+        copyFolder(template.bare, bare),
+        copyFolder(template.copy, copy)
+    ])
     // The copy pushes to the content store of the case. The file is written
     // here, not with git: each process that a case starts costs time.
     const config = join(copy, '.git', 'config')
@@ -225,15 +230,20 @@ function textOrHex(name: string, bytes: Uint8Array): string {
 /** Every file of a folder as text, the git folder left out. An image is its bytes in hexadecimal. */
 async function filesOf(folder: string): Promise<Record<string, string>> {
     const entries = await readdir(folder, { recursive: true, withFileTypes: true })
-    const files: [string, string][] = []
+    const read: Promise<[string, string]>[] = []
     for (const entry of entries) {
         const path = join(entry.parentPath, entry.name)
         const name = path.slice(folder.length + 1).replaceAll('\\', '/')
         if (entry.isFile() && !name.startsWith('.git/')) {
-            files.push([name, textOrHex(name, await Bun.file(path).bytes())])
+            read.push(
+                Bun.file(path)
+                    .bytes()
+                    .then((bytes) => [name, textOrHex(name, bytes)])
+            )
         }
     }
-    return sorted(files)
+    // The files of a step are few: they are read at the same time.
+    return sorted(await Promise.all(read))
 }
 
 async function filesLeft(places: Places): Promise<Files> {
@@ -244,12 +254,17 @@ async function filesLeft(places: Places): Promise<Files> {
     for (const name of await readdir(places.storage)) {
         storage.push([name, (await Bun.file(join(places.storage, name)).bytes()).toHex()])
     }
+    const [vault, store, device] = await Promise.all([
+        filesOf(places.vault),
+        filesOf(places.copy),
+        deviceState(places)
+    ])
     return {
-        vault: await filesOf(places.vault),
-        store: await filesOf(places.copy),
+        vault,
+        store,
         storage: sorted(storage),
         plans: records.sort(compareCodePoints),
-        device: await deviceState(places)
+        device
     }
 }
 
@@ -259,8 +274,37 @@ async function deviceState(places: Places): Promise<DeviceState> {
     return {
         lock: await Bun.file(join(folder, 'lock')).exists(),
         journal: (await journal.exists()) ? await journal.text() : null,
-        tree: await git(places.bare, 'rev-parse', 'main^{tree}')
+        tree: await treeOfMain(places.bare)
     }
+}
+
+/**
+ * The tree of the branch `main` of a bare repository (`main^{tree}`). After
+ * each step of each side: it reads the branch and its commit from their files
+ * when git keeps them as loose files (a push of a few objects does), with no
+ * process; else, when the branch is packed or the commit is in a pack, it asks git.
+ */
+async function treeOfMain(bare: string): Promise<string> {
+    const commit = (
+        await Bun.file(join(bare, 'refs', 'heads', 'main'))
+            .text()
+            .catch(() => '')
+    ).trim()
+    if (/^[0-9a-f]{40}$/u.test(commit)) {
+        const object = join(bare, 'objects', commit.slice(0, 2), commit.slice(2))
+        const bytes = await Bun.file(object)
+            .bytes()
+            .catch(() => undefined)
+        if (bytes !== undefined) {
+            // A loose object: zlib data of `commit <size>\0tree <id>\n...`.
+            const text = new TextDecoder().decode(inflateSync(bytes).subarray(0, 64))
+            const tree = /^commit \d+\0tree ([0-9a-f]{40})\n/u.exec(text)?.[1]
+            if (tree !== undefined) {
+                return tree
+            }
+        }
+    }
+    return await git(bare, 'rev-parse', 'main^{tree}')
 }
 
 /** Data as the canonical form writes it, read back: a plain value that both sides can compare. */

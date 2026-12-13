@@ -12,7 +12,13 @@ export {
     readFixtureCatalog,
     type FixtureCatalogEntry
 } from './fixture-vault.ts'
-export { gitEnvironment, makeTestStores, rejectionOf, type TestStores } from './test-stores.ts'
+export {
+    copyFolder,
+    gitEnvironment,
+    makeTestStores,
+    rejectionOf,
+    type TestStores
+} from './test-stores.ts'
 export {
     ageVault,
     anotherDevicePushesFirst,
