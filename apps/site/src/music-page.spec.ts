@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Browser, BrowserContext, Page } from 'playwright-core'
+import { errors, type Browser, type BrowserContext, type Page } from 'playwright-core'
 import {
     FIXTURE_NOTE_TYPES,
     copyFixtureVault,
@@ -170,11 +170,13 @@ async function open(context: BrowserContext, note: string, traffic: Traffic): Pr
 }
 
 /**
- * The longest wait of `waitForBlocks()` for all the blocks of a page: far
- * above their drawing (a whole test that waits for them took 2 s at most
- * alone on Windows), and below the limit of each test that waits.
+ * The longest wait of `waitForBlocks()` for all the blocks of a page. The
+ * wait took 0.5 s at most alone on Windows, and 1.0 s beside a load of the
+ * parity tests in WSL (load average above 20). Twice this limit and the
+ * pages of a test stay below its limit (60 s, or 90 s for the test that waits
+ * twice), so the message that names the blocks always comes first.
  */
-const BLOCKS_LIMIT_MS = 40_000
+const BLOCKS_LIMIT_MS = 20_000
 
 /**
  * Brings each music block that is not drawn yet onto the screen, as a reader
@@ -197,8 +199,8 @@ async function waitForBlocks(page: Page): Promise<void> {
         )
     // At each check, the first block that is not drawn comes onto the screen,
     // and stays there while it draws (a block above it that draws can push it away).
-    const drawn = await page
-        .waitForFunction(
+    try {
+        await page.waitForFunction(
             () => {
                 const pre = [...document.querySelectorAll('pre > code[class*="language-"]')]
                     .map((code) => code.parentElement as HTMLElement)
@@ -213,13 +215,14 @@ async function waitForBlocks(page: Page): Promise<void> {
             undefined,
             { timeout: BLOCKS_LIMIT_MS, polling: 100 }
         )
-        .then(
-            () => true,
-            () => false
-        )
-    if (!drawn) {
+    } catch (error) {
+        // Only the end of the wait means blocks that did not draw: a closed
+        // page or an error of the script keeps its own message.
+        if (!(error instanceof errors.TimeoutError)) throw error
         const left = (await pending()).join(', ')
-        throw new Error(`music blocks not drawn after ${String(BLOCKS_LIMIT_MS)} ms: ${left}`)
+        throw new Error(`music blocks not drawn after ${String(BLOCKS_LIMIT_MS)} ms: ${left}`, {
+            cause: error
+        })
     }
     expect(await pending()).toEqual([])
 }
