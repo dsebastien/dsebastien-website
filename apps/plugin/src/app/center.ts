@@ -570,9 +570,13 @@ export interface ExclusionReview {
     readonly published: readonly string[]
 }
 
-/** The line of the fold of a row whose changes could not be read (issue 213, rule 23). */
+/**
+ * The line of the fold of a row whose changes could not be read (issue 213,
+ * rule 23): no action, as a Refresh cannot bring back a published text that
+ * the copy does not have. The console has the cause.
+ */
 export const CHANGES_NOT_SHOWN =
-    'Could not show the changes of this note. Click Refresh and try again. If it fails again, the console of Obsidian shows the details.'
+    'The changes of this note cannot be shown here, and the console of Obsidian says why.'
 
 /** The sentence of an exclusion whose review failed (rule 23: no technical text; the console has it). */
 export const EXCLUSION_NOT_CHECKED =

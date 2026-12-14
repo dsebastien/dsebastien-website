@@ -998,9 +998,15 @@ describe('the changes of a published note (issue 213)', () => {
                 () => undefined,
                 (failure: unknown) => failure
             )
+            // One plain sentence that advises no Refresh, which cannot bring the file back.
+            expect(error instanceof Error ? error.message : undefined).toBe(
+                'The changes of this note cannot be shown here, and the console of Obsidian says why.'
+            )
             expect(error instanceof Error ? error.message : undefined).toBe(CHANGES_NOT_SHOWN)
-            expect(CHANGES_NOT_SHOWN).not.toMatch(/content store|copy|manifest|fingerprint/u)
-            expect(String(warn.mock.calls[0]?.[0])).toContain(NOTE)
+            // The technical cause goes to the console only.
+            const logged = String(warn.mock.calls[0]?.[0])
+            expect(logged).toContain(NOTE)
+            expect(logged).toContain('has no published text')
         } finally {
             warn.mockRestore()
         }
