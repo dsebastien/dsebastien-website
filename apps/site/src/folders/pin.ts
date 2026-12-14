@@ -16,6 +16,12 @@ export const PIN_KEY = 'folders-pinned'
 export const WIDE_QUERY = '(width >= 104rem)'
 
 /**
+ * The widths of a phone, below the small breakpoint (`sm`, 40 rem), where the
+ * drawer fills the screen and Back closes it (issue 253).
+ */
+export const PHONE_QUERY = '(width < 40rem)'
+
+/**
  * The script of the head: shows the stored pin before the first paint, as the
  * mode and the theme. It is one expression, so it declares no global name.
  */

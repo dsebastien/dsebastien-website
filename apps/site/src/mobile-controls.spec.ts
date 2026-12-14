@@ -278,7 +278,8 @@ describe('the mobile rules (issue 91)', () => {
                         where
                     ).toEqual(['menu', 'appearance', 'graph', 'search'])
                     expect(header.row.height, where).toBe(64)
-                    // Issue 252: the button of the folder drawer is at the far left, before the logo.
+                    // Issue 252: the button of the folder drawer is at the far left, before the
+                    // logo.
                     expect(header.controls[0]?.left, where).toBe(16)
                     expect(header.name.left, where).toBeGreaterThanOrEqual(
                         header.controls[0]?.right ?? width
@@ -466,6 +467,13 @@ describe('the mobile rules (issue 91)', () => {
                     expect(close?.y ?? 99, where).toBeLessThan(16)
                     expect((close?.x ?? 0) + (close?.width ?? 0), where).toBeGreaterThan(width - 24)
                     expect(close?.height ?? 0, where).toBeGreaterThanOrEqual(44)
+                    if (drawer) {
+                        // The filter stays at the top while the tree opens at the note (review P5).
+                        await page.locator('dialog.folders-drawer [aria-current="page"]').waitFor()
+                        const filter = await panel.getByRole('searchbox').boundingBox()
+                        expect(filter?.y ?? -1, where).toBeGreaterThanOrEqual(0)
+                        expect(filter?.y ?? 999, where).toBeLessThan(130)
+                    }
                     // The page under the panel does not scroll.
                     await page.mouse.move(width / 2, SCREEN_HEIGHT / 2)
                     await page.mouse.wheel(0, 3000)
@@ -491,7 +499,8 @@ describe('the mobile rules (issue 91)', () => {
                         expect((bar?.y ?? 0) + (bar?.height ?? 0), where).toBeLessThanOrEqual(
                             SCREEN_HEIGHT
                         )
-                        // The canvas draws at the size of the stage, and a drag on it moves the graph.
+                        // The canvas draws at the size of the stage, and a drag on it moves the
+                        // graph.
                         const canvas = panel.locator('canvas')
                         expect((await canvas.boundingBox())?.height, where).toBe(stage?.height)
                         expect(
@@ -527,6 +536,76 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 240_000)
 
+    // Review P2 of issue 253: a reload on the entry of a sheet keeps that entry; the next opening
+    // takes it, so Back closes the sheet and the Back after it leaves the note.
+    test('after a reload on the entry of a sheet, Back closes the next sheet and then leaves the note', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const path = canonicalPath(GRAPH_NOTE)
+            await visit(page, '/')
+            await visit(page, path)
+            const sheet = page.locator('[data-sheet="graph"]')
+            await openSheet(page, 'graph')
+            await sheet.waitFor({ state: 'visible' })
+            await page.reload()
+            await still(page)
+            await openSheet(page, 'graph')
+            await sheet.waitFor({ state: 'visible' })
+            await page.goBack()
+            await sheet.waitFor({ state: 'hidden' })
+            expect(new URL(page.url()).pathname).toBe(path)
+            await page.goBack()
+            expect(new URL(page.url()).pathname).toBe('/')
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
+    // Review P1 of issue 253: a double tap on a neighbor in the sheet of the local graph opens its
+    // note in place of the entry of the sheet, as a link of the sheet does: no dead entry.
+    test('a double tap on a neighbor in the sheet of the local graph leaves no entry of the sheet behind', async () => {
+        const context = await phone(390, 'dark')
+        try {
+            const page = await context.newPage()
+            const path = canonicalPath(GRAPH_NOTE)
+            await visit(page, '/')
+            await visit(page, path)
+            await openSheet(page, 'graph')
+            await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+            await still(page)
+            const box = await page.locator('[data-local-graph] canvas').boundingBox()
+            const middle = {
+                x: (box?.x ?? 0) + (box?.width ?? 0) / 2,
+                y: (box?.y ?? 0) + (box?.height ?? 0) / 2
+            }
+            // The first neighbor is on the first ring, up and to the right of the note
+            // (`local-graph.ts`): find it along that ray, by the card that a tap shows.
+            const angle = -Math.PI / 2 + 0.4
+            const card = page.locator('[data-local-graph] [data-graph-card]')
+            let found: { x: number; y: number } | undefined
+            for (let distance = 40; distance < 260 && found === undefined; distance += 8) {
+                const point = {
+                    x: middle.x + Math.cos(angle) * distance,
+                    y: middle.y + Math.sin(angle) * distance
+                }
+                await page.touchscreen.tap(point.x, point.y)
+                await page.waitForTimeout(700)
+                if (await card.isVisible()) found = point
+            }
+            if (found === undefined) throw new Error('no neighbor on the ray of the first one')
+            await page.touchscreen.tap(found.x, found.y)
+            await page.touchscreen.tap(found.x, found.y)
+            await page.waitForURL((url) => url.pathname !== path)
+            await page.goBack()
+            expect(new URL(page.url()).pathname).toBe(path)
+            await page.goBack()
+            expect(new URL(page.url()).pathname).toBe('/')
+        } finally {
+            await context.close()
+        }
+    }, 120_000)
+
     test('the panels of a tablet do not change: the drawer at the left, the blocks in the column, no entry in the history', async () => {
         const context = await phone(768, 'dark')
         try {
@@ -539,6 +618,11 @@ describe('the mobile rules (issue 91)', () => {
             await still(page)
             expect((await panel.boundingBox())?.width).toBe(320)
             expect(await page.evaluate(() => history.length)).toBe(entries)
+            // The filter stays at the top while the tree opens at the note (review P5).
+            await page.locator('dialog.folders-drawer [aria-current="page"]').waitFor()
+            const filter = await panel.getByRole('searchbox').boundingBox()
+            expect(filter?.y ?? -1).toBeGreaterThanOrEqual(0)
+            expect(filter?.y ?? 999).toBeLessThan(130)
             await page.keyboard.press('Escape')
             await panel.waitFor({ state: 'hidden' })
             const graph = page.locator('[data-local-graph]')

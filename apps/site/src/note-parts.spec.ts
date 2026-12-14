@@ -908,7 +908,8 @@ describe('folder tree', () => {
         for (const page of [pageOf(BARREL), (await treePage()).page, home]) {
             const link = select('header a[data-folders-link]', page)
             expect(link?.properties['href']).toBe('/-/folders')
-            // Issue 252: the menu button of a phone, the first control of the header, before the logo.
+            // Issue 252: the menu button of a phone, the first control of the header, before the
+            // logo.
             const menu = select('header > div > a:first-child[data-folders-menu]', page)
             expect(menu?.properties['href']).toBe('/-/folders')
             expect(menu?.properties['ariaLabel']).toBe('Folders')

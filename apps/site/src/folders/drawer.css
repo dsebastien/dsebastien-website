@@ -74,6 +74,11 @@ html.folders-open {
     @apply flex min-h-0 flex-1 flex-col;
 }
 
+/* The filter stays at the top of the panel: the rows under it scroll to the note of the page. */
+.folders-ready {
+    @apply shrink-0 px-2 pt-2;
+}
+
 .folders-body {
     @apply flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-2;
 }
@@ -93,7 +98,8 @@ html.folders-open {
 
 /* The link of the foot has the size of a finger on a touch screen (R95). */
 .folders-foot .link {
-    @apply any-pointer-coarse:inline-flex any-pointer-coarse:min-h-11 any-pointer-coarse:items-center;
+    @apply any-pointer-coarse:inline-flex any-pointer-coarse:min-h-11;
+    @apply any-pointer-coarse:items-center;
 }
 
 /* The note of the page that the drawer opened at: marked, not only coloured. */

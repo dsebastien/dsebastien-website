@@ -2,6 +2,7 @@ import { showCard, startCard } from './card.ts'
 import { startFullScreen } from './full-screen.ts'
 import { colorsOf, GraphView } from './view.ts'
 import { ZOOM_STEP } from './transform.ts'
+import { leavePanel } from '../sheet-mode.ts'
 
 // The picture of the local graph of a note (issue 52, PAGE-06, R115): the
 // note in the middle and its neighbors around it, from the list of the
@@ -94,10 +95,14 @@ export function drawLocalGraph(block: HTMLElement): GraphView | undefined {
                 )
             },
             // A double click or a double tap on a neighbor opens its note (issue 206);
-            // the note of the page is already open.
+            // the note of the page is already open. In the open sheet of a phone, the note
+            // takes the place of the entry of the sheet in the history, as a link of the
+            // sheet does (issue 253).
             onOpen: (node) => {
                 const link = node === 0 ? undefined : links[node - 1]
-                if (link !== undefined) location.assign(link.href)
+                if (link === undefined) return
+                const sheet = block.hasAttribute('data-sheet-open')
+                if (!(sheet && leavePanel(window, link.href))) location.assign(link.href)
             }
         }
     )

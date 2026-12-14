@@ -146,7 +146,8 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
     })
 
     test('opens the drawer from the menu button of a phone, which gets the focus back, and stays a link with no script', async () => {
-        // Issue 252: the button at the far left of the header of a phone; the Folders button is hidden there.
+        // Issue 252: the button at the far left of the header of a phone; the Folders button is
+        // hidden there.
         document.body.innerHTML = `
             <header><a href="/-/folders" data-folders-menu id="menu">Menu</a>${PAGE}</header>`
         const run = started({ visible: false })

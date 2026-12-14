@@ -169,7 +169,8 @@ test.describe('the folders button of the header (issue 205)', () => {
         const menu = page.locator('header [data-folders-menu]')
         if (info.project.name.endsWith('-phone')) {
             await expect(link).toBeHidden()
-            // Issue 252 (R154): the site name gives way with its ellipsis, and nothing scrolls sideways.
+            // Issue 252 (R154): the site name gives way with its ellipsis, and nothing scrolls
+            // sideways.
             await expect(menu).toBeVisible()
             const name = page.locator('header .display.truncate')
             expect(await name.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(

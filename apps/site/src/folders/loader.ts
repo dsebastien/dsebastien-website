@@ -86,7 +86,7 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
                 },
                 () => {
                     loading = undefined
-                    follow(link.href)
+                    follow(control.href)
                 }
             )
         })

@@ -33,7 +33,8 @@ describe('the history of the sheets of a phone', () => {
     let document: Document
     let replaced: string[]
 
-    beforeEach(() => {
+    /** Makes the page; `state` is the state of its entry of the history, as a reload keeps it. */
+    const build = (state: unknown = null): void => {
         window = new Window({ url: 'https://notes.dsebastien.net/10+Garden/Rain+barrel' })
         document = window.document as unknown as Document
         document.body.innerHTML = `
@@ -43,7 +44,12 @@ describe('the history of the sheets of a phone', () => {
                 <a href="#step-2" id="step">Step 2</a></details>
             <details id="properties-sheet" data-sheet="properties"><summary>Properties</summary></details>`
         replaced = []
+        window.history.replaceState(state, '')
         startSheetHistory(document, { replace: (href) => replaced.push(href) })
+    }
+
+    beforeEach(() => {
+        build()
     })
 
     afterEach(async () => {
@@ -121,9 +127,37 @@ describe('the history of the sheets of a phone', () => {
         expect(history().state).toBeNull()
     })
 
+    test('a link of the open sheet opens in place of its entry under a fake clock, which moves the time origin', async () => {
+        // The UI tests fix the clock of the page: its `performance.timeOrigin` changes while it runs.
+        let origin = -1
+        Object.defineProperty(window.performance, 'timeOrigin', { get: () => (origin += 1) })
+        show('outline-sheet', true)
+        await settle()
+        expect(click(document.getElementById('step'))).toBe(true)
+        expect(replaced).toHaveLength(1)
+    })
+
     test('a link of a closed block keeps its default: a tablet and a desktop do not change', () => {
         expect(click(document.getElementById('step'))).toBe(false)
         expect(replaced).toEqual([])
+    })
+
+    test('after a reload on the entry of a sheet, the next opening takes that entry: Back from it closes the sheet', async () => {
+        // The entry that the last load added: the browser keeps it, with its state, through a
+        // reload.
+        await window.happyDOM.close()
+        build({ panel: 'of the last load', load: -1 })
+        const before = history().length
+        show('outline-sheet', true)
+        await settle()
+        expect(history().length).toBe(before)
+        // A closing does not step back from it: the entry before it belongs to the last load.
+        show('outline-sheet', false)
+        await settle()
+        expect(history().length).toBe(before)
+        show('outline-sheet', true)
+        await settle()
+        expect(history().length).toBe(before)
     })
 
     test('a sheet that opens as another closes keeps the one entry', async () => {

@@ -69,6 +69,10 @@ test.describe('the drawer of the folders from the header', () => {
         // The folders of its path are open; the others are closed.
         await expect(drawer.locator('li[aria-expanded="true"]').first()).toBeVisible()
         await expect(drawer.locator('li[aria-expanded="false"]').first()).toBeVisible()
+        // The filter stays at the top while the tree opens at the note (review of issue 253).
+        const filter = await drawer.getByRole('searchbox').boundingBox()
+        expect(filter?.y ?? -1).toBeGreaterThanOrEqual(0)
+        expect(filter?.y ?? 999).toBeLessThan(130)
         // It slides in from the left, over the page, with the same panel at every size.
         const box = await drawer.locator('.folders-panel').boundingBox()
         expect(box?.x).toBe(0)

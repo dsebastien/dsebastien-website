@@ -1,6 +1,7 @@
 import { mountFolderTree, type FolderTreeHere } from './folder-view.ts'
 import type { DrawerHandle } from './loader.ts'
-import { PIN_KEY, WIDE_QUERY } from './pin.ts'
+import { isPlainClick, panelHistory, type PanelHistory } from '../sheet-mode.ts'
+import { PHONE_QUERY, PIN_KEY, WIDE_QUERY } from './pin.ts'
 
 // The drawer of the folders (issue 211, slice 2, R147): the folder tree in
 // one native dialog that slides in from the left over the page, with the
@@ -35,9 +36,6 @@ export interface DrawerWide {
     addEventListener(type: 'change', listener: () => void): void
 }
 
-/** The media query of a phone, below the small breakpoint (`sm`, 40rem). */
-const PHONE_QUERY = '(width < 40rem)'
-
 /** What the tests give in place of the site and the browser. */
 export interface DrawerOptions {
     readonly load?: (path: string) => Promise<Response>
@@ -66,12 +64,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const wide: DrawerWide = options.wide ??
         view?.matchMedia(WIDE_QUERY) ?? { matches: false, addEventListener: () => undefined }
     const phone = options.phone ?? view?.matchMedia(PHONE_QUERY) ?? { matches: false }
-    const history = view?.history
-    const replace =
-        options.replace ??
-        ((href: string): void => {
-            view?.location.replace(href)
-        })
+    /** The entry of the drawer in the history of a phone (`panelHistory()` of `sheet-mode.ts`). */
+    const entry: PanelHistory | undefined =
+        view === null ? undefined : panelHistory(view, options.replace)
     /** The folders page has its own tree: no pin beside it. */
     const ownTree = root.hasAttribute('data-folders-page')
     const stored = (): Storage | null => {
@@ -116,7 +111,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const tree = element(document, 'ul', 'folder-tree')
     tree.setAttribute('role', 'tree')
     tree.setAttribute('aria-label', 'Folder tree')
-    body.append(ready, status, tree)
+    body.append(status, tree)
     const foot = element(document, 'p', 'folders-foot')
     const more = element(document, 'a', 'link', 'Open the folders page')
     more.href = FOLDERS_PAGE
@@ -124,7 +119,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     // A landmark with a name of its own: the dialog is "Folders", the tree "Folder tree".
     const nav = element(document, 'nav', 'folders-nav')
     nav.setAttribute('aria-label', 'Browse the folders')
-    nav.append(body, foot)
+    // The filter stays above the rows, which scroll to the note of the page (review of issue 253).
+    nav.append(ready, body, foot)
     panel.append(bar, nav)
     dialog.append(panel)
 
@@ -137,10 +133,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     let overlay = false
     /** True while the drawer changes from the overlay to the pinned drawer and back: no close ends it. */
     let switching = false
-    /** The mark of the entry of the history that the opening of a phone added, while it is there. */
-    let entry: string | null = null
-    const onEntry = (): boolean =>
-        entry !== null && (history?.state as { panel?: unknown } | null)?.panel === entry
+    /** True while the overlay of a phone has its entry in the history. */
+    let tracked = false
 
     const control = (): HTMLElement | null => document.querySelector('[data-folders-link]')
     const readPin = (): boolean => {
@@ -187,15 +181,15 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         })
     }
 
-    /** Ends the overlay: the page scrolls again, the focus goes back, and its entry of the history goes. */
+    /** Ends the overlay: the page scrolls again, the focus goes back, its history entry goes. */
     const ended = (): void => {
         if (!overlay || dialog.open) return
         overlay = false
         root.classList.remove('folders-open')
         placeForFocus()?.focus()
         opener = null
-        if (onEntry()) history?.back()
-        entry = null
+        if (tracked) entry?.closed()
+        tracked = false
     }
 
     const closeOverlay = (): void => {
@@ -270,16 +264,10 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         // entry of the drawer in the history; elsewhere the link keeps its default.
         const link = event.target instanceof Element ? event.target.closest('a') : null
         if (link === null) return
-        const plain =
-            event.button === 0 &&
-            !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) &&
-            link.target === '' &&
-            !link.hasAttribute('download')
-        if (onEntry() && plain && !event.defaultPrevented) {
+        if (tracked && entry?.current() === true && isPlainClick(event, link)) {
             event.preventDefault()
-            history?.replaceState(null, '')
+            entry.leave(link.href)
             closeOverlay()
-            replace(link.href)
         } else if (link.matches('.folder-note')) closeOverlay()
     })
     dialog.addEventListener('keydown', (event) => {
@@ -293,8 +281,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     })
     // Back on a phone: the entry of the drawer is gone, and the overlay with it.
     view?.addEventListener('popstate', () => {
-        if (entry !== null && !onEntry()) {
-            entry = null
+        if (tracked && entry?.current() !== true) {
+            tracked = false
             closeOverlay()
         }
     })
@@ -320,9 +308,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             markPin()
             dialog.showModal()
             close.focus()
-            if (phone.matches && history !== undefined) {
-                entry = String(Math.random())
-                history.pushState({ panel: entry }, '')
+            if (phone.matches && entry !== undefined) {
+                tracked = true
+                entry.opened()
             }
         },
         showPinned
