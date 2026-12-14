@@ -315,6 +315,52 @@ test.describe('the pinned drawer on a wide screen', () => {
         await expect(drawer).toHaveAttribute('data-pinned', '')
     })
 
+    test('takes no focus when it shows pinned on a first visit: the skip link is still the first Tab stop', async ({
+        page,
+        browserName
+    }) => {
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await openPage(page, 'short', 'dark')
+        await expect(page.locator(DRAWER)).toHaveAttribute('data-pinned', '')
+        expect(await focusInDrawer(page)).toBe(false)
+        // WebKit moves the focus with Tab to form controls only: the skip link is a link.
+        if (browserName === 'webkit') return
+        await page.keyboard.press('Tab')
+        await expect(page.getByRole('link', { name: 'Skip to the content' })).toBeFocused()
+    })
+
+    test('a narrow window that widens gets the pinned drawer, and takes no focus', async ({
+        page
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openPage(page, 'short', 'dark')
+        await page.setViewportSize({ width: 1800, height: 900 })
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        await expect(drawer.locator('.folders-panel')).toBeVisible()
+        expect(await focusInDrawer(page)).toBe(false)
+    })
+
+    test('an open overlay becomes the pinned drawer when the window widens: no empty column', async ({
+        page
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openPage(page, 'short', 'dark')
+        await page.locator('header [data-folders-link]').click()
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('open', '')
+        await expect(drawer).not.toHaveAttribute('data-pinned')
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        await expect(drawer).toHaveAttribute('open', '')
+        await expect(page.locator('html')).not.toHaveClass(/folders-open/u)
+        await expect(drawer.locator('.folders-panel')).toBeVisible()
+        // A pinned drawer stays on Escape.
+        await page.keyboard.press('Escape')
+        await expect(drawer).toHaveAttribute('open', '')
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+    })
+
     test('leaves the folders page to its own tree: no pinned drawer and no reserved place', async ({
         page
     }) => {

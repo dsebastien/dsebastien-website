@@ -347,7 +347,8 @@ describe('the drawer when things go wrong (issue 211, slice 2)', () => {
 })
 
 describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
-    test('offers the Pin button only on a wide screen, and an open overlay stays an overlay', async () => {
+    test('offers the Pin button only on a wide screen', async () => {
+        window.localStorage.setItem(PIN_KEY, PIN_OFF)
         const { drawer, wide } = made(wideQuery(false))
         drawer.open(control())
         await settle()
@@ -355,6 +356,19 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
         wide.set(true)
         expect(pinButton().hidden).toBe(false)
         expect(pinButton().getAttribute('aria-pressed')).toBe('false')
+    })
+
+    test('an open overlay becomes the pinned drawer when the window widens, with the focus kept in it', async () => {
+        const { drawer, wide } = made(wideQuery(false))
+        drawer.open(control())
+        await settle()
+        expect(dialog().contains(document.activeElement)).toBe(true)
+        wide.set(true)
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        expect(document.documentElement.classList.contains('folders-open')).toBe(false)
+        expect(pinButton().getAttribute('aria-pressed')).toBe('true')
+        expect(dialog().contains(document.activeElement)).toBe(true)
     })
 
     test('is pinned by default: a window that widens shows it to a reader who never chose (issue 255)', () => {

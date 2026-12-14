@@ -206,18 +206,30 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         pin.setAttribute('aria-pressed', String(on))
     }
 
+    /**
+     * Shows the drawer beside the text, and turns an open overlay into it. It takes no focus
+     * (issue 255): `show()` would run the focusing steps of a dialog and take the focus from the
+     * page at each load, so the drawer is opened by its attribute. A focus that was in the
+     * overlay stays in the drawer.
+     */
     const showPinned = (): void => {
         mount()
+        const focused = document.activeElement
+        const keep = focused instanceof HTMLElement && dialog.contains(focused) ? focused : null
         if (dialog.open) {
             switching = true
             dialog.close()
             switching = false
             overlay = false
             root.classList.remove('folders-open')
+            opener = null
+            if (tracked) entry?.closed()
+            tracked = false
         }
         dialog.setAttribute('data-pinned', '')
-        dialog.show()
+        dialog.setAttribute('open', '')
         markPin()
+        keep?.focus()
     }
 
     const hidePinned = (): void => {
@@ -293,7 +305,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     wide.addEventListener('change', () => {
         pin.hidden = !wide.matches || ownTree
         if (!wide.matches) hidePinned()
-        else if (readPin() && !dialog.open && !ownTree) showPinned()
+        // An open overlay becomes the pinned drawer: closed later, it would leave its place empty.
+        else if (readPin() && !pinned() && !ownTree) showPinned()
     })
 
     return {
