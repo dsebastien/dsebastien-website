@@ -273,11 +273,14 @@ function hubNote(random: Random, targets: readonly string[]): string {
  * The note with other letters (issue 89, R113): short, in English, with
  * invented Polish and Czech names whose letters (Ł, ł, ś, ř, ů) are outside
  * the Latin font file, so its page needs a second one. Fixed text: it takes
- * no number of the random generator, so the other notes stay the same.
+ * no number of the random generator, so the other notes stay the same. It has
+ * no note type, and its update is the newest of the notes of the fixture
+ * site, so the recent lists of the recent page and of the home page hold a
+ * note with no type (issue 251).
  */
 function lettersNote(): string {
     return [
-        properties('note', '2026-11-29T09:00', '2026-11-29T09:00'),
+        properties('note', '2026-11-29T09:00', '2031-04-07T09:00'),
         '# Note with other letters',
         'Łucja Wróblewska keeps a small garden of herbs at the edge of a quiet town. ' +
             'Her friend Tomáš Kořínek brings seeds from the hills each spring.',

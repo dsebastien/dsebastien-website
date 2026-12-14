@@ -1,0 +1,43 @@
+---
+import type { ListedNote } from '../generated-pages.ts'
+import { CANVAS_LABEL } from '../canvas/canvas-pages.ts'
+import { typeFamilyOf } from '../type-labels.ts'
+
+// The meta line of a note in a list (issue 251): the badge of its note type
+// with its family, or the badge "Canvas" of a canvas (it has no note type,
+// issue 173), then its date with the word before it. The cards of
+// `ListedNotes.astro` and the rows of `RecentRows.astro` show it. Nothing
+// when the note has none of them.
+interface Props {
+    note: ListedNote
+    /** The word before the date: `dateWordOf()` of `recent.ts`. */
+    when: string
+    /** More classes of the line. */
+    class?: string | undefined
+}
+
+const { note, when, class: more } = Astro.props
+---
+
+{(note.type !== undefined || note.date !== undefined || note.canvas) && (
+    <span class:list={[more, 'flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted']}>
+        {note.type !== undefined && (
+            <span class='badge' data-type-family={typeFamilyOf(note.type.name)}>
+                {note.type.one}
+            </span>
+        )}
+        {note.canvas && (
+            <span class='badge' data-canvas-badge>
+                {CANVAS_LABEL}
+            </span>
+        )}
+        {note.date !== undefined && (
+            <span data-listed-when>
+                {when}{' '}
+                <time datetime={note.date.datetime} data-listed-date>
+                    {note.date.shown}
+                </time>
+            </span>
+        )}
+    </span>
+)}

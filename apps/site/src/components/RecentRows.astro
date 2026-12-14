@@ -1,0 +1,31 @@
+---
+import type { ListedNote } from '../generated-pages.ts'
+import { dateWordOf } from '../recent.ts'
+import ListedMeta from './ListedMeta.astro'
+
+// The rows of a recent list on the recent page and on the home page (issue
+// 251): plain lines in their section, with no switch of the view. Each row
+// is the title as a link, then the meta line of the full lists under it
+// (`ListedMeta.astro`), at every size. The link covers its row (`row-link`),
+// so a finger gets the whole row, 44 px at least on a touch screen (R95),
+// and a title of one line has the same gaps as a wrapped one.
+interface Props {
+    notes: readonly ListedNote[]
+    /** The key of the recent list: `added` or `updated`. */
+    list: string
+}
+
+const { notes, list } = Astro.props
+const when = dateWordOf(list)
+---
+
+<ol class='grid gap-4'>
+    {notes.map((note) => (
+        <li class='relative any-pointer-coarse:min-h-11'>
+            <a class='row-link link wrap-anywhere' href={note.path}>
+                {note.title}
+            </a>
+            <ListedMeta note={note} when={when} class='mt-1' />
+        </li>
+    ))}
+</ol>

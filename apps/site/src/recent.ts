@@ -93,6 +93,15 @@ const NAMES: Readonly<Record<RecentKind, string>> = {
     updated: 'Recently updated notes'
 }
 
+/**
+ * The word before the date of a note in a recent list, by the key of the list
+ * (`added`, `updated`, or a filter such as `added/movies`): the one source of
+ * the word for the list pages, the recent page and the home page.
+ */
+export function dateWordOf(key: string): 'Added' | 'Changed' {
+    return key === 'added' || key.startsWith('added/') ? 'Added' : 'Changed'
+}
+
 function newestFirst<T extends { dated: Dated; note: ListedNote }>(items: readonly T[]): T[] {
     const titles = new Map(
         byTitle(items.map((item) => item.note)).map((note, index) => [note, index])

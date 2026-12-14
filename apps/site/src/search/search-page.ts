@@ -24,7 +24,7 @@ function part<T extends Element>(
 
 /**
  * A row of a list of results. The link holds the title only, so its name
- * stays short; it covers the whole row (`search-result-link`), so a finger
+ * stays short; it covers the whole row (`row-link`), so a finger
  * can tap any part of it. The badge and the line under it are text of the row.
  */
 function resultRow(
@@ -39,7 +39,7 @@ function resultRow(
     const head = document.createElement('span')
     head.className = 'flex flex-wrap items-baseline gap-x-3 gap-y-1'
     const link = document.createElement('a')
-    link.className = 'search-result-link min-w-0 font-semibold break-words'
+    link.className = 'row-link min-w-0 font-semibold break-words'
     link.href = path
     link.textContent = title
     head.append(link)

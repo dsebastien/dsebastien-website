@@ -39,7 +39,7 @@ const RECENT_ROW =
     '<li class="min-w-0" aria-posinset="1" aria-setsize="2"><a class="card-link flex h-full flex-col justify-between gap-2" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span><span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></a></li>'
 /** The row of the canvas on the recent page (issue 236). */
 const RECENT_PAGE_ROW =
-    '<li class="flex items-baseline justify-between gap-4"><span class="flex min-w-0 flex-wrap items-baseline gap-x-2"><a class="link-control min-w-0" href="/50+Field+guide/Bed+layout.canvas">Bed layout</a><span class="badge" data-canvas-badge>Canvas</span></span><span class="shrink-0 text-sm text-muted tabular-nums" data-listed-when>Added <time datetime="2031-04-01">2031-04-01</time></span></li>'
+    '<li class="relative any-pointer-coarse:min-h-11"><a class="row-link link wrap-anywhere" href="/50+Field+guide/Bed+layout.canvas">Bed layout</a><span class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"><span class="badge" data-canvas-badge>Canvas</span><span data-listed-when>Added <time datetime="2031-04-01" data-listed-date>2031-04-01</time></span></span></li>'
 /** The row of the canvas in the hub of the canvases (issue 236). */
 const CANVAS_HUB_ROW =
     '<li class="min-w-0"><a class="card-link flex h-full flex-col justify-between gap-2" href="/50+Field+guide/Bed+layout.canvas" data-listed-note><span class="font-semibold break-words">Bed layout</span></a></li>'

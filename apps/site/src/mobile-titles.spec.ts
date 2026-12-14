@@ -19,7 +19,9 @@ import {
     namedPhone,
     onPhones,
     openSheet,
+    phone,
     phoneSite,
+    siteAndChrome,
     still,
     usePhoneSite,
     visit
@@ -91,12 +93,12 @@ describe('the mobile rules (issue 91)', () => {
             {
                 name: 'search',
                 path: () => `${SEARCH_PATH}?q=garden`,
-                titles: '.search-result-link',
+                titles: '.search-result .row-link',
                 open: async (page) => {
                     await page.waitForSelector('.search-result')
                 }
             },
-            { name: 'home recent', path: () => '/', titles: '[data-recent] ol > li > a' },
+            { name: 'home recent', path: () => '/', titles: '[data-recent] ol > li a[href]' },
             {
                 name: 'related notes',
                 path: () => canonicalPath(BUDGET_SAMPLE.hub),
@@ -130,7 +132,7 @@ describe('the mobile rules (issue 91)', () => {
             {
                 name: 'search canvas',
                 path: () => `${SEARCH_PATH}?q=garden+board`,
-                titles: '.search-result:has(.badge[data-canvas-row]) .search-result-link',
+                titles: '.search-result:has(.badge[data-canvas-row]) .row-link',
                 open: async (page) => {
                     await page.waitForSelector('.search-result')
                     await markCanvasRows(page, '.search-result')
@@ -235,4 +237,269 @@ describe('the mobile rules (issue 91)', () => {
         }
         expect(wide).toEqual([])
     }, 600_000)
+})
+
+// Issue 251 (the layout that the author chose on 2026-12-14): the rows of the
+// recent page and of the two recent lists of the home page take the layout of
+// the full lists: the title on its first line, then the badge of the note
+// type (the "Canvas" badge for a canvas, none for a note with no type) and
+// the date on one line under it, at every size; the gap between the rows is
+// even whatever the number of lines of a title; the link covers its row, so
+// a finger gets 44 px and the focus ring goes around the row.
+describe('the rows of the recent lists (issue 251)', () => {
+    /** A title of many short words: it wraps in a list of any width, with little room left at the end of a line. */
+    const LONG = Array.from({ length: 60 }, () => 'ab').join(' ')
+
+    interface Meta {
+        readonly badge: { text: string; family: string | null; canvas: boolean } | null
+        readonly date: string | null
+    }
+
+    /**
+     * The meta line of each row of the recent lists of the page, and of the
+     * same note in the full list of the same key, both by `<key> <address>`,
+     * read by one reader.
+     */
+    async function metaLines(
+        page: Page
+    ): Promise<{ rows: [string, Meta][]; full: Record<string, Meta> }> {
+        return page.evaluate(async () => {
+            const read = (holder: Element): Meta => {
+                const badge = holder.querySelector('.badge')
+                return {
+                    badge:
+                        badge === null
+                            ? null
+                            : {
+                                  text: badge.textContent.trim(),
+                                  family: badge.getAttribute('data-type-family'),
+                                  canvas: badge.hasAttribute('data-canvas-badge')
+                              },
+                    date: holder.querySelector('[data-listed-date]')?.textContent.trim() ?? null
+                }
+            }
+            const full: Record<string, Meta> = {}
+            for (const key of ['added', 'updated']) {
+                const html = await (await fetch(`/-/recent/${key}`)).text()
+                const list = new DOMParser().parseFromString(html, 'text/html')
+                for (const link of list.querySelectorAll('[data-listed-note]')) {
+                    full[`${key} ${link.getAttribute('href') ?? ''}`] = read(link)
+                }
+            }
+            const rows = [...document.querySelectorAll('[data-recent] ol > li')].map(
+                (row): [string, Meta] => [
+                    `${row.closest('[data-recent]')?.getAttribute('data-recent') ?? ''} ${row.querySelector('a[href]')?.getAttribute('href') ?? ''}`,
+                    read(row)
+                ]
+            )
+            return { rows, full }
+        })
+    }
+
+    interface Layout {
+        /** What breaks the layout of a row. */
+        readonly problems: string[]
+        /** The number of lines of the title of each row. */
+        readonly lines: number[]
+        /** In each row, from the bottom of the title to the top of its badge and date. */
+        readonly inner: number[]
+        /** Between two rows, from the bottom of the badge and date to the top of the next title. */
+        readonly between: number[]
+        /** The height and the width that a pointer can reach the link in, for each row. */
+        readonly targets: [number, number][]
+    }
+
+    /**
+     * Gives the first row of each recent list a title that wraps and the next
+     * three a short one, then measures the rows: the text of a title (not its
+     * box), its badge and its date, and the points that reach its link.
+     */
+    async function layoutOf(page: Page): Promise<Layout> {
+        return page.evaluate((long) => {
+            const problems: string[] = []
+            const lines: number[] = []
+            const inner: number[] = []
+            const between: number[] = []
+            const targets: [number, number][] = []
+            const linkAt = (x: number, y: number): Element | null =>
+                document.elementFromPoint(x, y)?.closest('a') ?? null
+            for (const list of document.querySelectorAll('[data-recent] ol')) {
+                const name = list.closest('[data-recent]')?.getAttribute('data-recent') ?? ''
+                const rows = [...list.querySelectorAll(':scope > li')].slice(0, 4)
+                if (rows.length < 4) problems.push(`${name}: ${String(rows.length)} rows`)
+                rows.forEach((row, index) => {
+                    const link = row.querySelector('a[href]')
+                    if (link !== null) link.textContent = index === 0 ? long : 'Short title'
+                })
+                let last: number | undefined
+                rows.forEach((row, index) => {
+                    const label = `${name}, row ${String(index + 1)}`
+                    const link = row.querySelector<HTMLElement>('a[href]')
+                    const metas = [...row.querySelectorAll('.badge, [data-listed-when]')]
+                    if (link === null || metas.length === 0) {
+                        problems.push(`${label}: no link, or no badge and no date`)
+                        return
+                    }
+                    link.scrollIntoView({ block: 'center', behavior: 'instant' })
+                    const range = document.createRange()
+                    range.selectNodeContents(link)
+                    const text = [...range.getClientRects()].filter((rect) => rect.width > 0)
+                    const first = text[0]
+                    if (first === undefined) return
+                    const top = Math.min(...text.map((rect) => rect.top))
+                    const bottom = Math.max(...text.map((rect) => rect.bottom))
+                    lines.push(new Set(text.map((rect) => Math.round(rect.top))).size)
+                    const boxes = metas.map((meta) => meta.getBoundingClientRect())
+                    const metaTop = Math.min(...boxes.map((box) => box.top))
+                    const metaBottom = Math.max(...boxes.map((box) => box.bottom))
+                    metas.forEach((meta, at) => {
+                        const box = boxes[at]
+                        if (box === undefined) return
+                        if (box.top < bottom - 0.5) {
+                            problems.push(
+                                `${label}: "${meta.textContent.trim()}" starts at ${String(Math.round(box.top))}, beside the title that ends at ${String(Math.round(bottom))}`
+                            )
+                        }
+                        // The badge and the date share one line.
+                        if (Math.abs(box.top - metaTop) > 2) {
+                            problems.push(
+                                `${label}: "${meta.textContent.trim()}" starts at ${String(Math.round(box.top))}, not on the line of the meta that starts at ${String(Math.round(metaTop))}`
+                            )
+                        }
+                    })
+                    // The title has the whole width of its list: no column beside it.
+                    const edge = list.getBoundingClientRect().right
+                    if (index === 0 && first.right < edge - 40) {
+                        problems.push(
+                            `${label}: the first line of the title ends at ${String(Math.round(first.right))}, in a list that ends at ${String(Math.round(edge))}`
+                        )
+                    }
+                    inner.push(metaTop - bottom)
+                    // In the coordinates of the page: each row scrolls into the view.
+                    if (last !== undefined) between.push(top + scrollY - last)
+                    last = metaBottom + scrollY
+                    // The points of the row that reach its link, down and across the first line.
+                    const x = first.left + Math.min(first.width / 2, 10)
+                    const y = (first.top + first.bottom) / 2
+                    let high = 0
+                    for (let at = top - 40; at <= metaBottom + 40; at += 1) {
+                        if (linkAt(x, at) === link) high += 1
+                    }
+                    const box = row.getBoundingClientRect()
+                    let wide = 0
+                    for (let at = box.left - 40; at <= box.right + 40; at += 1) {
+                        if (linkAt(at, y) === link) wide += 1
+                    }
+                    targets.push([high, wide])
+                })
+            }
+            return { problems, lines, inner, between, targets }
+        }, LONG)
+    }
+
+    const spread = (values: readonly number[]): number =>
+        values.length === 0 ? Infinity : Math.max(...values) - Math.min(...values)
+
+    for (const [name, path] of [
+        ['the recent page', '/-/recent'],
+        ['the home page', '/']
+    ] as const) {
+        for (const width of [390, 1280]) {
+            test(`${name} at ${String(width)} px: the title, then the badge and the date, with even gaps`, async () => {
+                const { browser, server } = siteAndChrome()
+                const context =
+                    width < 500
+                        ? await phone(width, 'dark')
+                        : await browser.newContext({
+                              viewport: { width, height: 900 },
+                              baseURL: server.url
+                          })
+                try {
+                    const page = await context.newPage()
+                    await visit(page, path)
+                    // The badge and the date of every note, as the full lists show them.
+                    const { rows, full } = await metaLines(page)
+                    expect(rows.length).toBeGreaterThan(0)
+                    for (const [row, meta] of rows) {
+                        expect(meta, row).toEqual(full[row] ?? { badge: null, date: null })
+                    }
+                    const badges = rows.map(([, meta]) => meta.badge)
+                    expect(badges.filter((badge) => badge?.family != null).length).toBeGreaterThan(
+                        0
+                    )
+                    // A note with no type: no badge, its date only (the note with other
+                    // letters of the budget sample).
+                    expect(
+                        rows.filter(([, meta]) => meta.badge === null && meta.date !== null).length
+                    ).toBeGreaterThan(0)
+                    const canvases = badges.filter((badge) => badge?.canvas === true).length
+                    if (path === '/') {
+                        // The home page leaves the canvases out.
+                        expect(canvases).toBe(0)
+                    } else {
+                        expect(canvases).toBeGreaterThan(0)
+                    }
+                    const layout = await layoutOf(page)
+                    expect(layout.problems).toEqual([])
+                    // A wrapped title and short ones.
+                    expect(layout.lines.filter((count) => count >= 2).length).toBeGreaterThan(0)
+                    expect(layout.lines.filter((count) => count === 1).length).toBeGreaterThan(0)
+                    expect(
+                        spread(layout.inner),
+                        `inside the rows: ${layout.inner.join(', ')}`
+                    ).toBeLessThanOrEqual(2)
+                    expect(
+                        spread(layout.between),
+                        `between the rows: ${layout.between.join(', ')}`
+                    ).toBeLessThanOrEqual(2)
+                    for (const [high, wide] of layout.targets) {
+                        expect(high).toBeGreaterThanOrEqual(44)
+                        expect(wide).toBeGreaterThanOrEqual(44)
+                    }
+                } finally {
+                    await context.close()
+                }
+            }, 120_000)
+        }
+
+        test(`${name} at 1280 px: the focus ring of the keyboard goes around the whole row`, async () => {
+            const { browser, server } = siteAndChrome()
+            const context = await browser.newContext({
+                viewport: { width: 1280, height: 900 },
+                baseURL: server.url
+            })
+            try {
+                const page = await context.newPage()
+                await visit(page, path)
+                let found = false
+                for (let step = 0; step < 80 && !found; step += 1) {
+                    await page.keyboard.press('Tab')
+                    found = await page.evaluate(
+                        () => document.activeElement?.matches('[data-recent] ol > li a') === true
+                    )
+                }
+                expect(found, 'Tab reaches a row of a recent list').toBe(true)
+                const ring = await page.evaluate(() => {
+                    const link = document.activeElement
+                    const row = link?.closest('li')
+                    if (link == null || row == null) return undefined
+                    const after = getComputedStyle(link, '::after')
+                    const box = row.getBoundingClientRect()
+                    return {
+                        visible: link.matches(':focus-visible'),
+                        style: after.outlineStyle,
+                        width: parseFloat(after.outlineWidth),
+                        // The ring is drawn by the box that covers the row.
+                        cover: [
+                            Math.round(parseFloat(after.width) - box.width),
+                            Math.round(parseFloat(after.height) - box.height)
+                        ]
+                    }
+                })
+                expect(ring).toEqual({ visible: true, style: 'solid', width: 2, cover: [0, 0] })
+            } finally {
+                await context.close()
+            }
+        }, 120_000)
+    }
 })

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { ListedNote } from './generated-pages.ts'
-import { lastUpdateOf, recentListsOf, type RecentSource } from './recent.ts'
+import { dateWordOf, lastUpdateOf, recentListsOf, type RecentSource } from './recent.ts'
 
 const MOVIE = { name: 'movies', one: 'Movie', many: 'Movies', media: true }
 const NOTE = {
@@ -418,5 +418,14 @@ describe('the date of the last update of a note', () => {
 
     test('is not known for a note with no publication time and no property', () => {
         expect(lastUpdateOf({ lastPublished: '', updated: undefined })).toBeUndefined()
+    })
+})
+
+describe('the word before the date of a recent list (issue 251)', () => {
+    test('is Added for the added list and its filters, Changed for the updated list and its filters', () => {
+        expect(dateWordOf('added')).toBe('Added')
+        expect(dateWordOf('added/movies')).toBe('Added')
+        expect(dateWordOf('updated')).toBe('Changed')
+        expect(dateWordOf('updated/permanent-notes')).toBe('Changed')
     })
 })

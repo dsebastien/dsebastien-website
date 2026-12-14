@@ -4,6 +4,7 @@ import { pageTrail } from '../breadcrumb.ts'
 import Breadcrumb from './Breadcrumb.astro'
 import ListedNotes from './ListedNotes.astro'
 import { listParentOf } from '../list-indexes.ts'
+import { dateWordOf } from '../recent.ts'
 
 // One page of a list: a type hub, a tag page, the notes with no type
 // (NAV-03, NAV-04, decision R61) or a recent list (NAV-05, R62). Its notes
@@ -43,7 +44,7 @@ const summary = `${cut ?? `${notes}, ${order}`}${pages > 1 ? `, page ${String(pa
 const types = list.filters.length - 1
 // A recent list is ordered, and each page goes on with the numbers of the page
 // before it: note 101 is number 101, not 1 (`order` of `ListedNotes.astro`).
-const when = list.key.startsWith('added') ? 'Added' : 'Changed'
+const when = dateWordOf(list.key)
 ---
 
 <Breadcrumb trail={pageTrail({ name: list.label, path: page.path }, listParentOf(list))} />
@@ -101,7 +102,7 @@ const when = list.key.startsWith('added') ? 'Added' : 'Changed'
 )}
 <ListedNotes
     notes={page.notes}
-    meta={list.kind === 'tag' || list.kind === 'recent'}
+    withMeta={list.kind === 'tag' || list.kind === 'recent'}
     when={when}
     order={list.kind === 'recent' ? { start: page.start, count: list.count } : undefined}
 />

@@ -2,7 +2,7 @@
 import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
 import { pageTrail } from '../../breadcrumb.ts'
 import Breadcrumb from '../../components/Breadcrumb.astro'
-import { CANVAS_LABEL } from '../../canvas/canvas-pages.ts'
+import RecentRows from '../../components/RecentRows.astro'
 import Page from '../../layouts/Page.astro'
 import { RECENT_NAME } from '../../list-indexes.ts'
 import { publishedSite } from '../../published-site.ts'
@@ -10,7 +10,8 @@ import { publishedSite } from '../../published-site.ts'
 // The recent page (issue 236, decision 3): the 10 notes most recently added
 // and the 10 most recently updated, newest first, each list with a link to
 // the whole list. The parent of the recent lists in their breadcrumb. HTML
-// only (issue 215). A canvas of a list keeps its badge (issue 173).
+// only (issue 215). Each note shows its type badge, a canvas its own badge
+// (issue 173), in the short rows that the home page shares (issue 251).
 const site = await publishedSite()
 const index = site.recentIndex
 ---
@@ -34,31 +35,7 @@ const index = site.recentIndex
                 <h2 id={`recent-${list.key}`} class='section-title'>
                     {list.label}
                 </h2>
-                <ol class='grid gap-2'>
-                    {list.notes.map((note) => (
-                        <li class='flex items-baseline justify-between gap-4'>
-                            <span class='flex min-w-0 flex-wrap items-baseline gap-x-2'>
-                                <a class='link-control min-w-0' href={note.path}>
-                                    {note.title}
-                                </a>
-                                {note.canvas && (
-                                    <span class='badge' data-canvas-badge>
-                                        {CANVAS_LABEL}
-                                    </span>
-                                )}
-                            </span>
-                            {note.date !== undefined && (
-                                <span
-                                    class='shrink-0 text-sm text-muted tabular-nums'
-                                    data-listed-when
-                                >
-                                    {list.key === 'added' ? 'Added' : 'Changed'}{' '}
-                                    <time datetime={note.date.datetime}>{note.date.shown}</time>
-                                </span>
-                            )}
-                        </li>
-                    ))}
-                </ol>
+                <RecentRows notes={list.notes} list={list.key} />
                 <p class='mt-4'>
                     {/* The gap, not a space: a flex link (a touch screen) drops the space. */}
                     <a class='link-control inline-flex items-center gap-1.5' href={list.path}>

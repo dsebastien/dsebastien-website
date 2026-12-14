@@ -269,16 +269,19 @@
         @apply bg-surface-elevated;
     }
 
-    .search-result-link::after {
+    /* A link that covers its whole row (a result of the search page, a row of
+       a recent list, issue 251): the row is the target of a finger, 44 px at
+       least when the row is (R95), and the focus ring goes around the row,
+       not the title alone. The row is `relative`. */
+    .row-link::after {
         @apply absolute inset-0 rounded-control content-[''];
     }
 
-    /* The focus ring goes around the row that a finger can tap, not the title alone. */
-    .search-result-link:focus-visible {
+    .row-link:focus-visible {
         @apply outline-none;
     }
 
-    .search-result-link:focus-visible::after {
+    .row-link:focus-visible::after {
         @apply outline-2 outline-offset-2 outline-focus;
     }
 
