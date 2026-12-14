@@ -18,9 +18,13 @@ import {
     progressStepText,
     progressText,
     lastKnownText,
-    withheldCardsText
+    withheldCardsText,
+    hasNoChange,
+    showsChanges
 } from '../publishing/center.ts'
-import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
+import type { Filter, NoteChanges, Row, RowGroup, ViewList } from '../publishing/center.ts'
+import { withContext } from '../publishing/line-diff.ts'
+import type { DiffLine } from '../publishing/line-diff.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { foldedForm } from '../publishing/names.ts'
@@ -49,6 +53,7 @@ import { addCopyButton, plainText } from './copy.ts'
 import { destinationText } from './destination.ts'
 import {
     addressOf,
+    CHANGES_NOT_SHOWN,
     configurationChangeText,
     deployNotSetText,
     deployText,
@@ -93,6 +98,32 @@ const ROW_HEIGHT = 30
 
 /** The rows that the virtual list renders above and below the visible ones. */
 const MARGIN_ROWS = 10
+
+/** The most rows of the list that the changes of a note take under its row; they scroll inside (issue 213). */
+const CHANGES_ROWS = 12
+
+/** The height of a line of the changes of a note, in pixels, and their padding above and below (`styles.css`). */
+const CHANGES_LINE = 20
+const CHANGES_PADDING = 16
+
+/** The unchanged lines that the changes of a note show around each change (issue 213). */
+const CHANGES_CONTEXT = 3
+
+/** The changes of a note under its row (issue 213): read when it opens, again after a check. */
+type Unfolded =
+    | { readonly kind: 'reading'; readonly queue: unknown }
+    | { readonly kind: 'shown'; readonly queue: unknown; readonly changes: NoteChanges }
+    | { readonly kind: 'failed'; readonly queue: unknown }
+
+/** A line of the virtual list: a folder, a note, or a part of the changes of the note above it. */
+type ListLine =
+    | TreeLine
+    | {
+          readonly kind: 'changes'
+          readonly path: string
+          readonly part: number
+          readonly parts: number
+      }
 
 /** The most lines of a section that is not virtual: the moves, the pairings, a list of a report. */
 const SECTION_LINES = 200
@@ -285,6 +316,22 @@ function settingCounts(settings: StoreSettings | undefined): [string, number][] 
     return counts.some(([, count]) => count > 0) ? counts : undefined
 }
 
+/**
+ * One line of the changes of a note (issue 213): its mark (`+` added, `-`
+ * removed, a space unchanged), then its text; a value of several lines gives
+ * one line each. A last line with no line end says so.
+ */
+function diffLine(parent: HTMLElement, kind: DiffLine['kind'], text: string, noEnd = false): void {
+    const mark = kind === 'added' ? '+' : kind === 'removed' ? '-' : ' '
+    const cls = kind === 'same' ? 'vault-publish-diff-line' : `vault-publish-diff-line is-${kind}`
+    for (const part of text.split('\n')) {
+        const line = parent.createDiv({ cls, text: `${mark} ${part}` })
+        if (noEnd) {
+            line.createSpan({ cls: 'vault-publish-diff-no-end', text: ' (no line end)' })
+        }
+    }
+}
+
 /** The count of the views of the center that opened, for the ids of their tabs. */
 let views = 0
 
@@ -300,8 +347,15 @@ export class PublicationCenterView extends ItemView {
     #shown: Row[] = []
     /** The tree of folders of the shown rows (issue 235); `undefined` in the flat layout. */
     #tree: FolderTree | undefined
-    /** The lines of the virtual list: the folders and the notes of the tree, or the flat rows. */
-    #lines: TreeLine[] = []
+    /** The lines of the virtual list: the folders and the notes of the tree, or the flat rows, and the open changes. */
+    #lines: ListLine[] = []
+    /** The notes whose changes show under their rows (issue 213), by path. */
+    readonly #unfolded = new Map<string, Unfolded>()
+    /** The element of the changes of a note, drawn once, with its scroll. */
+    readonly #changesDrawn = new WeakMap<
+        Unfolded,
+        { readonly element: HTMLElement; readonly parts: number; scrollTop: number }
+    >()
     /** True when a row of the list has a check box: else the list has no column of boxes (Unchanged). */
     #hasBoxes = false
     /** A tree of folders or flat paths (issue 235), kept on the device. */
@@ -1352,10 +1406,11 @@ export class PublicationCenterView extends ItemView {
     /** The lines of the list, from the tree or the flat rows, and the visible ones. */
     #renderLines(): void {
         const tree = this.#tree
-        this.#lines =
+        const lines =
             tree === undefined
                 ? flatLines(this.#shown)
                 : treeLines(tree, (folder) => this.#isOpen(folder))
+        this.#lines = this.#unfolded.size === 0 ? lines : this.#withChanges(lines)
         this.#spacer.style.height = `${String(this.#lines.length * ROW_HEIGHT)}px`
         this.#renderRows()
     }
@@ -1364,7 +1419,12 @@ export class PublicationCenterView extends ItemView {
     #renderRows(): void {
         const top = this.#scroller.scrollTop
         const height = this.#scroller.clientHeight || 600
-        const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - MARGIN_ROWS)
+        let first = Math.max(0, Math.floor(top / ROW_HEIGHT) - MARGIN_ROWS)
+        // The changes of a note render whole, from their first part.
+        const at = this.#lines[first]
+        if (at?.kind === 'changes') {
+            first -= at.part
+        }
         const last = Math.min(
             this.#lines.length,
             Math.ceil((top + height) / ROW_HEIGHT) + MARGIN_ROWS
@@ -1386,8 +1446,205 @@ export class PublicationCenterView extends ItemView {
         for (const line of this.#lines.slice(first, last)) {
             if (line.kind === 'folder') {
                 this.#renderFolder(line)
-            } else {
+            } else if (line.kind === 'note') {
                 this.#renderRow(line)
+            } else if (line.part === 0) {
+                this.#renderChanges(line.path, line.parts)
+            }
+        }
+    }
+
+    /**
+     * The lines with the changes of each open note under its row (issue 213):
+     * as many lines of the list as their height. The changes of a note that
+     * left the shown rows close; the ones of an earlier check are read again.
+     */
+    #withChanges(lines: readonly TreeLine[]): ListLine[] {
+        const { queue } = this.host.center.state
+        const shown = new Set<string>()
+        const all: ListLine[] = []
+        for (const line of lines) {
+            all.push(line)
+            if (line.kind !== 'note' || !showsChanges(line.row)) {
+                continue
+            }
+            const { path } = line.row
+            let unfolded = this.#unfolded.get(path)
+            if (unfolded === undefined) {
+                continue
+            }
+            shown.add(path)
+            if (unfolded.queue !== queue && unfolded.kind !== 'reading') {
+                unfolded = this.#readChanges(path)
+            }
+            const parts = this.#changesRows(unfolded)
+            for (let part = 0; part < parts; part += 1) {
+                all.push({ kind: 'changes', path, part, parts })
+            }
+        }
+        for (const path of [...this.#unfolded.keys()]) {
+            if (!shown.has(path)) {
+                this.#unfolded.delete(path)
+            }
+        }
+        return all
+    }
+
+    /**
+     * The rows of the list that the changes of a note take: the height of
+     * their lines (`CHANGES_LINE` each, as `styles.css` sets it), at least 2
+     * rows and at most `CHANGES_ROWS`. A line that wraps on a narrow pane
+     * scrolls inside.
+     */
+    #changesRows(unfolded: Unfolded): number {
+        if (unfolded.kind !== 'shown' || hasNoChange(unfolded.changes)) {
+            // One plain line, which wraps on a narrow pane.
+            return unfolded.kind === 'failed' ? 3 : 2
+        }
+        const { properties, body } = unfolded.changes
+        const valueLines = (value: string | undefined): number =>
+            value === undefined ? 0 : value.includes('\n') ? 1 + value.split('\n').length : 1
+        let lines =
+            properties.length === 0
+                ? 0
+                : 1 +
+                  properties.reduce(
+                      (sum, one) => sum + valueLines(one.before) + valueLines(one.after),
+                      0
+                  )
+        if (body.kind === 'tooLarge') {
+            lines += 4
+        } else if (body.lines.some((line) => line.kind !== 'same')) {
+            lines += 1 + withContext(body.lines, CHANGES_CONTEXT).length
+        }
+        const rows = Math.ceil((lines * CHANGES_LINE + CHANGES_PADDING) / ROW_HEIGHT)
+        return Math.min(CHANGES_ROWS, Math.max(2, rows))
+    }
+
+    /** Opens or closes the changes of a note under its row (issue 213). */
+    #toggleChanges(path: string): void {
+        if (this.#unfolded.has(path)) {
+            this.#unfolded.delete(path)
+        } else {
+            this.#readChanges(path)
+        }
+        const focused = this.#focused()
+        this.#renderLines()
+        this.#refocus(focused)
+    }
+
+    /** Reads the changes of a note from the controller, and shows them when they come. */
+    #readChanges(path: string): Unfolded {
+        const { center } = this.host
+        const { queue } = center.state
+        const reading: Unfolded = { kind: 'reading', queue }
+        this.#unfolded.set(path, reading)
+        const settle = (unfolded: Unfolded): void => {
+            // Closed, or opened again, in the meantime.
+            if (this.#unfolded.get(path) !== reading) {
+                return
+            }
+            this.#unfolded.set(path, unfolded)
+            const focused = this.#focused()
+            this.#renderLines()
+            this.#refocus(focused)
+        }
+        center.changesOf(path).then(
+            (changes) => {
+                settle({ kind: 'shown', queue, changes })
+            },
+            () => {
+                // The controller wrote the details to the console (rule 23).
+                settle({ kind: 'failed', queue })
+            }
+        )
+        return reading
+    }
+
+    /**
+     * The changes of a note under its row (issue 213): the properties per key,
+     * then the text line by line, with a mark for each added and removed line,
+     * so they differ without their color too. They scroll inside their place.
+     * A render of the rows (each frame of a scroll) puts the same element
+     * back, at its own scroll: a large change is drawn once.
+     */
+    #renderChanges(path: string, parts: number): void {
+        const unfolded = this.#unfolded.get(path)
+        const drawn = unfolded === undefined ? undefined : this.#changesDrawn.get(unfolded)
+        if (drawn !== undefined && drawn.parts === parts) {
+            this.#body.append(drawn.element)
+            drawn.element.scrollTop = drawn.scrollTop
+            return
+        }
+        const fold = this.#body.createDiv({
+            cls: 'vault-publish-changes',
+            attr: { 'data-changes': path, 'role': 'region', 'aria-label': `Changes of ${path}` }
+        })
+        fold.style.height = `${String(parts * ROW_HEIGHT)}px`
+        if (unfolded !== undefined) {
+            const kept = { element: fold, parts, scrollTop: 0 }
+            this.#changesDrawn.set(unfolded, kept)
+            fold.addEventListener('scroll', () => {
+                kept.scrollTop = fold.scrollTop
+            })
+        }
+        if (unfolded === undefined || unfolded.kind === 'reading') {
+            fold.createDiv({ cls: 'vault-publish-changes-line', text: 'Reading the changes\u2026' })
+            return
+        }
+        if (unfolded.kind === 'failed') {
+            fold.createDiv({ cls: 'vault-publish-changes-line', text: CHANGES_NOT_SHOWN })
+            return
+        }
+        const { changes } = unfolded
+        if (hasNoChange(changes)) {
+            fold.createDiv({
+                cls: 'vault-publish-changes-line',
+                text: 'No change to show: only properties that are not compared changed.'
+            })
+            return
+        }
+        if (changes.properties.length > 0) {
+            fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Properties' })
+            // A value of several lines (a list) starts on the line under its key.
+            const property = (key: string, value: string): string =>
+                value.includes('\n') ? `${key}:\n${value}` : `${key}: ${value}`
+            for (const change of changes.properties) {
+                if (change.before !== undefined) {
+                    diffLine(fold, 'removed', property(change.key, change.before))
+                }
+                if (change.after !== undefined) {
+                    diffLine(fold, 'added', property(change.key, change.after))
+                }
+            }
+        }
+        const { body } = changes
+        if (body.kind === 'lines' && body.lines.every((line) => line.kind === 'same')) {
+            return
+        }
+        fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Text' })
+        if (body.kind === 'tooLarge') {
+            fold.createDiv({
+                cls: 'vault-publish-changes-line',
+                text: 'This change is too large to show here.'
+            })
+            const open = fold.createEl('button', {
+                text: 'Open the note',
+                attr: { 'data-focus': `changes open\n${path}` }
+            })
+            open.addEventListener('click', () => {
+                this.#openNote(path, false)
+            })
+            return
+        }
+        for (const line of withContext(body.lines, CHANGES_CONTEXT)) {
+            if (line.kind === 'skipped') {
+                fold.createDiv({
+                    cls: 'vault-publish-changes-skipped',
+                    text: `${line.count.toLocaleString()} unchanged lines`
+                })
+            } else {
+                diffLine(fold, line.kind, line.text, line.noEnd === true)
             }
         }
     }
@@ -1685,6 +1942,24 @@ export class PublicationCenterView extends ItemView {
         if (note !== '') {
             line.createSpan({ cls: 'vault-publish-note', text: note })
         }
+        // The changes of the note since its publication (issue 213).
+        if (showsChanges(row)) {
+            const open = this.#unfolded.has(row.path)
+            const toggle = line.createEl('button', {
+                cls: open
+                    ? 'clickable-icon vault-publish-changes-toggle is-active'
+                    : 'clickable-icon vault-publish-changes-toggle',
+                attr: {
+                    'aria-label': 'Show the changes',
+                    'aria-expanded': String(open),
+                    'data-focus': `changes\n${row.path}`
+                }
+            })
+            setIcon(toggle, 'file-diff')
+            toggle.addEventListener('click', () => {
+                this.#toggleChanges(row.path)
+            })
+        }
         const more = line.createEl('button', {
             cls: 'clickable-icon vault-publish-more',
             attr: { 'aria-label': `Actions for ${row.path}`, 'data-focus': `more\n${row.path}` }
@@ -1717,6 +1992,17 @@ export class PublicationCenterView extends ItemView {
                     .setIcon('file-text')
                     .onClick(() => {
                         this.#openNote(row.path, false)
+                    })
+            )
+        }
+        if (showsChanges(row)) {
+            const open = this.#unfolded.has(row.path)
+            menu.addItem((item) =>
+                item
+                    .setTitle(open ? 'Hide the changes' : 'Show the changes')
+                    .setIcon('file-diff')
+                    .onClick(() => {
+                        this.#toggleChanges(row.path)
                     })
             )
         }

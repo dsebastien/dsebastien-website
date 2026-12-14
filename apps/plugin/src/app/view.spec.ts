@@ -2,10 +2,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test }
 import { readFile } from 'node:fs/promises'
 import { Window } from 'happy-dom'
 import { NO_CHOICES } from '../publishing/center.ts'
-import type { Choices } from '../publishing/center.ts'
+import type { Choices, NoteChanges } from '../publishing/center.ts'
 import type { PublicationQueue } from '../publishing/queue.ts'
 import type { PublicationReport } from '../publishing/tool.ts'
 import type { CenterState, PublicationCenter, Report } from './center.ts'
+import { CHANGES_NOT_SHOWN } from './center.ts'
 import { NOT_COPIED } from './copy.ts'
 import { Measures } from './measures.ts'
 import { LIST_LAYOUT_KEY } from './settings.ts'
@@ -114,12 +115,21 @@ function addObsidianHelpers(prototype: object): void {
 /** How many times the view asked Obsidian to save its layout (where the open tab is kept). */
 let layoutSaves = 0
 
+/** The notes that the view opened in Obsidian, in order. */
+let openedNotes: string[] = []
+
 class ItemView {
     readonly app = {
         workspace: {
             requestSaveLayout: () => {
                 layoutSaves += 1
-            }
+            },
+            getLeaf: () => ({
+                openFile: (file: { path: string }) => {
+                    openedNotes.push(file.path)
+                    return Promise.resolve()
+                }
+            })
         },
         metadataCache: {
             on: (name: string, handler: () => void) => {
@@ -312,6 +322,7 @@ let clipboard: FakeClipboard
 
 beforeEach(() => {
     layoutSaves = 0
+    openedNotes = []
     cacheLookups = 0
     fileReads = 0
     CHIP_CACHE.clear()
@@ -493,6 +504,17 @@ class FakeCenter {
     applyExclusion(review: ExclusionReview): Promise<void> {
         this.applied.push(review)
         return Promise.resolve()
+    }
+    /** The changes of the notes that `changesOf` gives, or its failure (issue 213). */
+    readonly changes = new Map<string, NoteChanges | Error>()
+    /** The notes whose changes the view asked for, in order. */
+    readonly changesAsked: string[] = []
+    changesOf(path: string): Promise<NoteChanges> {
+        this.changesAsked.push(path)
+        const changes = this.changes.get(path)
+        return changes === undefined || changes instanceof Error
+            ? Promise.reject(changes ?? new Error(`no changes of ${path}`))
+            : Promise.resolve(changes)
     }
     /** A new state, as the controller sets one: the view renders at the next frame. */
     set(change: Partial<CenterState>): void {
@@ -1934,5 +1956,168 @@ describe('never publish a note or a canvas (issue 225)', () => {
         ).open()
 
         expect(openedModal?.contentEl.textContent).toContain('None.')
+    })
+})
+
+// The changes of a note in its row (issue 213): a toggle button on the rows of
+// a published note whose text differs, the same item in the row menu, and a
+// fold under the row that reads the published text only when it opens.
+describe('the changes of a note in its row (issue 213)', () => {
+    const QUEUE = queueOf({
+        new: ['Garden/Fresh.md'],
+        changed: [
+            'Garden/Edited.md',
+            'Garden/Linked.md',
+            'Garden/Moved.md',
+            'Garden/Lagging.md',
+            'Garden/Plan.canvas'
+        ],
+        movedEdited: ['Garden/Moved.md'],
+        technicalUpdates: ['Garden/Linked.md'],
+        olderThanPublished: ['Garden/Lagging.md'],
+        renamed: [{ from: 'Garden/Old place.md', to: 'Garden/Moved.md' }],
+        toRemove: ['Garden/Gone.md'],
+        unchanged: ['Garden/Same.md']
+    })
+    const CHANGES: NoteChanges = {
+        properties: [
+            { key: 'status', kind: 'changed', before: 'draft', after: 'published' },
+            { key: 'rating', kind: 'added', after: '4' }
+        ],
+        body: {
+            kind: 'lines',
+            lines: [
+                { kind: 'same', text: '# Frost' },
+                { kind: 'removed', text: 'In April.' },
+                { kind: 'added', text: 'In May.' }
+            ]
+        }
+    }
+    const rowOf = (path: string): HTMLElement => one(`.vault-publish-row[data-path="${path}"]`)
+    const toggleOf = (path: string): HTMLElement | null =>
+        rowOf(path).querySelector<HTMLElement>('.vault-publish-changes-toggle')
+    const foldText = (): string[] =>
+        Array.from(
+            document.querySelectorAll(
+                '.vault-publish-changes .vault-publish-changes-line, .vault-publish-changes .vault-publish-diff-line, .vault-publish-changes .vault-publish-changes-heading'
+            )
+        ).map((line) => line.textContent)
+
+    test('a toggle button on a changed, a moved and edited and an older note only, closed, with no read', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        listTab('Changed').click()
+        expect(toggleOf('Garden/Edited.md')?.getAttribute('aria-expanded')).toBe('false')
+        expect(toggleOf('Garden/Edited.md')?.getAttribute('aria-label')).toBe('Show the changes')
+        expect(toggleOf('Garden/Moved.md')).not.toBeNull()
+        expect(toggleOf('Garden/Linked.md')).toBeNull()
+        expect(toggleOf('Garden/Plan.canvas')).toBeNull()
+        listTab('Older than published').click()
+        expect(toggleOf('Garden/Lagging.md')).not.toBeNull()
+        for (const [list, path] of [
+            ['New', 'Garden/Fresh.md'],
+            ['To remove', 'Garden/Gone.md']
+        ] as const) {
+            listTab(list).click()
+            expect(toggleOf(path)).toBeNull()
+        }
+        // The lists stay as fast as before: no published text is read.
+        expect(center.changesAsked).toEqual([])
+    })
+
+    test('a click unfolds the changes under the row, a second click folds them', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Edited.md', CHANGES)
+        listTab('Changed').click()
+
+        toggleOf('Garden/Edited.md')?.click()
+        expect(toggleOf('Garden/Edited.md')?.getAttribute('aria-expanded')).toBe('true')
+        expect(foldText()).toEqual(['Reading the changes\u2026'])
+        await settled()
+
+        expect(center.changesAsked).toEqual(['Garden/Edited.md'])
+        // Under its row, before the next row.
+        const fold = one('.vault-publish-changes')
+        expect(fold.previousElementSibling?.getAttribute('data-path')).toBe('Garden/Edited.md')
+        expect(fold.classList.contains('vault-publish-row')).toBe(false)
+        // Added and removed lines have a mark of their own, not a color only.
+        expect(foldText()).toEqual([
+            'Properties',
+            '- status: draft',
+            '+ status: published',
+            '+ rating: 4',
+            'Text',
+            '  # Frost',
+            '- In April.',
+            '+ In May.'
+        ])
+        expect(fold.querySelectorAll('.vault-publish-diff-line.is-added').length).toBe(3)
+        expect(fold.querySelectorAll('.vault-publish-diff-line.is-removed').length).toBe(2)
+        // The other rows keep their place in the list.
+        expect(shownLines()).toContain('  Moved')
+        // A render of the rows puts the same drawn changes back, with no read.
+        center.set({})
+        await nextFrame()
+        expect(one('.vault-publish-changes')).toBe(fold)
+        expect(center.changesAsked).toEqual(['Garden/Edited.md'])
+        // A new check reads them again.
+        center.set({ queue: { ...QUEUE } })
+        await nextFrame()
+        await settled()
+        expect(center.changesAsked).toEqual(['Garden/Edited.md', 'Garden/Edited.md'])
+        expect(foldText()).toContain('+ In May.')
+
+        toggleOf('Garden/Edited.md')?.click()
+        expect(document.querySelector('.vault-publish-changes')).toBeNull()
+        expect(toggleOf('Garden/Edited.md')?.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    test('the row menu has the same item', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Lagging.md', CHANGES)
+        listTab('Older than published').click()
+        rowOf('Garden/Lagging.md').querySelector<HTMLElement>('.vault-publish-more')?.click()
+        shownMenu?.find((item) => item.title === 'Show the changes')?.click()
+        await settled()
+        expect(center.changesAsked).toEqual(['Garden/Lagging.md'])
+        expect(toggleOf('Garden/Lagging.md')?.getAttribute('aria-expanded')).toBe('true')
+        rowOf('Garden/Lagging.md').querySelector<HTMLElement>('.vault-publish-more')?.click()
+        expect(shownMenu?.map((item) => item.title)).toContain('Hide the changes')
+        // Not in the menu of a new note.
+        listTab('New').click()
+        rowOf('Garden/Fresh.md').querySelector<HTMLElement>('.vault-publish-more')?.click()
+        expect(shownMenu?.some((item) => item.title.endsWith('the changes'))).toBe(false)
+    })
+
+    test('a change over the limit says so in one plain line and opens the note', async () => {
+        CHIP_CACHE.set('Garden/Edited.md', {})
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Edited.md', { properties: [], body: { kind: 'tooLarge' } })
+        listTab('Changed').click()
+        toggleOf('Garden/Edited.md')?.click()
+        await settled()
+        expect(foldText()).toEqual(['Text', 'This change is too large to show here.'])
+        const open = one('.vault-publish-changes button')
+        expect(open.textContent).toBe('Open the note')
+        open.click()
+        expect(openedNotes).toEqual(['Garden/Edited.md'])
+    })
+
+    test('no change to show, and a failure, each in one plain line', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Edited.md', {
+            properties: [],
+            body: { kind: 'lines', lines: [{ kind: 'same', text: 'Same.' }] }
+        })
+        center.changes.set('Garden/Moved.md', new Error(CHANGES_NOT_SHOWN))
+        listTab('Changed').click()
+        toggleOf('Garden/Edited.md')?.click()
+        await settled()
+        expect(foldText()).toEqual([
+            'No change to show: only properties that are not compared changed.'
+        ])
+        toggleOf('Garden/Edited.md')?.click()
+        toggleOf('Garden/Moved.md')?.click()
+        await settled()
+        expect(foldText()).toEqual([CHANGES_NOT_SHOWN])
     })
 })

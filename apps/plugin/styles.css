@@ -311,6 +311,61 @@
     color: var(--text-muted);
 }
 
+/*
+ * The changes of a note under its row (issue 213): they scroll inside their
+ * place in the virtual list, and a long line wraps on a narrow pane. An added
+ * line starts with "+" and a removed line with "-", so they differ without
+ * their color too. The line height and the padding are the ones of
+ * `CHANGES_LINE` and `CHANGES_PADDING` in `view.ts`.
+ */
+.vault-publish-changes {
+    box-sizing: border-box;
+    overflow: auto;
+    padding: 8px var(--size-4-2);
+    border-block: 1px solid var(--background-modifier-border);
+    background-color: var(--background-secondary);
+    font-size: var(--font-ui-smaller);
+    line-height: 20px;
+}
+
+.vault-publish-changes-heading {
+    color: var(--text-muted);
+    font-weight: var(--font-semibold);
+}
+
+.vault-publish-changes-line {
+    color: var(--text-muted);
+}
+
+.vault-publish-changes button {
+    margin-top: var(--size-4-1);
+}
+
+.vault-publish-diff-line {
+    color: var(--text-normal);
+    font-family: var(--font-monospace);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.vault-publish-diff-line.is-added {
+    background-color: rgba(var(--color-green-rgb), 0.15);
+}
+
+.vault-publish-diff-line.is-removed {
+    background-color: rgba(var(--color-red-rgb), 0.15);
+}
+
+.vault-publish-changes-skipped,
+.vault-publish-diff-no-end {
+    color: var(--text-faint);
+    font-style: italic;
+}
+
+.vault-publish-changes-toggle.is-active {
+    color: var(--interactive-accent);
+}
+
 .vault-publish-never-row {
     display: flex;
     align-items: center;
