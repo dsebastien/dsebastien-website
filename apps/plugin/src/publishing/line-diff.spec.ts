@@ -94,7 +94,7 @@ describe('the line diff (issue 213)', () => {
     })
 
     test('the limit of the changes: at the limit the diff shows, one more is too large', () => {
-        const limit = { lines: 100, changes: 4 }
+        const limit = { characters: 1_000, lines: 100, changes: 4 }
         // Two lines changed: 2 removed and 2 added, 4 changes.
         expect(shown(lineDiff('A\nB\nC\nD\n', 'A\nX\nY\nD\n', limit))).toEqual([
             '  A',
@@ -111,7 +111,7 @@ describe('the line diff (issue 213)', () => {
     })
 
     test('the limit of the lines: the lines between the same start and the same end count', () => {
-        const limit = { lines: 4, changes: 100 }
+        const limit = { characters: 1_000, lines: 4, changes: 100 }
         // The same first and last lines are not counted: 2 + 2 lines between them.
         expect(shown(lineDiff('Start\nA\nB\nEnd\n', 'Start\nX\nY\nEnd\n', limit))).toEqual([
             '  Start',
@@ -126,21 +126,32 @@ describe('the line diff (issue 213)', () => {
             kind: 'tooLarge'
         })
         // A long text with one changed line in its middle is no large change.
-        const many = Array.from({ length: 50_000 }, (_, index) => `Line ${String(index)}`)
+        const many = Array.from({ length: 10_000 }, (_, index) => `Line ${String(index)}`)
         const before = `${many.join('\n')}\n`
-        const after = before.replace('Line 25000\n', 'Line 25000, edited\n')
+        const after = before.replace('Line 5000\n', 'Line 5000, edited\n')
         const diff = lineDiff(before, after)
         expect(diff.kind).toBe('lines')
         expect(
             diff.kind === 'lines' ? diff.lines.filter((line) => line.kind !== 'same') : []
         ).toEqual([
-            { kind: 'removed', text: 'Line 25000' },
-            { kind: 'added', text: 'Line 25000, edited' }
+            { kind: 'removed', text: 'Line 5000' },
+            { kind: 'added', text: 'Line 5000, edited' }
         ])
     })
 
+    test('the limit of the characters: the two texts together, also with no change', () => {
+        const limit = { characters: 12, lines: 100, changes: 100 }
+        // 8 + 4 characters.
+        expect(shown(lineDiff('One\nTwo\n', 'One\n', limit))).toEqual(['  One', '- Two'])
+        // 8 + 5 characters.
+        expect(lineDiff('One\nTwo\n', 'One\nTw\n', limit)).toEqual({ kind: 'tooLarge' })
+        // 6 + 6, then 7 + 7 characters.
+        expect(shown(lineDiff('Seven\n', 'Seven\n', limit))).toEqual(['  Seven'])
+        expect(lineDiff('Seven.\n', 'Seven.\n', limit)).toEqual({ kind: 'tooLarge' })
+    })
+
     test('the default limit', () => {
-        expect(DIFF_LIMIT).toEqual({ lines: 20_000, changes: 1_000 })
+        expect(DIFF_LIMIT).toEqual({ characters: 500_000, lines: 20_000, changes: 500 })
     })
 })
 

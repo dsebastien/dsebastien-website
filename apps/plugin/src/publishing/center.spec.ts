@@ -1349,7 +1349,8 @@ describe('the changes of a note (issue 213)', () => {
     })
 
     test('a body over the limit is too large, its properties still show', () => {
-        const changes = noteChanges(PUBLISHED, VAULT, IGNORED, { lines: 100, changes: 1 })
+        const limit = { characters: 1_000, lines: 100, changes: 1 }
+        const changes = noteChanges(PUBLISHED, VAULT, IGNORED, limit)
         expect(changes.body).toEqual({ kind: 'tooLarge' })
         expect(changes.properties.map((change) => change.key)).toEqual([
             'status',
@@ -1357,6 +1358,19 @@ describe('the changes of a note (issue 213)', () => {
             'rating',
             'source'
         ])
+    })
+
+    test('two texts over the limit of the characters are too large as a whole', () => {
+        // 198 + 207 characters.
+        expect(PUBLISHED.length + VAULT.length).toBe(405)
+        const limit = { characters: 404, lines: 100, changes: 100 }
+        expect(noteChanges(PUBLISHED, VAULT, IGNORED, limit)).toEqual({
+            properties: [],
+            body: { kind: 'tooLarge' }
+        })
+        expect(
+            noteChanges(PUBLISHED, VAULT, IGNORED, { ...limit, characters: 405 }).properties
+        ).toHaveLength(4)
     })
 
     test('the rows that show their changes: a changed note, a moved and edited one, an older one; never a canvas', () => {

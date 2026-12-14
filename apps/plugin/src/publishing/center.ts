@@ -1289,7 +1289,8 @@ function propertiesAndBody(text: string): { properties: Map<string, string>; bod
  * (`public_note` and the properties of `ignored`, `fingerprintIgnoredProperties`
  * of the configuration), so it never shows a change that the center does not
  * count (rule 22). The properties show per key, in the order of the vault,
- * then the removed ones; the body as a line diff, with its limit.
+ * then the removed ones; the body as a line diff, with its limit. Over the
+ * limit of the characters, nothing is read: the change is too large.
  */
 export function noteChanges(
     published: string,
@@ -1297,6 +1298,10 @@ export function noteChanges(
     ignored: readonly string[],
     limit: DiffLimit = DIFF_LIMIT
 ): NoteChanges {
+    // The removals of the fingerprint cost as much as the diff on a large note.
+    if (published.length + vault.length > limit.characters) {
+        return { properties: [], body: { kind: 'tooLarge' } }
+    }
     const before = propertiesAndBody(fingerprintTextOf(published, ignored))
     const after = propertiesAndBody(fingerprintTextOf(vault, ignored))
     const properties: PropertyChange[] = []

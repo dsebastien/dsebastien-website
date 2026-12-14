@@ -19,6 +19,8 @@ export interface DiffLine {
 
 /** The limit of a diff. */
 export interface DiffLimit {
+    /** The most characters of the two texts together: a larger text is not even cut in lines. */
+    readonly characters: number
     /** The most lines that it compares: the lines of both texts between the lines that they start and end with. */
     readonly lines: number
     /** The most changes: the added and the removed lines. */
@@ -26,13 +28,18 @@ export interface DiffLimit {
 }
 
 /**
- * The limit of the center (a choice of the builder, issue 213): the worst
- * shapes of two texts at this limit (every line different, long runs of the
- * same line, two or three distinct lines, one line in ten edited) took at
- * most about 35 ms in Node, the engine of Obsidian, so the view stays under
- * about 50 ms with its render of at most 1,000 changed lines.
+ * The limit of the center (a choice of the builder, issue 213), measured in
+ * Node, the engine of Obsidian, on the changes of a note (`noteChanges` of
+ * `center.ts`: the removals of the fingerprint, then this diff): the worst
+ * shapes of two texts at the limits (every line different, long runs of the
+ * same line, two or three distinct lines, a note of 500,000 characters with
+ * scattered edits) took about 15 to 20 ms at best and about 30 ms with the
+ * pauses of the garbage collector. The removals of the fingerprint take about
+ * 15 ms for a megabyte of text, so the characters stop at half of that. The
+ * view then stays under about 50 ms, with its render of at most 500 changed
+ * lines.
  */
-export const DIFF_LIMIT: DiffLimit = { lines: 20_000, changes: 1_000 }
+export const DIFF_LIMIT: DiffLimit = { characters: 500_000, lines: 20_000, changes: 500 }
 
 /** The diff of two texts: its lines, or `tooLarge` over the limit. */
 export type LineDiff =
@@ -68,6 +75,9 @@ function lineOf(kind: DiffLine['kind'], piece: string): DiffLine {
  * then its new line added.
  */
 export function lineDiff(before: string, after: string, limit: DiffLimit = DIFF_LIMIT): LineDiff {
+    if (before.length + after.length > limit.characters) {
+        return { kind: 'tooLarge' }
+    }
     const a = piecesOf(before)
     const b = piecesOf(after)
     // The lines that both texts start and end with cost nothing.
