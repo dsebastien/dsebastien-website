@@ -21,8 +21,8 @@ export const BUILD_CONCURRENCY_VARIABLE = 'SITE_BUILD_CONCURRENCY'
 /**
  * The number of pages that the build renders at once when the variable is not
  * set: the fastest value of the dry runs of a full content store, and its
- * peak of memory is the one of a build at 1 (decision R157). Astro renders in
- * one thread, so a higher number only overlaps the waits of the pages.
+ * peak of memory is the one of a build at 1 (decision R157). `build.concurrency`
+ * renders in one thread, so a higher number only overlaps the waits of the pages.
  */
 export const DEFAULT_BUILD_CONCURRENCY = 4
 
