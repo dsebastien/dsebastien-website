@@ -112,8 +112,8 @@ export function commandsOf(facts: PageFacts): Command[] {
             'latest'
         ]),
         page('library', 'Go to the library', LIBRARY, ['books', 'media', 'films']),
-        // A phone has no folders button in its header (issue 205): this is its way. It opens
-        // the drawer of the folders (issue 211); in a new tab it opens the folders page.
+        // It opens the drawer of the folders (issue 211), as the folders button of the header
+        // and the menu button of a phone (issue 252) do; in a new tab it opens the folders page.
         {
             id: 'folders',
             title: 'Open the folders',

@@ -161,19 +161,26 @@ test.describe('the layout', () => {
 })
 
 test.describe('the folders button of the header (issue 205)', () => {
-    test('shows on a tablet and a desktop, not on a phone: the site name keeps its place', async ({
+    test('shows on a tablet and a desktop; a phone has the menu button at the left instead, and the site name truncates', async ({
         page
     }, info) => {
         await openPage(page, 'home', 'light')
         const link = page.locator('header [data-folders-link]')
+        const menu = page.locator('header [data-folders-menu]')
         if (info.project.name.endsWith('-phone')) {
             await expect(link).toBeHidden()
+            // Issue 252 (R154): the site name gives way with its ellipsis, and nothing scrolls sideways.
+            await expect(menu).toBeVisible()
             const name = page.locator('header .display.truncate')
+            expect(await name.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
+                'ellipsis'
+            )
             expect(
-                await name.evaluate((element) => element.scrollWidth <= element.clientWidth)
+                await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
             ).toBe(true)
         } else {
             await expect(link).toBeVisible()
+            await expect(menu).toBeHidden()
         }
     })
 })

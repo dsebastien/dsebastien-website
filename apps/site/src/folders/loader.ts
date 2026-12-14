@@ -13,7 +13,9 @@ import { WIDE_QUERY } from './pin.ts'
 // The loader names nothing of the tree, so a test can check that a page
 // loads nothing of it. The same attribute (`data-folders-link`) is the
 // control that the More sheet of a phone and the palette click: a phone has
-// no Folders button in its header.
+// no Folders button in its header. It has the menu button at the far left of
+// its header instead (`data-folders-menu`, issue 252), a link to the same
+// page that this script makes open the same drawer, at the same note.
 
 /** What the loader needs of the drawer. */
 export interface DrawerHandle {
@@ -59,32 +61,36 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
         loading ??= load().then((create) => create(document))
         return loading
     }
-    link.setAttribute('aria-haspopup', 'dialog')
-    link.addEventListener('click', (event) => {
-        if (
-            event.button !== 0 ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey ||
-            event.altKey
-        ) {
-            return
-        }
-        event.preventDefault()
-        // The button of a phone is hidden: a click on it comes from the More sheet or the
-        // palette, and the focus is on the control that opened them.
-        const focused = document.activeElement
-        const opener = link.getClientRects().length > 0 ? link : (focused as HTMLElement | null)
-        drawer().then(
-            (made) => {
-                made.open(opener === document.body ? null : opener)
-            },
-            () => {
-                loading = undefined
-                follow(link.href)
+    const menu = document.querySelector<HTMLAnchorElement>('a[data-folders-menu]')
+    for (const control of menu === null ? [link] : [link, menu]) {
+        control.setAttribute('aria-haspopup', 'dialog')
+        control.addEventListener('click', (event) => {
+            if (
+                event.button !== 0 ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
+            ) {
+                return
             }
-        )
-    })
+            event.preventDefault()
+            // The Folders button of a phone is hidden: a click on it comes from the More sheet or
+            // the palette, and the focus is on the control that opened them.
+            const focused = document.activeElement
+            const opener =
+                control.getClientRects().length > 0 ? control : (focused as HTMLElement | null)
+            drawer().then(
+                (made) => {
+                    made.open(opener === document.body ? null : opener)
+                },
+                () => {
+                    loading = undefined
+                    follow(link.href)
+                }
+            )
+        })
+    }
     const root = document.documentElement
     const wide = options.wide ?? document.defaultView?.matchMedia(WIDE_QUERY)
     // The folders page has its own tree: no pinned drawer beside it.

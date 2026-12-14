@@ -36,11 +36,13 @@ import { SITE_NAME } from '../site.ts'
 // link, before the search control; `g` then `g` opens it too. The folders
 // button before it leads to the folder tree (NAV-15, issue 205), a plain link
 // with the classes of the graph button, so the style sheet stays the same. A
-// phone has no folders button, so the site name keeps its place: the palette,
-// the More sheet of a note and the home page lead there. With its script
-// (`FoldersLoader`), the button opens the drawer of the folders on the same
-// page (issue 211): on a note page it names the folder and the path of the
-// note, so that the drawer opens at the note.
+// phone has no folders button there: it has the menu button at the far left
+// instead, before the logo (issue 252), the navigation drawer of a phone, and
+// the site name gives way with its ellipsis. Both are links to the folder tree
+// with no script. With its script (`FoldersLoader`), each opens the drawer of
+// the folders on the same page (issue 211): on a note page the folders button
+// names the folder and the path of the note, so that the drawer opens at the
+// note. Tablet and desktop have no menu button.
 
 interface Props {
     /** False on a page with no script: the switches, the panel and the palette need their scripts (NAV-20). */
@@ -67,6 +69,26 @@ const browsing = Astro.url.pathname === FOLDERS_PATH || Astro.url.pathname === '
 
 <header class='site-header' data-reading-progress={reader ? '' : undefined}>
     <div class='mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6'>
+        <a
+            class='button-quiet h-11 w-11 shrink-0 p-0 sm:hidden'
+            href={FOLDERS_PATH}
+            aria-label='Folders'
+            title='Folders'
+            aria-current={browsing ? 'page' : undefined}
+            data-folders-menu
+        >
+            <svg
+                class='h-5 w-5'
+                viewBox='0 0 24 24'
+                fill='none'
+                stroke='currentColor'
+                stroke-width='2'
+                stroke-linecap='round'
+                aria-hidden='true'
+            >
+                <path d='M4 6h16M4 12h16M4 18h16'></path>
+            </svg>
+        </a>
         <a href='/' class='flex min-h-11 min-w-0 items-center gap-2.5 text-lg font-bold'>
             <span class='h-8 w-8 shrink-0 overflow-hidden rounded-control' set:html={mark} />
             <span class='display truncate'>{SITE_NAME}</span>

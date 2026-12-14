@@ -2,8 +2,9 @@ import { expect, test, type Page } from '@playwright/test'
 import { PAGES, openPage } from './pages.ts'
 
 // The drawer of the folders in real engines (issue 211, slice 2, R147): the
-// Folders button of the header opens it on a tablet and a desktop, the More
-// sheet and the palette open it on a phone; it opens at the current note with
+// Folders button of the header opens it on a tablet and a desktop, the menu
+// button at the left of the header (issue 252), the More sheet and the palette
+// open it on a phone; it opens at the current note with
 // its path open, closes with Escape, the backdrop or a note, and a reader
 // can pin it beside the text on a wide screen without a layout shift.
 
@@ -121,6 +122,14 @@ test.describe('the drawer of the folders from the header', () => {
         await expect(drawer.locator('[aria-current="page"]')).toHaveCount(0)
     })
 
+    test('has no menu button at the left of the header: the header does not change (issue 252)', async ({
+        page
+    }) => {
+        await openPage(page, 'short', 'dark')
+        await expect(page.locator('header [data-folders-menu]')).toBeHidden()
+        await expect(page.locator('header [data-folders-link]')).toBeVisible()
+    })
+
     test('the palette opens it with its command', async ({ page }) => {
         await openPage(page, 'short', 'dark')
         await page.keyboard.press('Control+k')
@@ -167,6 +176,34 @@ test.describe('the drawer of the folders on a phone', () => {
         await expect(drawer).toBeHidden()
         await expect(more).toBeFocused()
     })
+
+    // Issue 252: the menu button at the far left of the header, on every page with the drawer.
+    for (const type of ['short', 'home', 'folder'] as const) {
+        test(`opens from the menu button at the left of the header on the ${type} page, and gives the focus back to it`, async ({
+            page
+        }) => {
+            await openPage(page, type, 'dark')
+            const menu = page.locator('header [data-folders-menu]')
+            await expect(menu).toHaveAccessibleName('Folders')
+            const box = await menu.boundingBox()
+            expect(box?.x).toBe(16)
+            expect(box?.width).toBe(44)
+            expect(box?.height).toBe(44)
+            const logo = await page.locator('header a[href="/"]').boundingBox()
+            expect(logo?.x ?? 0).toBeGreaterThan((box?.x ?? 0) + (box?.width ?? 0))
+            const drawer = page.locator(DRAWER)
+            await menu.click()
+            await expect(drawer).toHaveAttribute('open', '')
+            expect(await focusInDrawer(page)).toBe(true)
+            await page.keyboard.press('Escape')
+            await expect(drawer).toBeHidden()
+            await expect(menu).toBeFocused()
+            await menu.click()
+            await drawer.getByRole('button', { name: 'Close the folders' }).click()
+            await expect(drawer).toBeHidden()
+            await expect(menu).toBeFocused()
+        })
+    }
 
     test('the palette opens it with its command', async ({ page }) => {
         await openPage(page, 'short', 'dark')

@@ -263,8 +263,8 @@ describe('the mobile rules (issue 91)', () => {
     // gives way with an ellipsis, and nothing goes past the edge. With a mouse
     // on a wide screen the switch of the theme, the switch of the mode and the
     // search link are 36 px, the look of the mockups.
-    test('the header keeps its controls whole on one line at 320 and 390 px', async () => {
-        for (const width of [320, 390]) {
+    test('the header keeps its controls whole on one line at 320, 360 and 390 px', async () => {
+        for (const width of [320, 360, 390]) {
             const context = await phone(width, 'dark')
             try {
                 const page = await context.newPage()
@@ -276,8 +276,13 @@ describe('the mobile rules (issue 91)', () => {
                     expect(
                         header.controls.map((control) => control.name),
                         where
-                    ).toEqual(['appearance', 'graph', 'search'])
+                    ).toEqual(['menu', 'appearance', 'graph', 'search'])
                     expect(header.row.height, where).toBe(64)
+                    // Issue 252: the button of the folder drawer is at the far left, before the logo.
+                    expect(header.controls[0]?.left, where).toBe(16)
+                    expect(header.name.left, where).toBeGreaterThanOrEqual(
+                        header.controls[0]?.right ?? width
+                    )
                     for (const control of header.controls) {
                         expect(control.height, `${where}: ${control.name}`).toBeGreaterThanOrEqual(
                             44
@@ -301,7 +306,7 @@ describe('the mobile rules (issue 91)', () => {
                     }
                     expect(header.name.text, where).toBe('Sébastien’s Notes')
                     expect(header.name.right, where).toBeLessThanOrEqual(
-                        header.controls[0]?.left ?? 0
+                        header.controls[1]?.left ?? 0
                     )
                     expect(header.name.lines, where).toBe(1)
                     expect(header.pageWidth, where).toBeLessThanOrEqual(width)
@@ -366,6 +371,50 @@ describe('the mobile rules (issue 91)', () => {
             await context.close()
         }
     }, 60_000)
+
+    // Issue 252: on a phone, the button at the far left of the header opens the
+    // folder drawer on every page that has it; Escape and Close give the focus back.
+    test('the menu button of a phone opens the folder drawer on a note, the home page and a list page', async () => {
+        for (const width of [360, 390]) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                for (const path of ['/', canonicalPath(GRAPH_NOTE), folderPath(LIST_FOLDER)]) {
+                    const where = `${path} at ${String(width)} px`
+                    await visit(page, path)
+                    const button = page.locator('header [data-folders-menu]')
+                    expect(await button.getAttribute('aria-label'), where).toBe('Folders')
+                    expect(await button.getAttribute('href'), where).toBe('/-/folders')
+                    const drawer = page.locator('dialog.folders-drawer')
+                    for (const way of ['Escape', 'Close']) {
+                        await button.tap()
+                        await drawer.waitFor({ state: 'visible' })
+                        expect(
+                            await page.evaluate(
+                                () =>
+                                    document
+                                        .querySelector('dialog.folders-drawer')
+                                        ?.contains(document.activeElement) ?? false
+                            ),
+                            where
+                        ).toBe(true)
+                        if (way === 'Escape') await page.keyboard.press('Escape')
+                        else await drawer.getByRole('button', { name: 'Close the folders' }).tap()
+                        await drawer.waitFor({ state: 'hidden' })
+                        expect(
+                            await page.evaluate(() =>
+                                document.activeElement?.hasAttribute('data-folders-menu')
+                            ),
+                            `${where}, ${way}`
+                        ).toBe(true)
+                    }
+                    expect(page.url(), where).not.toContain('/-/folders')
+                }
+            } finally {
+                await context.close()
+            }
+        }
+    }, 120_000)
 
     // Issue 138: the panel opens under the header, inside the screen, with the
     // focus on the current theme; a choice shows at once; Escape and a tap
@@ -691,7 +740,7 @@ function READING_PROGRESS(): ReadingProgress {
 /** The boxes of the header of the page: its row, the site name, and each shown control. */
 function HEADER_BOXES(): {
     row: { height: number }
-    name: { text: string; right: number; lines: number }
+    name: { text: string; left: number; right: number; lines: number }
     controls: {
         name: string
         top: number
@@ -710,6 +759,8 @@ function HEADER_BOXES(): {
         throw new Error('the header has no row or no site name')
     }
     const named: [string, string][] = [
+        // The button of the folder drawer of a phone (issue 252).
+        ['menu', '[data-folders-menu]'],
         ['appearance', '[data-appearance-button]'],
         ['theme', '[data-design-switch]'],
         ['mode', '[data-mode-switch]'],
@@ -740,6 +791,7 @@ function HEADER_BOXES(): {
         row: { height: row.getBoundingClientRect().height },
         name: {
             text: name.textContent.trim(),
+            left: box.left,
             right: box.right,
             lines: Math.round(box.height / lineHeight)
         },

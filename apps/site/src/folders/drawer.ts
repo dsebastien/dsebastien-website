@@ -134,7 +134,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const placeForFocus = (): HTMLElement | null => {
         if (shows(opener)) return opener
         const more = document.querySelector<HTMLElement>('[data-more]')
-        for (const candidate of [control(), more]) if (shows(candidate)) return candidate
+        const menu = document.querySelector<HTMLElement>('[data-folders-menu]')
+        for (const candidate of [control(), more, menu]) if (shows(candidate)) return candidate
         const main = document.querySelector<HTMLElement>('main')
         if (main === null) return null
         if (!main.hasAttribute('tabindex')) main.tabIndex = -1
