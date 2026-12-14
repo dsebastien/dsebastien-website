@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import type { ListedNote } from './generated-pages.ts'
-import { newestDay, statsLine, topicsOf, type TypeChip, typeFamiliesOf } from './home.ts'
+import { otherNotesOf, typeHubsOf, type ListedNote } from './generated-pages.ts'
+import {
+    newestDay,
+    statsLine,
+    topicsOf,
+    type TypeChip,
+    typeChipOf,
+    typeFamiliesOf
+} from './home.ts'
 
 const MAP = {
     name: 'maps-of-content',
@@ -91,7 +98,31 @@ describe('the note types of the home page by family (issue 199, R152)', () => {
     function chip(key: string, label: string, count: number): TypeChip {
         return { key, label, count, path: `/-/types/${key}` }
     }
-    const OTHER: TypeChip = { key: 'other', label: 'Other notes', count: 4, path: '/-/other' }
+    const OTHER: TypeChip = { key: 'other', label: 'No type', count: 4, path: '/-/other' }
+
+    test('take a type hub as a chip with its label, its count and its first page', () => {
+        const [hub] = typeHubsOf([note('Compost'), note('Mulch')])
+        expect(hub === undefined ? undefined : typeChipOf(hub)).toEqual({
+            key: 'maps-of-content',
+            label: 'Maps of content',
+            count: 2,
+            path: '/-/types/maps-of-content'
+        })
+    })
+
+    test('name the chip of the notes with no type "No type", a link to their list', () => {
+        const other = otherNotesOf([
+            { vaultPath: 'Untyped.md', path: '/Untyped', title: 'Untyped' },
+            note('Compost')
+        ])
+        expect(typeChipOf(other)).toEqual({
+            key: 'other',
+            label: 'No type',
+            count: 1,
+            path: '/-/other'
+        })
+        expect(typeChipOf(otherNotesOf([note('Compost')]))).toBeUndefined()
+    })
 
     test('put my own work first, then the families of the badges, and the other notes last', () => {
         const families = typeFamiliesOf(
@@ -165,9 +196,12 @@ describe('the note types of the home page by family (issue 199, R152)', () => {
         ])
     })
 
-    test('leave out a family with no public note', () => {
-        expect(typeFamiliesOf([chip('movies', 'Movies', 0)], OTHER).map((f) => f.family)).toEqual([
-            'others'
+    test('leave out a family with no type hub', () => {
+        expect(
+            typeFamiliesOf([chip('movies', 'Movies', 2)], OTHER).map((family) => family.family)
+        ).toEqual(['screen', 'others'])
+        expect(typeFamiliesOf([chip('movies', 'Movies', 2)]).map((f) => f.family)).toEqual([
+            'screen'
         ])
         expect(typeFamiliesOf([])).toEqual([])
     })

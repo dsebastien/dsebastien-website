@@ -41,6 +41,7 @@ export const TYPE_LABELS: Readonly<Record<string, TypeLabel>> = {
     'guitar-arrangements': label('Guitar arrangement', 'Guitar arrangements'),
     'guitar-chords': label('Guitar chord', 'Guitar chords'),
     'guitar-strumming-patterns': label('Strumming pattern', 'Strumming patterns'),
+    'knowii-event-recordings': label('Knowii event recording', 'Knowii event recordings'),
     'knowii-event-transcripts': label('Knowii event transcript', 'Knowii event transcripts'),
     'literature-notes': label('Literature note', 'Literature notes'),
     'manga': label('Manga', 'Manga', true),
@@ -118,6 +119,7 @@ export const TYPE_FAMILY_MEMBERS: Readonly<
         'quotes'
     ],
     work: [
+        'knowii-event-recordings',
         'knowii-event-transcripts',
         'own-articles',
         'own-books',

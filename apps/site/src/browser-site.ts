@@ -58,6 +58,17 @@ export const HOOK_END_LIMIT_MS = 60_000
 /** A folder note, with a canvas of its folder that its page lists (issue 241). */
 export const FOLDER_NOTE = FOLDER_NOTE_CANVASES.folderNote
 export const NOTES = ['10 Garden/Drip irrigation.md', BUDGET_SAMPLE.long, FOLDER_NOTE]
+/**
+ * Notes of four more families of note types, for the section of the note
+ * types of the home page (issue 199): my own work, reading, screen and games,
+ * music. No person: the family "People" has no type hub.
+ */
+export const HOME_FAMILY_NOTES = [
+    '40 Writing/Letters/Garden letter 1 (Newsletter).md',
+    '20 Library/20.04 Books/The Patient Gardener (Book).md',
+    '20 Library/20.01 Films/The Lantern Keeper (2019).md',
+    '20 Library/20.03 Music/Campfire song.md'
+]
 
 /** The built site in Chrome, for the tests of one spec file. */
 export interface BrowserSite {
@@ -104,7 +115,9 @@ async function buildBrowserSite(folder: string): Promise<number> {
             attachmentStorage: stores.attachmentStorage
         })
         // The canvas by its path: the queue lists no canvas (issue 164).
-        const planned = await plan(device, { include: [...NOTES, FOLDER_NOTE_CANVASES.inFolder] })
+        const planned = await plan(device, {
+            include: [...NOTES, ...HOME_FAMILY_NOTES, FOLDER_NOTE_CANVASES.inFolder]
+        })
         await publish(device, planned.id, {
             time: '2031-04-01T08:00:00Z',
             device: 'garden-shed',
@@ -155,7 +168,9 @@ export function useBrowserSite(): BrowserSite {
             // A page with no ad names no vault path: the canonical path of a note of the list tells.
             site.paths.set(
                 vaultPath ??
-                    NOTES.find((note) => canonicalPath(note) === canonical) ??
+                    [...NOTES, ...HOME_FAMILY_NOTES].find(
+                        (note) => canonicalPath(note) === canonical
+                    ) ??
                     BUDGET_SAMPLE.long,
                 canonical
             )

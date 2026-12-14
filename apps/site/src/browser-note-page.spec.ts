@@ -4,6 +4,7 @@ import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
 import {
     BROWSER_TEST_LIMIT_MS,
     MEMBERS,
+    HOME_FAMILY_NOTES,
     NOTES,
     ORIGIN,
     SIGNUP_SENT,
@@ -28,7 +29,7 @@ const site = useBrowserSite()
 
 test('the site builds', () => {
     expect(site.exitCode).toBe(0)
-    expect(site.paths.size).toBe(NOTES.length)
+    expect(site.paths.size).toBe(NOTES.length + HOME_FAMILY_NOTES.length)
 })
 
 describe('the newsletter bar in a browser', () => {

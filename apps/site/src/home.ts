@@ -1,4 +1,4 @@
-import type { ListedNote } from './generated-pages.ts'
+import type { ListedNote, NoteList } from './generated-pages.ts'
 import { byTitle } from './lists.ts'
 import { TYPE_FAMILIES, TYPE_FAMILY_LABELS, type TypeFamily, typeFamilyOf } from './type-labels.ts'
 
@@ -40,7 +40,7 @@ export function topicsOf(notes: readonly Linked[]): Linked[] {
         .slice(0, TOPICS_ON_HOME)
 }
 
-/** A list that the section of the note types links to: a type hub, or the list of the notes with no type. */
+/** A chip of the note types of the home page: a type hub, or the list of the notes with no type. */
 export interface TypeChip {
     /** The canonical name of the note type, or `other`. */
     readonly key: string
@@ -57,6 +57,20 @@ export interface TypeFamilyGroup {
     readonly types: readonly TypeChip[]
 }
 
+/** The label of the chip of the notes with no type: what they lack, not their family. */
+export const NO_TYPE = 'No type'
+
+/**
+ * The chip of a type hub or of the list of the notes with no type ("No type"),
+ * a link to its first page: `undefined` for no list.
+ */
+export function typeChipOf(list: NoteList | undefined): TypeChip | undefined {
+    const path = list?.pages[0]?.path
+    if (list === undefined || path === undefined) return undefined
+    const label = list.kind === 'other' ? NO_TYPE : list.label
+    return { key: list.key, label, count: list.count, path }
+}
+
 /** The order of the families on the home page: my own work first, the other notes last (R152). */
 const HOME_FAMILIES: readonly TypeFamily[] = [
     'work',
@@ -68,7 +82,7 @@ const HOME_FAMILIES: readonly TypeFamily[] = [
  * the families of the badges, my own work first. A type that no family names
  * and the list of the notes with no type go under the other notes. In each
  * family the types with the most notes come first, then A to Z. A family
- * with no note is left out.
+ * with no type hub is left out.
  */
 export function typeFamiliesOf(
     hubs: readonly TypeChip[],
@@ -76,21 +90,19 @@ export function typeFamiliesOf(
 ): TypeFamilyGroup[] {
     const members = new Map<TypeFamily, TypeChip[]>()
     const add = (family: TypeFamily, chip: TypeChip): void => {
-        if (chip.count > 0) members.set(family, [...(members.get(family) ?? []), chip])
+        members.set(family, [...(members.get(family) ?? []), chip])
     }
     for (const hub of hubs) add(typeFamilyOf(hub.key), hub)
     if (otherNotes !== undefined) add('others', otherNotes)
     return HOME_FAMILIES.flatMap((family) => {
         const chips = members.get(family) ?? []
         if (chips.length === 0) return []
-        const order = new Map(
-            byTitle(chips.map((chip) => ({ title: chip.label, vaultPath: chip.key, chip }))).map(
-                (item, index) => [item.chip, index]
-            )
+        // A to Z first, then by count: the sort is stable, so a tie keeps A to Z.
+        const types = byTitle(
+            chips.map((chip) => ({ ...chip, title: chip.label, vaultPath: chip.key }))
         )
-        const types = [...chips].sort(
-            (one, two) => two.count - one.count || (order.get(one) ?? 0) - (order.get(two) ?? 0)
-        )
+            .map(({ key, label, count, path }) => ({ key, label, count, path }))
+            .sort((one, two) => two.count - one.count)
         return [
             {
                 family,

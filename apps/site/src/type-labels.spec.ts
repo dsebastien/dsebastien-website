@@ -47,6 +47,17 @@ describe('the family of a note type', () => {
         expect(typeFamilyOf('folder-notes')).toBe('others')
     })
 
+    // Issue 199: the recordings and the transcripts of the Knowii events are my own work.
+    test('puts the Knowii event recordings and transcripts in my own work', () => {
+        expect(typeFamilyOf('knowii-event-recordings')).toBe('work')
+        expect(typeFamilyOf('knowii-event-transcripts')).toBe('work')
+        expect(typeFamilyOfLabel('Knowii event recording')).toBe('work')
+        expect(
+            typeLabelOf({ name: 'knowii-event-recordings', displayName: 'Knowii Event Recordings' })
+                .many
+        ).toBe('Knowii event recordings')
+    })
+
     test('is "others" for a type that the table does not know, also a member of every object', () => {
         expect(typeFamilyOf('recipes')).toBe('others')
         expect(typeFamilyOf('constructor')).toBe('others')

@@ -775,6 +775,10 @@ describe('the home page (NAV-02, R62)', () => {
         )
         expect(others).toContain('/-/types/recipes')
         expect(others).toContain('/-/other')
+        // Its chip names what its notes lack, not the family.
+        expect(textOf(select('[data-home-family="others"] a.chip[href="/-/other"]', home))).toMatch(
+            /^No type \d/u
+        )
     })
 
     test('has its headings in order: one h1 first, and no level skipped', async () => {

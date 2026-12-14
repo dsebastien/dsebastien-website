@@ -7,6 +7,7 @@ import { pageViewScript } from './analytics/analytics.ts'
 import {
     BROWSER_TEST_LIMIT_MS,
     FOLDER_NOTE,
+    HOME_FAMILY_NOTES,
     NOTES,
     ORIGIN,
     SIGNUP_SENT,
@@ -33,7 +34,7 @@ const site = useBrowserSite()
 describe('the built site in a browser', () => {
     test('builds', () => {
         expect(site.exitCode).toBe(0)
-        expect(site.paths.size).toBe(NOTES.length)
+        expect(site.paths.size).toBe(NOTES.length + HOME_FAMILY_NOTES.length)
     })
 
     test(
@@ -434,16 +435,18 @@ describe('the view of a list page in a browser (issue 227)', () => {
                 }, LIST_VIEW_KEY)
                 const page = await context.newPage()
                 await page.goto(`${ORIGIN}${path}`)
-                // The first title takes several lines, as a long real title does. The
-                // type index of this site has one type: its row is copied once, so
-                // that a short row is next to the long one.
+                // The first title takes several lines, as a long real title does: about
+                // 500 letters, whatever its own length. A list of one row has its row
+                // copied once, so that a short row is next to the long one.
                 const rows = await page.evaluate(() => {
                     const list = document.querySelector('[data-list]')
                     const first = list?.firstElementChild
                     if (list?.children.length === 1 && first) list.append(first.cloneNode(true))
                     const title = document.querySelector('[data-listed-note] > :first-child')
-                    if (title !== null)
-                        title.textContent = `${title.textContent} `.repeat(30).trim()
+                    if (title !== null) {
+                        const text = `${title.textContent} `
+                        title.textContent = text.repeat(Math.ceil(500 / text.length)).trim()
+                    }
                     return [...document.querySelectorAll('[data-listed-note]')].map((row) => {
                         const box = row.getBoundingClientRect()
                         const first = row.firstElementChild?.getBoundingClientRect()
@@ -756,14 +759,22 @@ describe('the note types of the home page in a browser (issue 199)', () => {
         const context = await contextOf(traffic)
         const page = await context.newPage()
         await page.goto(`${ORIGIN}/`)
+        // The families of the published notes, my own work first: no person, so no "People".
+        expect(
+            await page.$$eval('[data-type-hubs] > li', (families) =>
+                families.map((family) => family.getAttribute('data-home-family'))
+            )
+        ).toEqual(['work', 'knowledge', 'reading', 'screen', 'music', 'others'])
         const boxes = await familyBoxes(page)
-        expect(boxes.length).toBeGreaterThanOrEqual(2)
-        // The first row holds three families at most, from left to right.
+        // Three columns: the first row holds three families from left to right,
+        // and the fourth starts the second row, under the first.
         const row = boxes.slice(0, 3)
         expect(row.every((box) => box.top === row[0]?.top)).toBe(true)
         expect(
             row.every((box, index) => index === 0 || box.left > (row[index - 1]?.left ?? 0))
         ).toBe(true)
+        expect(boxes[3]?.left).toBe(boxes[0]?.left)
+        expect(boxes[3]?.top ?? 0).toBeGreaterThanOrEqual(Math.max(...row.map((box) => box.bottom)))
         // From the link before the section, Tab goes through every chip in the order of the page.
         const chips = await page.$$eval('[data-type-hubs] a.chip', (links) =>
             links.map((link) => link.getAttribute('href'))
