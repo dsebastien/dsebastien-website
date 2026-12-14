@@ -6,7 +6,7 @@ import { FOLDERS_DATA_PATH, FOLDERS_PATH } from '@dsebastien-website/resolver'
 import { Window } from 'happy-dom'
 import { modeScript } from '../mode.ts'
 import { FOLDERS_LIST } from './drawer.ts'
-import { PIN_KEY, PIN_OFF, pinnedHeadScript, WIDE_QUERY } from './pin.ts'
+import { PIN_KEY, PIN_OFF, PIN_ON, pinnedHeadScript, WIDE_QUERY } from './pin.ts'
 
 // What a page keeps for the pinned drawer from the first paint (issue 211,
 // slice 2): the head shows the stored pin before any style, and the style
@@ -45,7 +45,7 @@ describe('the pin of the drawer from the first paint (issue 211, slice 2)', () =
     })
 
     test('the head keeps the choice of a reader who pinned the drawer before', () => {
-        const pinned = run(pinnedHeadScript, { [PIN_KEY]: '1' })
+        const pinned = run(pinnedHeadScript, { [PIN_KEY]: PIN_ON })
         expect(pinned.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
     })
 

@@ -1,7 +1,7 @@
 import { mountFolderTree, type FolderTreeHere } from './folder-view.ts'
 import type { DrawerHandle } from './loader.ts'
 import { isPlainClick, panelHistory, type PanelHistory } from '../sheet-mode.ts'
-import { PHONE_QUERY, PIN_KEY, PIN_OFF, WIDE_QUERY } from './pin.ts'
+import { PHONE_QUERY, PIN_KEY, PIN_OFF, PIN_ON, WIDE_QUERY } from './pin.ts'
 
 // The drawer of the folders (issue 211, slice 2, R147): the folder tree in
 // one native dialog that slides in from the left over the page, with the
@@ -14,10 +14,10 @@ import { PHONE_QUERY, PIN_KEY, PIN_OFF, WIDE_QUERY } from './pin.ts'
 // focus goes to the close button, not to the filter. Never a swipe from the
 // edge.
 //
-// On a wide screen the drawer has a Pin button: a pinned drawer stands beside
-// the text on every page, as a non-modal dialog. It is pinned by default
-// (issue 255): an unpin keeps "off" on the device, and a pin keeps "1". The page keeps its place from the first paint (`pin.ts`, the style
-// sheet), so nothing moves when the drawer shows.
+// On a wide screen the drawer has a Pin button: a pinned drawer stands beside the text on every
+// page, as a non-modal dialog. It is pinned by default (issue 255): an unpin keeps `PIN_OFF` on the
+// device, and a pin keeps `PIN_ON`. The page keeps its place from the first paint (`pin.ts`, the
+// style sheet), so nothing moves when the drawer shows.
 //
 // On a phone (below the small breakpoint) the overlay fills the screen (issue
 // 253, `drawer.css`), and Back closes it: its opening adds an entry to the
@@ -137,7 +137,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     let tracked = false
 
     const control = (): HTMLElement | null => document.querySelector('[data-folders-link]')
-    /** Pinned unless the reader unpinned it; a storage that cannot be read pins nothing (`pin.ts`). */
+    /** Pinned unless the reader unpinned it. A storage that cannot be read pins nothing (`pin.ts`). */
     const readPin = (): boolean => {
         if (sessionChoice !== undefined) return sessionChoice
         try {
@@ -255,7 +255,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             return
         }
         try {
-            stored()?.setItem(PIN_KEY, '1')
+            stored()?.setItem(PIN_KEY, PIN_ON)
         } catch {
             // The choice cannot be kept: it holds for this page.
         }

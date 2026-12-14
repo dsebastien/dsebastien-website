@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { PIN_KEY, PIN_OFF } from '../src/folders/pin.ts'
 import { PAGES, openPage } from './pages.ts'
 
 // The drawer of the folders in real engines (issue 211, slice 2, R147): the
@@ -274,7 +275,7 @@ test.describe('the pinned drawer on a wide screen', () => {
         test.skip(!test.info().project.name.endsWith('-desktop'), 'a wide screen is a desktop')
     })
 
-    test('is pinned on a first visit; an unpin stays across a reload and the next page, and so does a pin', async ({
+    test('is pinned on a first visit, an unpin stays across a reload and the next page, and so does a pin', async ({
         page
     }) => {
         await page.setViewportSize({ width: 1800, height: 900 })
@@ -297,7 +298,7 @@ test.describe('the pinned drawer on a wide screen', () => {
         await drawer.getByRole('button', { name: 'Pin' }).click()
         await expect(drawer).toBeHidden()
         await expect(html).not.toHaveAttribute('data-folders-pinned')
-        expect(await page.evaluate(() => localStorage.getItem('folders-pinned'))).toBe('off')
+        expect(await page.evaluate((key) => localStorage.getItem(key), PIN_KEY)).toBe(PIN_OFF)
         // A reload, then another page: no pin, no reserved place, no drawer.
         for (const reload of [true, false]) {
             if (reload) await page.reload()

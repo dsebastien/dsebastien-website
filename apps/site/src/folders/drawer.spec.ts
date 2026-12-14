@@ -4,7 +4,7 @@ import { Window } from 'happy-dom'
 import { createDrawer, type DrawerWide } from './drawer.ts'
 import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
 import type { DrawerHandle } from './loader.ts'
-import { PIN_KEY, PIN_OFF } from './pin.ts'
+import { PIN_KEY, PIN_OFF, PIN_ON } from './pin.ts'
 
 // The folder drawer (issue 211, slice 2): an overlay from the left, opened at
 // the folder of the current page, closed by Escape, the backdrop or a note;
@@ -411,7 +411,7 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
         drawer.open(control())
         await settle()
         pinButton().click()
-        expect(window.localStorage.getItem(PIN_KEY)).toBe('1')
+        expect(window.localStorage.getItem(PIN_KEY)).toBe(PIN_ON)
         expect(document.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
         expect(dialog().open).toBe(true)
         expect(dialog().hasAttribute('data-pinned')).toBe(true)
@@ -442,7 +442,7 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
     })
 
     test('shows the pinned drawer when the page loads, with no opening and no focus taken', async () => {
-        window.localStorage.setItem(PIN_KEY, '1')
+        window.localStorage.setItem(PIN_KEY, PIN_ON)
         const { drawer } = made(wideQuery(true))
         control().focus()
         drawer.showPinned()
@@ -454,7 +454,7 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
     })
 
     test('a click on the Folders button of a pinned drawer takes the focus to it, with no overlay', async () => {
-        window.localStorage.setItem(PIN_KEY, '1')
+        window.localStorage.setItem(PIN_KEY, PIN_ON)
         const { drawer } = made(wideQuery(true))
         drawer.showPinned()
         await settle()
@@ -465,7 +465,7 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
     })
 
     test('hides a pinned drawer on a screen that is not wide any more, and shows it again when it is', async () => {
-        window.localStorage.setItem(PIN_KEY, '1')
+        window.localStorage.setItem(PIN_KEY, PIN_ON)
         const { drawer, wide } = made(wideQuery(true))
         drawer.showPinned()
         await settle()

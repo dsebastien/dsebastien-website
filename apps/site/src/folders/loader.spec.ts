@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { startFoldersLoader, type DrawerHandle } from './loader.ts'
 
-// The loader of the folder drawer on every page with scripts (issue 211,
-// slice 2): the Folders button of the header opens the drawer, which loads at
-// the first opening; a page that the head marks as pinned (the default on a
-// wide screen, issue 255) loads it with the page. Before that, a page holds this loader only. DOM tests with a
-// fake drawer.
+// The loader of the folder drawer on every page with scripts (issue 211, slice 2): the Folders
+// button of the header opens the drawer, which loads at the first opening. A page that the head
+// marks as pinned (the default on a wide screen, issue 255) loads it with the page. Before that, a
+// page holds this loader only. DOM tests with a fake drawer.
 
 let window: Window
 let document: Document
@@ -173,7 +172,7 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
         expect(run.loads()).toBe(2)
     })
 
-    test('loads at once for a reader who pinned it, on a wide screen', async () => {
+    test('loads at once on a wide screen when the page is pinned (the default, issue 255)', async () => {
         const run = started({ pinnedBefore: true, wide: true })
         await run.settle()
         expect(run.loads()).toBe(1)
@@ -204,7 +203,7 @@ describe('the loader of the folder drawer (issue 211, slice 2)', () => {
         expect(run.pinned()).toBe(0)
     })
 
-    test('loads when the window widens for a reader who pinned it, and not for one who did not', async () => {
+    test('loads when the window widens on a pinned page, and not on a page whose reader unpinned it', async () => {
         const pinned = started({ pinnedBefore: true, wide: false })
         await pinned.settle()
         expect(pinned.loads()).toBe(0)

@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { BrowserContext, Page } from 'playwright-core'
 import { BUDGET_SAMPLE } from '@dsebastien-website/testing'
 import { canonicalPath } from '@dsebastien-website/resolver'
+import { PIN_KEY, PIN_OFF } from './folders/pin.ts'
 import { useSampleSiteInChrome } from './sample-site.ts'
 
 // The wide right rail of a note page (issue 158, R130): from 1440 px the
@@ -49,12 +50,22 @@ setDefaultTimeout(60_000)
 // changes. Chrome starts while the site is built or found.
 const sample = useSampleSiteInChrome()
 
-/**
- * A desktop screen of this width with a mouse; `reader` turns the reader mode on before the page
- * loads, and `firstVisit` keeps the folder drawer as a first visit gets it (pinned on a wide
- * screen, issue 255) in place of the choice "off".
- */
-async function desktop(width: number, reader = false, firstVisit = false): Promise<BrowserContext> {
+/** What a desktop screen of the tests has before its page loads. */
+interface DesktopOptions {
+    /** Turns the reader mode on. */
+    readonly reader?: boolean
+    /**
+     * Keeps the folder drawer as a first visit gets it (pinned on a wide screen, issue 255), in
+     * place of the stored choice `PIN_OFF`.
+     */
+    readonly firstVisit?: boolean
+}
+
+/** A desktop screen of this width with a mouse. */
+async function desktop(
+    width: number,
+    { reader = false, firstVisit = false }: DesktopOptions = {}
+): Promise<BrowserContext> {
     const { browser, server } = sample
     if (browser === undefined || server === undefined) {
         throw new Error('the site was not built or Chrome did not start')
@@ -72,9 +83,12 @@ async function desktop(width: number, reader = false, firstVisit = false): Promi
         })
     }
     if (!firstVisit) {
-        await context.addInitScript(() => {
-            localStorage.setItem('folders-pinned', 'off')
-        })
+        await context.addInitScript(
+            ([key, off]) => {
+                localStorage.setItem(key, off)
+            },
+            [PIN_KEY, PIN_OFF] as const
+        )
     }
     return context
 }
@@ -259,7 +273,7 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
     }
 
     test('at 1920 px the reader mode keeps the layout of main', async () => {
-        const context = await desktop(1920, true)
+        const context = await desktop(1920, { reader: true })
         try {
             const page = await context.newPage()
             await visit(page, canonicalPath(WITH_OUTLINE))
@@ -285,7 +299,7 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
     })
 
     test('at 1920 px the page of a first visit, with the pinned drawer, does not move while it loads', async () => {
-        const context = await desktop(1920, false, true)
+        const context = await desktop(1920, { firstVisit: true })
         try {
             const page = await context.newPage()
             await context.addInitScript(() => {
@@ -318,7 +332,7 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
     })
 
     test('at 1920 px the maximized local graph of a first visit still covers the screen', async () => {
-        const context = await desktop(1920, false, true)
+        const context = await desktop(1920, { firstVisit: true })
         try {
             const page = await context.newPage()
             await visit(page, canonicalPath(WITH_OUTLINE))
