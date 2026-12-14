@@ -916,6 +916,38 @@
         @apply text-primary underline;
     }
 
+    /* The newsletter of the home page (issue 200): the subscribe block under
+       the search of the hero, and the exit popup, a modal dialog with the same
+       content over a dimmed backdrop. Its panel fills it, so a click on the
+       dialog itself is a click on the backdrop. No motion. */
+    .subscribe-block {
+        @apply card mt-10 max-w-2xl;
+    }
+
+    .subscribe-panel {
+        padding: var(--card-pad);
+    }
+
+    .subscribe-dialog {
+        @apply m-auto w-[min(36rem,calc(100%-2rem))] max-w-none rounded-card border border-border-strong bg-surface-elevated p-0 text-primary shadow-raised;
+    }
+
+    .subscribe-dialog::backdrop {
+        @apply bg-overlay;
+    }
+
+    .subscribe-dialog .subscribe-panel {
+        @apply relative;
+    }
+
+    .subscribe-dialog h2 {
+        @apply pr-12;
+    }
+
+    .subscribe-close {
+        @apply absolute top-3 right-3 h-11 w-11 p-0 sm:not-any-pointer-coarse:h-9 sm:not-any-pointer-coarse:w-9;
+    }
+
     /* The music blocks (REN-07, issue 53). The style sheet of the library reads
        the theme variables of Obsidian: here they take the tokens of the theme,
        so the blocks follow the mode of the page. */

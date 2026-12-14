@@ -1,7 +1,10 @@
 ---
 import { FOLDERS_PATH, LIBRARY_PATH } from '@dsebastien-website/resolver'
+import { KNOWII_PRODUCT, productAddress } from '../ads/catalog.ts'
 import { HOME } from '../generated-pages.ts'
 import { RECENT_ON_HOME, statsLine } from '../home.ts'
+import { EXIT_POSITION, HOME_POSITION } from '../newsletter/signup.ts'
+import HomeNewsletter from '../components/HomeNewsletter.astro'
 import NetworkBackground from '../components/NetworkBackground.astro'
 import SearchForm from '../components/SearchForm.astro'
 import Page from '../layouts/Page.astro'
@@ -15,12 +18,16 @@ import { SITE_NAME } from '../site.ts'
 // points by note type (the type hubs, the library, the folder tree of issue
 // 205 and the notes with no type: the crawl path from the home page to every
 // note, NAV-07), and the stats line. The "start here" block stays out while no
-// note is featured; the newsletter comes with issue 57. The hero has a search
-// form that opens the search page (R63), and the command palette when scripts
-// run (R101). Behind the hero, across the whole width of the page, a network
-// of nodes drifts slowly (issue 81); the text of the hero carries
-// `data-network-quiet`, so that the network stays faint behind it.
+// note is featured. The hero has a search form that opens the search page
+// (R63), and the command palette when scripts run (R101). Under it, the
+// subscribe block of the newsletter, the one call to action of the home page,
+// with a link to the Knowii community of the store; the exit popup of a
+// desktop has the same content (issue 200, `components/HomeNewsletter.astro`).
+// Behind the hero, across the whole width of the page, a network of nodes
+// drifts slowly (issue 81); the text of the hero carries `data-network-quiet`,
+// so that the network stays faint behind it.
 const site = await publishedSite()
+const knowii = productAddress(site.products, KNOWII_PRODUCT)
 const recent = site.recentLists.filter((list) => list.key === 'added' || list.key === 'updated')
 
 function counted(value: number, one: string, many: string): string {
@@ -48,6 +55,7 @@ function counted(value: number, one: string, many: string): string {
             <div class='mt-8'>
                 <SearchForm id='home-search' palette />
             </div>
+            <HomeNewsletter place={HOME_POSITION} knowii={knowii} />
         </div>
     </section>
     <div class='mx-auto w-full max-w-7xl px-4 pb-10 sm:px-6'>
@@ -176,4 +184,5 @@ function counted(value: number, one: string, many: string): string {
             </p>
         )}
     </div>
+    <HomeNewsletter place={EXIT_POSITION} knowii={knowii} />
 </Page>

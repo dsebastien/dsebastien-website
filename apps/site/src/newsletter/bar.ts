@@ -3,7 +3,9 @@
 // the note, leaves before the footer comes into view, and stays closed after
 // a signup or a dismissal. The memory is in the local storage of the browser,
 // which is not a cookie; a blocked storage leaves the bar open and breaks
-// nothing.
+// nothing. It is the one memory of the newsletter (issue 200): a signup in
+// any form, and "Don't show this again" of the bar or of the exit popup of
+// the home page, close the bar and the popup alike.
 
 /** The share of the note that the bottom of the screen must pass before the bar shows. */
 export const SHOW_AFTER = 0.3
@@ -44,7 +46,16 @@ export function barStep(
     return { reached: passed, shown: passed && !state.closed && (state.focused || !nearFooter) }
 }
 
-/** True when the reader signed up or dismissed the bar before, on this browser. */
+/** The local storage, when the browser gives it: none when it blocks it. */
+export function storageOf(window: Window): Storage | undefined {
+    try {
+        return window.localStorage
+    } catch {
+        return undefined
+    }
+}
+
+/** True when the reader signed up, or dismissed the bar or the exit popup before, on this browser. */
 export function isClosed(storage: Storage): boolean {
     try {
         const value = storage.getItem(NEWSLETTER_KEY)
@@ -58,7 +69,7 @@ export function isClosed(storage: Storage): boolean {
     }
 }
 
-/** Remembers that the reader signed up or dismissed the bar. It never throws. */
+/** Remembers that the reader signed up, or dismissed the bar or the exit popup. It never throws. */
 export function remember(storage: Storage, why: 'signed-up' | 'dismissed'): void {
     try {
         storage.setItem(NEWSLETTER_KEY, why)

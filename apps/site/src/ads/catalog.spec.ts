@@ -3,7 +3,14 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FIXTURE_STORE_CATALOG } from '@dsebastien-website/testing'
-import { readCatalog, readStoreCatalog, storeCatalogFrom, type CatalogSource } from './catalog.ts'
+import {
+    KNOWII_PRODUCT,
+    productAddress,
+    readCatalog,
+    readStoreCatalog,
+    storeCatalogFrom,
+    type CatalogSource
+} from './catalog.ts'
 
 // The store catalog is a contract (CAT-02, business rule 8): the schema of the
 // fields that the site reads. The shape test (TEST-04, SEAM-06) runs it on the
@@ -250,5 +257,28 @@ describe('the reading of the store catalog by the build (BUILD-06)', () => {
             'the store catalog answers 503',
             'no valid copy of the store catalog exists: the build shows no product ad'
         ])
+    })
+})
+
+// The link of the subscribe block of the home page to Knowii (issue 200): the
+// address of the catalog, else the page that the store gives each product.
+describe('the address of a product of the store', () => {
+    test('is its address in the catalog of the build', async () => {
+        const catalog = readCatalog(
+            await withFirstProduct((product) => {
+                product['id'] = KNOWII_PRODUCT
+                product['href'] = 'https://store.example/product/knowii'
+            })
+        )
+        expect(KNOWII_PRODUCT).toBe('knowii-community')
+        expect(productAddress(catalog.products, KNOWII_PRODUCT)).toBe(
+            'https://store.example/product/knowii'
+        )
+    })
+
+    test('is its page in the store when the build has no catalog, or the catalog lacks it', () => {
+        expect(productAddress([], KNOWII_PRODUCT)).toBe(
+            'https://www.store.dsebastien.net/product/knowii-community/'
+        )
     })
 })

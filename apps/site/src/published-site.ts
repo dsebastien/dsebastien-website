@@ -192,6 +192,8 @@ export interface PublishedSite {
     notesWithBacklinksPage(): readonly PublishedNote[]
     /** The products of the ad at the end of a published note, from the store catalog: none for no ad (AD-01). */
     adOf(vaultPath: string): readonly Product[]
+    /** The products of the store catalog of the build: none when the build has no catalog (BUILD-06). */
+    readonly products: readonly Product[]
     /** The entries of each sitemap file, by group (IDX-30, issue 54). */
     readonly sitemaps: ReadonlyMap<string, readonly SitemapEntry[]>
     /** What `/llms.txt` and the indexes for agents name (AGENT-04, issue 10, R110). */
@@ -796,6 +798,7 @@ async function read(): Promise<PublishedSite> {
         relatedOf,
         notesWithBacklinksPage: () =>
             notes.filter((note) => pages.backlinks(note.vaultPath).length > BACKLINKS_ON_PAGE),
+        products: catalog,
         adOf: (vaultPath) => {
             const note = noteOf(vaultPath)
             const noteProperties = properties.get(vaultPath) ?? {}

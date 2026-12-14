@@ -21,6 +21,7 @@ import {
     useBrowserSite
 } from './browser-site.ts'
 import { LIST_VIEW_KEY } from './list-view.ts'
+import { HOME_POSITION, MESSAGES, SIGNUP_EVENT } from './newsletter/signup.ts'
 
 // The built fixture site in Chrome (`browser-site.ts`): the page views and
 // the events of the analytics, the Content Security Policy of the pages, the
@@ -243,6 +244,54 @@ describe('the built site in a browser', () => {
                 d: TEST_ANALYTICS.siteId,
                 p: { product: 'knowii-community', position: 'footer', slot: '0', page: path, href }
             })
+            await context.close()
+        },
+        BROWSER_TEST_LIMIT_MS
+    )
+
+    // Issue 200: the subscribe block of the home page signs up through the
+    // stub and then sends newsletter_signup with the position home, once; its
+    // Knowii link sends cta_clicked with the position home. Nothing goes to
+    // another host before the submit (PERF-27).
+    test(
+        'the subscribe block of the home page sends its events, and nothing leaves before a submit',
+        async () => {
+            const traffic = noTraffic()
+            const context = await contextOf(traffic, { members: SIGNUP_SENT })
+            const page = await context.newPage()
+            await page.goto(`${ORIGIN}/`)
+            await onePageView(traffic)
+            await page.evaluate(() => {
+                window.scrollTo(0, document.documentElement.scrollHeight)
+            })
+            await Bun.sleep(500)
+            expect(traffic.members).toEqual([])
+            expect(traffic.refused).toEqual([])
+
+            const block = page.locator(`[data-subscribe="${HOME_POSITION}"]`)
+            await block
+                .getByRole('textbox', { name: 'Your email address' })
+                .fill('reader@example.com')
+            await block.getByRole('button', { name: 'Subscribe' }).click()
+            await block.getByRole('status').getByText(MESSAGES.sent).waitFor({ timeout: 5_000 })
+            expect(await eventWhere(traffic, (event) => event['n'] === SIGNUP_EVENT)).toMatchObject(
+                { d: TEST_ANALYTICS.siteId, p: { position: 'home' } }
+            )
+            expect(traffic.members.map((call) => call.url)).toEqual([
+                'https://www.dsebastien.net/members/api/integrity-token/',
+                'https://www.dsebastien.net/members/api/send-magic-link'
+            ])
+
+            const link = block.getByRole('link', { name: 'Or go deeper with Knowii' })
+            const href = await link.getAttribute('href')
+            expect(href).toBe('https://www.store.dsebastien.net/product/knowii-community/')
+            await link.click()
+            const click = await eventWhere(traffic, (event) => event['n'] === 'cta_clicked')
+            expect(click).toMatchObject({
+                p: { product: 'knowii-community', position: 'home', slot: '0', page: '/', href }
+            })
+            expect(traffic.events.filter((event) => event['n'] === SIGNUP_EVENT)).toHaveLength(1)
+            expect(traffic.violations).toEqual([])
             await context.close()
         },
         BROWSER_TEST_LIMIT_MS

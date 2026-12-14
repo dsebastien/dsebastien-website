@@ -1,12 +1,43 @@
-// The signup of the newsletter bar (NEWS-04). The service is the members API
-// of the main site (Ghost 6 and later), called as `ghost-subscribe.js` of the
-// author calls it (https://github.com/dsebastien/ghost-subscribe, MIT): an
-// integrity token first, then the request of a signup with that token. This
-// module is the only place that knows the service: the bar sees a result,
-// and the page has no address of the service outside its bundled script.
+import { remember } from './bar.ts'
+
+// The signup of the newsletter (NEWS-04), for every form of it: the bar of a
+// note page, and the subscribe block and the exit popup of the home page
+// (issue 200, one signup code). The service is the members API of the main
+// site (Ghost 6 and later), called as `ghost-subscribe.js` of the author calls
+// it (https://github.com/dsebastien/ghost-subscribe, MIT): an integrity token
+// first, then the request of a signup with that token. This module is the
+// only place that knows the service: a form sees a result, and the page has
+// no address of the service outside its bundled script. A form shows the
+// states of the bar (an error, the success, "already subscribed"), remembers
+// a signup (the memory of `bar.ts`), and sends `newsletter_signup` with its
+// place after the service sent the mail of a signup.
+//
+// Two parts: the service and its results, with no DOM (`signUp()`), then the
+// view of a form (`startSignupForm()`). They stay in one module: a module of
+// their own for the view would be one more file of issue 200.
+
+// ---- The service, with no DOM ----
 
 /** The main site, whose members API takes the signups. */
 export const MEMBERS_SITE = 'https://www.dsebastien.net'
+
+/** The subscribe page of the main site: the link of a page with no script. */
+export const SIGNUP_PAGE = `${MEMBERS_SITE}/#/portal/signup`
+
+/** The event of a signup (issue 200), with the place of its form in the property `position`. */
+export const SIGNUP_EVENT = 'newsletter_signup'
+
+/** The place of the form of the bar of a note page: the `position` of its event. */
+export const BAR_POSITION = 'bar'
+
+/** The place of the subscribe block of the home page: the `position` of its events, and its `data-subscribe`. */
+export const HOME_POSITION = 'home'
+
+/** The place of the exit popup of the home page: the `position` of its events, and its `data-subscribe`. */
+export const EXIT_POSITION = 'exit'
+
+/** The place of a signup form. */
+export type SignupPosition = typeof BAR_POSITION | typeof HOME_POSITION | typeof EXIT_POSITION
 
 /** The longest wait for a whole signup: the token and the request. */
 const TIME_LIMIT = 10_000
@@ -77,4 +108,108 @@ export async function signUp(email: string, fetcher: typeof fetch = fetch): Prom
     } catch {
         return { kind: 'failed' }
     }
+}
+
+// ---- The view of a form ----
+
+/** The messages of a form, as the current site writes them. */
+export const MESSAGES = {
+    sent: 'Success! Please check your email to confirm your subscription.',
+    already: 'You are already subscribed. Thank you!',
+    invalid: 'Please enter a valid email address',
+    failed: 'Network error. Please check your connection and try again.'
+} as const
+
+/** True when the reader is a member after the signup: the mail was sent, or the address was one already. */
+export function succeeded(result: SignupResult): boolean {
+    return result.kind === 'sent' || result.kind === 'already'
+}
+
+/** The text of the message of a result. */
+function textOf(result: SignupResult): string {
+    return result.kind === 'refused' ? result.message : MESSAGES[result.kind]
+}
+
+/**
+ * Sends `newsletter_signup` through `window.plausible`, as `ads/cta.ts` sends
+ * `cta_clicked`. The part `cta` of the shared script, on every page with
+ * scripts, makes that call the queue of the analytics before the script of
+ * the proxy loads: this module adds no queue of its own. It never throws:
+ * the event never breaks the form.
+ */
+function sendSignup(window: Window, position: SignupPosition): void {
+    try {
+        const host = window as Window & {
+            plausible?: (event: string, options: { props: Record<string, string> }) => void
+        }
+        host.plausible?.(SIGNUP_EVENT, { props: { position } })
+    } catch {
+        // No analytics: the signup went through all the same.
+    }
+}
+
+/** A signup form and its message, a live region that is empty until a result. */
+export interface SignupParts {
+    /**
+     * The form, with its email field and its submit button. It may wait
+     * `invisible` in the HTML: it shows once its submit is taken over, so a
+     * submit never sends the form to the page with the address in its URL.
+     */
+    readonly form: HTMLFormElement
+    readonly message: HTMLElement
+}
+
+export interface SignupOptions {
+    /** The place of the form: the property `position` of the event. */
+    readonly position: SignupPosition
+    readonly window: Window
+    /** The local storage, when the browser gives it: the memory of a signup. */
+    readonly storage: Storage | undefined
+    readonly fetcher?: typeof fetch
+    /** Called when a signup starts. */
+    readonly started?: () => void
+    /** Called with the result, once its message shows. */
+    readonly ended?: (result: SignupResult) => void
+}
+
+/** True while a signup of the form runs. */
+export function isBusy(form: Element): boolean {
+    return form.getAttribute('aria-busy') === 'true'
+}
+
+/**
+ * Runs the signups of a form, and shows it: one at a time, the form busy meanwhile, then
+ * the message of the result. After an error the focus goes back to the
+ * field. After a success the browser remembers the signup, and a sent mail
+ * sends the event of the place. False when the form lacks a part.
+ */
+export function startSignupForm({ form, message }: SignupParts, options: SignupOptions): boolean {
+    const email = form.querySelector<HTMLInputElement>('input[type="email"]')
+    const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
+    if (email === null || submit === null) {
+        return false
+    }
+    form.addEventListener('submit', (event) => {
+        event.preventDefault()
+        if (submit.disabled) return
+        message.textContent = ''
+        submit.disabled = true
+        form.setAttribute('aria-busy', 'true')
+        options.started?.()
+        void signUp(email.value, options.fetcher).then((result) => {
+            submit.disabled = false
+            form.removeAttribute('aria-busy')
+            message.textContent = textOf(result)
+            message.dataset['kind'] = succeeded(result) ? 'success' : 'error'
+            if (!succeeded(result)) {
+                email.focus({ preventScroll: true })
+            } else {
+                if (options.storage !== undefined) remember(options.storage, 'signed-up')
+                if (result.kind === 'sent') sendSignup(options.window, options.position)
+            }
+            options.ended?.(result)
+        })
+    })
+    form.classList.remove('invisible')
+    return true
 }

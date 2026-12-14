@@ -32,7 +32,7 @@ import { publishedSite } from '../../../published-site.ts'
 import { musicOf } from '../../../music/languages.ts'
 import { musicProperties } from '../../../music/page.ts'
 import { languageOf } from '../../../rendering/language.ts'
-import { MEMBERS_SITE } from '../../../newsletter/signup.ts'
+import { SIGNUP_PAGE } from '../../../newsletter/signup.ts'
 import { readerHeadScript } from '../../../reader.ts'
 import {
     OUTLINE_SHEET_ID,
@@ -96,7 +96,7 @@ const signals = site.signalsOf(note.vaultPath)
 const music = musicOf(body.html)
 // The end line of the reader mode (R109): the targets of the newsletter bar
 // (the signup of the main site) and of the ads (the store), as plain links.
-const newsletterLink = `${MEMBERS_SITE}/#/portal/signup`
+const newsletterLink = SIGNUP_PAGE
 const storeLink = `${new URL(STORE_CATALOG_URL).origin}/`
 // The breadcrumb (NAV-08, R16): Home, the type hub with the title of its
 // page, then the note; Home, then the note, for a note with no type.

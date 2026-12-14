@@ -1,0 +1,106 @@
+---
+import { KNOWII_PRODUCT } from '../ads/catalog.ts'
+import { ctaAttributes } from '../ads/cta.ts'
+import { EXIT_POSITION, HOME_POSITION, SIGNUP_PAGE } from '../newsletter/signup.ts'
+
+// The newsletter of the home page (issue 200, decisions 2 to 5 of the author):
+// the subscribe block under the search of the hero (`place='home'`), and the
+// exit popup with the same content (`place='exit'`), a modal dialog that is
+// closed in the HTML. The words are the ones of the subscription popup of the
+// main site. The form is the form of the bar of a note page. It keeps its
+// place but stays `invisible` until its script takes its submit over, so a
+// submit before (or with no module) never puts the address in the URL of the
+// page; with no script the block shows a link to the subscribe page of the
+// main site in place of it (the media feature `scripting`, so nothing
+// moves). The place is `data-subscribe`, the position of the events. The Knowii link of
+// each sends `cta_clicked` with its position (business rule 9). Its script
+// (`newsletter/exit-popup.ts`) is a module file of the build that only the
+// home page loads: the shared script of the pages does not grow. No inline
+// handler and no inline style.
+interface Props {
+    place: typeof HOME_POSITION | typeof EXIT_POSITION
+    /** The address of the Knowii community in the store. */
+    knowii: string
+}
+
+const { place, knowii } = Astro.props
+const exit = place === EXIT_POSITION
+const Box = exit ? 'dialog' : 'section'
+const title = `subscribe-${place}-title`
+const event = ctaAttributes(KNOWII_PRODUCT, place, 0, '/')
+---
+
+<Box
+    class={exit ? 'subscribe-dialog' : 'subscribe-block'}
+    aria-labelledby={title}
+    data-subscribe={place}
+    data-network-quiet={exit ? undefined : ''}
+>
+    <div class='subscribe-panel'>
+        {exit && (
+            <button
+                class='button-quiet subscribe-close'
+                type='button'
+                aria-label='Close'
+                data-subscribe-close
+            >
+                <svg
+                    class='h-5 w-5'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    stroke-width='2'
+                    stroke-linecap='round'
+                    aria-hidden='true'
+                >
+                    <path d='M6 6l12 12M18 6 6 18' />
+                </svg>
+            </button>
+        )}
+        <h2 id={title} class='display text-2xl sm:text-3xl'>
+            Turn Information Overload into Clear Thinking
+        </h2>
+        <p class='mt-3 text-muted'>
+            Every week, I share practical systems, tools, and frameworks to help you organize your
+            knowledge, leverage AI, and create consistently. No fluff. No spam.
+        </p>
+        <form class='newsletter-form invisible mt-5 noscript:hidden' data-newsletter-form>
+            <label class='newsletter-label'>
+                <span class='visually-hidden'>Your email address</span>
+                <input
+                    class='field newsletter-field'
+                    type='email'
+                    name='email'
+                    autocomplete='email'
+                    placeholder='Your email address'
+                    required
+                />
+            </label>
+            <button class='button newsletter-submit' type='submit'>
+                Subscribe
+            </button>
+        </form>
+        {!exit && (
+            <p class='mt-5 hidden noscript:block'>
+                <a class='button' href={SIGNUP_PAGE}>
+                    Subscribe to the newsletter
+                </a>
+            </p>
+        )}
+        <p class='newsletter-message' role='status' data-newsletter-message></p>
+        <p class='mt-3 text-sm'>
+            <a class='link-control' href={knowii} {...event}>
+                Or go deeper with Knowii
+            </a>
+        </p>
+        {exit && (
+            <button class='newsletter-dismiss mt-2' type='button' data-subscribe-dismiss>
+                Don't show this again
+            </button>
+        )}
+    </div>
+</Box>
+<script>
+    import { startBlockAndExitPopup } from '../newsletter/exit-popup.ts'
+    startBlockAndExitPopup(document, window)
+</script>

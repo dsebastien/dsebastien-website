@@ -1,33 +1,16 @@
-import { barStep, isClosed, remember, type BarView } from './bar.ts'
-import { signUp, type SignupResult } from './signup.ts'
+import { barStep, isClosed, remember, storageOf, type BarView } from './bar.ts'
+import { BAR_POSITION, startSignupForm, succeeded } from './signup.ts'
 
 // The script of the newsletter bar of a note page (NEWS-01, NEWS-04): a view
-// over the rules of `bar.ts` and the signup of `signup.ts`. It is a module of
-// the build (a file of the site, pinned with it); the markup has no inline
-// handler and no inline style: the bar shows and hides with its `hidden`
-// attribute; its message is a live region that is empty until a result. The browser test of issue 57
-// (`newsletter-page.spec.ts`) drives it.
+// over the rules of `bar.ts` and the signup form of `signup.ts`, which the
+// forms of the home page share (issue 200). It is a module of the build (a
+// file of the site, pinned with it); the markup has no inline handler and no
+// inline style: the bar shows and hides with its `hidden` attribute; its
+// message is a live region that is empty until a result. The browser test of
+// issue 57 (`browser-note-page.spec.ts`) drives it.
 
 /** How long the message of a signup stays before the bar closes, as today. */
 const MESSAGE_TIME = 5_000
-
-/** The messages of the bar, as the current site writes them. */
-export const MESSAGES = {
-    sent: 'Success! Please check your email to confirm your subscription.',
-    already: 'You are already subscribed. Thank you!',
-    invalid: 'Please enter a valid email address',
-    failed: 'Network error. Please check your connection and try again.'
-} as const
-
-/** The kind of the message of a result: its look. */
-function kindOf(result: SignupResult): 'success' | 'error' {
-    return result.kind === 'sent' || result.kind === 'already' ? 'success' : 'error'
-}
-
-/** The text of the message of a result. */
-function messageOf(result: SignupResult): string {
-    return result.kind === 'refused' ? result.message : MESSAGES[result.kind]
-}
 
 /** Starts the bar of a page, when the page has one. */
 export function startNewsletterBar(page: Document, window: Window): void {
@@ -38,26 +21,12 @@ export function startNewsletterBar(page: Document, window: Window): void {
         return
     }
     const form = bar.querySelector<HTMLFormElement>('[data-newsletter-form]')
-    const email = bar.querySelector<HTMLInputElement>('input[type="email"]')
-    const submit = bar.querySelector<HTMLButtonElement>('button[type="submit"]')
     const message = bar.querySelector<HTMLElement>('[data-newsletter-message]')
     const dismiss = bar.querySelector<HTMLButtonElement>('[data-newsletter-dismiss]')
-    if (
-        form === null ||
-        email === null ||
-        submit === null ||
-        message === null ||
-        dismiss === null
-    ) {
+    if (form === null || message === null || dismiss === null) {
         return
     }
-    const storage = ((): Storage | undefined => {
-        try {
-            return window.localStorage
-        } catch {
-            return undefined
-        }
-    })()
+    const storage = storageOf(window)
     let closed = storage === undefined ? false : isClosed(storage)
     if (closed) {
         return
@@ -117,40 +86,36 @@ export function startNewsletterBar(page: Document, window: Window): void {
         window.removeEventListener('scroll', schedule)
         window.removeEventListener('resize', schedule)
     }
-    const show = (text: string, kind: 'success' | 'error'): void => {
-        message.textContent = text
-        message.dataset['kind'] = kind
-    }
-
-    form.addEventListener('submit', (event) => {
-        event.preventDefault()
-        if (submit.disabled) return
-        message.textContent = ''
-        submit.disabled = true
-        form.setAttribute('aria-busy', 'true')
-        holding = true
-        void signUp(email.value).then((result) => {
-            submit.disabled = false
-            form.removeAttribute('aria-busy')
-            show(messageOf(result), kindOf(result))
-            if (kindOf(result) !== 'success') {
-                // The focus stays in the field, so the bar stays with its error.
-                holding = false
-                email.focus({ preventScroll: true })
-                schedule()
-            } else {
-                // Closed for good at once; the message stays a moment, as today.
-                if (storage !== undefined) remember(storage, 'signed-up')
+    const started = startSignupForm(
+        { form, message },
+        {
+            position: BAR_POSITION,
+            window,
+            storage,
+            started: () => {
                 holding = true
-                form.hidden = true
-                dismiss.hidden = true
-                focusNote()
-                window.setTimeout(() => {
-                    close('signed-up')
-                }, MESSAGE_TIME)
+            },
+            ended: (result) => {
+                if (!succeeded(result)) {
+                    // The focus is back in the field, so the bar stays with its error.
+                    holding = false
+                    schedule()
+                } else {
+                    // Closed for good at once; the message stays a moment, as today.
+                    holding = true
+                    form.hidden = true
+                    dismiss.hidden = true
+                    focusNote()
+                    window.setTimeout(() => {
+                        close('signed-up')
+                    }, MESSAGE_TIME)
+                }
             }
-        })
-    })
+        }
+    )
+    if (!started) {
+        return
+    }
     dismiss.addEventListener('click', () => {
         close('dismissed')
         focusNote()

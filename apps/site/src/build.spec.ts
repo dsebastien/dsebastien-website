@@ -93,7 +93,7 @@ describe('build of the empty site', () => {
         expect(exitCode).toBe(0)
     })
 
-    test('writes the home page as plain HTML, with the scripts of the mode, of the store links of the footer, of the palette, of the folders and of the network', async () => {
+    test('writes the home page as plain HTML, with the scripts of the mode, of the store links of the footer, of the palette, of the folders, of the network and of the newsletter', async () => {
         const html = await readOutput('index.html')
         expect(html).toContain('<html lang="en"')
         expect(html).toContain('<h1')
@@ -101,9 +101,17 @@ describe('build of the empty site', () => {
         // tests below run it. The switch of the mode is a part of the shared
         // script file (issue 232), in the head, deferred. The loader of the
         // palette and the script of the network are module files: deferred,
-        // after the first paint.
-        const [head = '', shared = '', palette = '', folders = '', network = '', ...rest] =
-            scriptsOf(html)
+        // after the first paint, as the script of the subscribe block and of
+        // the exit popup (issue 200), on the home page only.
+        const [
+            head = '',
+            shared = '',
+            palette = '',
+            folders = '',
+            network = '',
+            newsletter = '',
+            ...rest
+        ] = scriptsOf(html)
         const sharedTag = SHARED_SCRIPT.exec(shared)
         expect(sharedTag?.[2]).toBe('cta mode-switch')
         expect(await readOutput(sharedTag?.[1] ?? '-')).toContain(modeSwitchScript)
@@ -111,6 +119,9 @@ describe('build of the empty site', () => {
         expect(folders).toMatch(FOLDERS_LOADER)
         expect(network).toMatch(
             /^<script type="module" src="\/_astro\/NetworkBackground[^"]+\.js"><\/script>$/u
+        )
+        expect(newsletter).toMatch(
+            /^<script type="module" src="\/_astro\/HomeNewsletter[^"]+\.js"><\/script>$/u
         )
         expect(rest).toEqual([])
         expect(head).toContain('localStorage.getItem("mode")')
@@ -273,7 +284,10 @@ describe('design base', () => {
         expect(css).toMatch(/\[hidden\][^{]*\{[^}]*display:none/u)
         // A page with no script gives it no place: it could do nothing (NAV-20).
         expect(classes).toContain('noscript:hidden')
-        expect(css).toContain('@media (scripting:none){.noscript\\:hidden{display:none')
+        // The block of the rules with no script may hold other rules first (issue 200).
+        expect(css).toMatch(
+            /@media \(scripting:none\)\{(?:[^{}]+\{[^{}]*\})*\.noscript\\:hidden\{display:none/u
+        )
         expect(html).toMatch(/<a [^>]*href="#content"[^>]*>Skip to the content<\/a>/u)
         expect(html).toContain('id="content"')
     })

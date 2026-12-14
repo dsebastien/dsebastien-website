@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { STORE_CATALOG_URL } from '../site.ts'
 
 // The store catalog (`products-light.json`) as the site reads it (CAT-01,
 // CAT-02, MOD-12). The store publishes it; this project changes nothing in the
@@ -34,6 +35,21 @@ export interface Product {
     readonly bestseller: boolean
     readonly bestValue: boolean
     readonly priority: number
+}
+
+/** The id of the Knowii community in the store: the link of the subscribe block of the home page (issue 200). */
+export const KNOWII_PRODUCT = 'knowii-community'
+
+/**
+ * The address of a product of the store: its address in the catalog of the
+ * build, else the page that the store gives each product, as the footer
+ * names it (a build with no catalog: the tests, the public CI).
+ */
+export function productAddress(products: readonly Product[], id: string): string {
+    return (
+        products.find((product) => product.id === id)?.href ??
+        `${new URL(STORE_CATALOG_URL).origin}/product/${id}/`
+    )
 }
 
 /** The store catalog as the build reads it: the products that pass, and every break of the schema. */

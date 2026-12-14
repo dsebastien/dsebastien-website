@@ -427,6 +427,14 @@ _Avoid_: CTA, banner
 The signup form of the newsletter of the author, fixed to the bottom of the screen of a note page while the reader is in the note.
 _Avoid_: popup, banner
 
+**Subscribe block**:
+The signup form of the newsletter of the author on the home page, under the search of the hero, with a link to the Knowii community of the store.
+_Avoid_: banner, CTA
+
+**Exit popup**:
+A dialog with the content of the subscribe block that the home page shows a reader with a mouse once, when the mouse leaves the page toward the top.
+_Avoid_: modal, overlay, exit intent
+
 **Page view**:
 The event that a page sends to the analytics when a reader opens it. The "not found" page sends its own as `/404`.
 

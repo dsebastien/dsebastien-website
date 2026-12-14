@@ -10,6 +10,7 @@ import {
     barBecomes,
     barShows,
     contextOf,
+    eventWhere,
     noTraffic,
     pathOf,
     scrollToEnd,
@@ -17,7 +18,7 @@ import {
     useBrowserSite
 } from './browser-site.ts'
 import { NEWSLETTER_KEY } from './newsletter/bar.ts'
-import { MESSAGES } from './newsletter/newsletter-bar.ts'
+import { MESSAGES, SIGNUP_EVENT } from './newsletter/signup.ts'
 
 // The parts of a note page in the built fixture site in Chrome
 // (`browser-site.ts`): the newsletter bar, the section links and the note
@@ -145,6 +146,10 @@ describe('the newsletter bar in a browser', () => {
         expect(await page.evaluate(() => document.activeElement?.matches('[data-note-body]'))).toBe(
             true
         )
+        // The signup sends its event once, with the place of the form (issue 200).
+        expect(await eventWhere(traffic, (event) => event['n'] === SIGNUP_EVENT)).toMatchObject({
+            p: { position: 'bar' }
+        })
         expect(traffic.members).toEqual([
             { url: `${MEMBERS}integrity-token/`, method: 'GET', body: undefined },
             {
@@ -163,12 +168,37 @@ describe('the newsletter bar in a browser', () => {
         // The message stays a moment, then the bar closes.
         await page.locator('[data-newsletter]').waitFor({ state: 'hidden', timeout: 8_000 })
 
+        expect(traffic.events.filter((event) => event['n'] === SIGNUP_EVENT)).toHaveLength(1)
+
         await page.reload()
         await scrollToShare(page, 0.5)
         await Bun.sleep(300)
         expect(await barShows(page)).toBe(false)
         await context.close()
     }, 20_000)
+
+    test(
+        'a failed signup sends no event',
+        async () => {
+            const traffic = noTraffic()
+            const context = await contextOf(traffic, {
+                members: () => ({ status: 503, body: 'down' })
+            })
+            const page = await context.newPage()
+            await page.goto(`${ORIGIN}${pathOf(BUDGET_SAMPLE.long)}`)
+            await scrollToShare(page, 0.5)
+            await barBecomes(page, true)
+            await page
+                .getByRole('textbox', { name: 'Your email address' })
+                .fill('reader@example.com')
+            await page.getByRole('button', { name: 'Subscribe' }).click()
+            await page.getByRole('status').getByText(MESSAGES.failed).waitFor({ timeout: 5_000 })
+            await Bun.sleep(500)
+            expect(traffic.events.filter((event) => event['n'] === SIGNUP_EVENT)).toEqual([])
+            await context.close()
+        },
+        BROWSER_TEST_LIMIT_MS
+    )
 })
 
 // Issue 221: each heading of a note ends with a plain link to its section; a
