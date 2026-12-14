@@ -98,9 +98,9 @@ _Avoid_: source hash (the hash of the whole source)
 A changed note whose fingerprint is the fingerprint of an earlier text that was published for it, never the current one: another device published a newer text. A note whose only change is in `created` or `updated` is no change. It waits until the author ticks it: an agent never publishes it.
 _Avoid_: stale note, outdated note
 
-**Changes of a note**:
-What changed in a published note since its publication, shown under its row in the publication center on demand: the properties that were added, removed or changed, then the lines of its text that were added and removed. Both texts are compared without the properties that the fingerprint leaves out, so the changes never show a change that the center does not count. A change over a size limit is too large to show (issue 213).
-_Avoid_: diff (in a message of the center)
+**Change of a note**:
+What differs between the published text of a note and its text in the vault, without the properties that the fingerprint leaves out: the properties that were added, removed or changed, and the lines of the text that were added or removed.
+_Avoid_: diff, delta
 
 **Publication plan**:
 The exact list of what one publication will do: the notes to publish, to update and to remove. The author reviews it before the publication.
