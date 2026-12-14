@@ -168,11 +168,18 @@ describe('the endpoint of the reports', () => {
         expect(PLAUSIBLE_EVENTS_API).toBe('https://plausible.io/api/event')
         expect(event?.headers.get('content-type')).toBe('application/json')
         const names = [...(event?.headers.keys() ?? [])].sort()
-        expect(names).toEqual(['cf-connecting-ip', 'content-type', 'user-agent', 'x-forwarded-for'])
+        expect(names).toEqual([
+            'cf-connecting-ip',
+            'content-type',
+            'user-agent',
+            'x-forwarded-for',
+            'x-plausible-ip'
+        ])
         expect(event?.headers.get('user-agent')).not.toContain('Reader')
         // Without an address, Plausible reads the one of the Worker, a data centre, and drops it.
         expect(event?.headers.get('x-forwarded-for')).toBe(NEUTRAL_ADDRESS)
         expect(event?.headers.get('cf-connecting-ip')).toBe(NEUTRAL_ADDRESS)
+        expect(event?.headers.get('x-plausible-ip')).toBe(NEUTRAL_ADDRESS)
         expect(NEUTRAL_ADDRESS).not.toContain('203.0.113.7')
     })
 

@@ -325,6 +325,8 @@ function eventRequest(violation: Violation, siteId: string, origin: string): Req
         headers: {
             'content-type': 'application/json',
             'user-agent': SENDER_AGENT,
+            // Plausible reads `x-plausible-ip` first, before the headers that its CDN adds.
+            'x-plausible-ip': NEUTRAL_ADDRESS,
             'x-forwarded-for': NEUTRAL_ADDRESS,
             'cf-connecting-ip': NEUTRAL_ADDRESS
         },
