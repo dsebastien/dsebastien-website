@@ -169,6 +169,8 @@ function mount(notes: readonly string[]): Promise<void> {
             return () => listeners.delete(listener)
         },
         acknowledge(): void {},
+        // No note changes in these tests (issue 213).
+        onNoteChanged: (): (() => void) => () => undefined,
         askNoteTypes: (): Promise<void> => Promise.resolve(),
         plan: (): undefined => undefined,
         label: (): string => 'Nothing to publish',

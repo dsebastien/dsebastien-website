@@ -106,14 +106,26 @@ const CHANGES_ROWS = 12
 const CHANGES_LINE = 20
 const CHANGES_PADDING = 16
 
+/** The wait after the last edit of a note whose changes are open, before they are read again (issue 213). */
+export const CHANGES_REREAD_DELAY = 500
+
 /** The unchanged lines that the changes of a note show around each change (issue 213). */
 const CHANGES_CONTEXT = 3
 
 /** The changes of a note under its row (issue 213): read when it opens, again after a check. */
 type Unfolded =
-    | { readonly kind: 'reading'; readonly queue: unknown }
+    | { readonly kind: 'reading'; readonly queue: unknown; readonly shown?: NoteChanges }
     | { readonly kind: 'shown'; readonly queue: unknown; readonly changes: NoteChanges }
     | { readonly kind: 'failed'; readonly queue: unknown }
+
+/** The changes that the fold shows: the ones read, or the earlier ones while they are read again. */
+function changesOf(unfolded: Unfolded): NoteChanges | undefined {
+    return unfolded.kind === 'shown'
+        ? unfolded.changes
+        : unfolded.kind === 'reading'
+          ? unfolded.shown
+          : undefined
+}
 
 /** A line of the virtual list: a folder, a note, or a part of the changes of the note above it. */
 type ListLine =
@@ -345,6 +357,10 @@ export class PublicationCenterView extends ItemView {
     #list: ViewList = 'changed'
     #filter: Filter = { text: '', folder: '', chips: [] }
     #unsubscribe: (() => void) | undefined
+    /** The end of the events of the notes, for the open changes (issue 213). */
+    #unsubscribeNotes: (() => void) | undefined
+    /** The waits after an edit of a note whose changes are open, by path. */
+    readonly #rereads = new Map<string, number>()
     /** The state of the last full render: a change of the progress alone renders the header only (issue 149). */
     #rendered: CenterState | undefined
     /** The moment of the last change of a filter or of a tick, for PERF-07. */
@@ -599,6 +615,9 @@ export class PublicationCenterView extends ItemView {
         this.#panels = publish.createDiv({ cls: 'vault-publish-panels' })
         this.#panelsOf = undefined
         // One render per frame, however many changes of the state come in it.
+        this.#unsubscribeNotes = this.host.center.onNoteChanged((path) => {
+            this.#noteEdited(path)
+        })
         this.#unsubscribe = this.host.center.subscribe(() => {
             cancelAnimationFrame(this.#renderFrame)
             this.#renderFrame = requestAnimationFrame(() => {
@@ -639,6 +658,10 @@ export class PublicationCenterView extends ItemView {
     override async onClose(): Promise<void> {
         window.clearTimeout(this.#cacheTimer)
         this.#unsubscribe?.()
+        this.#unsubscribeNotes?.()
+        for (const timer of this.#rereads.values()) {
+            window.clearTimeout(timer)
+        }
         cancelAnimationFrame(this.#frame)
         cancelAnimationFrame(this.#renderFrame)
         await Promise.resolve()
@@ -1503,11 +1526,12 @@ export class PublicationCenterView extends ItemView {
      * scrolls inside.
      */
     #changesRows(unfolded: Unfolded): number {
-        if (unfolded.kind !== 'shown' || unfolded.changes.kind !== 'changes') {
+        const changes = changesOf(unfolded)
+        if (changes?.kind !== 'changes') {
             // One plain line, which wraps on a narrow pane.
             return unfolded.kind === 'failed' ? 3 : 2
         }
-        const { properties, body } = unfolded.changes
+        const { properties, body } = changes
         let lines = 0
         if (properties.kind === 'lines') {
             lines += 1 + properties.lines.length
@@ -1538,11 +1562,43 @@ export class PublicationCenterView extends ItemView {
         this.#refocus(focused)
     }
 
+    /**
+     * An event of a note (issue 213): its open changes are read again once
+     * the edits pause, so they never show an old text of the vault.
+     */
+    #noteEdited(path: string): void {
+        if (!this.#unfolded.has(path)) {
+            return
+        }
+        window.clearTimeout(this.#rereads.get(path))
+        this.#rereads.set(
+            path,
+            window.setTimeout(() => {
+                this.#rereads.delete(path)
+                if (this.#unfolded.has(path)) {
+                    this.#readChanges(path)
+                    const focused = this.#focused()
+                    this.#renderLines()
+                    this.#refocus(focused)
+                }
+            }, CHANGES_REREAD_DELAY)
+        )
+    }
+
     /** Reads the changes of a note from the controller, and shows them when they come. */
     #readChanges(path: string): Unfolded {
         const { center } = this.host
         const { queue } = center.state
-        const reading: Unfolded = { kind: 'reading', queue }
+        // The changes on screen stay until the new ones come.
+        const before = this.#unfolded.get(path)
+        const shown =
+            before?.kind === 'shown'
+                ? before.changes
+                : before?.kind === 'reading'
+                  ? before.shown
+                  : undefined
+        const reading: Unfolded =
+            shown === undefined ? { kind: 'reading', queue } : { kind: 'reading', queue, shown }
         this.#unfolded.set(path, reading)
         const settle = (unfolded: Unfolded): void => {
             // Closed, or opened again, in the meantime.
@@ -1593,15 +1649,15 @@ export class PublicationCenterView extends ItemView {
                 kept.scrollTop = fold.scrollTop
             })
         }
-        if (unfolded === undefined || unfolded.kind === 'reading') {
-            fold.createDiv({ cls: 'vault-publish-changes-line', text: 'Reading the changes\u2026' })
-            return
-        }
-        if (unfolded.kind === 'failed') {
+        const changes = unfolded === undefined ? undefined : changesOf(unfolded)
+        if (unfolded?.kind === 'failed') {
             fold.createDiv({ cls: 'vault-publish-changes-line', text: CHANGES_NOT_SHOWN })
             return
         }
-        const { changes } = unfolded
+        if (changes === undefined) {
+            fold.createDiv({ cls: 'vault-publish-changes-line', text: 'Reading the changes\u2026' })
+            return
+        }
         if (changes.kind === 'same') {
             fold.createDiv({
                 cls: 'vault-publish-changes-line',

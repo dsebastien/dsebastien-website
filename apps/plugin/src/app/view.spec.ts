@@ -296,6 +296,8 @@ class Modal {
 let PublicationCenterView: typeof View
 let confirmExclusion: typeof ConfirmExclusion
 let NeverPublishedModal: typeof NeverModal
+/** The wait of the view after an edit of a note whose changes are open (issue 213). */
+let CHANGES_REREAD_DELAY: number
 
 beforeAll(async () => {
     await mock.module('obsidian', () => ({
@@ -308,7 +310,8 @@ beforeAll(async () => {
         Setting: Unused,
         setIcon: () => undefined
     }))
-    ;({ PublicationCenterView, confirmExclusion, NeverPublishedModal } = await import('./view.ts'))
+    ;({ PublicationCenterView, confirmExclusion, NeverPublishedModal, CHANGES_REREAD_DELAY } =
+        await import('./view.ts'))
 })
 
 /** What a test writes into the clipboard, and whether the clipboard refuses. */
@@ -504,6 +507,18 @@ class FakeCenter {
     applyExclusion(review: ExclusionReview): Promise<void> {
         this.applied.push(review)
         return Promise.resolve()
+    }
+    /** The listeners of the events of the notes (issue 213). */
+    readonly noteListeners = new Set<(path: string) => void>()
+    onNoteChanged(listener: (path: string) => void): () => void {
+        this.noteListeners.add(listener)
+        return () => this.noteListeners.delete(listener)
+    }
+    /** An event of a note, as Obsidian reports an edit. */
+    edited(path: string): void {
+        for (const listener of this.noteListeners) {
+            listener(path)
+        }
     }
     /** The changes of the notes that `changesOf` gives, or its failure (issue 213). */
     readonly changes = new Map<string, NoteChanges | Error>()
@@ -2070,6 +2085,52 @@ describe('the changes of a note in its row (issue 213)', () => {
         toggleOf('Garden/Edited.md')?.click()
         expect(document.querySelector('.vault-publish-changes')).toBeNull()
         expect(toggleOf('Garden/Edited.md')?.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    test('an edit of the note reads its open changes again, after a short wait, and shows the old ones meanwhile', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Edited.md', CHANGES)
+        listTab('Changed').click()
+        toggleOf('Garden/Edited.md')?.click()
+        await settled()
+        const edited: NoteChanges = {
+            kind: 'changes',
+            properties: { kind: 'keys', keys: [] },
+            body: [{ kind: 'added', text: 'In June.' }]
+        }
+        center.changes.set('Garden/Edited.md', edited)
+        // A burst of events, and an event of another note.
+        center.edited('Garden/Edited.md')
+        center.edited('Garden/Edited.md')
+        center.edited('Garden/Other.md')
+        await settled()
+        expect(center.changesAsked).toEqual(['Garden/Edited.md'])
+        expect(foldText()).toContain('+ In May.')
+        await new Promise((resolve) => setTimeout(resolve, CHANGES_REREAD_DELAY + 50))
+        await settled()
+        expect(center.changesAsked).toEqual(['Garden/Edited.md', 'Garden/Edited.md'])
+        expect(foldText()).toEqual(['Text', '+ In June.'])
+        // A closed fold hears of no edit.
+        toggleOf('Garden/Edited.md')?.click()
+        center.edited('Garden/Edited.md')
+        await new Promise((resolve) => setTimeout(resolve, CHANGES_REREAD_DELAY + 50))
+        expect(center.changesAsked).toHaveLength(2)
+    })
+
+    test('a fold closes when its row leaves the list, and stays closed when it comes back', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Edited.md', CHANGES)
+        listTab('Changed').click()
+        toggleOf('Garden/Edited.md')?.click()
+        await settled()
+        expect(document.querySelector('.vault-publish-changes')).not.toBeNull()
+        center.set({ queue: queueOf({ unchanged: ['Garden/Edited.md'] }) })
+        await nextFrame()
+        expect(document.querySelector('.vault-publish-changes')).toBeNull()
+        center.set({ queue: QUEUE })
+        await nextFrame()
+        expect(toggleOf('Garden/Edited.md')?.getAttribute('aria-expanded')).toBe('false')
+        expect(document.querySelector('.vault-publish-changes')).toBeNull()
     })
 
     test('the row menu has the same item', async () => {

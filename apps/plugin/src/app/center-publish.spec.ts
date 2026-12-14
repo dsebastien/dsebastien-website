@@ -1012,3 +1012,18 @@ describe('the changes of a published note (issue 213)', () => {
         }
     }, 60_000)
 })
+
+describe('the edits that the view of the changes hears of (issue 213)', () => {
+    test('each event of a note tells the listeners its path, until they leave', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        const heard: string[] = []
+        const leave = center.onNoteChanged((path) => {
+            heard.push(path)
+        })
+        center.noteChanged(NOTE, await statOf(vault, NOTE))
+        leave()
+        center.noteChanged(SECOND, await statOf(vault, SECOND))
+        expect(heard).toEqual([NOTE])
+    }, 60_000)
+})

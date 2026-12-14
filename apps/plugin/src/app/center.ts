@@ -1451,6 +1451,8 @@ function withMovedChoices(choices: Choices, moved: ReadonlyMap<string, MovedTick
 export class PublicationCenter {
     #state: CenterState = { activity: 'idle', log: [], choices: NO_CHOICES }
     readonly #listeners = new Set<() => void>()
+    /** The listeners of the events of the notes (issue 213). */
+    readonly #noteListeners = new Set<(path: string) => void>()
     /** The notes that changed after the last check began. */
     #changed = new Set<string>()
     /**
@@ -1629,6 +1631,17 @@ export class PublicationCenter {
     }
 
     /** Calls the listener after each change of the state. The result removes it. */
+    /**
+     * Tells the listener the path of each event of a note that Obsidian
+     * reports (the same events as `noteChanged`), until the returned function
+     * is called. The view reads the open changes of a note again with it
+     * (issue 213).
+     */
+    onNoteChanged(listener: (path: string) => void): () => void {
+        this.#noteListeners.add(listener)
+        return () => this.#noteListeners.delete(listener)
+    }
+
     subscribe(listener: () => void): () => void {
         this.#listeners.add(listener)
         return () => this.#listeners.delete(listener)
@@ -1706,6 +1719,10 @@ export class PublicationCenter {
      * that write, no edit.
      */
     noteChanged(path: string, stat?: FileStat): void {
+        // The open changes of the note are read again (issue 213).
+        for (const listener of this.#noteListeners) {
+            listener(path)
+        }
         // A note whose property changed is read by the guard again (issue 225).
         if (this.#guardReads.delete(path) && hasFalseForm(this.host.noteProperties?.(path))) {
             void this.readGuard(path)
