@@ -112,8 +112,12 @@ export function pagePolicy(code: InlineCode, analytics?: AnalyticsSettings): str
         }
     }
     const hashes = (texts: ReadonlySet<string>): string[] => [...texts].sort().map(hashSource)
-    const proxy = analytics === undefined ? [] : [new URL(analytics.script).origin]
-    const beacon = analytics === undefined ? [] : [CLOUDFLARE_BEACON_ORIGIN]
+    // The build of a target with analytics: the proxy, and the beacon that
+    // Cloudflare injects into the pages of that target, the production host.
+    const [proxy, beacon] =
+        analytics === undefined
+            ? [[], []]
+            : [[new URL(analytics.script).origin], [CLOUDFLARE_BEACON_ORIGIN]]
     const directives: [string, ...string[]][] = [
         ['default-src', "'self'"],
         // Pagefind, the full-text search, runs its WebAssembly in a worker of
