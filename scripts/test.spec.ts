@@ -19,8 +19,8 @@ import {
 
 // The runner of `bun run test`: its arguments, the choice of the files, the
 // parts, the commands of `bun test` and the guard against a hung process.
-// SERIAL is empty today: the serial group holds an invented file, with SERIAL
-// added, so that a file that goes back into it keeps these rules.
+// The serial group of these tests holds an invented file and SERIAL, so that
+// the rules hold also when SERIAL is empty again.
 const SERIAL_GROUP: Readonly<Record<string, string>> = {
     'apps/site/src/s.spec.ts': 'an invented file that needs the machine for itself',
     ...SERIAL
@@ -121,6 +121,17 @@ describe('the files of a run', () => {
             workers: [],
             serial: [SERIAL_FILE]
         })
+    })
+
+    test('the git specs of the queue run alone, after the workers, also when a run names them', () => {
+        const queueGit = 'apps/plugin/src/publishing/queue-git.spec.ts'
+        expect(SERIAL).toHaveProperty([queueGit])
+        const files = [...new Set([...FILES, queueGit])].sort()
+        expect(planRun(run([`./${queueGit}`]), files, new Map())).toEqual({
+            workers: [],
+            serial: [queueGit]
+        })
+        expect(planRun(run(['apps/plugin']), files, new Map()).serial).toEqual([queueGit])
     })
 
     test('a path that selects no file fails the run', () => {

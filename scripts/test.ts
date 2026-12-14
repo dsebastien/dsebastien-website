@@ -31,12 +31,16 @@ export const COMMITTED_DURATIONS = 'scripts/test-durations.json'
 export const LOCAL_DURATIONS = '.cache/test-durations.json'
 
 /**
- * The spec files that need the machine for themselves, with the reason: none
- * today. Each build of the site that a test starts has the cache of its
- * process (`apps/site/src/build-environment.ts`), and syncs its content under a lock
- * (`apps/site/src/content-sync-lock.ts`), also to remove the generated files.
+ * The spec files that need the machine for themselves, with the reason. A
+ * build of the site needs no place here: each build that a test starts has
+ * the cache of its process (`apps/site/src/build-environment.ts`), and syncs
+ * its content under a lock (`apps/site/src/content-sync-lock.ts`), also to
+ * remove the generated files.
  */
-export const SERIAL: Readonly<Record<string, string>> = {}
+export const SERIAL: Readonly<Record<string, string>> = {
+    'apps/plugin/src/publishing/queue-git.spec.ts':
+        'it runs real git processes under the default time limit of a test, and next to the browser specs they passed 5 s (CI of 2026-12-14)'
+}
 
 /**
  * The most workers by default. The heavy files build the site and drive
