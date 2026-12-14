@@ -28,6 +28,8 @@ import {
     clickReads,
     planOfChoices,
     labelOf,
+    noteChanges,
+    publishedPathOf,
     reconcile,
     removalsOf,
     REMOVAL_FAILED,
@@ -35,10 +37,17 @@ import {
     skippedReasons,
     stateOfNote
 } from '../publishing/center.ts'
-import type { ChangedTicks, Choices, NoteState, RowsInProgress } from '../publishing/center.ts'
+import type {
+    ChangedTicks,
+    Choices,
+    NoteChanges,
+    NoteState,
+    RowsInProgress
+} from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
 import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
-import { isCanvasFile } from '../publishing/canvas.ts'
+import { contentFileOf, isCanvasFile } from '../publishing/canvas.ts'
+import { configurationText, parseConfiguration } from '../publishing/configuration.ts'
 import { propertiesProblem } from './properties.ts'
 import { compareCodePoints, sortByCodePoint } from '../publishing/order.ts'
 import type { EditEvent } from '../publishing/edits.ts'
@@ -560,6 +569,10 @@ export interface ExclusionReview {
     readonly reviews: readonly PathExclusionReview[]
     readonly published: readonly string[]
 }
+
+/** The line of the fold of a row whose changes could not be read (issue 213, rule 23). */
+export const CHANGES_NOT_SHOWN =
+    'Could not show the changes of this note. Click Refresh and try again. If it fails again, the console of Obsidian shows the details.'
 
 /** The sentence of an exclusion whose review failed (rule 23: no technical text; the console has it). */
 export const EXCLUSION_NOT_CHECKED =
@@ -2374,6 +2387,40 @@ export class PublicationCenter {
             )
         }
         return lists
+    }
+
+    /**
+     * The changes of a note since its publication, for the fold of its row
+     * (issue 213): its published text in the copy of the content store, with
+     * no fetch, against its text in the vault, both after the removals of the
+     * fingerprint (`fingerprintIgnoredProperties` of the configuration of the
+     * copy). It reads only when the author asks. A failure throws one plain
+     * sentence (rule 23); its details go to the console.
+     */
+    async changesOf(path: string): Promise<NoteChanges> {
+        const { queue } = this.#state
+        const stored = queue === undefined ? path : publishedPathOf(queue, path)
+        try {
+            const device = this.host.device()
+            const [published, text, configuration] = await Promise.all([
+                device.store.read(contentFileOf(stored)),
+                device.vault.read(path),
+                configurationText(device)
+            ])
+            if (published === undefined) {
+                throw new Error(`the copy has no published text at "${contentFileOf(stored)}"`)
+            }
+            if (text === undefined) {
+                throw new Error('the vault has no such note')
+            }
+            const { fingerprintIgnoredProperties } = parseConfiguration(configuration)
+            return noteChanges(published, text, fingerprintIgnoredProperties)
+        } catch (error) {
+            console.warn(
+                `Vault Publish: the changes of "${path}" could not be read: ${messageOf(error)}`
+            )
+            throw new Error(CHANGES_NOT_SHOWN, { cause: error })
+        }
     }
 
     /** The state of a note at the last check (TOOL-23). */

@@ -23,7 +23,7 @@ import {
     reportOfRun
 } from '../publishing/deploy.ts'
 import type { PublicationCenter } from './center.ts'
-import { deployNotSetText } from './center.ts'
+import { CHANGES_NOT_SHOWN, deployNotSetText } from './center.ts'
 import type { Destination } from './destination.ts'
 import type { Vault } from '../publishing/ports.ts'
 import {
@@ -34,6 +34,7 @@ import {
     statOf,
     setUp,
     JOURNAL,
+    renameNote,
     replaceNote,
     goneText,
     sameBytes,
@@ -916,4 +917,84 @@ describe('the push is the conditional write of a click (issue 232, item 4b)', ()
         ).not.toContain('Frost dates explained')
         expect(center.state.error).toBeDefined()
     }, 120_000)
+})
+
+// The changes of a note since its publication (issue 213): the published text
+// in the copy of the content store against the text of the vault, read only
+// when the author asks for them.
+describe('the changes of a published note (issue 213)', () => {
+    /** Publishes the note, then edits a line, a property and its date in the vault. */
+    async function publishedThenEdited(vault: string, center: PublicationCenter): Promise<void> {
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const text = await readFile(join(vault, NOTE), 'utf8')
+        await writeFile(
+            join(vault, NOTE),
+            text
+                .replace('updated: 2031-03-07T07:02', 'updated: 2031-04-01T09:00')
+                .replace('ai_generated: true', 'ai_generated: false')
+                .replace('Tender plants go out after it.', 'Tender plants go out a week after it.')
+        )
+        await center.check()
+    }
+
+    test('gives the properties and the lines that changed, without the ignored dates', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await publishedThenEdited(vault, center)
+        expect(center.state.queue?.changed).toEqual([NOTE])
+
+        const changes = await center.changesOf(NOTE)
+
+        expect(changes.properties).toEqual([
+            { key: 'ai_generated', kind: 'changed', before: 'true', after: 'false' }
+        ])
+        expect(changes.body.kind === 'lines' ? changes.body.lines : []).toEqual([
+            { kind: 'same', text: '' },
+            { kind: 'same', text: '# Frost dates explained' },
+            { kind: 'same', text: '' },
+            {
+                kind: 'removed',
+                text: 'The last frost date is the average day of the last frost in spring. Tender plants go out after it.'
+            },
+            {
+                kind: 'added',
+                text: 'The last frost date is the average day of the last frost in spring. Tender plants go out a week after it.'
+            }
+        ])
+    }, 60_000)
+
+    test('reads the published text of a moved note at its former path', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, center } = await setUp(stores)
+        await publishedThenEdited(vault, center)
+        const moved = '10 Garden/Frost dates.md'
+        await renameNote(vault, center, NOTE, moved)
+        await center.check()
+        expect(center.state.queue?.movedEdited).toEqual([moved])
+
+        const changes = await center.changesOf(moved)
+
+        expect(changes.properties.map((change) => change.key)).toEqual(['ai_generated'])
+    }, 60_000)
+
+    test('a published text that cannot be read gives one plain line; the details go to the console', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, copy, center } = await setUp(stores)
+        await publishedThenEdited(vault, center)
+        await rm(join(copy, 'notes', NOTE))
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            const error = await center.changesOf(NOTE).then(
+                () => undefined,
+                (failure: unknown) => failure
+            )
+            expect(error instanceof Error ? error.message : undefined).toBe(CHANGES_NOT_SHOWN)
+            expect(CHANGES_NOT_SHOWN).not.toMatch(/content store|copy|manifest|fingerprint/u)
+            expect(String(warn.mock.calls[0]?.[0])).toContain(NOTE)
+        } finally {
+            warn.mockRestore()
+        }
+    }, 60_000)
 })
