@@ -1098,6 +1098,7 @@ describe('the decisions of the author', () => {
         expect(await guards(device)).toEqual({
             denyList: ['Locked'],
             edits: [proposal, rejected],
+            homeTopics: [],
             ignoredPaths: [],
             noindexFolders: [],
             proposals: []

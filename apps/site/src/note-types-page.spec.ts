@@ -805,6 +805,22 @@ describe('the home page (NAV-02, R62)', () => {
         expect(select('[data-backlinks]', noteOf(READING_LIST))).toBeUndefined()
     })
 
+    // R153: with no home topics in the configuration, the automatic topics
+    // stay; under the section, a link to the tag index.
+    test('with no topics chosen in the settings, shows the automatic ones, and leads to every topic under the section', async () => {
+        const home = await served('/')
+        expect(
+            selectAll('[data-topics] a', home).map((link) => link.properties['dataTopic'])
+        ).toEqual(['map'])
+        expect(textOf(select('[data-topics] a span + span', home))).toMatch(
+            /^\d+ notes? links? here$/u
+        )
+        const all = select('section[aria-labelledby="topics"] [data-all-topics]', home)
+        expect(textOf(all)).toBe('All topics')
+        expect(all?.properties['href']).toBe('/-/tags')
+        expect(select('h1', await served('/-/tags'))).toBeDefined()
+    })
+
     test('shows the 10 notes most recently added and updated, newest first, with a link to each list', async () => {
         const home = await served('/')
         for (const kind of ['added', 'updated']) {

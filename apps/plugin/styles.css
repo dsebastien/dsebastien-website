@@ -631,6 +631,20 @@
     box-shadow: 0 0 0 2px var(--interactive-accent);
 }
 
+/* The field of a topic of the home page and its Add button (R153): one line that wraps on a narrow pane. */
+.vault-publish-topic-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--size-4-2);
+    margin-block: var(--size-4-1);
+}
+
+.vault-publish-topic-add input {
+    flex: 1 1 10em;
+    min-width: 0;
+}
+
 /* "This publication" (issue 231): one row per ticked note, then the step that runs. */
 .vault-publish-publication-rows {
     max-height: 12em;

@@ -417,6 +417,130 @@ describe.concurrent('parity of the edits of the noindex folders (R114)', () => {
     }, 300_000)
 })
 
+// R153: the edits of the home topics. Both implementations add a tag at the
+// end, move one place up and remove it, refuse the same ones, keep the list
+// through another edit, and write the same events and the same
+// configuration.json and edits.json.
+describe.concurrent('parity of the edits of the home topics (R153)', () => {
+    const TOPIC_EDITS: readonly {
+        action: EditAction
+        path: string
+        time: string
+        refused?: string
+    }[] = [
+        // A list that the author wrote by hand stays through a deny.
+        { action: 'deny', path: '30 People', time: '2031-04-02T08:00:00Z' },
+        { action: 'topic', path: 'garden/compost', time: '2031-04-02T08:01:00Z' },
+        {
+            action: 'topic',
+            path: 'Garden/Compost',
+            time: '2031-04-02T08:02:00Z',
+            refused: 'is already in the home topics'
+        },
+        {
+            action: 'topic',
+            path: '#reading',
+            time: '2031-04-02T08:03:00Z',
+            refused: 'is not a tag'
+        },
+        { action: 'topic', path: 'café', time: '2031-04-02T08:04:00Z' },
+        { action: 'raise', path: 'café', time: '2031-04-02T08:05:00Z' },
+        {
+            action: 'raise',
+            path: 'pond',
+            time: '2031-04-02T08:06:00Z',
+            refused: 'is already the first of the home topics'
+        },
+        {
+            action: 'untopic',
+            path: 'nowhere',
+            time: '2031-04-02T08:07:00Z',
+            refused: 'is not an entry of the home topics'
+        },
+        {
+            action: 'raise',
+            path: 'Café',
+            time: '2031-04-02T08:08:00Z',
+            refused: 'is not an entry of the home topics'
+        },
+        { action: 'untopic', path: 'garden/compost', time: '2031-04-02T08:09:00Z' }
+    ]
+
+    test('both write the same events, files, queue, plan and guards', async () => {
+        const outcome = async (toolOf: (vault: string, copy: string) => Tool): Promise<Outcome> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = toolOf(vault, copy)
+            await tool.publish([PUBLISHED, WRITING], '2031-04-01T08:00:00Z')
+            await writeConfiguration(
+                copy,
+                `{"homeTopics": ["pond"], "denyList": ["80 Templates", "90 Locked Shed"]}`
+            )
+            const events: string[] = []
+            for (const { action, path, time, refused } of TOPIC_EDITS) {
+                events.push(await tool.edit(action, path, time, refused))
+            }
+            const text = (path: string): Promise<string> => readFile(path, 'utf8')
+            return {
+                events,
+                guards: await tool.guards(),
+                status: await tool.status(),
+                plan: await tool.plan(),
+                files: {
+                    'configuration.json': await text(join(copy, 'configuration.json')),
+                    'edits.json': await text(join(copy, 'edits.json'))
+                }
+            }
+        }
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
+
+        expect(fromRust).toEqual(fromTypeScript)
+        const states = fromTypeScript.events.map((event) =>
+            event.startsWith('refused: ')
+                ? event
+                : (JSON.parse(event) as { edit: { state: string } }).edit.state
+        )
+        expect(states).toEqual([
+            'applied',
+            'applied',
+            'refused: is already in the home topics',
+            'refused: is not a tag',
+            'applied',
+            'applied',
+            'refused: is already the first of the home topics',
+            'refused: is not an entry of the home topics',
+            'refused: is not an entry of the home topics',
+            'applied'
+        ])
+        expect(fromTypeScript.files['configuration.json']).toBe(
+            toCanonicalJson({
+                denyList: ['80 Templates', '90 Locked Shed', '30 People'],
+                homeTopics: ['pond', 'café']
+            })
+        )
+        // A change of the home topics publishes nothing and takes nothing away.
+        const planned = JSON.parse(fromTypeScript.plan) as {
+            edits: { action: string; path: string }[]
+            forcedRemove: unknown[]
+            update: unknown[]
+        }
+        expect(planned.edits.map((one) => `${one.action} ${one.path}`)).toEqual([
+            'deny 30 People',
+            'topic garden/compost',
+            'topic café',
+            'raise café',
+            'untopic garden/compost'
+        ])
+        expect(planned.forcedRemove).toEqual([])
+        expect(planned.update).toEqual([])
+        expect(JSON.parse(fromTypeScript.guards)).toMatchObject({ homeTopics: ['pond', 'café'] })
+    }, 300_000)
+})
+
 async function git(cwd: string, ...args: string[]): Promise<void> {
     const child = Bun.spawn(['git', ...args], { cwd, env: gitEnvironment(), stderr: 'pipe' })
     const errors = await new Response(child.stderr).text()

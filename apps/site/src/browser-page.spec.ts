@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { BUDGET_SAMPLE, TEST_ANALYTICS } from '@dsebastien-website/testing'
-import { canonicalPath, recentPath, TYPES_PATH } from '@dsebastien-website/resolver'
+import {
+    canonicalPath,
+    recentPath,
+    TAGS_PATH,
+    tagPagePath,
+    TYPES_PATH
+} from '@dsebastien-website/resolver'
 import { pageViewScript } from './analytics/analytics.ts'
 import {
     BROWSER_TEST_LIMIT_MS,
@@ -819,6 +825,103 @@ describe('the note types of the home page in a browser (issue 199)', () => {
         const chip = page.locator('[data-type-hubs] a.chip').first()
         const href = await chip.getAttribute('href')
         await chip.tap()
+        await page.waitForURL((url) => url.pathname === href)
+        expect(await page.locator('[data-list-title]').count()).toBe(1)
+        await context.close()
+    }, 30_000)
+})
+
+// R153: the topics that the author chose in the settings of the publication
+// center (`HOME_TOPICS` of `browser-site.ts`): the tags in their order, each
+// with the count of its tag page, a tag with no published note left out, and a
+// link to the tag index under the section.
+describe('the topics of the home page that the author chose, in a browser (R153)', () => {
+    /** The cards of the topics, in the order of the page, with their box. */
+    function topicCards(page: Page): Promise<
+        {
+            title: string
+            count: string
+            href: string | null
+            kind: string | null
+            left: number
+            top: number
+            bottom: number
+        }[]
+    > {
+        return page.$$eval('[data-topics] a', (links) =>
+            links.map((link) => {
+                const box = link.getBoundingClientRect()
+                const [title, count] = [...link.querySelectorAll('span')].map((span) =>
+                    span.textContent.trim()
+                )
+                return {
+                    title: title ?? '',
+                    count: count ?? '',
+                    href: link.getAttribute('href'),
+                    kind: link.getAttribute('data-topic'),
+                    left: box.left,
+                    top: box.top,
+                    bottom: box.bottom
+                }
+            })
+        )
+    }
+
+    test('on a desktop the tags stand in the order of the list, each with the count of its tag page and a link to it', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}/`)
+        const cards = await topicCards(page)
+        // The tag with no published note is left out; a tag counts its nested tags.
+        expect(cards.map((card) => card.title)).toEqual(['#type/book', '#topic/water', '#topic'])
+        expect(cards.every((card) => card.kind === 'tag')).toBe(true)
+        expect(cards.map((card) => card.href)).toEqual([
+            tagPagePath('type/book', 1),
+            tagPagePath('topic/water', 1),
+            tagPagePath('topic', 1)
+        ])
+        // One row on a desktop, the look of the cards of the section.
+        expect(cards.every((card) => card.top === cards[0]?.top)).toBe(true)
+        expect(
+            cards.every((card, index) => index === 0 || card.left > (cards[index - 1]?.left ?? 0))
+        ).toBe(true)
+        // The count of a card is the count of the tag page that it leads to.
+        for (const card of cards) {
+            const tagPage = await context.newPage()
+            await tagPage.goto(`${ORIGIN}${card.href ?? ''}`)
+            const count = (await tagPage.locator('[data-list-count]').textContent()) ?? ''
+            expect(count, card.title).toStartWith(card.count)
+            await tagPage.close()
+        }
+        expect(cards.map((card) => card.count)).toEqual(['1 note', '1 note', '1 note'])
+        // Under the section, a link to every topic: the tag index.
+        const all = page.locator('section[aria-labelledby="topics"] [data-all-topics]')
+        expect(await all.textContent()).toContain('All topics')
+        const box = await all.boundingBox()
+        expect(box?.y ?? 0).toBeGreaterThan(Math.max(...cards.map((card) => card.bottom)))
+        await all.click()
+        await page.waitForURL((url) => url.pathname === TAGS_PATH)
+        expect(traffic.violations).toEqual([])
+        await context.close()
+    }, 30_000)
+
+    test('on a phone of 360 px the cards stand two by two, and a tap leads to the tag page', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}/`)
+        const cards = await topicCards(page)
+        expect(cards).toHaveLength(3)
+        const [first, second, third] = cards
+        expect(second?.top).toBe(first?.top)
+        expect(second?.left ?? 0).toBeGreaterThan(first?.left ?? 0)
+        expect(third?.left).toBe(first?.left)
+        expect(third?.top ?? 0).toBeGreaterThanOrEqual(first?.bottom ?? 0)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+        const card = page.locator('[data-topics] a').nth(1)
+        const href = await card.getAttribute('href')
+        await card.tap()
         await page.waitForURL((url) => url.pathname === href)
         expect(await page.locator('[data-list-title]').count()).toBe(1)
         await context.close()

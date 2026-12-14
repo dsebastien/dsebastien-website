@@ -142,6 +142,7 @@ class ItemView {
             cachedRead: () => countRead(),
             readBinary: () => countRead(),
             getFileByPath: (path: string) => (CHIP_CACHE.has(path) ? { path } : null),
+            getMarkdownFiles: () => [...CHIP_CACHE.keys()].map((path) => ({ path })),
             getAllFolders: () => [{ path: 'Garden' }, { path: 'Garden/Herbs' }, { path: 'Shed' }],
             getFiles: () => [{ path: 'Garden/Plan.canvas' }, { path: 'Garden/Alpha.md' }],
             getFolderByPath: (path: string) => ({ path })
@@ -196,6 +197,20 @@ const localValues = new Map<string, unknown>()
 /** A class of `obsidian` that these tests never reach. */
 class Unused {
     readonly stub = true
+}
+
+/** The completions of the fields of the view, as the view makes them. */
+let suggests: InputSuggest[] = []
+
+/** The base of a completion of a field: it keeps the field, and the test asks its suggestions. */
+class InputSuggest {
+    constructor(
+        readonly app: unknown,
+        readonly inputEl: HTMLInputElement
+    ) {
+        suggests.push(this)
+    }
+    close(): void {}
 }
 
 /** An item of a menu, as the view sets it. */
@@ -274,7 +289,7 @@ let NeverPublishedModal: typeof NeverModal
 
 beforeAll(async () => {
     await mock.module('obsidian', () => ({
-        AbstractInputSuggest: Unused,
+        AbstractInputSuggest: InputSuggest,
         FuzzySuggestModal: Unused,
         ItemView,
         Menu,
@@ -300,6 +315,7 @@ beforeEach(() => {
     cacheLookups = 0
     fileReads = 0
     CHIP_CACHE.clear()
+    suggests = []
     CHIP_TYPES.clear()
     cacheChanged.clear()
     STARTER_KIT_TYPES.clear()
@@ -429,6 +445,12 @@ class FakeCenter {
         }
     }
     closeReport(): void {}
+    /** The changes of the topics of the home page, in order (R153). */
+    readonly topics: { action: string; tag: string }[] = []
+    changeHomeTopic(action: string, tag: string): Promise<void> {
+        this.topics.push({ action, tag })
+        return Promise.resolve()
+    }
     /** The requests of the dialog of a change of a setting, in order. */
     readonly reviewed: { action: string; path: string }[] = []
     reviewSetting(request: { action: string; path: string }): Promise<undefined> {
@@ -830,7 +852,8 @@ describe('the Log tab (issue 242)', () => {
 const SETTINGS = {
     denyList: ['Shed/Private', 'Garden/Herbs'],
     noindexFolders: ['Garden/Seeds'],
-    ignoredPaths: ['Garden/Plan.canvas']
+    ignoredPaths: ['Garden/Plan.canvas'],
+    homeTopics: []
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -874,12 +897,14 @@ describe('the Settings tab and the count line (issue 243)', () => {
     })
 
     test('with every count at 0, the line is not shown', async () => {
-        await openView({ settings: { denyList: [], noindexFolders: [], ignoredPaths: [] } })
+        await openView({
+            settings: { denyList: [], noindexFolders: [], ignoredPaths: [], homeTopics: [] }
+        })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
         // The settings are still in their tab, with their add buttons.
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-add').length
-        ).toBe(3)
+        ).toBe(4)
     })
 
     test('before the first check, with no settings read, there is no line', async () => {
@@ -896,10 +921,10 @@ describe('the Settings tab and the count line (issue 243)', () => {
         const cards = Array.from(page.querySelectorAll('.vault-publish-card'))
         expect(
             cards.map((card) => card.querySelector('.vault-publish-card-title')?.textContent)
-        ).toEqual(['Never published', 'Not indexed', 'Ignored canvases'])
+        ).toEqual(['Never published', 'Not indexed', 'Ignored canvases', 'Topics of the home page'])
         expect(
             cards.map((card) => card.querySelector('.vault-publish-card-add')?.textContent)
-        ).toEqual(['+ Add a folder', '+ Add a folder', '+ Add a canvas'])
+        ).toEqual(['+ Add a folder', '+ Add a folder', '+ Add a canvas', '+ Add a tag'])
         // The paths are sorted for the eye.
         expect(
             Array.from(cards[0]?.querySelectorAll('.vault-publish-card-path') ?? []).map(
@@ -927,8 +952,69 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 '.vault-publish-page-settings .vault-publish-card button'
             )
         )
-        expect(buttons.length).toBe(7)
+        expect(buttons.length).toBe(8)
         expect(buttons.every((button) => button.disabled)).toBe(true)
+    })
+
+    // R153: the topics of the home page, in the order of the page, with the
+    // tags of the vault as completion; a change needs no dialog.
+    test('the topics of the home page show in their order, and the buttons move, remove and add a tag at once', async () => {
+        const { center } = await openView({
+            settings: { ...SETTINGS, homeTopics: ['pond', 'garden/compost', 'reading'] }
+        })
+        const card = one('.vault-publish-page-settings .vault-publish-topics')
+        expect(
+            Array.from(card.querySelectorAll('.vault-publish-card-path')).map(
+                (path) => path.textContent
+            )
+        ).toEqual(['#pond', '#garden/compost', '#reading'])
+        const button = (label: string): HTMLButtonElement => {
+            // The tag is isolated from the words around it in the label.
+            const found = Array.from(card.querySelectorAll('button')).find(
+                (one) => one.getAttribute('aria-label')?.replace(/[\u2066-\u2069]/gu, '') === label
+            )
+            if (!(found instanceof window.HTMLButtonElement)) {
+                throw new Error(`no button ${label}`)
+            }
+            return found
+        }
+        // The first one cannot go up, the last one cannot go down.
+        expect(button('Move pond up').disabled).toBe(true)
+        expect(button('Move reading down').disabled).toBe(true)
+        // Down is up for the next one.
+        button('Move pond down').click()
+        button('Move reading up').click()
+        button('Remove garden/compost from Topics of the home page').click()
+        const input = card.querySelector('input') as unknown as HTMLInputElement
+        expect(input.getAttribute('aria-label')).toBe('A tag to show on the home page')
+        input.value = '#Seed/Bank'
+        card.querySelector<HTMLButtonElement>('.vault-publish-card-add')?.click()
+        expect(center.topics).toEqual([
+            { action: 'raise', tag: 'garden/compost' },
+            { action: 'raise', tag: 'reading' },
+            { action: 'untopic', tag: 'garden/compost' },
+            { action: 'topic', tag: 'Seed/Bank' }
+        ])
+        // No dialog: a topic publishes nothing and takes nothing away.
+        expect(center.reviewed).toEqual([])
+        expect(openedModal).toBeUndefined()
+    })
+
+    test('the field of a topic completes the tags of the vault, with their parent levels, without the topics', async () => {
+        const tags = (...names: string[]) => names.map((tag) => ({ tag }))
+        CHIP_CACHE.set('Garden/Beds.md', {
+            tags: tags('#garden/beds'),
+            frontmatter: { tags: ['Pond'] }
+        })
+        CHIP_CACHE.set('Garden/Mint.md', { tags: tags('#Garden/Herbs', '#reading') })
+        await openView({ settings: { ...SETTINGS, homeTopics: ['reading'] } })
+        const field = suggests.find((suggest) =>
+            suggest.inputEl.closest('.vault-publish-topics')
+        ) as unknown as { getSuggestions(query: string): string[] } | undefined
+        expect(field?.getSuggestions('')).toEqual(['garden', 'garden/beds', 'Garden/Herbs', 'Pond'])
+        expect(field?.getSuggestions('HERB')).toEqual(['Garden/Herbs'])
+        // No file is read: the metadata cache of Obsidian only.
+        expect(fileReads).toBe(0)
     })
 
     test('a change of the settings shows in the line and in the tab at the next frame, and keeps the tab', async () => {
@@ -961,7 +1047,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(3)
+        ).toBe(4)
     })
 })
 
@@ -1778,7 +1864,12 @@ describe('never publish a note or a canvas (issue 225)', () => {
 
     test('the dialog of the never published notes lists them at once, with plain words and Publish again', async () => {
         const center = new FakeCenter({
-            settings: { denyList: [], noindexFolders: [], ignoredPaths: ['Boards/One.canvas'] }
+            settings: {
+                denyList: [],
+                noindexFolders: [],
+                ignoredPaths: ['Boards/One.canvas'],
+                homeTopics: []
+            }
         })
 
         new NeverPublishedModal({} as never, center as unknown as PublicationCenter, () => [
@@ -1819,7 +1910,7 @@ describe('never publish a note or a canvas (issue 225)', () => {
 
     test('the dialog says None when nothing is excluded and the list was read', () => {
         const center = new FakeCenter({
-            settings: { denyList: [], noindexFolders: [], ignoredPaths: [] }
+            settings: { denyList: [], noindexFolders: [], ignoredPaths: [], homeTopics: [] }
         })
 
         new NeverPublishedModal(

@@ -308,6 +308,72 @@
             }
         },
         {
+            "name": "topic",
+            "title": "Show a tag as a topic of the home page",
+            "description": "Adds a tag at the end of the home topics of the content store (homeTopics of configuration.json), as the topic command of the command line program does: the next deploy shows it among the topics of the home page, with its number of published notes, when it has published notes. It applies at once: it publishes nothing and takes nothing away. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The tag, as the vault writes it, without #: for example garden/compost."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "untopic",
+            "title": "Stop showing a tag as a topic of the home page",
+            "description": "Removes a tag from the home topics of the content store, as the untopic command of the command line program does: the next deploy no longer shows it on the home page. It applies at once: it publishes nothing and takes nothing away. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The tag, as the vault writes it, without #: for example garden/compost."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "raise",
+            "title": "Move a topic of the home page one place up",
+            "description": "Moves a tag of the home topics of the content store one place up, as the raise command of the command line program does: the home page shows it before the tag that was before it. To move a tag down, raise the next one. It applies at once: it publishes nothing and takes nothing away. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The tag, as the vault writes it, without #: for example garden/compost."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
             "name": "unlock",
             "title": "Remove the lock",
             "description": "Removes the lock of this device that a publication left when it stopped halfway (a crash, a power cut), as the unlock command of the command line program does. Use it only for a lock that stays after a crash or a power cut, when the author confirms that Obsidian and the command line program restarted after the time of the lock, so that no publication runs on this device; a publication that stopped halfway with no lock needs no unlock: plan puts the copy back. The next plan, publish or takedown puts the copy of the content store back. It says whether a lock was there.",

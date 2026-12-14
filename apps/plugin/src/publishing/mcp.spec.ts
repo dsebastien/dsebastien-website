@@ -132,11 +132,14 @@ describe('the tools of the MCP server', () => {
             'noindex',
             'plan',
             'publish',
+            'raise',
             'status',
             'takedown',
+            'topic',
             'unignore',
             'unlock',
-            'unpublish'
+            'unpublish',
+            'untopic'
         ])
     })
 
@@ -146,7 +149,17 @@ describe('the tools of the MCP server', () => {
                 ? { plan: '0123456789abcdef' }
                 : name === 'unpublish' || name === 'takedown'
                   ? { paths: ['a.md'] }
-                  : ['deny', 'allow', 'ignore', 'unignore', 'noindex', 'index'].includes(name)
+                  : [
+                          'deny',
+                          'allow',
+                          'ignore',
+                          'unignore',
+                          'noindex',
+                          'index',
+                          'topic',
+                          'untopic',
+                          'raise'
+                      ].includes(name)
                     ? { path: 'a.md' }
                     : name === 'confirm_store_state'
                       ? { head: '1'.repeat(40) }
@@ -292,12 +305,13 @@ describe('the output of the tools of the guards (issue 42)', () => {
             outcomeOfGuards({
                 denyList: ['Private'],
                 edits: [event],
+                homeTopics: ['garden/compost'],
                 ignoredPaths: ['Boards/Shed.canvas'],
                 noindexFolders: ['Archive'],
                 proposals: []
             })
         ).toEqual({
-            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "ignoredPaths": [\n    "Boards/Shed.canvas"\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
+            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "homeTopics": [\n    "garden/compost"\n  ],\n  "ignoredPaths": [\n    "Boards/Shed.canvas"\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
         })
     })
 

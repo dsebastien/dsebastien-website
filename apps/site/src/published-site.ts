@@ -7,6 +7,7 @@ import { adProductsOf } from './ads/matching.ts'
 import { backlinkList, BACKLINKS_ON_PAGE, type ShownBacklink } from './backlink-list.ts'
 import {
     readCleanedNote,
+    readHomeTopics,
     readNoindexFolders,
     readPublication,
     readStoredCanvas,
@@ -26,7 +27,7 @@ import {
     type ListedNote,
     type NoteList
 } from './generated-pages.ts'
-import { newestDay, topicsOf, type Linked, type SiteStats } from './home.ts'
+import { homeTopicsOf, newestDay, type HomeTopic, type SiteStats } from './home.ts'
 import {
     canvasHubOf,
     recentIndexOf,
@@ -176,8 +177,11 @@ export interface PublishedSite {
     readonly typeIndex: TypeIndex
     readonly tagIndex: TagIndex
     readonly recentIndex: RecentIndex
-    /** The entry points by topic of the home page: the most linked maps of content (R62). */
-    readonly topics: readonly Linked[]
+    /**
+     * The entry points by topic of the home page: the tags that the author
+     * chose (R153), else the most linked maps of content (R62).
+     */
+    readonly topics: readonly HomeTopic[]
     /** What the stats line of the home page counts (R62). */
     readonly stats: SiteStats
     /** The title index of the search: the display titles and the aliases of the notes (SRCH-02, R63). */
@@ -237,6 +241,8 @@ async function read(): Promise<PublishedSite> {
     // The noindex folders of the configuration (R103). A folder that covers no
     // published note does nothing: a typo would else go unseen.
     const noindexFolders = await readNoindexFolders()
+    // The topics of the home page that the author chose (R153).
+    const homeTopics = await readHomeTopics()
     for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
         ...published.map((note) => note.vaultPath),
         ...canvases.map((canvas) => canvas.vaultPath)
@@ -747,7 +753,9 @@ async function read(): Promise<PublishedSite> {
         typeIndex,
         tagIndex,
         recentIndex,
-        topics: topicsOf(
+        topics: homeTopicsOf(
+            homeTopics,
+            lists.tagLists,
             notes.map((note) => ({
                 note: listed(note, headers.get(note.vaultPath)?.title ?? note.title),
                 backlinks: pages.backlinks(note.vaultPath).length

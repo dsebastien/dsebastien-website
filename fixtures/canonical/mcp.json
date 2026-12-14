@@ -1157,6 +1157,77 @@
             }
         },
         {
+            "name": "topic a tag (R153)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 109,
+                "method": "tools/call",
+                "params": { "name": "topic", "arguments": { "path": "garden/compost" } }
+            },
+            "call": { "tool": "topic", "path": "garden/compost" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 109,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "untopic a tag (R153)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 110,
+                "method": "tools/call",
+                "params": { "name": "untopic", "arguments": { "path": "garden/compost" } }
+            },
+            "call": { "tool": "untopic", "path": "garden/compost" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 110,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "raise a tag (R153)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 111,
+                "method": "tools/call",
+                "params": { "name": "raise", "arguments": { "path": "pond" } }
+            },
+            "call": { "tool": "raise", "path": "pond" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 111,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "raise with no path (R153)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 112,
+                "method": "tools/call",
+                "params": { "name": "raise", "arguments": {} }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 112,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "raise needs the argument \"path\": the tag, without \"#\""
+                        }
+                    ],
+                    "isError": true
+                }
+            }
+        },
+        {
             "name": "deny with no path",
             "request": {
                 "jsonrpc": "2.0",

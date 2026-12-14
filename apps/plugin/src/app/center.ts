@@ -388,6 +388,9 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     unignore: 'editing',
     noindex: 'editing',
     index: 'editing',
+    topic: 'editing',
+    untopic: 'editing',
+    raise: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
 }
@@ -580,11 +583,12 @@ function plainFailure(error: unknown, sentence: string, what: string): unknown {
     return new Error(sentence, { cause: error })
 }
 
-/** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164). */
+/** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164) and the home topics (R153). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
     readonly ignoredPaths: readonly string[]
+    readonly homeTopics: readonly string[]
 }
 
 /**
@@ -3884,8 +3888,8 @@ export class PublicationCenter {
      */
     async #readSettings(device: Device): Promise<void> {
         try {
-            const { denyList, noindexFolders, ignoredPaths } = await guards(device)
-            this.#set({ settings: { denyList, noindexFolders, ignoredPaths } })
+            const { denyList, noindexFolders, ignoredPaths, homeTopics } = await guards(device)
+            this.#set({ settings: { denyList, noindexFolders, ignoredPaths, homeTopics } })
         } catch {
             // The error of the check names the cause.
         }
@@ -4735,7 +4739,10 @@ export class PublicationCenter {
             case 'ignore':
             case 'unignore':
             case 'noindex':
-            case 'index': {
+            case 'index':
+            case 'topic':
+            case 'untopic':
+            case 'raise': {
                 this.#log(`Agent edit started: ${call.tool} "${call.path}"`)
                 this.#fresh = false
                 const event = await edit(device, { action: call.tool, path: call.path }, run)
@@ -5210,6 +5217,21 @@ export class PublicationCenter {
                 await this.#listsAfterSetting(click, done)
             }
         })
+    }
+
+    /**
+     * A change of the home topics (R153): `topic` adds a tag at the end,
+     * `untopic` removes it, `raise` moves it one place up (so a move down of
+     * a tag is a `raise` of the next one). It publishes nothing and takes
+     * nothing away, so it needs no dialog: its review and its change run one
+     * after the other, as a change of the noindex folders that the author
+     * confirms. When the review refuses it, the error says why.
+     */
+    async changeHomeTopic(action: 'topic' | 'untopic' | 'raise', tag: string): Promise<void> {
+        const review = await this.reviewSetting({ action, path: tag })
+        if (review !== undefined) {
+            await this.changeSetting(review)
+        }
     }
 
     /** The author rejects an open proposal of an edit of the guards (R69), then checks again. */

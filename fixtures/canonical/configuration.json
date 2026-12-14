@@ -1,5 +1,5 @@
 {
-    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties` and `ignoredPaths` are what a valid text gives (no `ignoredPaths`: an empty list, R129) (every other key at the top of the file is refused; no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse. `kind`, for a refused text, is the message that the build of the site gives: the kind of the fault, with no entry of a list and no key (a build log can be public).",
+    "about": "The configuration of the publishing tool in the content store (configuration.json, GATE-04, R103). Both implementations read every case: `text` is the text of the file (null: the store has no file), `denyList`, `noindexFolders`, `fingerprintIgnoredProperties`, `ignoredPaths` and `homeTopics` are what a valid text gives (no `ignoredPaths`: an empty list, R129; no `homeTopics`: an empty list, R153) (every other key at the top of the file is refused; no `fingerprintIgnoredProperties`: the default list, `created` and `updated`), and `error` is the message that both give for a text that they refuse. `kind`, for a refused text, is the message that the build of the site gives: the kind of the fault, with no entry of a list and no key (a build log can be public).",
     "cases": [
         {
             "name": "no file",
@@ -60,6 +60,132 @@
             "text": "{\"denyList\": [], \"noindexFolders\": [\"Pond\\\\Frogs\"]}",
             "error": "configuration.json: the noindex folders entry \"Pond\\Frogs\" is not a vault path. Write a folder as \"Folder/Sub folder\"",
             "kind": "configuration.json: an entry of the noindex folders is not a vault path"
+        },
+        {
+            "name": "home topics in their order",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"garden/compost\", \"Reading\", \"pond\"]}",
+            "denyList": [],
+            "homeTopics": ["garden/compost", "Reading", "pond"]
+        },
+        {
+            "name": "an empty list of home topics",
+            "text": "{\"denyList\": [], \"homeTopics\": []}",
+            "denyList": [],
+            "homeTopics": []
+        },
+        {
+            "name": "home topics with nested levels, letters of other scripts, digits, hyphens and underscores",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"jardín/huerto/2031\", \"café\", \"seed_bank\", \"low-water\", \"🌱\"]}",
+            "denyList": [],
+            "homeTopics": ["jardín/huerto/2031", "café", "seed_bank", "low-water", "🌱"]
+        },
+        {
+            "name": "home topics that are not a list",
+            "text": "{\"denyList\": [], \"homeTopics\": \"garden\"}",
+            "error": "configuration.json: the home topics must be a list of tags",
+            "kind": "configuration.json: the home topics must be a list of tags"
+        },
+        {
+            "name": "home topics as null",
+            "text": "{\"denyList\": [], \"homeTopics\": null}",
+            "error": "configuration.json: the home topics must be a list of tags",
+            "kind": "configuration.json: the home topics must be a list of tags"
+        },
+        {
+            "name": "a home topic that is not a text",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"garden\", 3]}",
+            "error": "configuration.json: the home topics must be a list of tags",
+            "kind": "configuration.json: the home topics must be a list of tags"
+        },
+        {
+            "name": "a home topic with its hash",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"pond\", \"#garden\"]}",
+            "error": "configuration.json: the home topics entry \"#garden\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a hash inside",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"garden#compost\"]}",
+            "error": "configuration.json: the home topics entry \"garden#compost\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a space",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"compost heap\"]}",
+            "error": "configuration.json: the home topics entry \"compost heap\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a no-break space",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"compost\\u00a0heap\"]}",
+            "error": "configuration.json: the home topics entry \"compost heap\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a line end",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"compost\\n\"]}",
+            "error": "configuration.json: the home topics entry \"compost\n\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a control character",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"compost\\u0007\"]}",
+            "error": "configuration.json: the home topics entry \"compost\u0007\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "an empty home topic",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"\"]}",
+            "error": "configuration.json: the home topics entry \"\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with an empty level inside",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"garden//compost\"]}",
+            "error": "configuration.json: the home topics entry \"garden//compost\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a slash at its end",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"garden/\"]}",
+            "error": "configuration.json: the home topics entry \"garden/\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic with a slash at its start",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"/garden\"]}",
+            "error": "configuration.json: the home topics entry \"/garden\" is not a tag. Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"",
+            "kind": "configuration.json: an entry of the home topics is not a tag"
+        },
+        {
+            "name": "a home topic two times",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"garden\", \"pond\", \"garden\"]}",
+            "error": "configuration.json: the home topics name \"garden\" two times",
+            "kind": "configuration.json: the home topics name an entry two times"
+        },
+        {
+            "name": "a home topic two times, in another letter case: one tag, one page",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"Garden/Compost\", \"garden/compost\"]}",
+            "error": "configuration.json: the home topics name \"garden/compost\" two times",
+            "kind": "configuration.json: the home topics name an entry two times"
+        },
+        {
+            "name": "a home topic two times, in another Unicode form",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"café\", \"cafe\\u0301\"]}",
+            "error": "configuration.json: the home topics name \"café\" two times",
+            "kind": "configuration.json: the home topics name an entry two times"
+        },
+        {
+            "name": "the entries of the home topics are checked in their order",
+            "text": "{\"denyList\": [], \"homeTopics\": [\"pond\", \"pond\", \"#garden\"]}",
+            "error": "configuration.json: the home topics name \"pond\" two times",
+            "kind": "configuration.json: the home topics name an entry two times"
+        },
+        {
+            "name": "the ignored paths are checked before the home topics",
+            "text": "{\"denyList\": [], \"homeTopics\": 3, \"ignoredPaths\": 3}",
+            "error": "configuration.json: the ignored paths must be a list of canvases",
+            "kind": "configuration.json: the ignored paths must be a list of canvases"
         },
         {
             "name": "a wrong deny list comes first",

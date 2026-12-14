@@ -1,5 +1,5 @@
 ---
-import { FOLDERS_PATH, LIBRARY_PATH } from '@dsebastien-website/resolver'
+import { FOLDERS_PATH, LIBRARY_PATH, TAGS_PATH } from '@dsebastien-website/resolver'
 import { KNOWII_PRODUCT, productAddress } from '../ads/catalog.ts'
 import { HOME } from '../generated-pages.ts'
 import { RECENT_ON_HOME, statsLine, typeChipOf, typeFamiliesOf } from '../home.ts'
@@ -16,7 +16,8 @@ import { SITE_NAME } from '../site.ts'
 // most recently added and updated (notes only: a canvas is in the recent
 // lists, issue 173, not on the home page; before the topics since issue 226;
 // the short rows of the recent page, issue 251),
-// the entry points by topic (the most linked maps of content), the entry
+// the entry points by topic (the tags that the author chose in the settings of
+// the publication center, R153, else the most linked maps of content), the entry
 // points by note type (the type hubs by family, issue 199, the notes with no
 // type, the library and the folder tree of issue 205: the crawl path from the
 // home page to every note, NAV-07), and the stats line. The "start here" block
@@ -104,18 +105,34 @@ function counted(value: number, one: string, many: string): string {
                         <li>
                             <a
                                 class='card-link flex h-full flex-col justify-between gap-1'
-                                href={topic.note.path}
+                                href={topic.path}
+                                data-topic={topic.kind}
                             >
                                 <span class='font-semibold break-words hyphens-auto'>
-                                    {topic.note.title}
+                                    {topic.title}
                                 </span>
                                 <span class='text-sm text-muted'>
-                                    {counted(topic.backlinks, 'note links here', 'notes link here')}
+                                    {topic.kind === 'tag'
+                                        ? counted(topic.count, 'note', 'notes')
+                                        : counted(
+                                              topic.count,
+                                              'note links here',
+                                              'notes link here'
+                                          )}
                                 </span>
                             </a>
                         </li>
                     ))}
                 </ul>
+                <p class='mt-4'>
+                    <a
+                        class='link-control inline-flex items-center gap-1.5'
+                        href={TAGS_PATH}
+                        data-all-topics
+                    >
+                        All topics
+                    </a>
+                </p>
             </section>
         )}
         {families.length > 0 && (

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { attachmentPath } from '@dsebastien-website/resolver'
 import { rejectionOf } from '@dsebastien-website/testing'
 import {
+    readHomeTopics,
     readImportRun,
     readNoindexFolders,
     readPublication,
@@ -609,6 +610,52 @@ describe('the noindex folders of a content store', () => {
             expect(message).not.toContain('Shed secret')
             expect(message).not.toContain('Private diary')
             expect(message).not.toContain('ignored_paths')
+        }
+    })
+})
+
+// The home topics (R153): the optional list of configuration.json of the
+// content store, which the home page shows in its order. A wrong list stops
+// the build, as it stops the publishing tool.
+describe('the home topics of a content store', () => {
+    test('are the list homeTopics of configuration.json, in its order', async () => {
+        await contentStore({})
+        await Bun.write(
+            join(folder ?? '', 'configuration.json'),
+            JSON.stringify({ denyList: [], homeTopics: ['pond', 'Garden/Compost', 'reading'] })
+        )
+        expect(await readHomeTopics()).toEqual(['pond', 'Garden/Compost', 'reading'])
+    })
+
+    test('are empty without the list, without the file, and without a content store', async () => {
+        expect(await readHomeTopics()).toEqual([])
+        await contentStore({})
+        expect(await readHomeTopics()).toEqual([])
+        await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify({ denyList: [] }))
+        expect(await readHomeTopics()).toEqual([])
+    })
+
+    test('stop the build when the list is wrong, with no tag in the message', async () => {
+        await contentStore({})
+        const wrong: [unknown, string][] = [
+            [
+                { denyList: [], homeTopics: ['#shed-secret'] },
+                'configuration.json: an entry of the home topics is not a tag'
+            ],
+            [
+                { denyList: [], homeTopics: ['shed-secret', 'Shed-Secret'] },
+                'configuration.json: the home topics name an entry two times'
+            ],
+            [
+                { denyList: [], homeTopics: 'shed-secret' },
+                'configuration.json: the home topics must be a list of tags'
+            ]
+        ]
+        for (const [value, kind] of wrong) {
+            await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify(value))
+            const message = await rejectionOf(readHomeTopics())
+            expect(message).toBe(kind)
+            expect(message.toLowerCase()).not.toContain('shed-secret')
         }
     })
 })

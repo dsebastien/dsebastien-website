@@ -11051,6 +11051,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "homeTopics": [],
                         "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": []
@@ -11518,6 +11519,7 @@
                                 "id": "956359ea1ea6f305"
                             }
                         ],
+                        "homeTopics": [],
                         "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": [
@@ -11638,6 +11640,7 @@
                     "guards": {
                         "denyList": ["Locked", "Private", "Mixed"],
                         "edits": [],
+                        "homeTopics": [],
                         "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": [
@@ -11702,6 +11705,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "homeTopics": [],
                         "ignoredPaths": [],
                         "noindexFolders": [],
                         "proposals": []
@@ -11866,6 +11870,7 @@
                                 "id": "452e1a09da04854a"
                             }
                         ],
+                        "homeTopics": [],
                         "ignoredPaths": [],
                         "noindexFolders": ["Archive"],
                         "proposals": [
@@ -16563,6 +16568,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "homeTopics": [],
                         "ignoredPaths": ["boards/shed.canvas"],
                         "noindexFolders": [],
                         "proposals": []
@@ -16815,6 +16821,7 @@
                     "guards": {
                         "denyList": [],
                         "edits": [],
+                        "homeTopics": [],
                         "ignoredPaths": [
                             "Plans/Shed.canvas",
                             "Boards/Barn.canvas",

@@ -11,7 +11,8 @@ import {
 import {
     CONFIGURATION_FILE,
     ConfigurationError,
-    parseConfiguration
+    parseConfiguration,
+    type Configuration
 } from '../../plugin/src/publishing/configuration.ts'
 import { isCanvasPath } from '../../plugin/src/publishing/links.ts'
 import { isNoteType, type NoteType } from '../../plugin/src/publishing/note-types.ts'
@@ -22,7 +23,8 @@ import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/or
 // manifest, and nothing else is published. It also holds the redirect list
 // (`redirects.json`, issue 44), which only the resolver map uses, and the
 // configuration of the publishing tool, of which the build reads only the
-// noindex folders (`noindexFolders`, R103).
+// noindex folders (`noindexFolders`, R103) and the home topics (`homeTopics`,
+// R153).
 //
 // The variable CONTENT_STORE names the folder of a copy of the content store.
 // Without it the site has no note, which is the state of the public CI: the
@@ -639,32 +641,30 @@ export async function readRedirectList(
 }
 
 /**
- * The noindex folders of the configuration of the content store (R103): an
- * empty list when the build has no content store, or the store has no
- * `configuration.json` or no list. The reader of the publishing tool checks
- * the file, so the build accepts and refuses what the tool does.
+ * The configuration of the content store, as the reader of the publishing
+ * tool reads it, so the build accepts and refuses what the tool does; no
+ * configuration when the build has no content store, or the store has no
+ * `configuration.json`.
  *
  * @throws when the file cannot be read as a configuration: the build stops
  */
-export async function readNoindexFolders(
-    store: string | undefined = contentStoreFolder()
-): Promise<readonly string[]> {
+async function readConfiguration(store: string | undefined): Promise<Configuration | undefined> {
     if (store === undefined) {
-        return []
+        return undefined
     }
     let text: string
     try {
         text = await readFile(join(store, CONFIGURATION_FILE), 'utf8')
     } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-            return []
+            return undefined
         }
         throw new Error(`${CONFIGURATION_FILE} of the content store cannot be read`, {
             cause: error
         })
     }
     try {
-        return parseConfiguration(text).noindexFolders
+        return parseConfiguration(text)
     } catch (error) {
         // A build log can be public: the kind of the fault only, never an
         // entry of a list or a key (issue 162). No cause: a printed cause
@@ -676,4 +676,31 @@ export async function readNoindexFolders(
                 : `${CONFIGURATION_FILE} of the content store is not valid`
         )
     }
+}
+
+/**
+ * The noindex folders of the configuration of the content store (R103): an
+ * empty list when the build has no content store, or the store has no
+ * `configuration.json` or no list.
+ *
+ * @throws when the file cannot be read as a configuration: the build stops
+ */
+export async function readNoindexFolders(
+    store: string | undefined = contentStoreFolder()
+): Promise<readonly string[]> {
+    return (await readConfiguration(store))?.noindexFolders ?? []
+}
+
+/**
+ * The home topics of the configuration of the content store (R153): the tags
+ * that the home page shows as its topics, in their order. An empty list when
+ * the build has no content store, or the store has no `configuration.json` or
+ * no list: the home page then keeps its automatic topics.
+ *
+ * @throws when the file cannot be read as a configuration: the build stops
+ */
+export async function readHomeTopics(
+    store: string | undefined = contentStoreFolder()
+): Promise<readonly string[]> {
+    return (await readConfiguration(store))?.homeTopics ?? []
 }

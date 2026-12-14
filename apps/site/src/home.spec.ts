@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { otherNotesOf, typeHubsOf, type ListedNote } from './generated-pages.ts'
+import { tagPagePath } from '@dsebastien-website/resolver'
+import { tagLevels } from './tags.ts'
+import { otherNotesOf, tagListsOf, typeHubsOf, type ListedNote } from './generated-pages.ts'
 import {
+    homeTopicsOf,
     newestDay,
     statsLine,
     topicsOf,
@@ -62,6 +65,66 @@ describe('the entry points by topic of the home page (NAV-02, R62)', () => {
 
     test('are none without a map of content', () => {
         expect(topicsOf([{ note: note('Busy note', NOTE), backlinks: 3 }])).toEqual([])
+    })
+})
+
+// R153: the topics that the author chose, as tags in the settings of the
+// publication center (homeTopics of the configuration of the content store).
+describe('the topics of the home page that the author chose (R153)', () => {
+    const tagged = (title: string, ...tags: string[]) => ({
+        note: note(title, NOTE),
+        tags: new Map(tags.flatMap((tag) => tagLevels(tag)))
+    })
+    const lists = tagListsOf([
+        tagged('Compost heap', 'garden/compost'),
+        tagged('Raised beds', 'garden'),
+        tagged('Frog census', 'pond'),
+        tagged('Seed swap', 'Seed-Bank'),
+        tagged('Seed vault', 'seed-bank')
+    ])
+    const automatic = [{ note: note('Garden map'), backlinks: 4 }]
+
+    test('are the tags of the list in its order, each with the count and the address of its tag page', () => {
+        expect(
+            homeTopicsOf(['pond', 'Garden', 'garden/compost', 'SEED-BANK'], lists, automatic)
+        ).toEqual([
+            { kind: 'tag', title: '#pond', count: 1, path: tagPagePath('pond', 1) },
+            // A tag counts the notes of its nested tags, as its tag page does.
+            { kind: 'tag', title: '#garden', count: 2, path: tagPagePath('garden', 1) },
+            {
+                kind: 'tag',
+                title: '#garden/compost',
+                count: 1,
+                path: tagPagePath('garden/compost', 1)
+            },
+            // Found in any letter case; named as most of its notes write it, as its page names it.
+            {
+                kind: 'tag',
+                title: lists.find((list) => list.key === 'seed-bank')?.label ?? '',
+                count: 2,
+                path: tagPagePath('seed-bank', 1)
+            }
+        ])
+    })
+
+    test('leave out a tag with no published note, with no message', () => {
+        expect(
+            homeTopicsOf(['nowhere', 'pond', 'garden/nowhere'], lists, automatic).map(
+                (topic) => topic.title
+            )
+        ).toEqual(['#pond'])
+    })
+
+    test('with no list, are the automatic topics: the maps of content that most notes link to', () => {
+        expect(homeTopicsOf([], lists, automatic)).toEqual([
+            { kind: 'map', title: 'Garden map', count: 4, path: '/Garden map' }
+        ])
+    })
+
+    test('with a list of tags that no published note has, are the automatic topics too', () => {
+        expect(homeTopicsOf(['nowhere'], lists, automatic).map((topic) => topic.kind)).toEqual([
+            'map'
+        ])
     })
 })
 

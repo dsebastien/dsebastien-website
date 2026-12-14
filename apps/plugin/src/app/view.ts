@@ -43,7 +43,7 @@ import type { FolderLine, FolderTree, NoteLine, TreeLine } from '../publishing/f
 import { sortByCodePoint } from '../publishing/order.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
-import { FolderSuggest } from './folder-suggest.ts'
+import { TextSuggest } from './folder-suggest.ts'
 import { addCopyButton, plainText } from './copy.ts'
 import { destinationText } from './destination.ts'
 import {
@@ -153,7 +153,10 @@ const ACTION_TEXT: Record<EditAction, string> = {
     ignore: 'Ignore the note',
     unignore: 'Stop ignoring the note',
     noindex: 'Mark the folder noindex',
-    index: 'Let the folder be indexed'
+    index: 'Let the folder be indexed',
+    topic: 'Show the tag as a topic of the home page',
+    untopic: 'Stop showing the tag as a topic of the home page',
+    raise: 'Move the topic of the home page one place up'
 }
 
 /** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */
@@ -727,7 +730,12 @@ export class PublicationCenterView extends ItemView {
             this.#folderNote = undefined
             this.#render()
         }
-        new FolderSuggest(this.app, folder, apply)
+        new TextSuggest(
+            this.app,
+            folder,
+            () => this.app.vault.getAllFolders(false).map((one) => one.path),
+            apply
+        )
         folder.addEventListener('change', apply)
         const clear = this.#filters.createEl('button', { text: 'Clear' })
         clear.addEventListener('click', () => {
@@ -2132,6 +2140,129 @@ export class PublicationCenterView extends ItemView {
                             isCanvasFile(path) && !denied.some((folder) => path.startsWith(folder))
                     )
         })
+        this.#renderTopics(box, settings.homeTopics, busy)
+    }
+
+    /**
+     * The topics of the home page (R153), in a card of the Settings tab: the
+     * tags in their order, the order of the home page, each with a button to
+     * move it up, to move it down and to remove it, and a field that
+     * completes the tags of the vault, with its Add button. A change publishes
+     * nothing and takes nothing away, so it needs no dialog: it is saved at
+     * once, as a change of the noindex folders, and the next publication puts
+     * it on the site. A move down of a tag is a move up of the next one.
+     */
+    #renderTopics(box: HTMLElement, topics: readonly string[], busy: boolean): void {
+        const { center } = this.host
+        const title = 'Topics of the home page'
+        const element = box.createDiv({ cls: 'vault-publish-card vault-publish-topics' })
+        const head = element.createDiv({ cls: 'vault-publish-card-head' })
+        head.createSpan({ cls: 'vault-publish-card-title', text: title })
+        head.createSpan({ cls: 'vault-publish-chip', text: topics.length.toLocaleString() })
+        element.createDiv({
+            cls: 'vault-publish-card-text',
+            text: 'Tags that the home page shows as its topics, in this order, each with its number of published notes. A tag with no published note does not show. With no tag, the home page shows the maps of content that most notes link to. The next publication puts a change on the site.'
+        })
+        const adding = element.createDiv({ cls: 'vault-publish-topic-add' })
+        const input = adding.createEl('input', {
+            type: 'text',
+            placeholder: 'Tag',
+            attr: { 'aria-label': 'A tag to show on the home page' }
+        })
+        input.disabled = busy
+        const add = (): void => {
+            const tag = tagName(input.value)
+            if (tag !== '') {
+                void center.changeHomeTopic('topic', tag)
+            }
+        }
+        // The tags of the vault are read once, when the author types.
+        let tags: readonly string[] | undefined
+        new TextSuggest(this.app, input, () => (tags ??= this.#vaultTags(topics)), add)
+        const button = adding.createEl('button', {
+            cls: 'vault-publish-card-add',
+            text: '+ Add a tag',
+            attr: { 'data-focus': 'topic\n' }
+        })
+        button.disabled = busy
+        button.addEventListener('click', add)
+        if (topics.length === 0) {
+            element.createDiv({ cls: 'vault-publish-card-empty', text: 'None.' })
+        }
+        // In the order of the home page, never sorted.
+        topics.forEach((tag, at) => {
+            const row = element.createDiv({ cls: 'vault-publish-card-row' })
+            row.createSpan({
+                cls: 'vault-publish-card-path',
+                attr: { dir: 'auto', title: tag }
+            }).createSpan({ cls: 'vault-publish-card-leaf', text: `#${tag}` })
+            const next = topics[at + 1]
+            const actions: readonly {
+                icon: string
+                label: string
+                focus: string
+                action: 'topic' | 'untopic' | 'raise'
+                target: string | undefined
+            }[] = [
+                {
+                    icon: 'arrow-up',
+                    label: `Move ${isolated(tag)} up`,
+                    focus: `raise\n${tag}`,
+                    action: 'raise',
+                    target: at > 0 ? tag : undefined
+                },
+                {
+                    icon: 'arrow-down',
+                    label: `Move ${isolated(tag)} down`,
+                    focus: `lower\n${tag}`,
+                    action: 'raise',
+                    target: next
+                },
+                {
+                    icon: 'x',
+                    label: `Remove ${isolated(tag)} from ${title}`,
+                    focus: `untopic\n${tag}`,
+                    action: 'untopic',
+                    target: tag
+                }
+            ]
+            for (const { icon, label, focus, action, target } of actions) {
+                const control = row.createEl('button', {
+                    cls: 'clickable-icon vault-publish-card-remove',
+                    attr: { 'aria-label': label, 'data-focus': focus }
+                })
+                setIcon(control, icon)
+                control.disabled = busy || target === undefined
+                control.addEventListener('click', () => {
+                    if (target !== undefined) {
+                        void center.changeHomeTopic(action, target)
+                    }
+                })
+            }
+        })
+    }
+
+    /**
+     * The tags of the vault, from the metadata cache of Obsidian (no file is
+     * read), with the parent levels of a nested tag, as its notes write it,
+     * one time in any letter case, without the tags of the topics.
+     */
+    #vaultTags(topics: readonly string[]): string[] {
+        const seen = new Set(topics.map((tag) => tag.toLowerCase()))
+        const tags: string[] = []
+        for (const file of this.app.vault.getMarkdownFiles()) {
+            for (const tag of tagsOf(this.app.metadataCache.getFileCache(file) ?? undefined)) {
+                const levels = tag.split('/')
+                for (let depth = 1; depth <= levels.length; depth += 1) {
+                    const level = levels.slice(0, depth).join('/')
+                    if (!seen.has(level.toLowerCase())) {
+                        seen.add(level.toLowerCase())
+                        tags.push(level)
+                    }
+                }
+            }
+        }
+        return tags
     }
 
     /** Opens the dialog of a change of a setting, with what it does now. */

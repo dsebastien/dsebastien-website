@@ -178,8 +178,63 @@ describe('the settings of the content store in the publication center (R114)', (
         expect(center.state.settings).toEqual({
             denyList: ['80 Templates', LOCKED],
             noindexFolders: [],
-            ignoredPaths: []
+            ignoredPaths: [],
+            homeTopics: []
         })
+    }, 120_000)
+
+    // R153: the topics of the home page, an ordered list of tags, saved as the
+    // noindex folders are: an edit of the store from the face plugin, in one
+    // commit that is pushed, live with the next deploy.
+    test('the author adds topics of the home page, orders them and removes one, each in one commit, as a noindex folder', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, copy } = await setUp(stores)
+        await center.check()
+
+        await center.changeHomeTopic('topic', 'garden/compost')
+        await center.changeHomeTopic('topic', 'Pond')
+        await center.changeHomeTopic('topic', 'reading')
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.homeTopics).toEqual(['garden/compost', 'Pond', 'reading'])
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain(
+            'Edit: topic (applied)\n\nDevice: garden-shed\nFace: plugin\n'
+        )
+        expect(center.state.log.map((line) => line.text)).toContain(
+            'Settings done: topic "reading" (applied)'
+        )
+
+        // Down for the first one is up for the next one.
+        await center.changeHomeTopic('raise', 'Pond')
+        await center.changeHomeTopic('raise', 'reading')
+        expect(center.state.settings?.homeTopics).toEqual(['Pond', 'reading', 'garden/compost'])
+        await center.changeHomeTopic('untopic', 'Pond')
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.homeTopics).toEqual(['reading', 'garden/compost'])
+        expect(
+            JSON.parse(await readFile(join(copy, 'configuration.json'), 'utf8')) as unknown
+        ).toEqual({
+            denyList: ['80 Templates', LOCKED],
+            homeTopics: ['reading', 'garden/compost']
+        })
+        // A change of the topics publishes nothing: the label shows only its events.
+        expect(center.label()).toBe('Publish: 6 edits of the guards')
+    }, 120_000)
+
+    test('a text that is no tag, or a tag that the topics hold already, changes nothing, and the error says why in plain words', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        await center.changeHomeTopic('topic', 'pond')
+
+        await center.changeHomeTopic('topic', '#garden')
+        expect(center.state.error).toContain(
+            '"#garden" is not a tag. Write a tag as the vault writes it, without "#"'
+        )
+        await center.changeHomeTopic('topic', 'Pond')
+        expect(center.state.error).toContain('"Pond" is already in the home topics')
+        await center.changeHomeTopic('raise', 'pond')
+        expect(center.state.error).toContain('"pond" is already the first of the home topics')
+        expect(center.state.settings?.homeTopics).toEqual(['pond'])
     }, 120_000)
 
     test('the author adds a noindex folder and removes it, each in one commit, and the view shows the lists of now', async () => {
@@ -279,7 +334,8 @@ describe('the settings of the content store in the publication center (R114)', (
         expect(center.state.settings).toEqual({
             denyList: ['80 Templates', LOCKED],
             noindexFolders: [],
-            ignoredPaths: []
+            ignoredPaths: [],
+            homeTopics: []
         })
     }, 120_000)
 

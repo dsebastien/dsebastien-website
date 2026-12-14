@@ -6,6 +6,7 @@ import {
     eventsSince,
     isAlwaysProposed,
     isNoindexEdit,
+    isTopicEdit,
     logAfterPublication,
     makeEvent,
     NO_EDITS,
@@ -229,7 +230,7 @@ describe('the strict read of edits.json', () => {
         [
             'an action that does not exist',
             textOf({ edits: [{ ...DENY, action: 'delete' }], published: 0 }),
-            'which is not deny, allow, ignore, unignore, noindex or index'
+            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic or raise'
         ],
         [
             'a face that does not exist',
@@ -333,6 +334,30 @@ describe('the strict read of edits.json', () => {
             'has a list "removes", which an edit of the noindex folders never has'
         ],
         [
+            'a topic whose path is not a tag (R153)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'topic', path: '#garden' })],
+                published: 0
+            }),
+            'has a path that is not a tag of the home topics'
+        ],
+        [
+            'a raise whose tag has an empty level (R153)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'raise', path: 'garden//compost' })],
+                published: 0
+            }),
+            'has a path that is not a tag of the home topics'
+        ],
+        [
+            'a list removes on a proposal of a topic (R153)',
+            textOf({
+                edits: [makeEvent({ ...PROPOSAL, action: 'topic', path: 'garden' })],
+                published: 0
+            }),
+            'has a list "removes", which an edit of the home topics never has'
+        ],
+        [
             'a list affects on a noindex (R114)',
             textOf({
                 edits: [
@@ -407,6 +432,36 @@ describe('the edits of the noindex folders (R114)', () => {
         expect(isNoindexEdit('noindex')).toBe(true)
         expect(isNoindexEdit('index')).toBe(true)
         expect(isNoindexEdit('deny')).toBe(false)
+    })
+})
+
+describe('the edits of the home topics (R153)', () => {
+    const at = { device: 'garden-shed', time: '2031-06-01T12:00:00Z' } as const
+    test('a topic, an untopic and a raise name a tag, and apply from every face', () => {
+        const events = [
+            makeEvent({
+                ...at,
+                action: 'topic',
+                path: 'Garden/Compost',
+                face: 'mcp-server',
+                state: 'applied'
+            }),
+            makeEvent({
+                ...at,
+                action: 'raise',
+                path: 'café',
+                face: 'command-line',
+                state: 'applied'
+            }),
+            makeEvent({ ...at, action: 'untopic', path: '🌱', face: 'plugin', state: 'applied' })
+        ]
+        const log: EditsLog = { edits: events, published: 0 }
+        expect(parseEdits(editsText(log))).toEqual(log)
+        for (const action of ['topic', 'untopic', 'raise'] as const) {
+            expect(isTopicEdit(action)).toBe(true)
+            expect(isAlwaysProposed(action, 'mcp-server')).toBe(false)
+        }
+        expect(isTopicEdit('noindex')).toBe(false)
     })
 })
 

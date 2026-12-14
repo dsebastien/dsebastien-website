@@ -145,8 +145,9 @@ struct EditArguments {
     #[command(flatten)]
     places: Places,
 
-    /// The folder (deny, allow) or the vault path of the note (ignore,
-    /// unignore), exactly as the vault names it.
+    /// The folder (deny, allow, noindex, index) or the vault path of the
+    /// note or of the canvas (ignore, unignore), exactly as the vault names
+    /// it; for topic, untopic and raise, the tag, without "#".
     #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     path: String,
 
@@ -452,6 +453,32 @@ enum Command {
     /// `edits.json` of the content store, with `configuration.json`, in one
     /// commit that is pushed. It writes the event (`edit`).
     Index {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Adds a tag at the end of the home topics of the configuration (R153):
+    /// the next deploy shows it among the topics of the home page, with its
+    /// number of published notes, when it has published notes. It applies at
+    /// once: it publishes nothing and takes nothing away. The edit is logged
+    /// in `edits.json` of the content store, with `configuration.json`, in one
+    /// commit that is pushed. It writes the event (`edit`).
+    Topic {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Removes a tag from the home topics of the configuration (R153). It
+    /// applies at once, as `topic` does. It writes the event (`edit`).
+    Untopic {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Moves a tag of the home topics of the configuration one place up
+    /// (R153): the home page shows it before the one that was before it. It
+    /// applies at once, as `topic` does. It writes the event (`edit`).
+    Raise {
         #[command(flatten)]
         edit: EditArguments,
     },
@@ -1375,6 +1402,9 @@ fn run(command: Command) -> Result<Ran, String> {
         Command::Unignore { edit } => run_edit("unignore", edit).map(Ran::from),
         Command::Noindex { edit } => run_edit("noindex", edit).map(Ran::from),
         Command::Index { edit } => run_edit("index", edit).map(Ran::from),
+        Command::Topic { edit } => run_edit("topic", edit).map(Ran::from),
+        Command::Untopic { edit } => run_edit("untopic", edit).map(Ran::from),
+        Command::Raise { edit } => run_edit("raise", edit).map(Ran::from),
         Command::Mcp {
             places,
             attachment_storage,

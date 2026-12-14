@@ -1,33 +1,40 @@
 import { AbstractInputSuggest } from 'obsidian'
 import type { App } from 'obsidian'
 
-// The folder picker of the folder filter (B14 of the tool study): the folders
-// of the vault whose path holds the text, in any letter case.
+// The completion of a field of the center: the folders of the vault for the
+// folder filter (B14 of the tool study), the tags of the vault for the topics
+// of the home page (R153). It offers the texts of its source that hold the
+// text of the field, in any letter case.
 
-export class FolderSuggest extends AbstractInputSuggest<string> {
+/** The texts that hold the query, in any letter case, from A to Z. */
+export function suggestionsOf(texts: readonly string[], query: string): string[] {
+    const text = query.toLowerCase()
+    return texts
+        .filter((one) => one.toLowerCase().includes(text))
+        .sort((one, two) => one.localeCompare(two))
+}
+
+export class TextSuggest extends AbstractInputSuggest<string> {
     constructor(
         app: App,
         private readonly input: HTMLInputElement,
+        /** The texts that the field offers, read when the author types. */
+        private readonly source: () => readonly string[],
         private readonly chosen: () => void
     ) {
         super(app, input)
     }
 
     protected override getSuggestions(query: string): string[] {
-        const text = query.toLowerCase()
-        return this.app.vault
-            .getAllFolders(false)
-            .map((folder) => folder.path)
-            .filter((path) => path.toLowerCase().includes(text))
-            .sort((one, two) => one.localeCompare(two))
+        return suggestionsOf(this.source(), query)
     }
 
-    override renderSuggestion(path: string, el: HTMLElement): void {
-        el.setText(path)
+    override renderSuggestion(text: string, el: HTMLElement): void {
+        el.setText(text)
     }
 
-    override selectSuggestion(path: string): void {
-        this.input.value = path
+    override selectSuggestion(text: string): void {
+        this.input.value = text
         this.chosen()
         this.close()
     }

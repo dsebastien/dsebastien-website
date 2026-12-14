@@ -17,7 +17,7 @@ import {
     writeBudgetSample
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
-import { plan, publish } from '../../plugin/src/publishing/tool.ts'
+import { edit, plan, publish } from '../../plugin/src/publishing/tool.ts'
 import { canonicalPath } from '@dsebastien-website/resolver'
 import { startServer, type Server } from '../server/serve.ts'
 import { useSharedSite, type SampleSite } from './sample-site.ts'
@@ -69,6 +69,14 @@ export const HOME_FAMILY_NOTES = [
     '20 Library/20.01 Films/The Lantern Keeper (2019).md',
     '20 Library/20.03 Music/Campfire song.md'
 ]
+
+/**
+ * The topics of the home page that the author chose in the settings of the
+ * publication center (R153), in their order: a tag with its nested tags, a
+ * tag written in another letter case than its notes, and a tag with no
+ * published note, which the home page leaves out.
+ */
+export const HOME_TOPICS = ['type/book', 'Topic/Water', 'garden/nowhere', 'topic']
 
 /** The built site in Chrome, for the tests of one spec file. */
 export interface BrowserSite {
@@ -123,6 +131,14 @@ async function buildBrowserSite(folder: string): Promise<number> {
             device: 'garden-shed',
             face: 'plugin'
         })
+        // The topics of the home page, as the settings of the center save them (R153).
+        for (const [at, tag] of HOME_TOPICS.entries()) {
+            await edit(
+                device,
+                { action: 'topic', path: tag },
+                { time: `2031-04-01T09:0${String(at)}:00Z`, device: 'garden-shed', face: 'plugin' }
+            )
+        }
         const child = startSiteBuild(join(folder, 'dist'), {
             env: {
                 CONTENT_STORE: contentStore,

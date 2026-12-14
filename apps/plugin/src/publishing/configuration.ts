@@ -2,6 +2,7 @@
 // content store (GATE-04 of the spec). The Rust twin is `cli/src/configuration.rs`.
 
 import { parseJson } from './json.ts'
+import { foldedForm } from './names.ts'
 import { sortByCodePoint } from './order.ts'
 
 /** The path of the configuration in the content store. */
@@ -37,6 +38,13 @@ export interface Configuration {
      * order of the file. No key: an empty list.
      */
     readonly ignoredPaths: readonly string[]
+    /**
+     * The home topics (R153): the tags that the home page shows as its
+     * topics, in their order. The site build applies them; the publishing
+     * tool only checks them. No key: an empty list, and the home page keeps
+     * its automatic topics.
+     */
+    readonly homeTopics: readonly string[]
 }
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
@@ -58,7 +66,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
             denyList: [],
             noindexFolders: [],
             fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES,
-            ignoredPaths: []
+            ignoredPaths: [],
+            homeTopics: []
         }
     }
     let value: unknown
@@ -80,11 +89,70 @@ export function parseConfiguration(text: string | undefined): Configuration {
             : DEFAULT_FINGERPRINT_IGNORED_PROPERTIES
     // An optional list (R129), read to fail closed: a wrong one stops every run.
     const ignoredPaths = 'ignoredPaths' in object ? canvasesOf(object['ignoredPaths']) : []
-    return { denyList, noindexFolders, fingerprintIgnoredProperties, ignoredPaths }
+    // An optional list (R153), but a wrong one is never read as an empty one.
+    const homeTopics = 'homeTopics' in object ? homeTopicsOf(object['homeTopics']) : []
+    return { denyList, noindexFolders, fingerprintIgnoredProperties, ignoredPaths, homeTopics }
 }
 
 /** The keys that the tool reads (rule 8 of the configuration). */
-const KNOWN_KEYS = ['denyList', 'fingerprintIgnoredProperties', 'ignoredPaths', 'noindexFolders']
+const KNOWN_KEYS = [
+    'denyList',
+    'fingerprintIgnoredProperties',
+    'homeTopics',
+    'ignoredPaths',
+    'noindexFolders'
+]
+
+/** How to write a tag of the home topics. */
+export const TAG_FORM = 'Write a tag as the vault writes it, without "#", such as "garden/compost"'
+
+/** A character that a tag never holds: its hash, a space of any kind, or a control character. */
+const NOT_IN_A_TAG = /[#\p{White_Space}\p{Cc}]/u
+
+/**
+ * True when the text is a tag as the vault writes it, for the home topics
+ * (R153): no `#`, no space of any kind and no control character, with levels
+ * split by `/`, none of them empty. A tag that no published note has is no
+ * error: the home page leaves it out.
+ */
+export function isTopicTag(text: string): boolean {
+    return !NOT_IN_A_TAG.test(text) && text.split('/').every((level) => level !== '')
+}
+
+/**
+ * The tags of the list `homeTopics`, in their order, or an error (rule 9 of
+ * the configuration): each entry, in its order, must be a tag, and the list
+ * names one tag one time, in any letter case and Unicode form (one tag, one
+ * tag page).
+ */
+function homeTopicsOf(list: unknown): readonly string[] {
+    if (
+        !Array.isArray(list) ||
+        !list.every((tag: unknown): tag is string => typeof tag === 'string')
+    ) {
+        throw new ConfigurationError(
+            `${CONFIGURATION_FILE}: the home topics must be a list of tags`
+        )
+    }
+    const seen = new Set<string>()
+    for (const tag of list) {
+        if (!isTopicTag(tag)) {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: the home topics entry "${tag}" is not a tag. ${TAG_FORM}`,
+                `${CONFIGURATION_FILE}: an entry of the home topics is not a tag`
+            )
+        }
+        const folded = foldedForm(tag)
+        if (seen.has(folded)) {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: the home topics name "${tag}" two times`,
+                `${CONFIGURATION_FILE}: the home topics name an entry two times`
+            )
+        }
+        seen.add(folded)
+    }
+    return list
+}
 
 /**
  * A refusal of the configuration. `kind` is the fault with no entry of a list

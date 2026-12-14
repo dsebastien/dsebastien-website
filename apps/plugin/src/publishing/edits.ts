@@ -1,5 +1,5 @@
 import { toCanonicalJson } from './canonical.ts'
-import { isVaultPath } from './configuration.ts'
+import { isTopicTag, isVaultPath } from './configuration.ts'
 import { sha256Hex } from './hash.ts'
 import { parseJson } from './json.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
@@ -16,10 +16,21 @@ export const EDITS_FILE = 'edits.json'
 
 /**
  * The edits of the guards: two that make the guards stricter, two that make
- * them looser, and the two edits of the noindex folders (R114), which change
- * the signals of the next deploy only.
+ * them looser, the two edits of the noindex folders (R114), which change
+ * the signals of the next deploy only, and the three edits of the home topics
+ * (R153), which change the home page of the next deploy only.
  */
-export const EDIT_ACTIONS = ['deny', 'allow', 'ignore', 'unignore', 'noindex', 'index'] as const
+export const EDIT_ACTIONS = [
+    'deny',
+    'allow',
+    'ignore',
+    'unignore',
+    'noindex',
+    'index',
+    'topic',
+    'untopic',
+    'raise'
+] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
 /** The states of an event. */
@@ -35,7 +46,7 @@ export type EditEvent = {
     readonly face: Face
     /** 16 small hexadecimal digits of the SHA-256 of the event without `id`, in the canonical form. */
     readonly id: string
-    /** The folder (`deny`, `allow`, `noindex`, `index`) or the vault path of the note or of the canvas (`ignore`, `unignore`). */
+    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), or the tag (`topic`, `untopic`, `raise`). */
     readonly path: string
     /** For `confirmed` and `rejected`: the id of the proposal. */
     readonly proposal?: string
@@ -84,6 +95,15 @@ export function isAlwaysProposed(action: EditAction, face: Face): boolean {
 /** True for an edit of the list `noindexFolders` of the configuration (R114). */
 export function isNoindexEdit(action: EditAction): boolean {
     return action === 'noindex' || action === 'index'
+}
+
+/**
+ * True for an edit of the list `homeTopics` of the configuration (R153):
+ * `topic` adds a tag at its end, `untopic` removes it, and `raise` moves it
+ * one place up.
+ */
+export function isTopicEdit(action: EditAction): action is 'topic' | 'untopic' | 'raise' {
+    return action === 'topic' || action === 'untopic' || action === 'raise'
 }
 
 /** True for an edit of the guard of one file: the ignore property of a note, or the ignored paths for a canvas (R129). */
@@ -284,7 +304,7 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     const id = required('id')
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
         return refuse(
-            `has the action "${action}", which is not deny, allow, ignore, unignore, noindex or index`
+            `has the action "${action}", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic or raise`
         )
     }
     if (!(EDIT_STATES as readonly string[]).includes(state)) {
@@ -294,8 +314,13 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     }
     const edit = action as EditAction
     const status = state as EditState
-    // An ignore and an unignore guard a note, or a canvas by the list of ignored paths (R129).
-    if (
+    // An edit of the home topics names a tag (R153).
+    if (isTopicEdit(edit)) {
+        if (!isTopicTag(path)) {
+            return refuse('has a path that is not a tag of the home topics')
+        }
+    } else if (
+        // An ignore and an unignore guard a note, or a canvas by the list of ignored paths (R129).
         !isVaultPath(path) ||
         (isNoteEdit(edit) && !path.endsWith('.md') && !path.endsWith('.canvas'))
     ) {
@@ -338,6 +363,10 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     // A change of the noindex folders takes no entry away (R114).
     if (isNoindexEdit(edit) && item['removes'] !== undefined) {
         return refuse('has a list "removes", which an edit of the noindex folders never has')
+    }
+    // Nor does a change of the home topics (R153).
+    if (isTopicEdit(edit) && item['removes'] !== undefined) {
+        return refuse('has a list "removes", which an edit of the home topics never has')
     }
     const removes = pathListOf(
         item['removes'],

@@ -194,6 +194,10 @@ _Avoid_: block list, ignore list, excluded folders
 A vault folder of the list `noindexFolders` of the configuration of the content store (R103). Its notes are published, but their pages say `noindex` and they leave the sitemaps, as a note with `publish_noindex: true`. It is not a guard: it excludes no note from publication. The edits `noindex` and `index` change the list (R114).
 _Avoid_: hidden folder, excluded folder
 
+**Home topics**:
+The tags of the list `homeTopics` of the configuration of the content store (R153), in their order: the topics that the home page shows, each with its number of published notes and a link to its tag page. The author sets them in the Settings tab of the publication center. A tag is written as the vault writes it, without `#`. It is not a guard. The edits `topic` (add at the end), `untopic` (remove) and `raise` (move one place up) change the list. With no list, the home page shows its automatic topics, the maps of content that most notes link to.
+_Avoid_: featured tags, pinned topics, home tags
+
 **Guard**:
 A rule that says that a note or a canvas can never be published, whatever the author selects. There are three: the deny list, the ignore property, and the list of ignored vault paths in the configuration of the content store, for a file that has no properties, such as a canvas.
 

@@ -17,14 +17,16 @@ use crate::canvas::{
     is_canvas_file, read_canvas, without_gone_cards,
 };
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
-use crate::configuration::{CONFIGURATION_FILE, Configuration, is_vault_path, parse_configuration};
+use crate::configuration::{
+    CONFIGURATION_FILE, Configuration, TAG_FORM, is_topic_tag, is_vault_path, parse_configuration,
+};
 use crate::device::{
     AttachmentStorage, ContentStore, Fetch, Lock, PUSH_NOT_KNOWN, Recovery, Vault, crash_point,
     overwrite_point, steal_point,
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
-    is_noindex_edit, parse_edits,
+    is_noindex_edit, is_topic_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
@@ -3906,6 +3908,7 @@ pub fn guards(device: &Device) -> Result<String, String> {
     canonical(&json!({
         "denyList": configuration.deny_list,
         "edits": events_of(log.since())?,
+        "homeTopics": configuration.home_topics,
         "ignoredPaths": configuration.ignored_paths,
         "noindexFolders": configuration.noindex_folders,
         "proposals": events_of(&log.open_proposals())?,
@@ -3938,7 +3941,7 @@ pub fn edit(device: &Device, action: &str, path: &str, run: &Run) -> Result<Stri
     check_run(run)?;
     if !ACTIONS.contains(&action) {
         return Err(format!(
-            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex and index"
+            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic and raise"
         ));
     }
     let holder = json!({
@@ -4008,7 +4011,7 @@ fn edit_locked(
     })?;
     let mut files = Vec::new();
     let mut log = context.log.clone();
-    if applies && (action == "deny" || is_noindex_edit(action) || canvas) {
+    if applies && (action == "deny" || is_noindex_edit(action) || is_topic_edit(action) || canvas) {
         // A list keeps its order: a folder goes at its end, and an index
         // removes the entry. Every other key of the file stays (rule 8).
         if action == "index" {
@@ -4026,6 +4029,12 @@ fn edit_locked(
                 let mut paths = context.configuration.ignored_paths.clone();
                 paths.push(path.to_owned());
                 object.insert("ignoredPaths".to_owned(), json!(paths));
+            }
+        } else if is_topic_edit(action) {
+            // A file without the key gets it (rule 8, R153).
+            if let Some(object) = value.as_object_mut() {
+                let topics = topics_after(&context.configuration.home_topics, action, path);
+                object.insert("homeTopics".to_owned(), json!(topics));
             }
         } else if let Some(object) = value.as_object_mut() {
             let mut folders = context.configuration.noindex_folders.clone();
@@ -4428,6 +4437,17 @@ fn check_edit(
     action: &str,
     path: &str,
 ) -> Result<(TakenAway, Option<NoteEdit>), String> {
+    if is_topic_edit(action) {
+        check_topic(context, action, path)?;
+        refuse_open_proposal(context, action, path)?;
+        return Ok((
+            TakenAway {
+                removes: Vec::new(),
+                affects: Vec::new(),
+            },
+            None,
+        ));
+    }
     if !is_vault_path(path) {
         return Err(format!(
             "\"{path}\" is not a vault path: write it as \"Folder/Sub folder\" or \"Folder/Note.md\", relative to the root of the vault"
@@ -4470,6 +4490,13 @@ fn check_edit(
         "ignore" | "unignore" => note = Some(check_note(device, context, action, path)?),
         _ => {}
     }
+    refuse_open_proposal(context, action, path)?;
+    Ok((taken_away(device, context, action, path)?, note))
+}
+
+/// `Err` when an open proposal has the same action and the same path (rule
+/// 3).
+fn refuse_open_proposal(context: &EditContext, action: &str, path: &str) -> Result<(), String> {
     if context
         .log
         .open_proposals()
@@ -4480,7 +4507,47 @@ fn check_edit(
             "there is already an open proposal to {action} \"{path}\": the author confirms or rejects it in the publication center of Obsidian"
         ));
     }
-    Ok((taken_away(device, context, action, path)?, note))
+    Ok(())
+}
+
+/// Checks an edit of the home topics (R153): the path is a tag; a `topic`
+/// names a tag that the list does not hold, in any letter case and Unicode
+/// form; an `untopic` and a `raise` name an entry of the list, as it is
+/// written, and a `raise` not the first. The configuration must be written
+/// again with the same bytes in both implementations (rule 8).
+fn check_topic(context: &EditContext, action: &str, tag: &str) -> Result<(), String> {
+    let topics = &context.configuration.home_topics;
+    if !is_topic_tag(tag) {
+        return Err(format!("\"{tag}\" is not a tag. {TAG_FORM}"));
+    }
+    if action == "topic" {
+        let folded = folded_form(tag);
+        if topics.iter().any(|one| folded_form(one) == folded) {
+            return Err(format!("\"{tag}\" is already in the home topics"));
+        }
+    } else if !topics.iter().any(|one| one == tag) {
+        return Err(format!("\"{tag}\" is not an entry of the home topics"));
+    } else if action == "raise" && topics.first().is_some_and(|first| first == tag) {
+        return Err(format!("\"{tag}\" is already the first of the home topics"));
+    }
+    refuse_inexact_numbers(&context.text)
+}
+
+/// The home topics after an edit of them (rule 8): a `topic` goes at the end,
+/// an `untopic` takes the entry away, and a `raise` swaps the entry with the
+/// one before it.
+fn topics_after(topics: &[String], action: &str, tag: &str) -> Vec<String> {
+    let mut after = topics.to_vec();
+    match action {
+        "topic" => after.push(tag.to_owned()),
+        "untopic" => after.retain(|one| one != tag),
+        _ => {
+            if let Some(at) = after.iter().position(|one| one == tag).filter(|at| *at > 0) {
+                after.swap(at - 1, at);
+            }
+        }
+    }
+    after
 }
 
 /// Checks an edit of the list of ignored paths for a canvas (rule 3, R129).

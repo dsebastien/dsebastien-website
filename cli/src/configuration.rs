@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use crate::json::parse_json;
+use crate::names::folded_form;
 
 /// The path of the configuration in the content store.
 pub const CONFIGURATION_FILE: &str = "configuration.json";
@@ -24,6 +25,11 @@ pub struct Configuration {
     /// has no properties. Each entry ends in `.canvas`, one time, in the
     /// order of the file. No key: an empty list.
     pub ignored_paths: Vec<String>,
+    /// The home topics (R153): the tags that the home page shows as its
+    /// topics, in their order. The site build applies them; the program only
+    /// checks them. No key: an empty list, and the home page keeps its
+    /// automatic topics.
+    pub home_topics: Vec<String>,
 }
 
 /// The properties that the fingerprint of a note leaves out when the
@@ -41,6 +47,7 @@ impl Default for Configuration {
                 .map(str::to_owned)
                 .to_vec(),
             ignored_paths: Vec::new(),
+            home_topics: Vec::new(),
         }
     }
 }
@@ -97,21 +104,69 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         Some(list) => canvases_of(list)?,
         None => Vec::new(),
     };
+    // An optional list (R153), but a wrong one is never read as an empty one.
+    let home_topics = match object.and_then(|object| object.get("homeTopics")) {
+        Some(list) => home_topics_of(list)?,
+        None => Vec::new(),
+    };
     Ok(Configuration {
         deny_list,
         noindex_folders,
         fingerprint_ignored_properties,
         ignored_paths,
+        home_topics,
     })
 }
 
 /// The keys that the tool reads (rule 8 of the configuration).
-const KNOWN_KEYS: [&str; 4] = [
+const KNOWN_KEYS: [&str; 5] = [
     "denyList",
     "fingerprintIgnoredProperties",
+    "homeTopics",
     "ignoredPaths",
     "noindexFolders",
 ];
+
+/// How to write a tag of the home topics.
+pub const TAG_FORM: &str =
+    "Write a tag as the vault writes it, without \"#\", such as \"garden/compost\"";
+
+/// True when the text is a tag as the vault writes it, for the home topics
+/// (R153): no `#`, no space of any kind (the property `White_Space`) and no
+/// control character (`Cc`), with levels split by `/`, none of them empty. A
+/// tag that no published note has is no error: the home page leaves it out.
+pub fn is_topic_tag(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|letter| letter == '#' || letter.is_whitespace() || letter.is_control())
+        && text.split('/').all(|level| !level.is_empty())
+}
+
+/// The tags of the list `homeTopics`, in their order, or an error (rule 9 of
+/// the configuration): each entry, in its order, must be a tag, and the list
+/// names one tag one time, in any letter case and Unicode form (one tag, one
+/// tag page).
+fn home_topics_of(list: &Value) -> Result<Vec<String>, String> {
+    let not_a_list = || format!("{CONFIGURATION_FILE}: the home topics must be a list of tags");
+    let mut tags = Vec::new();
+    for entry in list.as_array().ok_or_else(not_a_list)? {
+        tags.push(entry.as_str().ok_or_else(not_a_list)?.to_owned());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for tag in &tags {
+        if !is_topic_tag(tag) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the home topics entry \"{tag}\" is not a tag. {TAG_FORM}"
+            ));
+        }
+        if !seen.insert(folded_form(tag)) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the home topics name \"{tag}\" two times"
+            ));
+        }
+    }
+    Ok(tags)
+}
 
 /// `Err` on a key at the top of the file that the tool does not know (rule 8
 /// of the configuration): the file of the guards, so such a key can be a
@@ -255,6 +310,14 @@ mod tests {
                             .collect()
                     });
             assert_eq!(configuration.ignored_paths, paths, "{}", case["name"]);
+            // No key: an empty list, and the home page keeps its automatic
+            // topics (R153).
+            let topics: Vec<String> = case["homeTopics"].as_array().map_or_else(Vec::new, |tags| {
+                tags.iter()
+                    .map(|tag| tag.as_str().expect("a tag").to_owned())
+                    .collect()
+            });
+            assert_eq!(configuration.home_topics, topics, "{}", case["name"]);
         }
     }
 }

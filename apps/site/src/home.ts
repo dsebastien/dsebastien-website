@@ -1,3 +1,4 @@
+import { foldedForm } from '@dsebastien-website/resolver'
 import type { ListedNote, NoteList } from './generated-pages.ts'
 import { byTitle } from './lists.ts'
 import { TYPE_FAMILIES, TYPE_FAMILY_LABELS, type TypeFamily, typeFamilyOf } from './type-labels.ts'
@@ -38,6 +39,47 @@ export function topicsOf(notes: readonly Linked[]): Linked[] {
                 (order.get(one.note) ?? 0) - (order.get(two.note) ?? 0)
         )
         .slice(0, TOPICS_ON_HOME)
+}
+
+/** A card of the topics of the home page: a map of content (the automatic topics) or a tag that the author chose (R153). */
+export interface HomeTopic {
+    readonly kind: 'map' | 'tag'
+    /** The title of the map, or the tag as its tag page names it (`#tag`). */
+    readonly title: string
+    /** The number of published notes that link to the map, or the number of notes of the tag page. */
+    readonly count: number
+    readonly path: string
+}
+
+/**
+ * The topics of the home page. With the home topics of the configuration
+ * (R153), the tags of the list in its order, each with the count and the
+ * address of its tag page: its notes and the notes of its nested tags. A tag
+ * is found in any letter case and Unicode form, as the address of its page,
+ * and a tag with no published note (no tag page) is left out, with no
+ * message. With no list, or when no tag of the list has a published note,
+ * the automatic topics: the maps of content that most notes link to.
+ */
+export function homeTopicsOf(
+    tags: readonly string[],
+    tagLists: readonly NoteList[],
+    linked: readonly Linked[]
+): HomeTopic[] {
+    const pages = new Map(tagLists.map((list) => [list.key, list]))
+    const chosen = tags.flatMap((tag): HomeTopic[] => {
+        const list = pages.get(foldedForm(tag))
+        const path = list?.pages[0]?.path
+        return list === undefined || path === undefined
+            ? []
+            : [{ kind: 'tag', title: list.label, count: list.count, path }]
+    })
+    if (chosen.length > 0) return chosen
+    return topicsOf(linked).map(({ note, backlinks }) => ({
+        kind: 'map',
+        title: note.title,
+        count: backlinks,
+        path: note.path
+    }))
 }
 
 /** A chip of the note types of the home page: a type hub, or the list of the notes with no type. */

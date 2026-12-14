@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::canonical::to_canonical_json;
-use crate::configuration::is_vault_path;
+use crate::configuration::{is_topic_tag, is_vault_path};
 use crate::hash::sha256_hex;
 use crate::json::parse_json;
 use crate::manifest::whole_number;
@@ -22,7 +22,11 @@ pub const EDITS_FILE: &str = "edits.json";
 /// The edits of the guards. `deny` and `ignore` make the tool stricter,
 /// `allow` and `unignore` make it looser. `noindex` and `index` edit the
 /// noindex folders (R114): they change the signals of the next deploy only.
-pub const ACTIONS: [&str; 6] = ["deny", "allow", "ignore", "unignore", "noindex", "index"];
+/// `topic`, `untopic` and `raise` edit the home topics (R153): they change the
+/// home page of the next deploy only.
+pub const ACTIONS: [&str; 9] = [
+    "deny", "allow", "ignore", "unignore", "noindex", "index", "topic", "untopic", "raise",
+];
 
 /// The states of an event.
 const STATES: [&str; 4] = ["applied", "proposed", "confirmed", "rejected"];
@@ -43,6 +47,13 @@ pub fn is_always_proposed(action: &str, face: &str) -> bool {
 /// (R114).
 pub fn is_noindex_edit(action: &str) -> bool {
     action == "noindex" || action == "index"
+}
+
+/// True when the action edits the list `homeTopics` of the configuration
+/// (R153): `topic` adds a tag at its end, `untopic` removes it, and `raise`
+/// moves it one place up.
+pub fn is_topic_edit(action: &str) -> bool {
+    action == "topic" || action == "untopic" || action == "raise"
 }
 
 /// True when the action names a note, not a folder.
@@ -267,6 +278,12 @@ fn removes_of(value: Option<&Value>, action: &str, state: &str) -> Result<Vec<St
             "has a list \"removes\", which an edit of the noindex folders never has".to_owned(),
         );
     }
+    // Nor does a change of the home topics (R153).
+    if is_topic_edit(action) {
+        return Err(
+            "has a list \"removes\", which an edit of the home topics never has".to_owned(),
+        );
+    }
     if state != "proposed" && state != "confirmed" {
         return Err(
             "has a list \"removes\", which only a proposal and a confirmation have".to_owned(),
@@ -345,7 +362,7 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let id = required("id")?;
     if !ACTIONS.contains(&action) {
         return Err(wrong(&format!(
-            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex or index"
+            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic or raise"
         )));
     }
     if !STATES.contains(&state) {
@@ -356,9 +373,14 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     // Letter case is never ignored in the logic.
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
     let is_note = path.ends_with(".md") || path.ends_with(".canvas");
-    // An ignore and an unignore guard a note, or a canvas by the list of
-    // ignored paths (R129).
-    if !is_vault_path(path) || (names_a_note(action) && !is_note) {
+    // An edit of the home topics names a tag (R153).
+    if is_topic_edit(action) {
+        if !is_topic_tag(path) {
+            return Err(wrong("has a path that is not a tag of the home topics"));
+        }
+    } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
+        // An ignore and an unignore guard a note, or a canvas by the list of
+        // ignored paths (R129).
         return Err(wrong(
             "has a path that is not the vault path of a folder, of a note or of a canvas",
         ));

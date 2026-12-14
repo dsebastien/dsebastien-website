@@ -17,8 +17,10 @@ import type { CanonicalValue } from './canonical.ts'
 import {
     CONFIGURATION_FILE,
     configurationText,
+    isTopicTag,
     isVaultPath,
-    parseConfiguration
+    parseConfiguration,
+    TAG_FORM
 } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
 import {
@@ -28,6 +30,7 @@ import {
     eventsSince,
     isAlwaysProposed,
     isNoteEdit,
+    isTopicEdit,
     makeEvent,
     openProposals,
     configurationChanged,
@@ -273,7 +276,8 @@ async function readConfiguration(
     settings?.({
         denyList: configuration.denyList,
         noindexFolders: configuration.noindexFolders,
-        ignoredPaths: configuration.ignoredPaths
+        ignoredPaths: configuration.ignoredPaths,
+        homeTopics: configuration.homeTopics
     })
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates (GATE-38).
@@ -309,11 +313,12 @@ function refuseUnnamedIgnoredPaths(scan: Scan): Scan {
     return scan
 }
 
-/** The settings of the content store that the view shows (R114): the deny list, the noindex folders and the ignored paths (issue 164). */
+/** The settings of the content store that the view shows (R114): the deny list, the noindex folders, the ignored paths (issue 164) and the home topics (R153). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
     readonly ignoredPaths: readonly string[]
+    readonly homeTopics: readonly string[]
 }
 
 /** What a read of the state gives along the way. */
@@ -449,7 +454,8 @@ async function readState(
     options.settings?.({
         denyList: configuration.denyList,
         noindexFolders: configuration.noindexFolders,
-        ignoredPaths: scan.ignoredPaths
+        ignoredPaths: scan.ignoredPaths,
+        homeTopics: configuration.homeTopics
     })
     return {
         scan,
@@ -3889,6 +3895,8 @@ export type GuardsReport = {
     readonly denyList: readonly string[]
     /** The events since the last publication, as the plan shows them. */
     readonly edits: readonly EditEvent[]
+    /** The home topics of the configuration, in their order (R153). */
+    readonly homeTopics: readonly string[]
     /** The ignored paths of the configuration, in their order, as the file has them (R129). */
     readonly ignoredPaths: readonly string[]
     /** The noindex folders of the configuration, in their order (R103, R114). */
@@ -3914,6 +3922,7 @@ export async function guards(given: Device): Promise<GuardsReport> {
     return {
         denyList: configuration.denyList,
         edits: eventsSince(log),
+        homeTopics: configuration.homeTopics,
         ignoredPaths: configuration.ignoredPaths,
         noindexFolders: configuration.noindexFolders,
         proposals: openProposals(log)
@@ -4024,7 +4033,7 @@ function isOutsideVault(path: string): boolean {
 function checkAction(action: string): void {
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
         throw new Error(
-            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex and index`
+            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic and raise`
         )
     }
 }
@@ -4225,6 +4234,8 @@ async function scansOfOneRead(
             configuration: {
                 denyList: present,
                 noindexFolders: [],
+                // Nor the home topics (R153).
+                homeTopics: [],
                 // The list of the configuration: the queue reads it (R108).
                 fingerprintIgnoredProperties: configuration.fingerprintIgnoredProperties,
                 // The guard of a canvas (R129). An entry that names no canvas
@@ -4473,6 +4484,11 @@ async function checkEdit(
     path: string,
     open: boolean
 ): Promise<CheckedEdit> {
+    if (isTopicEdit(action)) {
+        checkTopicEdit(context, action, path)
+        refuseOpenProposal(context, action, path, open)
+        return { removes: [], affects: [] }
+    }
     if (!isVaultPath(path)) {
         throw new Error(
             `"${path}" is not a vault path: write it as "Folder/Sub folder" or "Folder/Note.md", relative to the root of the vault`
@@ -4520,16 +4536,7 @@ async function checkEdit(
             note: await checkNoteEdit(device, context, action, path)
         }
     }
-    if (
-        open &&
-        openProposals(context.log).some(
-            (proposal) => proposal.action === action && proposal.path === path
-        )
-    ) {
-        throw new Error(
-            `there is already an open proposal to ${action} "${path}": the author confirms or rejects it in the publication center of Obsidian`
-        )
-    }
+    refuseOpenProposal(context, action, path, open)
     if (action === 'deny') {
         return await editLists(device, context, { denyList: [...denyList, path] })
     }
@@ -4646,10 +4653,53 @@ async function checkNoteEdit(
     return { before: text, after }
 }
 
+/** With `open`, stops an edit when an open proposal has the same action and the same path (rule 3). */
+function refuseOpenProposal(
+    context: EditContext,
+    action: EditAction,
+    path: string,
+    open: boolean
+): void {
+    if (
+        open &&
+        openProposals(context.log).some(
+            (proposal) => proposal.action === action && proposal.path === path
+        )
+    ) {
+        throw new Error(
+            `there is already an open proposal to ${action} "${path}": the author confirms or rejects it in the publication center of Obsidian`
+        )
+    }
+}
+
+/**
+ * Checks an edit of the home topics (R153): the path is a tag; a `topic` names
+ * a tag that the list does not hold, in any letter case and Unicode form; an
+ * `untopic` and a `raise` name an entry of the list, as it is written, and a
+ * `raise` not the first. The configuration must be written again with the
+ * same bytes in both implementations (rule 8).
+ */
+function checkTopicEdit(context: EditContext, action: EditAction, tag: string): void {
+    const { homeTopics } = context.configuration
+    if (!isTopicTag(tag)) {
+        throw new Error(`"${tag}" is not a tag. ${TAG_FORM}`)
+    }
+    if (action === 'topic') {
+        if (homeTopics.some((one) => foldedForm(one) === foldedForm(tag))) {
+            throw new Error(`"${tag}" is already in the home topics`)
+        }
+    } else if (!homeTopics.includes(tag)) {
+        throw new Error(`"${tag}" is not an entry of the home topics`)
+    } else if (action === 'raise' && homeTopics[0] === tag) {
+        throw new Error(`"${tag}" is already the first of the home topics`)
+    }
+    refuseInexactNumbers(context.configurationText)
+}
+
 /** The configuration with another list of folders, in the canonical form, with every other key of the file kept. */
 function configurationWith(
     text: string,
-    key: 'denyList' | 'noindexFolders' | 'ignoredPaths',
+    key: 'denyList' | 'noindexFolders' | 'ignoredPaths' | 'homeTopics',
     folders: readonly string[]
 ): string {
     // Also for an allow: TypeScript cannot tell 1.0 from 1 (rule 8).
@@ -4801,6 +4851,25 @@ async function commitEvent(
 }
 
 /**
+ * The home topics after an edit of them (rule 8): a `topic` goes at the end,
+ * an `untopic` takes the entry away, and a `raise` swaps the entry with the
+ * one before it.
+ */
+function topicsAfter(topics: readonly string[], event: EditEvent): string[] {
+    if (event.action === 'topic') {
+        return [...topics, event.path]
+    }
+    const at = topics.indexOf(event.path)
+    if (event.action === 'untopic') {
+        return topics.filter((one) => one !== event.path)
+    }
+    const before = topics[at - 1]
+    return at < 1 || before === undefined
+        ? [...topics]
+        : [...topics.slice(0, at - 1), event.path, before, ...topics.slice(at + 1)]
+}
+
+/**
  * The configuration after an edit of a list of folders that applies, or
  * `undefined` for an edit of a note. A folder goes at the end of its list
  * (rule 8).
@@ -4826,6 +4895,14 @@ function configurationAfter(context: EditContext, event: EditEvent): string | un
                 context.configurationText,
                 'noindexFolders',
                 without(noindexFolders)
+            )
+        case 'topic':
+        case 'untopic':
+        case 'raise':
+            return configurationWith(
+                context.configurationText,
+                'homeTopics',
+                topicsAfter(context.configuration.homeTopics, event)
             )
         case 'ignore':
         case 'unignore':
@@ -5133,8 +5210,8 @@ export async function rejectProposal(
 
 /**
  * The edits of the settings of the content store that the publication center
- * makes (R114): the two lists of folders, and the ignored paths of the
- * canvases (issue 164).
+ * makes (R114): the two lists of folders, the ignored paths of the
+ * canvases (issue 164), and the home topics (R153).
  */
 export const STORE_SETTING_ACTIONS = [
     'deny',
@@ -5142,7 +5219,10 @@ export const STORE_SETTING_ACTIONS = [
     'noindex',
     'index',
     'ignore',
-    'unignore'
+    'unignore',
+    'topic',
+    'untopic',
+    'raise'
 ] as const
 export type StoreSettingAction = (typeof STORE_SETTING_ACTIONS)[number]
 
@@ -5162,7 +5242,7 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
 } {
     if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
         throw new Error(
-            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index) and the ignored paths of the canvases (ignore, unignore)`
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore) and the home topics (topic, untopic, raise)`
         )
     }
     // The ignore property of a note is an edit of the note, not a setting.

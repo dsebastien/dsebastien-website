@@ -35,6 +35,9 @@ export const TOOL_NAMES = [
     'unignore',
     'noindex',
     'index',
+    'topic',
+    'untopic',
+    'raise',
     'unlock',
     'confirm_store_state',
     'deploy'
@@ -193,6 +196,9 @@ const ARGUMENTS: Record<ToolName, readonly string[]> = {
     unignore: ['path'],
     noindex: ['path'],
     index: ['path'],
+    topic: ['path'],
+    untopic: ['path'],
+    raise: ['path'],
     unlock: [],
     confirm_store_state: ['head'],
     deploy: ['last', 'takedown']
@@ -300,11 +306,14 @@ export function toolCallOf(name: string, args: unknown): ToolCall {
         case 'ignore':
         case 'unignore':
         case 'noindex':
-        case 'index': {
+        case 'index':
+        case 'topic':
+        case 'untopic':
+        case 'raise': {
             const path = given['path']
             if (typeof path !== 'string') {
                 throw new ArgumentError(
-                    `${name} needs the argument "path": the vault path of ${name === 'ignore' || name === 'unignore' ? 'the note' : 'the folder'}`
+                    `${name} needs the argument "path": ${name === 'ignore' || name === 'unignore' ? 'the vault path of the note' : name === 'topic' || name === 'untopic' || name === 'raise' ? 'the tag, without "#"' : 'the vault path of the folder'}`
                 )
             }
             return { tool: name, path }
@@ -368,6 +377,9 @@ function pathsOfCall(call: ToolCall): readonly string[] {
         case 'unignore':
         case 'noindex':
         case 'index':
+        case 'topic':
+        case 'untopic':
+        case 'raise':
             return [call.path]
         default:
             return []
