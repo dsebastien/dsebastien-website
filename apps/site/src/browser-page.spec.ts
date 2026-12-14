@@ -737,3 +737,79 @@ describe('the search form of the home page in a browser (R101)', () => {
         await context.close()
     }, 30_000)
 })
+
+// Issue 199 (R152): the note types of the home page by family, one family per
+// column on a desktop (three at the large size), stacked on a phone.
+describe('the note types of the home page in a browser (issue 199)', () => {
+    /** The box of each family of the section, in the order of the page. */
+    function familyBoxes(page: Page): Promise<{ left: number; top: number; bottom: number }[]> {
+        return page.$$eval('[data-type-hubs] > li', (families) =>
+            families.map((family) => {
+                const box = family.getBoundingClientRect()
+                return { left: box.left, top: box.top, bottom: box.bottom }
+            })
+        )
+    }
+
+    test('on a desktop the families stand side by side, and the keyboard reaches every chip in order', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic)
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}/`)
+        const boxes = await familyBoxes(page)
+        expect(boxes.length).toBeGreaterThanOrEqual(2)
+        // The first row holds three families at most, from left to right.
+        const row = boxes.slice(0, 3)
+        expect(row.every((box) => box.top === row[0]?.top)).toBe(true)
+        expect(
+            row.every((box, index) => index === 0 || box.left > (row[index - 1]?.left ?? 0))
+        ).toBe(true)
+        // From the link before the section, Tab goes through every chip in the order of the page.
+        const chips = await page.$$eval('[data-type-hubs] a.chip', (links) =>
+            links.map((link) => link.getAttribute('href'))
+        )
+        expect(chips.length).toBeGreaterThanOrEqual(2)
+        await page.evaluate(() => {
+            const all = [...document.querySelectorAll<HTMLElement>('a[href], button, input')]
+            const first = document.querySelector('[data-type-hubs] a.chip')
+            all[all.findIndex((element) => element === first) - 1]?.focus()
+        })
+        const reached: (string | null)[] = []
+        for (const _chip of chips) {
+            await page.keyboard.press('Tab')
+            reached.push(
+                await page.evaluate(() =>
+                    document.activeElement?.closest('[data-type-hubs]') == null
+                        ? null
+                        : document.activeElement.getAttribute('href')
+                )
+            )
+        }
+        expect(reached).toEqual(chips)
+        expect(traffic.violations).toEqual([])
+        await context.close()
+    }, 30_000)
+
+    test('on a phone of 360 px the families stack, each chip leads to its hub', async () => {
+        const traffic = noTraffic()
+        const context = await contextOf(traffic, { mobile: true })
+        const page = await context.newPage()
+        await page.goto(`${ORIGIN}/`)
+        const boxes = await familyBoxes(page)
+        expect(boxes.length).toBeGreaterThanOrEqual(2)
+        expect(
+            boxes.every(
+                (box, index) =>
+                    index === 0 ||
+                    (box.left === boxes[0]?.left && box.top >= (boxes[index - 1]?.bottom ?? 0))
+            )
+        ).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+        const chip = page.locator('[data-type-hubs] a.chip').first()
+        const href = await chip.getAttribute('href')
+        await chip.tap()
+        await page.waitForURL((url) => url.pathname === href)
+        expect(await page.locator('[data-list-title]').count()).toBe(1)
+        await context.close()
+    }, 30_000)
+})

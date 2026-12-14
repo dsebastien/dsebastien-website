@@ -1,8 +1,9 @@
 import type { ListedNote } from './generated-pages.ts'
 import { byTitle } from './lists.ts'
+import { TYPE_FAMILIES, TYPE_FAMILY_LABELS, type TypeFamily, typeFamilyOf } from './type-labels.ts'
 
 // The parts of the home page that the build computes (NAV-02, decision R62):
-// the entry points by topic and the stats line.
+// the entry points by topic, the entry points by note type and the stats line.
 
 /** The most maps of content on the home page. */
 export const TOPICS_ON_HOME = 12
@@ -37,6 +38,68 @@ export function topicsOf(notes: readonly Linked[]): Linked[] {
                 (order.get(one.note) ?? 0) - (order.get(two.note) ?? 0)
         )
         .slice(0, TOPICS_ON_HOME)
+}
+
+/** A list that the section of the note types links to: a type hub, or the list of the notes with no type. */
+export interface TypeChip {
+    /** The canonical name of the note type, or `other`. */
+    readonly key: string
+    readonly label: string
+    readonly count: number
+    readonly path: string
+}
+
+/** A family of note types on the home page, with its total of notes and its types. */
+export interface TypeFamilyGroup {
+    readonly family: TypeFamily
+    readonly label: string
+    readonly total: number
+    readonly types: readonly TypeChip[]
+}
+
+/** The order of the families on the home page: my own work first, the other notes last (R152). */
+const HOME_FAMILIES: readonly TypeFamily[] = [
+    'work',
+    ...TYPE_FAMILIES.filter((family) => family !== 'work')
+]
+
+/**
+ * The entry points by note type (issue 199, R152): the type hubs grouped by
+ * the families of the badges, my own work first. A type that no family names
+ * and the list of the notes with no type go under the other notes. In each
+ * family the types with the most notes come first, then A to Z. A family
+ * with no note is left out.
+ */
+export function typeFamiliesOf(
+    hubs: readonly TypeChip[],
+    otherNotes?: TypeChip
+): TypeFamilyGroup[] {
+    const members = new Map<TypeFamily, TypeChip[]>()
+    const add = (family: TypeFamily, chip: TypeChip): void => {
+        if (chip.count > 0) members.set(family, [...(members.get(family) ?? []), chip])
+    }
+    for (const hub of hubs) add(typeFamilyOf(hub.key), hub)
+    if (otherNotes !== undefined) add('others', otherNotes)
+    return HOME_FAMILIES.flatMap((family) => {
+        const chips = members.get(family) ?? []
+        if (chips.length === 0) return []
+        const order = new Map(
+            byTitle(chips.map((chip) => ({ title: chip.label, vaultPath: chip.key, chip }))).map(
+                (item, index) => [item.chip, index]
+            )
+        )
+        const types = [...chips].sort(
+            (one, two) => two.count - one.count || (order.get(one) ?? 0) - (order.get(two) ?? 0)
+        )
+        return [
+            {
+                family,
+                label: TYPE_FAMILY_LABELS[family],
+                total: types.reduce((sum, chip) => sum + chip.count, 0),
+                types
+            }
+        ]
+    })
 }
 
 /** What the stats line counts. */

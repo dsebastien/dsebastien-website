@@ -23,7 +23,7 @@ import {
 import { fileMainSite, fileNoteTypes, nodeDevice } from '../../plugin/src/publishing/node/device.ts'
 import { plan, publish, status } from '../../plugin/src/publishing/tool.ts'
 import { SITE_NAME } from './site.ts'
-import { TYPE_FAMILIES } from './type-labels.ts'
+import { TYPE_FAMILIES, TYPE_FAMILY_LABELS, type TypeFamily, typeFamilyOf } from './type-labels.ts'
 import { startSiteBuild } from './test-build.ts'
 
 // The generated pages on the built site: the note types (issue 49, decision
@@ -728,6 +728,55 @@ describe('the home page (NAV-02, R62)', () => {
         expect([...at].sort((one, two) => one - two)).toEqual(at)
     })
 
+    // Issue 199 (R152): the note types by family, my own work first and the
+    // other notes last, each family with its badge and its total, each type a
+    // chip with its count that leads to its hub, the most notes first.
+    test('groups the note types by family, each type a chip that leads to its hub with its count', async () => {
+        const home = await served('/')
+        const families = selectAll('[data-type-hubs] > li', home)
+        expect(families.map((family) => family.properties['dataHomeFamily'])).toEqual([
+            'work',
+            'knowledge',
+            'reading',
+            'screen',
+            'music',
+            'people',
+            'others'
+        ])
+        for (const family of families) {
+            const name = String(family.properties['dataHomeFamily'])
+            const badge = select('h3 .badge', family)
+            expect(badge?.properties['dataTypeFamily']).toBe(name)
+            expect(textOf(badge)).toBe(TYPE_FAMILY_LABELS[name as TypeFamily])
+            const chips = selectAll('a.chip', family)
+            expect(chips.length, name).toBeGreaterThan(0)
+            const counts: number[] = []
+            for (const chip of chips) {
+                const href = String(chip.properties['href'])
+                const count = Number(textOf(select('span', chip)).replace(/,/gu, ''))
+                // The count of the chip is the count of the page that it leads to.
+                const hub = await served(href)
+                expect(textOf(select('[data-list-count]', hub)), href).toStartWith(
+                    `${count.toLocaleString('en')} note`
+                )
+                const key = href === '/-/other' ? 'other' : href.replace('/-/types/', '')
+                expect(typeFamilyOf(key), href).toBe(name as TypeFamily)
+                counts.push(count)
+            }
+            expect([...counts].sort((one, two) => two - one)).toEqual(counts)
+            const total = counts.reduce((sum, count) => sum + count, 0)
+            expect(textOf(select('h3 .badge + span', family))).toBe(
+                `${total.toLocaleString('en')} ${total === 1 ? 'note' : 'notes'}`
+            )
+        }
+        // A type that no family names and the notes with no type: the other notes.
+        const others = selectAll('[data-home-family="others"] a.chip', home).map(
+            (chip) => chip.properties['href']
+        )
+        expect(others).toContain('/-/types/recipes')
+        expect(others).toContain('/-/other')
+    })
+
     test('has its headings in order: one h1 first, and no level skipped', async () => {
         const levels = selectAll('h1, h2, h3, h4, h5, h6', await served('/')).map((heading) =>
             Number(heading.tagName.slice(1))
@@ -924,7 +973,9 @@ describe('the parents of the list pages (issue 236)', () => {
         const home = selectAll('[data-type-hubs] a', await served('/'))
             .map((link) => String(link.properties['href']))
             .filter((href) => href.startsWith('/-/types/'))
-        expect(cards.map((link) => link.properties['href'])).toEqual(home)
+        // The home page groups them by family (issue 199): the same hubs, in another order.
+        expect(cards).toHaveLength(home.length)
+        expect(new Set(cards.map((link) => String(link.properties['href'])))).toEqual(new Set(home))
         expect(
             cards.map((link) => selectAll('span', link).map((span) => textOf(span)))
         ).toContainEqual(['Movies', '2 notes'])

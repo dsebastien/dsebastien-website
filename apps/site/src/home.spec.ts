@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { ListedNote } from './generated-pages.ts'
-import { newestDay, statsLine, topicsOf } from './home.ts'
+import { newestDay, statsLine, topicsOf, type TypeChip, typeFamiliesOf } from './home.ts'
 
 const MAP = {
     name: 'maps-of-content',
@@ -84,5 +84,91 @@ describe('the last update of the stats line (R62)', () => {
         expect(statsLine({ notes: 0, types: 0, tags: 0, lastUpdate: undefined })).toBe(
             '0 notes, 0 note types and 0 tags.'
         )
+    })
+})
+
+describe('the note types of the home page by family (issue 199, R152)', () => {
+    function chip(key: string, label: string, count: number): TypeChip {
+        return { key, label, count, path: `/-/types/${key}` }
+    }
+    const OTHER: TypeChip = { key: 'other', label: 'Other notes', count: 4, path: '/-/other' }
+
+    test('put my own work first, then the families of the badges, and the other notes last', () => {
+        const families = typeFamiliesOf(
+            [
+                chip('movies', 'Movies', 2),
+                chip('persons', 'People', 1),
+                chip('recipes', 'Recipes', 7),
+                chip('permanent-notes', 'Permanent notes', 69),
+                chip('music-works', 'Music works', 1),
+                chip('book-notes', 'Books', 2),
+                chip('own-articles', 'Articles', 3)
+            ],
+            OTHER
+        )
+        expect(families.map((family) => [family.family, family.label])).toEqual([
+            ['work', 'My own work'],
+            ['knowledge', 'Knowledge notes'],
+            ['reading', 'Reading'],
+            ['screen', 'Screen and games'],
+            ['music', 'Music'],
+            ['people', 'People'],
+            ['others', 'Other notes']
+        ])
+    })
+
+    test('put a type of no family and the notes with no type under the other notes', () => {
+        const families = typeFamiliesOf(
+            [chip('folder-notes', 'Folder notes', 3), chip('recipes', 'Recipes', 7)],
+            OTHER
+        )
+        expect(families).toEqual([
+            {
+                family: 'others',
+                label: 'Other notes',
+                total: 14,
+                types: [
+                    chip('recipes', 'Recipes', 7),
+                    OTHER,
+                    chip('folder-notes', 'Folder notes', 3)
+                ]
+            }
+        ])
+    })
+
+    test('order the types of a family by their counts, then by their labels', () => {
+        const [work] = typeFamiliesOf([
+            chip('own-news', 'News', 2),
+            chip('own-books', 'My books', 2),
+            chip('own-articles', 'Articles', 30),
+            chip('own-newsletters', 'Newsletters', 5),
+            chip('own-stories', 'my stories', 2)
+        ])
+        expect(work?.types.map((type) => `${type.label} ${String(type.count)}`)).toEqual([
+            'Articles 30',
+            'Newsletters 5',
+            'My books 2',
+            'my stories 2',
+            'News 2'
+        ])
+    })
+
+    test('count the notes of each family', () => {
+        const families = typeFamiliesOf([
+            chip('permanent-notes', 'Permanent notes', 69),
+            chip('maps-of-content', 'Maps of content', 2),
+            chip('movies', 'Movies', 1)
+        ])
+        expect(families.map((family) => [family.family, family.total])).toEqual([
+            ['knowledge', 71],
+            ['screen', 1]
+        ])
+    })
+
+    test('leave out a family with no public note', () => {
+        expect(typeFamiliesOf([chip('movies', 'Movies', 0)], OTHER).map((f) => f.family)).toEqual([
+            'others'
+        ])
+        expect(typeFamiliesOf([])).toEqual([])
     })
 })
