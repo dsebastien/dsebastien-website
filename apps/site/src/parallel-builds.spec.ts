@@ -8,7 +8,7 @@ import {
     syncLockFolder,
     takeLock
 } from './content-sync-lock.ts'
-import { TEST_CACHE_VARIABLE } from './test-cache.ts'
+import { TEST_CACHE_VARIABLE } from './build-environment.ts'
 import { startSiteBuild } from './test-build.ts'
 
 // Builds of the site that tests start at the same time (`bun run test` runs

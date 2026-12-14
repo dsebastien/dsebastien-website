@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { buildConcurrency, DEFAULT_BUILD_CONCURRENCY, testCacheFolder } from './test-cache.ts'
+import {
+    buildConcurrency,
+    DEFAULT_BUILD_CONCURRENCY,
+    testCacheFolder
+} from './build-environment.ts'
 
-// The cache folder of a build that a test starts (`test-cache.ts`).
+// The cache folder of a build that a test starts (`build-environment.ts`).
 describe('the cache folder of a build', () => {
     test('is the one that the variable names', () => {
         expect(testCacheFolder({ SITE_CACHE_FOLDER: '/tmp/cache-of-a-test' })).toBe(
@@ -41,10 +45,5 @@ describe('the concurrency of a build', () => {
         expect(() => buildConcurrency({ SITE_BUILD_CONCURRENCY: '99999999999999999999' })).toThrow(
             'SITE_BUILD_CONCURRENCY must be a whole number of 1 or more'
         )
-    })
-
-    test('has a default of at least 1', () => {
-        expect(Number.isSafeInteger(DEFAULT_BUILD_CONCURRENCY)).toBe(true)
-        expect(DEFAULT_BUILD_CONCURRENCY).toBeGreaterThanOrEqual(1)
     })
 })

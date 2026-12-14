@@ -16,7 +16,7 @@ import { plan, publish, status, takedown, unpublish } from '../../plugin/src/pub
 import { startServer, type Server } from '../server/serve.ts'
 import { createSearch, type Search } from './search/engine.ts'
 import { SITE_CHECKS_MODE } from './site-checks.ts'
-import { testCacheFolder } from './test-cache.ts'
+import { testCacheFolder } from './build-environment.ts'
 import { pagefindEngine } from './search/full-text.ts'
 import { partFileName, type TitleRow } from './search/titles.ts'
 import { startSiteBuild } from './test-build.ts'

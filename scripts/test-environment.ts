@@ -31,7 +31,7 @@ process.env['LINK_PREVIEWS'] = ''
 // site resolve), so that two builds never share the data store or the
 // dependencies of Vite. The runner
 // removes the folder after the run. A value that is already set stays. The
-// name is TEST_CACHE_VARIABLE of `apps/site/src/test-cache.ts`, which this
+// name is TEST_CACHE_VARIABLE of `apps/site/src/build-environment.ts`, which this
 // preload does not import: a test there checks that both say the same.
 process.env['SITE_CACHE_FOLDER'] ??= fileURLToPath(
     new URL(`../apps/site/node_modules/.astro-${String(process.pid)}`, import.meta.url)

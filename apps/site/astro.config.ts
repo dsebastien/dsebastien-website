@@ -13,10 +13,10 @@ import { searchIndex } from './src/search/search-index.ts'
 import { selfContainedPages } from './src/self-contained.ts'
 import { siteChecks } from './src/site-checks.ts'
 import { contentSyncLock, syncLockFolder } from './src/content-sync-lock.ts'
-import { buildConcurrency, testCacheFolder } from './src/test-cache.ts'
+import { buildConcurrency, testCacheFolder } from './src/build-environment.ts'
 
 // A build that a test starts has a cache folder of its own; a build of real
-// notes has the default cache of Astro (`src/test-cache.ts`).
+// notes has the default cache of Astro (`src/build-environment.ts`).
 const cacheFolder = testCacheFolder()
 
 export default defineConfig({

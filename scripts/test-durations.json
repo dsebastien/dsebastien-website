@@ -306,7 +306,7 @@
     "apps/site/src/graph/highlight.spec.ts": 5,
     "apps/site/src/graph/neighbors.spec.ts": 5,
     "packages/testing/src/json-canvas.spec.ts": 5,
-    "apps/site/src/test-cache.spec.ts": 4,
+    "apps/site/src/build-environment.spec.ts": 4,
     "apps/site/src/sheet-mode.spec.ts": 3
   }
 }
