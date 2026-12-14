@@ -1348,7 +1348,9 @@ describe('the security headers', () => {
     test('give a page, a 404 page and a 410 page the policy of the release', async () => {
         for (const path of ['/Welcome', '/No-such-note', '/10+Garden/Rain+barrel']) {
             const response = await get(path, {}, withPolicy)
-            expect(response.headers.get('content-security-policy')).toBe(`${POLICY}; report-to csp`)
+            expect(response.headers.get('content-security-policy')).toBe(
+                `${POLICY}; report-uri /-/csp-report; report-to csp`
+            )
         }
     })
 
@@ -1369,7 +1371,9 @@ describe('the security headers', () => {
         for (const origin of ['https://notes.example', 'https://preview.notes.example']) {
             const page = await siteHandler(release(withPolicy))(new Request(`${origin}/Welcome`))
             expect(page.headers.get('reporting-endpoints')).toBe('csp="/-/csp-report"')
-            expect(page.headers.get('content-security-policy')).toEndWith('; report-to csp')
+            expect(page.headers.get('content-security-policy')).toEndWith(
+                '; report-uri /-/csp-report; report-to csp'
+            )
         }
         for (const [name, answer] of pages) {
             const response = await answer()
@@ -1378,7 +1382,11 @@ describe('the security headers', () => {
                 'csp="/-/csp-report"'
             ])
             const policy = response.headers.get('content-security-policy') ?? ''
-            expect([name, policy.split('; ').at(-1)]).toEqual([name, 'report-to csp'])
+            // Firefox reads `report-uri`, which a browser with `report-to` leaves aside.
+            expect([name, policy.split('; ').slice(-2)]).toEqual([
+                name,
+                ['report-uri /-/csp-report', 'report-to csp']
+            ])
         }
     })
 

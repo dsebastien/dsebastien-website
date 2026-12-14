@@ -54,9 +54,18 @@ export interface DeployTarget {
      * proxy. Without them, the site of the target has no analytics.
      */
     readonly analytics?: AnalyticsSettings
+    /**
+     * The site id of production in the analytics, for the events of the
+     * reports of the policy (issue 210): a preview target names it, since its
+     * pages have no analytics. Without it, the site id of `analytics`.
+     */
+    readonly reportSiteId?: string
 }
 
-const CHECKS: Record<Exclude<keyof DeployTarget, 'analytics'>, (value: unknown) => boolean> = {
+const CHECKS: Record<
+    Exclude<keyof DeployTarget, 'analytics' | 'reportSiteId'>,
+    (value: unknown) => boolean
+> = {
     accountId: (value) => typeof value === 'string' && /^[0-9a-f]{32}$/u.test(value),
     worker: (value) =>
         typeof value === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(value),
@@ -74,7 +83,7 @@ export function targetFrom(value: unknown): DeployTarget {
     }
     const fields: Record<string, unknown> = { ...value }
     for (const key of Object.keys(fields)) {
-        if (!Object.hasOwn(CHECKS, key) && key !== 'analytics') {
+        if (!Object.hasOwn(CHECKS, key) && key !== 'analytics' && key !== 'reportSiteId') {
             throw new Error(`the target of a deployment has an unknown field: ${key}`)
         }
     }
@@ -82,6 +91,13 @@ export function targetFrom(value: unknown): DeployTarget {
         if (!check(fields[key])) {
             throw new Error(`the target of a deployment has a wrong or missing ${key}`)
         }
+    }
+    const reportSiteId = fields['reportSiteId']
+    if (
+        reportSiteId !== undefined &&
+        (typeof reportSiteId !== 'string' || !HOST_NAME.test(reportSiteId))
+    ) {
+        throw new Error('the target of a deployment has a wrong reportSiteId')
     }
     return {
         accountId: String(fields['accountId']),
@@ -92,7 +108,8 @@ export function targetFrom(value: unknown): DeployTarget {
         noindex: fields['noindex'] === true,
         ...(Object.hasOwn(fields, 'analytics')
             ? { analytics: analyticsFrom(fields['analytics']) }
-            : {})
+            : {}),
+        ...(typeof reportSiteId === 'string' ? { reportSiteId } : {})
     }
 }
 
@@ -133,13 +150,13 @@ export interface WorkerConfiguration {
         { readonly binding: 'ATTACHMENTS'; readonly bucket_name: string }
     ]
     /**
-     * `SITE_ANALYTICS`: the analytics settings of the target as JSON, for the
-     * events of the reports of the policy (issue 210); absent without them.
+     * `CSP_REPORT_SITE_ID`: the site id of the events of the reports of the
+     * policy (issue 210); absent when the target names none.
      */
     readonly vars: {
         readonly NOINDEX: 'true' | 'false'
         readonly MAP_PARTS?: string
-        readonly SITE_ANALYTICS?: string
+        readonly CSP_REPORT_SITE_ID?: string
     }
     /** The rate limit of the search endpoint for agents (issue 218): the binding `SEARCH_LIMITER`. */
     readonly ratelimits: readonly [
@@ -149,8 +166,22 @@ export interface WorkerConfiguration {
             readonly simple: { readonly limit: number; readonly period: 10 | 60 }
         }
     ]
+    /** The Durable Object of the daily cap of the reports of the policy (issue 210). */
+    readonly durable_objects: {
+        readonly bindings: readonly [
+            { readonly name: typeof CAP_BINDING; readonly class_name: typeof CAP_CLASS }
+        ]
+    }
+    /** The migration that makes the class of the cap, with SQLite storage. */
+    readonly migrations: readonly [
+        { readonly tag: string; readonly new_sqlite_classes: readonly [typeof CAP_CLASS] }
+    ]
     readonly observability: { readonly enabled: true }
 }
+
+/** The binding and the class of the Durable Object of the cap of the reports (issue 210). */
+const CAP_BINDING = 'CSP_REPORT_CAP'
+const CAP_CLASS = 'CspReportCap'
 
 /**
  * The namespace of the rate limit of a Worker: a positive integer that the
@@ -186,6 +217,7 @@ export function workerConfiguration(
     paths: { readonly main: string; readonly dist: string },
     mapParts?: number
 ): WorkerConfiguration {
+    const reportSiteId = reportSiteIdOf(target)
     return {
         name: target.worker,
         account_id: target.accountId,
@@ -212,9 +244,7 @@ export function workerConfiguration(
         vars: {
             NOINDEX: target.noindex ? 'true' : 'false',
             ...(mapParts === undefined ? {} : { MAP_PARTS: String(mapParts) }),
-            ...(target.analytics === undefined
-                ? {}
-                : { SITE_ANALYTICS: JSON.stringify(target.analytics) })
+            ...(reportSiteId === undefined ? {} : { CSP_REPORT_SITE_ID: reportSiteId })
         },
         ratelimits: [
             {
@@ -223,8 +253,17 @@ export function workerConfiguration(
                 simple: AGENT_SEARCH_RATE
             }
         ],
+        // The names are in the code: a deployment needs no step in the
+        // dashboard, and the host applies a migration tag only once.
+        durable_objects: { bindings: [{ name: CAP_BINDING, class_name: CAP_CLASS }] },
+        migrations: [{ tag: 'csp-report-cap-1', new_sqlite_classes: [CAP_CLASS] }],
         observability: { enabled: true }
     }
+}
+
+/** The site id of the events of the reports of a target: its own, or the one of its analytics. */
+function reportSiteIdOf(target: DeployTarget): string | undefined {
+    return target.reportSiteId ?? target.analytics?.siteId
 }
 
 /**

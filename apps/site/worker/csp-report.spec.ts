@@ -1,9 +1,18 @@
+import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
+import { CSP_REPORT_PATH } from '@dsebastien-website/resolver'
 import {
-    CSP_REPORT_PATH,
+    CAP_INSTANCE,
+    CspReportCap,
     CSP_VIOLATION_EVENT,
     cspReport,
+    DAILY_EVENT_CAP,
+    dailyCap,
+    NEUTRAL_ADDRESS,
+    PLAUSIBLE_EVENTS_API,
     REPORT_BODY_LIMIT,
+    type CapNamespace,
+    type CapState,
     type CspReportSettings,
     type ViolationCap
 } from './csp-report.ts'
@@ -15,7 +24,7 @@ import {
 // answer and under a cap. These tests give it a fake fetch: no network.
 
 const ORIGIN = 'https://notes.example'
-const ANALYTICS = { siteId: 'notes.example', event: 'https://proxy.example/api/event' }
+const SITE_ID = 'notes.example'
 
 /** A cap that allows a count of events, then refuses. */
 function cap(allowed: number): ViolationCap & { taken: number } {
@@ -47,7 +56,7 @@ async function post(
     const { method = 'POST', ...rest } = overrides
     const settings: CspReportSettings = {
         host: 'production',
-        analytics: ANALYTICS,
+        siteId: SITE_ID,
         cap: cap(100),
         fetch: (request) => {
             events.push(request)
@@ -117,7 +126,7 @@ describe('the endpoint of the reports', () => {
         expect(await eventBody(events[0])).toEqual({
             name: CSP_VIOLATION_EVENT,
             url: `${ORIGIN}/Garden/Compost`,
-            domain: 'notes.example',
+            domain: SITE_ID,
             props: {
                 directive: 'script-src-elem',
                 blocked: 'https://cdn.example/lib.js',
@@ -143,7 +152,7 @@ describe('the endpoint of the reports', () => {
         })
     })
 
-    test('sends to the events address of the analytics, with no header of the reader', async () => {
+    test('posts to the events API of Plausible with a neutral address, never the reader', async () => {
         const { events } = await post(reports({}), {
             'content-type': 'application/reports+json',
             'user-agent': 'Mozilla/5.0 (Reader Browser 1.0)',
@@ -155,11 +164,16 @@ describe('the endpoint of the reports', () => {
         })
         const [event] = events
         expect(event?.method).toBe('POST')
-        expect(event?.url).toBe(ANALYTICS.event)
+        expect(event?.url).toBe('https://plausible.io/api/event')
+        expect(PLAUSIBLE_EVENTS_API).toBe('https://plausible.io/api/event')
         expect(event?.headers.get('content-type')).toBe('application/json')
         const names = [...(event?.headers.keys() ?? [])].sort()
-        expect(names).toEqual(['content-type', 'user-agent'])
+        expect(names).toEqual(['cf-connecting-ip', 'content-type', 'user-agent', 'x-forwarded-for'])
         expect(event?.headers.get('user-agent')).not.toContain('Reader')
+        // Without an address, Plausible reads the one of the Worker, a data centre, and drops it.
+        expect(event?.headers.get('x-forwarded-for')).toBe(NEUTRAL_ADDRESS)
+        expect(event?.headers.get('cf-connecting-ip')).toBe(NEUTRAL_ADDRESS)
+        expect(NEUTRAL_ADDRESS).not.toContain('203.0.113.7')
     })
 
     test('names the preview host on a preview', async () => {
@@ -235,7 +249,7 @@ describe('the endpoint of the reports', () => {
         expect(sent).toEqual({
             name: CSP_VIOLATION_EVENT,
             url: `${ORIGIN}/Garden/Compost`,
-            domain: 'notes.example',
+            domain: SITE_ID,
             props: {
                 directive: 'script-src-elem',
                 blocked: 'https://cdn.example/a.js',
@@ -304,6 +318,16 @@ describe('the endpoint of the reports', () => {
                 reports({ effectiveDirective: 'script-src <b>' })
             ],
             ['no page', 'application/reports+json', reports({ documentURL: 'not an address' })],
+            [
+                'a page of another site',
+                'application/reports+json',
+                reports({ documentURL: 'https://other.example/Garden/Compost' })
+            ],
+            [
+                'a page of another site, older form',
+                'application/csp-report',
+                legacy({ 'document-uri': 'https://other.example/Garden/Compost' })
+            ],
             ['an old form with no report', 'application/csp-report', '{"other": {}}'],
             ['an old form as text', 'application/csp-report', '"csp-report"']
         ]
@@ -326,11 +350,11 @@ describe('the endpoint of the reports', () => {
         expect(over.events).toEqual([])
     })
 
-    test('sends nothing without a cap or without the analytics, and still answers 204', async () => {
+    test('sends nothing without a cap or without a site id, and still answers 204', async () => {
         const noCap = await post(reports({}), undefined, { cap: undefined })
         expect(noCap.response.status).toBe(204)
         expect(noCap.events).toEqual([])
-        const none = await post(reports({}), undefined, { analytics: undefined })
+        const none = await post(reports({}), undefined, { siteId: undefined })
         expect(none.response.status).toBe(204)
         expect(none.events).toEqual([])
     })
@@ -347,7 +371,7 @@ describe('the endpoint of the reports', () => {
             }),
             {
                 host: 'production',
-                analytics: ANALYTICS,
+                siteId: SITE_ID,
                 cap: cap(100),
                 fetch: () =>
                     new Promise<Response>((_resolve, reject) => {
@@ -368,6 +392,17 @@ describe('the endpoint of the reports', () => {
         expect(reported).toHaveLength(1)
     })
 
+    test('logs an event that Plausible dropped, and still answers 204', async () => {
+        const { response, reported } = await post(reports({}), undefined, {
+            fetch: () =>
+                Promise.resolve(
+                    new Response(null, { status: 202, headers: { 'x-plausible-dropped': '1' } })
+                )
+        })
+        expect(response.status).toBe(204)
+        expect(String(reported[0])).toContain('dropped')
+    })
+
     test('sends at most ten events for one request', async () => {
         const many = reports(
             ...Array.from({ length: 12 }, (_, index) => ({
@@ -377,5 +412,115 @@ describe('the endpoint of the reports', () => {
         const { response, events } = await post(many)
         expect(response.status).toBe(204)
         expect(events).toHaveLength(10)
+    })
+})
+
+/** The storage of a Durable Object on SQLite in memory: the real SQL, as the host runs it. */
+function sqliteState(): CapState & { rows: () => unknown[] } {
+    const database = new Database(':memory:')
+    return {
+        storage: {
+            sql: {
+                exec: (query, ...bindings) => {
+                    const rows = database.query(query).all(...bindings) as Record<string, unknown>[]
+                    return { toArray: () => rows }
+                }
+            }
+        },
+        rows: () => database.query('SELECT day, count FROM days ORDER BY day').all()
+    }
+}
+
+/** A namespace of Durable Objects with one instance per name, on SQLite in memory. */
+function capNamespace(): CapNamespace & { names: string[]; state: ReturnType<typeof sqliteState> } {
+    const state = sqliteState()
+    const instance = new CspReportCap(state)
+    const names: string[] = []
+    return {
+        names,
+        state,
+        idFromName: (name) => {
+            names.push(name)
+            return name
+        },
+        get: () => ({ fetch: (request) => Promise.resolve(instance.fetch(request)) })
+    }
+}
+
+describe('the cap of the events (a Durable Object)', () => {
+    test('allows about 100 events a day, counted exactly, then refuses until the next UTC day', async () => {
+        expect(DAILY_EVENT_CAP).toBe(100)
+        const namespace = capNamespace()
+        let time = Date.parse('2026-12-14T23:00:00Z')
+        const limit = dailyCap(namespace, () => time)
+        const answers: boolean[] = []
+        for (let index = 0; index < DAILY_EVENT_CAP + 1; index += 1) {
+            answers.push(await limit.take())
+        }
+        expect(answers.filter(Boolean)).toHaveLength(DAILY_EVENT_CAP)
+        expect(answers.at(-1)).toBe(false)
+        time = Date.parse('2026-12-15T00:00:01Z')
+        expect(await limit.take()).toBe(true)
+        // One global instance, by a fixed name; the days before are dropped.
+        expect(new Set(namespace.names)).toEqual(new Set([CAP_INSTANCE]))
+        expect(namespace.state.rows()).toEqual([{ day: '2026-12-15', count: 1 }])
+    })
+
+    test('shares its count between the isolates', async () => {
+        const namespace = capNamespace()
+        const time = (): number => Date.parse('2026-12-14T10:00:00Z')
+        const first = dailyCap(namespace, time)
+        const second = dailyCap(namespace, time)
+        for (let index = 0; index < DAILY_EVENT_CAP; index += 1) {
+            expect(await (index % 2 === 0 ? first : second).take()).toBe(true)
+        }
+        expect(await first.take()).toBe(false)
+        expect(await second.take()).toBe(false)
+    })
+
+    test('asks the instance no more once it refused, until the next day', async () => {
+        const namespace = capNamespace()
+        let asked = 0
+        const counting: CapNamespace = {
+            idFromName: (name) => namespace.idFromName(name),
+            get: (id) => ({
+                fetch: (request) => {
+                    asked += 1
+                    return namespace.get(id).fetch(request)
+                }
+            })
+        }
+        let time = Date.parse('2026-12-14T10:00:00Z')
+        const limit = dailyCap(counting, () => time)
+        for (let index = 0; index < DAILY_EVENT_CAP + 5; index += 1) await limit.take()
+        expect(asked).toBe(DAILY_EVENT_CAP + 1)
+        time = Date.parse('2026-12-15T10:00:00Z')
+        expect(await limit.take()).toBe(true)
+        expect(asked).toBe(DAILY_EVENT_CAP + 2)
+    })
+
+    test('refuses when the instance fails or answers something else', async () => {
+        const failing: CapNamespace = {
+            idFromName: (name) => name,
+            get: () => ({ fetch: () => Promise.reject(new Error('the object is gone')) })
+        }
+        const failure = await dailyCap(failing, () => 0)
+            .take()
+            .catch((error: unknown) => error)
+        expect(String(failure)).toContain('the object is gone')
+        const odd: CapNamespace = {
+            idFromName: (name) => name,
+            get: () => ({ fetch: () => Promise.resolve(new Response(null, { status: 500 })) })
+        }
+        expect(await dailyCap(odd, () => 0).take()).toBe(false)
+    })
+
+    test('refuses a request of the instance without a valid day', () => {
+        const instance = new CspReportCap(sqliteState())
+        for (const day of ['', '2026-12', 'today', "2026-12-14' OR 1=1"]) {
+            const url = `https://cap.invalid/take?day=${encodeURIComponent(day)}`
+            const response = instance.fetch(new Request(url, { method: 'POST' }))
+            expect([day, response.status]).toEqual([day, 400])
+        }
     })
 })

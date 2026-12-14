@@ -53,6 +53,14 @@ describe('the target of a deployment', () => {
         expect(targetFrom(PREVIEW)).toEqual(PREVIEW)
     })
 
+    test('reads the site id of the reports of the policy (issue 210), a host name', () => {
+        const target = { ...PREVIEW, reportSiteId: 'notes.example' }
+        expect(targetFrom(target)).toEqual(target)
+        expect(() => targetFrom({ ...PREVIEW, reportSiteId: 'https://notes.example/' })).toThrow(
+            'reportSiteId'
+        )
+    })
+
     test.each([
         ['accountId', 'not an account'],
         ['worker', 'Notes Preview'],
@@ -155,14 +163,31 @@ describe('the configuration of the Worker', () => {
         })
     })
 
-    // Issue 210: the endpoint of the reports of the policy sends its events to the site
-    // of the target in the analytics; a target without analytics gives it none.
-    test('gives the Worker the analytics settings of its target, and none without them', () => {
+    // Issue 210: the endpoint of the reports of the policy sends its events to the site id of
+    // production, also from the preview host, whose pages have no analytics.
+    test('gives the Worker the site id of the reports, apart from the analytics of the build', () => {
         expect(workerConfiguration({ ...PREVIEW, analytics: ANALYTICS }, PATHS).vars).toEqual({
             NOINDEX: 'true',
-            SITE_ANALYTICS: JSON.stringify(ANALYTICS)
+            CSP_REPORT_SITE_ID: ANALYTICS.siteId
+        })
+        const preview = { ...PREVIEW, reportSiteId: 'notes.example' }
+        expect(workerConfiguration(preview, PATHS).vars).toEqual({
+            NOINDEX: 'true',
+            CSP_REPORT_SITE_ID: 'notes.example'
         })
         expect(workerConfiguration(PREVIEW, PATHS).vars).toEqual({ NOINDEX: 'true' })
+    })
+
+    test('declares the Durable Object of the cap of the reports and its migration on every target', () => {
+        for (const target of [PREVIEW, { ...PREVIEW, noindex: false, analytics: ANALYTICS }]) {
+            const configuration = workerConfiguration(target, PATHS)
+            expect(configuration.durable_objects).toEqual({
+                bindings: [{ name: 'CSP_REPORT_CAP', class_name: 'CspReportCap' }]
+            })
+            expect(configuration.migrations).toEqual([
+                { tag: 'csp-report-cap-1', new_sqlite_classes: ['CspReportCap'] }
+            ])
+        }
     })
 
     // A custom domain lets wrangler replace a DNS record of the zone without a question

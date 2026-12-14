@@ -15,8 +15,7 @@ import {
 import {
     FILE_POLICY,
     FRAME_ONLY_POLICY,
-    REPORTING_ENDPOINTS,
-    reportedPolicy,
+    reportedPageHeaders,
     SCRIPTLESS_PAGE_POLICY,
     secured,
     WORKER_POLICY
@@ -488,8 +487,7 @@ function serverError(
               status: 500,
               headers: {
                   'content-type': HTML,
-                  'content-security-policy': reportedPolicy(SCRIPTLESS_PAGE_POLICY),
-                  ...REPORTING_ENDPOINTS,
+                  ...reportedPageHeaders(SCRIPTLESS_PAGE_POLICY),
                   ...ERROR_HEADERS
               }
           })
@@ -686,12 +684,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
             // runs nothing (SEC-01).
             const policy =
                 type === HTML
-                    ? {
-                          'content-security-policy': reportedPolicy(
-                              release.pagePolicy ?? FRAME_ONLY_POLICY
-                          ),
-                          ...REPORTING_ENDPOINTS
-                      }
+                    ? reportedPageHeaders(release.pagePolicy ?? FRAME_ONLY_POLICY)
                     : { 'content-security-policy': FILE_POLICY }
             return file === undefined
                 ? undefined

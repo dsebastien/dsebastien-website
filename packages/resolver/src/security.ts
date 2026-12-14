@@ -70,17 +70,17 @@ export const CSP_REPORT_PATH = '/-/csp-report'
 const REPORT_GROUP = 'csp'
 
 /**
- * The header that names the endpoint of the reports. A relative address is
- * read against the address of the page (the Reporting API), so it needs no
- * host name.
+ * The headers of the policy of a page, with the endpoint of its reports
+ * (issue 210): `report-to` for the browsers of the Reporting API, with the
+ * `Reporting-Endpoints` header, and `report-uri` for the others (Firefox),
+ * which a browser with `report-to` leaves aside. A relative address is read
+ * against the address of the page, so it needs no host name.
  */
-export const REPORTING_ENDPOINTS: Readonly<Record<string, string>> = {
-    'reporting-endpoints': `${REPORT_GROUP}="${CSP_REPORT_PATH}"`
-}
-
-/** The policy of a page with the endpoint of its reports (issue 210). */
-export function reportedPolicy(policy: string): string {
-    return `${policy}; report-to ${REPORT_GROUP}`
+export function reportedPageHeaders(policy: string): Record<string, string> {
+    return {
+        'content-security-policy': `${policy}; report-uri ${CSP_REPORT_PATH}; report-to ${REPORT_GROUP}`,
+        'reporting-endpoints': `${REPORT_GROUP}="${CSP_REPORT_PATH}"`
+    }
 }
 
 /** The policy of a text of the site that is not a page: it runs and loads nothing. */

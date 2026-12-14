@@ -1,5 +1,6 @@
 import {
     ASSET_FOLDERS,
+    CSP_REPORT_PATH,
     failureResponse,
     MAP_HEAD_FILE,
     mapHeadFrom,
@@ -16,16 +17,14 @@ import {
     type MapPart,
     type StoredFile
 } from '@dsebastien-website/resolver'
-import {
-    ANALYTICS_VARIABLE,
-    analyticsOfEnvironment,
-    type AnalyticsSettings
-} from '../src/analytics/analytics.ts'
+import { HOST_NAME } from '../src/host-name.ts'
 import { agentSearch, isAgentSearchPath, type RateLimiter } from './agent-search.ts'
-import { CSP_REPORT_PATH, cspReport } from './csp-report.ts'
+import { cspReport, dailyCap, type CapNamespace, type ViolationCap } from './csp-report.ts'
 import { markedNewInstance, NEW_INSTANCE_TIMING } from './instance.ts'
 
 export { NEW_INSTANCE_TIMING }
+/** The class of the Durable Object of the cap of the reports: the host finds it in the exports. */
+export { CspReportCap } from './csp-report.ts'
 
 // The Worker of the host (HOST-01 and HOST-03 of the spec, issue 21): it
 // serves a release through the resolver at the edge. It is an adapter of the
@@ -90,11 +89,14 @@ export interface Environment {
      */
     readonly SEARCH_LIMITER?: RateLimiter
     /**
-     * The analytics settings of the target, as JSON (`SITE_ANALYTICS`, AN-01):
-     * the endpoint of the reports of the policy (issue 210) sends its events
-     * to that site. The deployment sets it; without it, nothing is sent.
+     * The site id of production in the analytics: the endpoint of the reports
+     * of the policy (issue 210) sends its events to it, also from the preview
+     * host. The deployment sets it, apart from the analytics of the build, so
+     * the pages of the preview get no tracking script. Without it, nothing is sent.
      */
-    readonly SITE_ANALYTICS?: string
+    readonly CSP_REPORT_SITE_ID?: string
+    /** The Durable Object of the daily cap of those events. Without it, nothing is sent. */
+    readonly CSP_REPORT_CAP?: CapNamespace
 }
 
 /** An answer with the header that keeps it out of the search engines. */
@@ -564,14 +566,26 @@ export function createWorker(options: WorkerOptions = {}): {
             }
         })
     const send = options.fetch ?? ((request: Request): Promise<Response> => fetch(request))
-    /** The analytics settings of the target, or `undefined` when it has none or a wrong value. */
-    function analyticsOf(env: Environment): AnalyticsSettings | undefined {
-        try {
-            return analyticsOfEnvironment({ [ANALYTICS_VARIABLE]: env.SITE_ANALYTICS })
-        } catch (error) {
-            report(error)
-            return undefined
+    /** The cap of the reports of this isolate, made at the first report. */
+    let cap: ViolationCap | undefined
+    /** The answer of the endpoint of the reports of the policy (issue 210). */
+    function reportAnswer(
+        request: Request,
+        env: Environment,
+        context: RequestContext | undefined
+    ): Promise<Response> {
+        const siteId = env.CSP_REPORT_SITE_ID
+        if (env.CSP_REPORT_CAP !== undefined) {
+            cap ??= dailyCap(env.CSP_REPORT_CAP, now)
         }
+        return cspReport(request, {
+            host: env.NOINDEX === 'true' ? 'preview' : 'production',
+            siteId: siteId !== undefined && HOST_NAME.test(siteId) ? siteId : undefined,
+            cap: env.CSP_REPORT_CAP === undefined ? undefined : cap,
+            fetch: send,
+            waitUntil: (promise) => context?.waitUntil(promise),
+            report
+        })
     }
     let opened: SharedRead | undefined
     let failedAt: number | undefined
@@ -688,19 +702,14 @@ export function createWorker(options: WorkerOptions = {}): {
             const path = new URL(request.url).pathname
             // The search for agents needs the title index only, and the
             // endpoint of the reports of the policy nothing of the release.
-            // It has no cap of its events yet, so it sends none (issue 210).
-            let response = isAgentSearchPath(path)
-                ? await agentSearch(request, env, report)
-                : path === CSP_REPORT_PATH
-                  ? await cspReport(request, {
-                        host: env.NOINDEX === 'true' ? 'preview' : 'production',
-                        analytics: analyticsOf(env),
-                        cap: undefined,
-                        fetch: send,
-                        waitUntil: (promise) => context?.waitUntil(promise),
-                        report
-                    })
-                  : await answer(request, env, context)
+            let response: Response
+            if (isAgentSearchPath(path)) {
+                response = await agentSearch(request, env, report)
+            } else if (path === CSP_REPORT_PATH) {
+                response = await reportAnswer(request, env, context)
+            } else {
+                response = await answer(request, env, context)
+            }
             if (!answered) {
                 answered = true
                 response = markedNewInstance(response)

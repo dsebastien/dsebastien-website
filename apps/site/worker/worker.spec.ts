@@ -357,60 +357,113 @@ describe('the Worker', () => {
         expect(site.reported).toEqual([])
     })
 
-    // Issue 210: the endpoint of the reports needs no release, and sends
-    // nothing while the Worker has no cap of the events.
-    test('answers a report of the policy at once, without the release, and sends nothing without a cap', async () => {
-        const sent: Request[] = []
-        const kept: Promise<unknown>[] = []
-        const reported: unknown[] = []
-        const worker = createWorker({
-            report: (error) => reported.push(error),
-            fetch: (request) => {
-                sent.push(request)
-                return Promise.resolve(new Response(null, { status: 202 }))
+    // Issue 210: the endpoint of the reports needs no release; it sends its events through the
+    // cap of the Durable Object, with the site id of its own variable, also on a preview host.
+    describe('the endpoint of the reports of the policy', () => {
+        const VIOLATION = JSON.stringify([
+            {
+                type: 'csp-violation',
+                body: {
+                    documentURL: `${ORIGIN}/Welcome`,
+                    blockedURL: 'eval',
+                    effectiveDirective: 'script-src'
+                }
             }
-        })
-        const files = staticFiles(SITE, {})
-        const env: Environment = {
-            ASSETS: files,
-            NOINDEX: 'true',
-            SITE_ANALYTICS: JSON.stringify({
-                siteId: 'notes.example',
-                script: 'https://proxy.example/js/script.manual.js',
-                event: 'https://proxy.example/api/event'
+        ])
+
+        function reportHost(variables: Partial<Environment>): {
+            report: (method: string, body?: string) => Promise<Response>
+            sent: Request[]
+            asked: string[]
+            capCalls: string[]
+            settle: () => Promise<unknown>
+            reported: unknown[]
+        } {
+            const sent: Request[] = []
+            const kept: Promise<unknown>[] = []
+            const reported: unknown[] = []
+            const capCalls: string[] = []
+            const worker = createWorker({
+                report: (error) => reported.push(error),
+                now: () => Date.parse('2026-12-14T10:00:00Z'),
+                fetch: (request) => {
+                    sent.push(request)
+                    return Promise.resolve(new Response(null, { status: 202 }))
+                }
+            })
+            const files = staticFiles(SITE, {})
+            const env: Environment = { ASSETS: files, ...variables }
+            const context = { waitUntil: (promise: Promise<unknown>) => kept.push(promise) }
+            return {
+                sent,
+                asked: files.asked,
+                capCalls,
+                reported,
+                settle: () => Promise.all(kept),
+                report: (method, body) =>
+                    worker.fetch(
+                        new Request(`${ORIGIN}/-/csp-report`, {
+                            method,
+                            headers: { 'content-type': 'application/reports+json' },
+                            ...(body === undefined ? {} : { body })
+                        }),
+                        env,
+                        context
+                    )
+            }
+        }
+
+        let calls: string[] = []
+        const cap: NonNullable<Environment['CSP_REPORT_CAP']> = {
+            idFromName: (name) => name,
+            get: () => ({
+                fetch: (request) => {
+                    calls.push(request.url)
+                    return Promise.resolve(new Response(null, { status: 204 }))
+                }
             })
         }
-        const context = { waitUntil: (promise: Promise<unknown>) => kept.push(promise) }
-        const report = (method: string, body?: string): Promise<Response> =>
-            worker.fetch(
-                new Request(`${ORIGIN}/-/csp-report`, {
-                    method,
-                    headers: { 'content-type': 'application/reports+json' },
-                    ...(body === undefined ? {} : { body })
-                }),
-                env,
-                context
-            )
-        const response = await report(
-            'POST',
-            JSON.stringify([
-                {
-                    type: 'csp-violation',
-                    body: {
-                        documentURL: `${ORIGIN}/Welcome`,
-                        blockedURL: 'eval',
-                        effectiveDirective: 'script-src'
-                    }
-                }
+        test('answers at once without the release, and sends the event under the cap', async () => {
+            calls = []
+            const site = reportHost({
+                NOINDEX: 'true',
+                CSP_REPORT_CAP: cap,
+                CSP_REPORT_SITE_ID: 'notes.example'
+            })
+            const response = await site.report('POST', VIOLATION)
+            expect(response.status).toBe(204)
+            expect(response.headers.get('x-robots-tag')).toBe('noindex')
+            expect((await site.report('GET')).status).toBe(405)
+            await site.settle()
+            expect(site.asked).toEqual([])
+            expect(calls).toEqual(['https://cap.invalid/take?day=2026-12-14'])
+            expect(site.sent.map((request) => request.url)).toEqual([
+                'https://plausible.io/api/event'
             ])
-        )
-        expect(response.status).toBe(204)
-        expect(response.headers.get('x-robots-tag')).toBe('noindex')
-        expect((await report('GET')).status).toBe(405)
-        await Promise.all(kept)
-        expect(files.asked).toEqual([])
-        expect(sent).toEqual([])
-        expect(reported).toEqual([])
+            expect(await site.sent[0]?.json()).toMatchObject({
+                domain: 'notes.example',
+                props: { host: 'preview', page: '/Welcome' }
+            })
+            expect(site.reported).toEqual([])
+        })
+
+        test('sends nothing without the cap or without a valid site id', async () => {
+            for (const variables of [
+                { CSP_REPORT_SITE_ID: 'notes.example' },
+                { CSP_REPORT_CAP: cap },
+                { CSP_REPORT_CAP: cap, CSP_REPORT_SITE_ID: 'Not a host' }
+            ]) {
+                const site = reportHost(variables)
+                expect((await site.report('POST', VIOLATION)).status).toBe(204)
+                await site.settle()
+                expect(site.sent).toEqual([])
+            }
+        })
+
+        test('exports the class of the cap for the host', async () => {
+            const module = await import('./worker.ts')
+            expect(module.CspReportCap.name).toBe('CspReportCap')
+        })
     })
 
     // IDX-26, issue 30: the preview host is never indexed.
@@ -481,7 +534,9 @@ describe('the Worker', () => {
     test('gives a page the policy of its release, read one time (SEC-01)', async () => {
         const site = host()
         const page = await site.get('/Welcome')
-        expect(page.headers.get('content-security-policy')).toBe(`${POLICY}; report-to csp`)
+        expect(page.headers.get('content-security-policy')).toBe(
+            `${POLICY}; report-uri /-/csp-report; report-to csp`
+        )
         expect(page.headers.get('reporting-endpoints')).toBe('csp="/-/csp-report"')
         expect(page.headers.get('x-content-type-options')).toBe('nosniff')
         await site.get('/Welcome')
@@ -493,7 +548,7 @@ describe('the Worker', () => {
         const page = await host(older).get('/Welcome')
         expect(page.status).toBe(200)
         expect(page.headers.get('content-security-policy')).toBe(
-            "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; report-to csp"
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; report-uri /-/csp-report; report-to csp"
         )
     })
 
