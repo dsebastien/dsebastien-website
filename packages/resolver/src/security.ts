@@ -58,6 +58,31 @@ export const SCRIPTLESS_PAGE_POLICY =
  */
 export const WORKER_POLICY = "default-src 'self'"
 
+/**
+ * The endpoint of the site that takes the reports of the browsers when a
+ * page breaks its policy (issue 210): the Worker of the host answers it, on
+ * the site's own origin, so the same path serves the production host and
+ * the preview host.
+ */
+export const CSP_REPORT_PATH = '/-/csp-report'
+
+/** The name of the endpoint of the reports in the policy of a page and in `Reporting-Endpoints`. */
+const REPORT_GROUP = 'csp'
+
+/**
+ * The header that names the endpoint of the reports. A relative address is
+ * read against the address of the page (the Reporting API), so it needs no
+ * host name.
+ */
+export const REPORTING_ENDPOINTS: Readonly<Record<string, string>> = {
+    'reporting-endpoints': `${REPORT_GROUP}="${CSP_REPORT_PATH}"`
+}
+
+/** The policy of a page with the endpoint of its reports (issue 210). */
+export function reportedPolicy(policy: string): string {
+    return `${policy}; report-to ${REPORT_GROUP}`
+}
+
 /** The policy of a text of the site that is not a page: it runs and loads nothing. */
 export const FILE_POLICY = "default-src 'none'; frame-ancestors 'none'; sandbox"
 

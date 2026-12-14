@@ -1348,7 +1348,45 @@ describe('the security headers', () => {
     test('give a page, a 404 page and a 410 page the policy of the release', async () => {
         for (const path of ['/Welcome', '/No-such-note', '/10+Garden/Rain+barrel']) {
             const response = await get(path, {}, withPolicy)
-            expect(response.headers.get('content-security-policy')).toBe(POLICY)
+            expect(response.headers.get('content-security-policy')).toBe(`${POLICY}; report-to csp`)
+        }
+    })
+
+    // Issue 210: the browser of a reader reports a block to the site itself.
+    test('name the endpoint of the reports on every page, on every host', async () => {
+        const pages: [string, () => Promise<Response>][] = [
+            ['a page', () => get('/Welcome', {}, withPolicy)],
+            ['a page of a release without a policy', () => get('/Welcome')],
+            ['a 404 page', () => get('/No-such-note', {}, withPolicy)],
+            ['a 410 page', () => get('/10+Garden/Rain+barrel', {}, withPolicy)],
+            ['a 500 page', () => get('/Welcome', {}, { ...withPolicy, ...missing })],
+            [
+                'a 500 outside of the handler',
+                () =>
+                    Promise.resolve(failureResponse(new Request(`${ORIGIN}/Welcome`), '<h1>x</h1>'))
+            ]
+        ]
+        for (const origin of ['https://notes.example', 'https://preview.notes.example']) {
+            const page = await siteHandler(release(withPolicy))(new Request(`${origin}/Welcome`))
+            expect(page.headers.get('reporting-endpoints')).toBe('csp="/-/csp-report"')
+            expect(page.headers.get('content-security-policy')).toEndWith('; report-to csp')
+        }
+        for (const [name, answer] of pages) {
+            const response = await answer()
+            expect([name, response.headers.get('reporting-endpoints')]).toEqual([
+                name,
+                'csp="/-/csp-report"'
+            ])
+            const policy = response.headers.get('content-security-policy') ?? ''
+            expect([name, policy.split('; ').at(-1)]).toEqual([name, 'report-to csp'])
+        }
+    })
+
+    test('name no endpoint of the reports on a text, a file or an attachment', async () => {
+        for (const path of ['/-/md/Welcome.md', '/robots.txt', '/_astro/site.css', PHOTO]) {
+            const response = await get(path, {}, withPolicy)
+            expect(response.headers.get('reporting-endpoints')).toBeNull()
+            expect(response.headers.get('content-security-policy') ?? '').not.toContain('report')
         }
     })
 

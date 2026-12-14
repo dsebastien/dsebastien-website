@@ -15,6 +15,8 @@ import {
 import {
     FILE_POLICY,
     FRAME_ONLY_POLICY,
+    REPORTING_ENDPOINTS,
+    reportedPolicy,
     SCRIPTLESS_PAGE_POLICY,
     secured,
     WORKER_POLICY
@@ -486,7 +488,8 @@ function serverError(
               status: 500,
               headers: {
                   'content-type': HTML,
-                  'content-security-policy': SCRIPTLESS_PAGE_POLICY,
+                  'content-security-policy': reportedPolicy(SCRIPTLESS_PAGE_POLICY),
+                  ...REPORTING_ENDPOINTS,
                   ...ERROR_HEADERS
               }
           })
@@ -678,15 +681,21 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
             extra: Readonly<Record<string, string>> = {}
         ): Promise<Response | undefined> => {
             const file = await release.file(name)
-            // A page runs the scripts that its release allows; any other file
-            // of the site runs nothing (SEC-01).
-            const policy = type === HTML ? (release.pagePolicy ?? FRAME_ONLY_POLICY) : FILE_POLICY
+            // A page runs the scripts that its release allows, and names the
+            // endpoint of its reports (issue 210); any other file of the site
+            // runs nothing (SEC-01).
+            const policy =
+                type === HTML
+                    ? {
+                          'content-security-policy': reportedPolicy(
+                              release.pagePolicy ?? FRAME_ONLY_POLICY
+                          ),
+                          ...REPORTING_ENDPOINTS
+                      }
+                    : { 'content-security-policy': FILE_POLICY }
             return file === undefined
                 ? undefined
-                : await siteFileResponse(request, file, type, status, {
-                      ...extra,
-                      'content-security-policy': policy
-                  })
+                : await siteFileResponse(request, file, type, status, { ...extra, ...policy })
         }
         switch (resolution.kind) {
             case 'not-found':

@@ -16,7 +16,13 @@ import {
     type MapPart,
     type StoredFile
 } from '@dsebastien-website/resolver'
+import {
+    ANALYTICS_VARIABLE,
+    analyticsOfEnvironment,
+    type AnalyticsSettings
+} from '../src/analytics/analytics.ts'
 import { agentSearch, isAgentSearchPath, type RateLimiter } from './agent-search.ts'
+import { CSP_REPORT_PATH, cspReport } from './csp-report.ts'
 import { markedNewInstance, NEW_INSTANCE_TIMING } from './instance.ts'
 
 export { NEW_INSTANCE_TIMING }
@@ -83,6 +89,12 @@ export interface Environment {
      * the endpoint has no limit.
      */
     readonly SEARCH_LIMITER?: RateLimiter
+    /**
+     * The analytics settings of the target, as JSON (`SITE_ANALYTICS`, AN-01):
+     * the endpoint of the reports of the policy (issue 210) sends its events
+     * to that site. The deployment sets it; without it, nothing is sent.
+     */
+    readonly SITE_ANALYTICS?: string
 }
 
 /** An answer with the header that keeps it out of the search engines. */
@@ -513,6 +525,8 @@ export interface WorkerOptions {
     readonly pause?: (milliseconds: number) => Promise<void>
     /** Starts the timer of the time limit of a read of the release. By default a timer of the host. */
     readonly startTimer?: StartTimer
+    /** Sends a request outside of the host (the events of the reports). By default the fetch of the host. */
+    readonly fetch?: (request: Request) => Promise<Response>
 }
 
 /**
@@ -549,6 +563,16 @@ export function createWorker(options: WorkerOptions = {}): {
                 clearTimeout(timer)
             }
         })
+    const send = options.fetch ?? ((request: Request): Promise<Response> => fetch(request))
+    /** The analytics settings of the target, or `undefined` when it has none or a wrong value. */
+    function analyticsOf(env: Environment): AnalyticsSettings | undefined {
+        try {
+            return analyticsOfEnvironment({ [ANALYTICS_VARIABLE]: env.SITE_ANALYTICS })
+        } catch (error) {
+            report(error)
+            return undefined
+        }
+    }
     let opened: SharedRead | undefined
     let failedAt: number | undefined
     /** The time-outs of the shared read in a row. */
@@ -661,10 +685,22 @@ export function createWorker(options: WorkerOptions = {}): {
     let answered = false
     return {
         async fetch(request, env, context) {
-            // The search for agents needs the title index only, not the release.
-            let response = isAgentSearchPath(new URL(request.url).pathname)
+            const path = new URL(request.url).pathname
+            // The search for agents needs the title index only, and the
+            // endpoint of the reports of the policy nothing of the release.
+            // It has no cap of its events yet, so it sends none (issue 210).
+            let response = isAgentSearchPath(path)
                 ? await agentSearch(request, env, report)
-                : await answer(request, env, context)
+                : path === CSP_REPORT_PATH
+                  ? await cspReport(request, {
+                        host: env.NOINDEX === 'true' ? 'preview' : 'production',
+                        analytics: analyticsOf(env),
+                        cap: undefined,
+                        fetch: send,
+                        waitUntil: (promise) => context?.waitUntil(promise),
+                        report
+                    })
+                  : await answer(request, env, context)
             if (!answered) {
                 answered = true
                 response = markedNewInstance(response)

@@ -132,7 +132,15 @@ export interface WorkerConfiguration {
     readonly r2_buckets: readonly [
         { readonly binding: 'ATTACHMENTS'; readonly bucket_name: string }
     ]
-    readonly vars: { readonly NOINDEX: 'true' | 'false'; readonly MAP_PARTS?: string }
+    /**
+     * `SITE_ANALYTICS`: the analytics settings of the target as JSON, for the
+     * events of the reports of the policy (issue 210); absent without them.
+     */
+    readonly vars: {
+        readonly NOINDEX: 'true' | 'false'
+        readonly MAP_PARTS?: string
+        readonly SITE_ANALYTICS?: string
+    }
     /** The rate limit of the search endpoint for agents (issue 218): the binding `SEARCH_LIMITER`. */
     readonly ratelimits: readonly [
         {
@@ -203,7 +211,10 @@ export function workerConfiguration(
         r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: target.bucket }],
         vars: {
             NOINDEX: target.noindex ? 'true' : 'false',
-            ...(mapParts === undefined ? {} : { MAP_PARTS: String(mapParts) })
+            ...(mapParts === undefined ? {} : { MAP_PARTS: String(mapParts) }),
+            ...(target.analytics === undefined
+                ? {}
+                : { SITE_ANALYTICS: JSON.stringify(target.analytics) })
         },
         ratelimits: [
             {

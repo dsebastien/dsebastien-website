@@ -357,6 +357,62 @@ describe('the Worker', () => {
         expect(site.reported).toEqual([])
     })
 
+    // Issue 210: the endpoint of the reports needs no release, and sends
+    // nothing while the Worker has no cap of the events.
+    test('answers a report of the policy at once, without the release, and sends nothing without a cap', async () => {
+        const sent: Request[] = []
+        const kept: Promise<unknown>[] = []
+        const reported: unknown[] = []
+        const worker = createWorker({
+            report: (error) => reported.push(error),
+            fetch: (request) => {
+                sent.push(request)
+                return Promise.resolve(new Response(null, { status: 202 }))
+            }
+        })
+        const files = staticFiles(SITE, {})
+        const env: Environment = {
+            ASSETS: files,
+            NOINDEX: 'true',
+            SITE_ANALYTICS: JSON.stringify({
+                siteId: 'notes.example',
+                script: 'https://proxy.example/js/script.manual.js',
+                event: 'https://proxy.example/api/event'
+            })
+        }
+        const context = { waitUntil: (promise: Promise<unknown>) => kept.push(promise) }
+        const report = (method: string, body?: string): Promise<Response> =>
+            worker.fetch(
+                new Request(`${ORIGIN}/-/csp-report`, {
+                    method,
+                    headers: { 'content-type': 'application/reports+json' },
+                    ...(body === undefined ? {} : { body })
+                }),
+                env,
+                context
+            )
+        const response = await report(
+            'POST',
+            JSON.stringify([
+                {
+                    type: 'csp-violation',
+                    body: {
+                        documentURL: `${ORIGIN}/Welcome`,
+                        blockedURL: 'eval',
+                        effectiveDirective: 'script-src'
+                    }
+                }
+            ])
+        )
+        expect(response.status).toBe(204)
+        expect(response.headers.get('x-robots-tag')).toBe('noindex')
+        expect((await report('GET')).status).toBe(405)
+        await Promise.all(kept)
+        expect(files.asked).toEqual([])
+        expect(sent).toEqual([])
+        expect(reported).toEqual([])
+    })
+
     // IDX-26, issue 30: the preview host is never indexed.
     test('marks every answer noindex on a preview host: pages, files, attachments and errors', async () => {
         const site = host(SITE, true, { NOINDEX: 'true' })
@@ -425,7 +481,8 @@ describe('the Worker', () => {
     test('gives a page the policy of its release, read one time (SEC-01)', async () => {
         const site = host()
         const page = await site.get('/Welcome')
-        expect(page.headers.get('content-security-policy')).toBe(POLICY)
+        expect(page.headers.get('content-security-policy')).toBe(`${POLICY}; report-to csp`)
+        expect(page.headers.get('reporting-endpoints')).toBe('csp="/-/csp-report"')
         expect(page.headers.get('x-content-type-options')).toBe('nosniff')
         await site.get('/Welcome')
         expect(site.files.asked.filter((path) => path === POLICY_PATH)).toHaveLength(1)
@@ -436,7 +493,7 @@ describe('the Worker', () => {
         const page = await host(older).get('/Welcome')
         expect(page.status).toBe(200)
         expect(page.headers.get('content-security-policy')).toBe(
-            "frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; report-to csp"
         )
     })
 

@@ -155,6 +155,16 @@ describe('the configuration of the Worker', () => {
         })
     })
 
+    // Issue 210: the endpoint of the reports of the policy sends its events to the site
+    // of the target in the analytics; a target without analytics gives it none.
+    test('gives the Worker the analytics settings of its target, and none without them', () => {
+        expect(workerConfiguration({ ...PREVIEW, analytics: ANALYTICS }, PATHS).vars).toEqual({
+            NOINDEX: 'true',
+            SITE_ANALYTICS: JSON.stringify(ANALYTICS)
+        })
+        expect(workerConfiguration(PREVIEW, PATHS).vars).toEqual({ NOINDEX: 'true' })
+    })
+
     // A custom domain lets wrangler replace a DNS record of the zone without a question
     // when it runs with no terminal: a wrong host would take over a live name.
     test('serves a host of its own zone through a route too, never as a custom domain', () => {

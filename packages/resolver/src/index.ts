@@ -125,6 +125,7 @@ export {
     TYPES_PATH
 } from './url.ts'
 export {
+    CSP_REPORT_PATH,
     FILE_POLICY,
     FRAME_ONLY_POLICY,
     PAGE_POLICY_FILE,
