@@ -24,6 +24,15 @@ import { MEMBERS_SITE } from './newsletter/signup.ts'
 export { VIDEO_FRAME_ORIGIN }
 
 /**
+ * The origin of the beacon of Cloudflare Web Analytics, which Cloudflare
+ * injects into the pages of the production host (issue 254, R156). Only the
+ * build of a target with analytics settings allows it: that target is the
+ * production host. An injected beacon sends its reports to `/cdn-cgi/rum` of
+ * the page's own host, which `connect-src 'self'` covers.
+ */
+export const CLOUDFLARE_BEACON_ORIGIN = 'https://static.cloudflareinsights.com'
+
+/**
  * The most distinct inline scripts or styles of a build: an inline script
  * whose text changes on each page makes one hash per page, and belongs in a
  * file of its own.
@@ -104,11 +113,12 @@ export function pagePolicy(code: InlineCode, analytics?: AnalyticsSettings): str
     }
     const hashes = (texts: ReadonlySet<string>): string[] => [...texts].sort().map(hashSource)
     const proxy = analytics === undefined ? [] : [new URL(analytics.script).origin]
+    const beacon = analytics === undefined ? [] : [CLOUDFLARE_BEACON_ORIGIN]
     const directives: [string, ...string[]][] = [
         ['default-src', "'self'"],
         // Pagefind, the full-text search, runs its WebAssembly in a worker of
         // its own file, so the pages need no 'wasm-unsafe-eval'.
-        ['script-src', "'self'", ...proxy, ...hashes(code.scripts)],
+        ['script-src', "'self'", ...proxy, ...beacon, ...hashes(code.scripts)],
         ['style-src', "'self'", ...hashes(code.styles)],
         // The images of other hosts that a note shows still load (issue 79).
         ['img-src', "'self'", 'data:', 'https:'],

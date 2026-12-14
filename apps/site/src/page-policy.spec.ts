@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { hashSource, inlineCodeOf, MAX_INLINE_HASHES, pagePolicy } from './page-policy.ts'
+import {
+    CLOUDFLARE_BEACON_ORIGIN,
+    hashSource,
+    inlineCodeOf,
+    MAX_INLINE_HASHES,
+    pagePolicy
+} from './page-policy.ts'
 
 // The Content Security Policy of the pages (SEC-01, issue 79). The browser
 // test (`browser-page.spec.ts`) loads the built fixture site under it.
@@ -61,8 +67,31 @@ describe('the policy of the pages', () => {
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://www.dsebastien.net; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
         const withAnalytics = pagePolicy({ scripts: new Set(), styles: new Set() }, ANALYTICS)
-        expect(withAnalytics).toContain("script-src 'self' https://stats.example;")
+        expect(withAnalytics).toContain(
+            "script-src 'self' https://stats.example https://static.cloudflareinsights.com;"
+        )
         expect(withAnalytics).toContain("connect-src 'self' https://stats.example ")
+    })
+
+    // Cloudflare injects its Web Analytics beacon into the pages of the
+    // production host, the one target with analytics settings (issue 254,
+    // R156). The beacon is a script of `static.cloudflareinsights.com`, and an
+    // injected beacon sends its reports to `/cdn-cgi/rum` of the page's own
+    // host, which `connect-src 'self'` covers: no other origin is added.
+    test('allows the beacon of Cloudflare Web Analytics on the production host only', () => {
+        const production = pagePolicy({ scripts: new Set(), styles: new Set() }, ANALYTICS)
+        const directive = (policy: string, name: string): string[] =>
+            (policy.split('; ').find((part) => part.startsWith(`${name} `)) ?? '')
+                .split(' ')
+                .slice(1)
+        expect(directive(production, 'script-src')).toContain(CLOUDFLARE_BEACON_ORIGIN)
+        expect(directive(production, 'connect-src')).toContain("'self'")
+        expect(directive(production, 'connect-src')).not.toContain(CLOUDFLARE_BEACON_ORIGIN)
+        expect(production.match(/cloudflareinsights/gu)).toHaveLength(1)
+        // A preview host, a local build and the tests have no analytics settings.
+        expect(pagePolicy({ scripts: new Set(), styles: new Set() })).not.toContain(
+            'cloudflareinsights'
+        )
     })
 
     test('stops a build whose inline scripts change with the page', () => {
