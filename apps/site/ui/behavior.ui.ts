@@ -593,9 +593,15 @@ test.describe('the sheets of a phone', () => {
         await expect(more).toBeFocused()
         await open()
         await expect(sheet).toBeVisible()
-        // The left edge of the screen: the sheet leaves 1rem on each side.
-        await page.mouse.click(4, 400)
+        // It fills the screen (issue 253): its Close button closes it.
+        expect(await sheet.boundingBox()).toEqual({
+            x: 0,
+            y: 0,
+            ...(page.viewportSize() ?? { width: 0, height: 0 })
+        })
+        await sheet.getByRole('button', { name: 'Close the properties' }).click()
         await expect(sheet).toBeHidden()
+        await expect(more).toBeFocused()
         // Its summary closes it too, and the page loads with it closed.
         await open()
         await panel.locator('> summary').click()
@@ -604,6 +610,34 @@ test.describe('the sheets of a phone', () => {
         await open()
         await page.reload()
         await expect(sheet).toBeHidden()
+    })
+
+    // Issue 253: a sheet fills the screen; Back closes it and leaves the reader on the note, and
+    // Close and Escape leave no entry in the history.
+    test('Back closes a sheet, and Close leaves no entry in the history', async ({
+        page
+    }, info) => {
+        test.skip(isDesktop(info.project.name), 'a desktop has the rails')
+        await openPage(page, 'home', 'dark')
+        await page.goto(PAGES.short)
+        const sheet = page.locator('[data-sheet="graph"]')
+        await chooseInMore(page, 'Local graph')
+        await expect(sheet).toBeVisible()
+        // The picture fills the height under the title bar.
+        await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+        const stage = await sheet.locator('.local-graph-stage').boundingBox()
+        expect(stage?.height ?? 0).toBeGreaterThan((page.viewportSize()?.height ?? 0) - 140)
+        await page.evaluate(() => {
+            history.back()
+        })
+        await expect(sheet).toBeHidden()
+        expect(page.url()).toContain(PAGES.short)
+        await expect(page.getByRole('button', { name: 'More actions' })).toBeFocused()
+        await chooseInMore(page, 'Local graph')
+        await sheet.getByRole('button', { name: 'Close the local graph' }).click()
+        await expect(sheet).toBeHidden()
+        await page.goBack()
+        await expect(page).toHaveURL((url) => url.pathname === PAGES.home)
     })
 
     test('the command of the palette opens the sheet of the properties', async ({ page }, info) => {

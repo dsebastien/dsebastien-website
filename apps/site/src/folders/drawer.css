@@ -3,7 +3,8 @@
    that fills the screen: its panel slides in from the left over a dimmed
    backdrop, and a tap outside the panel closes it. The pinned drawer is the
    same dialog, not modal, fixed at the left of the screen beside the text; the
-   page reserves its place from the first paint (`components.css`). Every
+   page reserves its place from the first paint (`components.css`). On a phone
+   the panel fills the screen, with no strip of the page beside it. Every
    control is 44 px high, for a finger; smaller with a mouse (R95). */
 @reference '../styles/global.css';
 
@@ -22,6 +23,15 @@ html.folders-open {
 
 .folders-panel {
     @apply flex h-full w-80 max-w-[88vw] flex-col border-r border-border bg-surface;
+}
+
+/* On a phone the drawer fills the screen (issue 253), inside the safe areas: Close and Escape
+   close it, and Back (`drawer.ts`). */
+@media (width < 40rem) {
+    .folders-drawer:not([data-pinned]) .folders-panel {
+        @apply w-full max-w-none border-r-0;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    }
 }
 
 .folders-drawer[data-pinned] {
@@ -79,6 +89,11 @@ html.folders-open {
 
 .folders-foot {
     @apply shrink-0 border-t border-border px-4 py-3 text-sm pb-[max(0.75rem,env(safe-area-inset-bottom))];
+}
+
+/* The link of the foot has the size of a finger on a touch screen (R95). */
+.folders-foot .link {
+    @apply any-pointer-coarse:inline-flex any-pointer-coarse:min-h-11 any-pointer-coarse:items-center;
 }
 
 /* The note of the page that the drawer opened at: marked, not only coloured. */

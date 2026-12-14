@@ -91,11 +91,22 @@ async function settle(): Promise<void> {
     }
 }
 
-function made(wide = wideQuery(false)): {
+function made(
+    wide = wideQuery(false),
+    phone = false
+): {
     drawer: DrawerHandle
     wide: ReturnType<typeof wideQuery>
+    replaced: string[]
 } {
-    return { drawer: createDrawer(document, { load, wide }), wide }
+    const replaced: string[] = []
+    const drawer = createDrawer(document, {
+        load,
+        wide,
+        phone: { matches: phone },
+        replace: (href) => replaced.push(href)
+    })
+    return { drawer, wide, replaced }
 }
 
 function dialog(): HTMLDialogElement {
@@ -416,5 +427,74 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
         wide.set(true)
         expect(dialog().open).toBe(true)
         expect(dialog().hasAttribute('data-pinned')).toBe(true)
+    })
+})
+
+// Issue 253: on a phone the drawer fills the screen, and Back closes it. Opening adds one entry
+// to the history; Close and Escape remove it, so the history does not fill with dead entries.
+describe('the drawer of the folders and the history of a phone (issue 253)', () => {
+    const history = (): History => window.history
+
+    test('adds one entry when it opens, and its close button removes it', async () => {
+        const { drawer } = made(wideQuery(false), true)
+        const before = history().length
+        drawer.open(control())
+        await settle()
+        expect(history().length).toBe(before + 1)
+        expect(history().state).not.toBeNull()
+        dialog().querySelector<HTMLElement>('[data-folders-close]')?.click()
+        await settle()
+        expect(dialog().open).toBe(false)
+        expect(history().state).toBeNull()
+        expect(document.activeElement).toBe(control())
+    })
+
+    test('Escape removes its entry', async () => {
+        const { drawer } = made(wideQuery(false), true)
+        drawer.open(control())
+        await settle()
+        key(dialog(), 'Escape')
+        await settle()
+        expect(dialog().open).toBe(false)
+        expect(history().state).toBeNull()
+    })
+
+    test('Back closes it and gives the focus back to its control', async () => {
+        const { drawer } = made(wideQuery(false), true)
+        drawer.open(control())
+        await settle()
+        history().back()
+        await settle()
+        expect(dialog().open).toBe(false)
+        expect(document.documentElement.classList.contains('folders-open')).toBe(false)
+        expect(document.activeElement).toBe(control())
+        // It opens again, with its entry again.
+        drawer.open(control())
+        await settle()
+        expect(dialog().open).toBe(true)
+        expect(history().state).not.toBeNull()
+    })
+
+    test('a tap on a note opens it in place of its entry: Back from there leads to the page', async () => {
+        const { drawer, replaced } = made(wideQuery(false), true)
+        drawer.open(control())
+        await settle()
+        const link = dialog().querySelector<HTMLAnchorElement>('a.folder-note')
+        if (link === null) throw new Error('no note')
+        const event = new window.MouseEvent('click', { bubbles: true, cancelable: true })
+        link.dispatchEvent(event as unknown as Event)
+        expect(event.defaultPrevented).toBe(true)
+        expect(dialog().open).toBe(false)
+        expect(replaced).toEqual([link.href])
+        expect(history().state).toBeNull()
+    })
+
+    test('adds no entry above the small breakpoint: a tablet and a desktop do not change', async () => {
+        const { drawer } = made()
+        const before = history().length
+        drawer.open(control())
+        await settle()
+        expect(history().length).toBe(before)
+        expect(history().state).toBeNull()
     })
 })

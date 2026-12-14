@@ -17,6 +17,11 @@ import { PIN_KEY, WIDE_QUERY } from './pin.ts'
 // the text on every page, as a non-modal dialog, and the choice stays on the
 // device. The page keeps its place from the first paint (`pin.ts`, the style
 // sheet), so nothing moves when the drawer shows.
+//
+// On a phone (below the small breakpoint) the overlay fills the screen (issue
+// 253, `drawer.css`), and Back closes it: its opening adds an entry to the
+// history, which Close and Escape remove, so the history keeps no dead entry;
+// a tap on a note opens it in place of that entry.
 
 /** The path of the folder list (`FOLDERS_DATA_PATH` of the resolver). */
 export const FOLDERS_LIST = '/-/folders/data.json'
@@ -30,10 +35,16 @@ export interface DrawerWide {
     addEventListener(type: 'change', listener: () => void): void
 }
 
+/** The media query of a phone, below the small breakpoint (`sm`, 40rem). */
+const PHONE_QUERY = '(width < 40rem)'
+
 /** What the tests give in place of the site and the browser. */
 export interface DrawerOptions {
     readonly load?: (path: string) => Promise<Response>
     readonly wide?: DrawerWide
+    readonly phone?: { readonly matches: boolean }
+    /** Opens an address in place of the current entry of the history. */
+    readonly replace?: (href: string) => void
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -54,6 +65,13 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     const root = document.documentElement
     const wide: DrawerWide = options.wide ??
         view?.matchMedia(WIDE_QUERY) ?? { matches: false, addEventListener: () => undefined }
+    const phone = options.phone ?? view?.matchMedia(PHONE_QUERY) ?? { matches: false }
+    const history = view?.history
+    const replace =
+        options.replace ??
+        ((href: string): void => {
+            view?.location.replace(href)
+        })
     /** The folders page has its own tree: no pin beside it. */
     const ownTree = root.hasAttribute('data-folders-page')
     const stored = (): Storage | null => {
@@ -119,6 +137,10 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     let overlay = false
     /** True while the drawer changes from the overlay to the pinned drawer and back: no close ends it. */
     let switching = false
+    /** The mark of the entry of the history that the opening of a phone added, while it is there. */
+    let entry: string | null = null
+    const onEntry = (): boolean =>
+        entry !== null && (history?.state as { panel?: unknown } | null)?.panel === entry
 
     const control = (): HTMLElement | null => document.querySelector('[data-folders-link]')
     const readPin = (): boolean => {
@@ -165,13 +187,15 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         })
     }
 
-    /** Ends the overlay: the page scrolls again and the focus goes back. */
+    /** Ends the overlay: the page scrolls again, the focus goes back, and its entry of the history goes. */
     const ended = (): void => {
         if (!overlay || dialog.open) return
         overlay = false
         root.classList.remove('folders-open')
         placeForFocus()?.focus()
         opener = null
+        if (onEntry()) history?.back()
+        entry = null
     }
 
     const closeOverlay = (): void => {
@@ -242,10 +266,21 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             closeOverlay()
             return
         }
-        // A tap on a note opens it: the link keeps its default, and the overlay goes.
-        if (event.target instanceof Element && event.target.closest('a.folder-note') !== null) {
+        // A tap on a note opens it: the overlay goes. On a phone the note takes the place of the
+        // entry of the drawer in the history; elsewhere the link keeps its default.
+        const link = event.target instanceof Element ? event.target.closest('a') : null
+        if (link === null) return
+        const plain =
+            event.button === 0 &&
+            !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) &&
+            link.target === '' &&
+            !link.hasAttribute('download')
+        if (onEntry() && plain && !event.defaultPrevented) {
+            event.preventDefault()
+            history?.replaceState(null, '')
             closeOverlay()
-        }
+            replace(link.href)
+        } else if (link.matches('.folder-note')) closeOverlay()
     })
     dialog.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' || !overlay) return
@@ -255,6 +290,13 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     // The browser can close the dialog itself (the back gesture of a phone).
     dialog.addEventListener('close', () => {
         if (!switching) ended()
+    })
+    // Back on a phone: the entry of the drawer is gone, and the overlay with it.
+    view?.addEventListener('popstate', () => {
+        if (entry !== null && !onEntry()) {
+            entry = null
+            closeOverlay()
+        }
     })
 
     wide.addEventListener('change', () => {
@@ -278,6 +320,10 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
             markPin()
             dialog.showModal()
             close.focus()
+            if (phone.matches && history !== undefined) {
+                entry = String(Math.random())
+                history.pushState({ panel: entry }, '')
+            }
         },
         showPinned
     }

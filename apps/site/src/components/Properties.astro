@@ -10,7 +10,9 @@ import { PROPERTIES_SHORTCUT } from '../properties-panel.ts'
 // page (`properties`, issue 232), which the note page names.
 // The full text of the search indexes the values, not the names, and not the
 // tags: every note has its type tag, and a tag has its own page (R63).
-// The panel is also the sheet of a phone (issue 141, R111), with its id.
+// The panel is also the sheet of a phone (issue 141, R111), with its id: it
+// fills the screen there, with a Close button in its title bar (issue 253),
+// which the style sheet shows in a sheet only.
 interface Props {
     properties: readonly Property[]
     /** The id of the panel, which the button of its sheet controls. */
@@ -33,6 +35,14 @@ const { properties, id } = Astro.props
             <span class='transition-transform group-open:rotate-180'>▾</span>
         </span>
     </summary>
+    <button
+        type='button'
+        class='button-quiet sheet-close'
+        aria-label='Close the properties'
+        data-sheet-close
+    >
+        Close
+    </button>
     <dl class='properties-list'>
         {properties.map((property) => (
             <div class='properties-row' data-property={property.key}>

@@ -167,14 +167,44 @@ test.describe('the drawer of the folders on a phone', () => {
         expect(await focusInDrawer(page)).toBe(true)
         // No keyboard on a phone: the focus is not in the filter field.
         await expect(drawer.getByRole('searchbox')).not.toBeFocused()
-        // The panel stays inside the screen, with a part of the page visible for the backdrop.
+        // The panel fills the screen (issue 253): its Close button closes it.
         const box = await drawer.locator('.folders-panel').boundingBox()
-        const width = page.viewportSize()?.width ?? 0
-        expect(box?.x).toBe(0)
-        expect((box?.width ?? 0) + 8).toBeLessThan(width)
-        await page.mouse.click(width - 4, 300)
+        expect(box).toEqual({ x: 0, y: 0, ...(page.viewportSize() ?? { width: 0, height: 0 }) })
+        await drawer.getByRole('button', { name: 'Close the folders' }).click()
         await expect(drawer).toBeHidden()
         await expect(more).toBeFocused()
+    })
+
+    // Issue 253: Back closes the drawer and leaves the reader on the page; Close and Escape
+    // leave no entry in the history; a tap on a note opens it in place of the entry.
+    test('Back closes it, Escape leaves no entry in the history, and a note replaces its entry', async ({
+        page
+    }) => {
+        await openPage(page, 'home', 'dark')
+        await page.goto(PAGES.short)
+        const menu = page.locator('header [data-folders-menu]')
+        const drawer = page.locator(DRAWER)
+        await menu.click()
+        await expect(drawer).toHaveAttribute('open', '')
+        await page.evaluate(() => {
+            history.back()
+        })
+        await expect(drawer).toBeHidden()
+        expect(page.url()).toContain(PAGES.short)
+        await expect(menu).toBeFocused()
+        await menu.click()
+        await expect(drawer).toHaveAttribute('open', '')
+        await page.keyboard.press('Escape')
+        await expect(drawer).toBeHidden()
+        await menu.click()
+        const other = drawer.locator('a.folder-note:not([aria-current])').first()
+        const href = (await other.getAttribute('href')) ?? ''
+        await other.click()
+        await page.waitForURL((url) => url.pathname === href)
+        await page.goBack()
+        await expect(page).toHaveURL((url) => url.pathname === PAGES.short)
+        await page.goBack()
+        await expect(page).toHaveURL((url) => url.pathname === PAGES.home)
     })
 
     // Issue 252: the menu button at the far left of the header, on every page with the drawer.

@@ -1404,13 +1404,17 @@
 /* The sheets of a phone (issue 141, R111): below the small breakpoint, and
    only with scripts, the properties panel and the outline leave the column
    above the text, and two buttons of the title band open each as a sheet
-   under the header, over the page. The media feature decides it before the
-   first paint, so nothing moves; without scripts, the folding blocks stay.
-   A sheet is over the newsletter bar (z-40) and under nothing of the header,
-   which it does not cover; its scroll does not move the page.
+   over the page. The media feature decides it before the first paint, so
+   nothing moves; without scripts, the folding blocks stay.
+   A sheet fills the screen (issue 253), over the header and the newsletter
+   bar (z-40), inside the safe areas: its summary is a title bar that stays at
+   the top, with the Close button at its right, and the rest scrolls inside
+   the sheet; the page under it does not scroll. The picture of the local
+   graph fills the height under the title bar.
    Out of the layers, so that a sheet wins over the margin of the block, and
    the reader mode, which hides the properties, wins over a sheet. */
-.sheet-button {
+.sheet-button,
+.sheet-close {
     display: none;
 }
 
@@ -1432,17 +1436,42 @@
         display: contents;
     }
 
+    :root:has([data-sheet][data-sheet-open]) {
+        overflow: hidden;
+    }
+
     [data-sheet][data-sheet-open] {
-        @apply fixed inset-x-4 top-[4.5rem] z-45 m-0 max-h-[calc(100dvh-5.5rem)] overflow-y-auto overscroll-contain rounded-card shadow-raised;
+        @apply fixed inset-0 z-45 m-0 overflow-y-auto overscroll-contain rounded-none border-0 shadow-none;
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+        padding-bottom: env(safe-area-inset-bottom);
     }
 
     [data-sheet][data-sheet-open] summary {
-        @apply sticky top-0 z-1 bg-surface;
+        @apply sticky top-0 z-1 h-[calc(3.5rem+env(safe-area-inset-top))] border-b border-border bg-surface pt-[env(safe-area-inset-top)] pr-24 pb-0;
     }
 
-    /* The picture of the local graph leaves room in its sheet for a finger that scrolls. */
+    [data-sheet][data-sheet-open] summary > .ml-auto {
+        display: none;
+    }
+
+    [data-sheet][data-sheet-open] .sheet-close {
+        @apply fixed top-[calc(0.375rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-2 flex h-11;
+    }
+
+    /* The title bar draws the line under it. */
+    [data-sheet][data-sheet-open] .sheet-close + * {
+        @apply border-t-0;
+    }
+
+    /* The picture of the local graph fills the height under the title bar, with its buttons
+       under it: a finger on the picture moves the graph, on the buttons or the title bar it
+       scrolls the sheet to the list. */
+    [data-sheet][data-sheet-open] .local-graph-view:not(:fullscreen, [data-graph-maximized]) {
+        @apply flex h-[calc(100dvh-3.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col;
+    }
+
     [data-sheet][data-sheet-open] .local-graph-stage {
-        @apply h-[min(18rem,45dvh)];
+        @apply h-auto min-h-0 flex-1;
     }
 }
 

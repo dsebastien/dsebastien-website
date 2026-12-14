@@ -54,7 +54,8 @@ const folderOf = (vaultPath: string): string =>
 // graph and the outline are folding blocks above the text, and a bar under
 // the header names the current section (story 8, issue 91). On a phone with
 // scripts, the three blocks are sheets that three buttons of the title band
-// open (issue 141, R111).
+// open (issue 141, R111); each fills the screen, with a Close button in its
+// title bar, and Back closes it (issue 253, `startSheetHistory()` of `sheet-mode.ts`).
 // Its file has the identity of the note as its name, which is plain ASCII on
 // every system and on every host. The resolver leads the canonical URL of the
 // note to this file. The full text of the search indexes the title, the
@@ -327,6 +328,14 @@ const parts: PagePart[] = [
                             ▾
                         </span>
                     </summary>
+                    <button
+                        type='button'
+                        class='button-quiet sheet-close'
+                        aria-label='Close the outline'
+                        data-sheet-close
+                    >
+                        Close
+                    </button>
                     <nav class='border-t border-border px-2 py-3' aria-label='On this page'>
                         <Outline items={body.outline} />
                     </nav>
@@ -390,3 +399,8 @@ const parts: PagePart[] = [
     {/* The newsletter bar, on note pages only (NEWS-01). */}
     <NewsletterBar />
 </Page>
+<script>
+    // The history of the sheets of a phone (issue 253): Back closes an open sheet.
+    import { startSheetHistory } from '../../../sheet-mode.ts'
+    startSheetHistory(document)
+</script>

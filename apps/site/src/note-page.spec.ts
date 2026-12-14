@@ -195,8 +195,9 @@ describe('build of a content store with one published note', () => {
         // JavaScript its control stays a link to the search page (SRCH-08).
         const modules = all.filter(([, attributes = '']) => /\btype="module"/u.test(attributes))
         // The loader of the folder drawer (issue 211) is another one: without JavaScript its
-        // button stays a link to the folders page.
-        expect(modules).toHaveLength(3)
+        // button stays a link to the folders page. The history of the sheets of a phone (issue
+        // 253) is another one: without JavaScript there is no sheet.
+        expect(modules).toHaveLength(4)
         // The newsletter bar (NEWS-01) is one too, and it is hidden without it.
         expect(html).toMatch(/<aside class="newsletter-bar"[^>]* hidden>/u)
         const scripts = all

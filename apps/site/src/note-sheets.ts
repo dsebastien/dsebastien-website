@@ -7,8 +7,8 @@
 // two folding blocks stay above the text, as on a tablet. So nothing moves
 // when this script runs (CLS, R57).
 //
-// A sheet is the folding block itself (`data-sheet`), open, fixed under the
-// header. It keeps no state: every page loads with both closed. A click on
+// A sheet is the folding block itself (`data-sheet`), open, fixed over the
+// page. It keeps no state: every page loads with both closed. A click on
 // its button opens it and moves the focus to its summary; a second click,
 // its summary, Escape, a press outside (`pointerdown`: iOS Safari sends no
 // click on plain text), a link of the sheet or a focus that leaves it closes
@@ -17,6 +17,9 @@
 // gives it to the More button. A screen as wide as the breakpoint and the reader mode,
 // when it turns on (the key `r`, the palette), close it too; the reader mode
 // gives a focus that was in the sheet to its toggle, as it can hide the button.
+// A sheet fills the screen, and Back closes it (issue 253): the module of the
+// note page does that, and the Close button of its title bar
+// (`startSheetHistory()` of `sheet-mode.ts`), as this script has no room for it.
 
 /**
  * The script of the sheets, the part `note-sheets` of the shared script

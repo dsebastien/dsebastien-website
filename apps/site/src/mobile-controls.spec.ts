@@ -416,6 +416,141 @@ describe('the mobile rules (issue 91)', () => {
         }
     }, 120_000)
 
+    // Issue 253: on a phone the properties, the outline, the local graph and the folder drawer
+    // fill the screen, with a title bar and Close; the page under them does not scroll; Close,
+    // Escape and Back close them, the focus goes back, and Close and Escape leave no entry in the
+    // history (Back from the note then leads to the page before it).
+    test('the four panels of a phone fill the screen, and Close, Escape and Back close them', async () => {
+        const panels = [
+            { name: 'outline', note: BUDGET_SAMPLE.long },
+            { name: 'properties', note: '30 People/Ada Quillfeather.md' },
+            { name: 'graph', note: GRAPH_NOTE },
+            { name: 'folders', note: GRAPH_NOTE }
+        ] as const
+        for (const width of [360, 390]) {
+            const context = await phone(width, 'dark')
+            try {
+                const page = await context.newPage()
+                for (const { name, note } of panels) {
+                    const where = `${name} at ${String(width)} px`
+                    const path = canonicalPath(note)
+                    await visit(page, '/')
+                    await visit(page, path)
+                    const drawer = name === 'folders'
+                    const panel = page.locator(
+                        drawer ? 'dialog.folders-drawer .folders-panel' : `[data-sheet="${name}"]`
+                    )
+                    const closer = page.locator(
+                        drawer
+                            ? 'dialog.folders-drawer [data-folders-close]'
+                            : `[data-sheet="${name}"] [data-sheet-close]`
+                    )
+                    const home = drawer ? '[data-folders-menu]' : '[data-more]'
+                    const open = async (): Promise<void> => {
+                        if (drawer) await page.locator('header [data-folders-menu]').tap()
+                        else await openSheet(page, name)
+                        await panel.waitFor({ state: 'visible' })
+                        await still(page)
+                    }
+                    const focusIsHome = (): Promise<boolean> =>
+                        page.evaluate(
+                            (selector) => document.activeElement?.matches(selector) ?? false,
+                            home
+                        )
+                    await open()
+                    const scrolled = await page.evaluate(() => scrollY)
+                    const box = await panel.boundingBox()
+                    expect(box, where).toEqual({ x: 0, y: 0, width, height: SCREEN_HEIGHT })
+                    // The title bar with Close, at the top right, of the size of a finger.
+                    const close = await closer.boundingBox()
+                    expect(close?.y ?? 99, where).toBeLessThan(16)
+                    expect((close?.x ?? 0) + (close?.width ?? 0), where).toBeGreaterThan(width - 24)
+                    expect(close?.height ?? 0, where).toBeGreaterThanOrEqual(44)
+                    // The page under the panel does not scroll.
+                    await page.mouse.move(width / 2, SCREEN_HEIGHT / 2)
+                    await page.mouse.wheel(0, 3000)
+                    await page.waitForTimeout(200)
+                    expect(await page.evaluate(() => scrollY), where).toBe(scrolled)
+                    expect(
+                        await page.evaluate(
+                            () => getComputedStyle(document.documentElement).overflowY
+                        ),
+                        where
+                    ).toBe('hidden')
+                    if (name === 'graph') {
+                        // The picture fills the height under the title bar, its buttons under it.
+                        await page.locator('[data-local-graph][data-graph-ready]').waitFor()
+                        await panel.evaluate((element) => {
+                            element.scrollTop = 0
+                        })
+                        const stage = await panel.locator('.local-graph-stage').boundingBox()
+                        const bar = await panel.locator('[data-graph-fit]').boundingBox()
+                        const top = await panel.locator('summary').boundingBox()
+                        expect(stage?.y, where).toBe((top?.y ?? 0) + (top?.height ?? 0))
+                        expect(stage?.height ?? 0, where).toBeGreaterThan(SCREEN_HEIGHT - 140)
+                        expect((bar?.y ?? 0) + (bar?.height ?? 0), where).toBeLessThanOrEqual(
+                            SCREEN_HEIGHT
+                        )
+                        // The canvas draws at the size of the stage, and a drag on it moves the graph.
+                        const canvas = panel.locator('canvas')
+                        expect((await canvas.boundingBox())?.height, where).toBe(stage?.height)
+                        expect(
+                            await canvas.evaluate(
+                                (element) => getComputedStyle(element).touchAction
+                            ),
+                            where
+                        ).toBe('none')
+                    }
+                    expect(await check(page), where).toEqual([])
+                    await closer.tap()
+                    await panel.waitFor({ state: 'hidden' })
+                    expect(await focusIsHome(), `${where}: Close`).toBe(true)
+                    expect(await page.evaluate(() => scrollY), where).toBe(scrolled)
+                    await open()
+                    await page.keyboard.press('Escape')
+                    await panel.waitFor({ state: 'hidden' })
+                    expect(await focusIsHome(), `${where}: Escape`).toBe(true)
+                    await open()
+                    await page.evaluate(() => {
+                        history.back()
+                    })
+                    await panel.waitFor({ state: 'hidden' })
+                    expect(new URL(page.url()).pathname, `${where}: Back`).toBe(path)
+                    expect(await focusIsHome(), `${where}: Back`).toBe(true)
+                    // No dead entry: Back from the note leads to the page before it.
+                    await page.goBack()
+                    expect(new URL(page.url()).pathname, `${where}: history`).toBe('/')
+                }
+            } finally {
+                await context.close()
+            }
+        }
+    }, 240_000)
+
+    test('the panels of a tablet do not change: the drawer at the left, the blocks in the column, no entry in the history', async () => {
+        const context = await phone(768, 'dark')
+        try {
+            const page = await context.newPage()
+            await visit(page, canonicalPath(GRAPH_NOTE))
+            const entries = await page.evaluate(() => history.length)
+            await page.locator('header [data-folders-link]').tap()
+            const panel = page.locator('dialog.folders-drawer .folders-panel')
+            await panel.waitFor({ state: 'visible' })
+            await still(page)
+            expect((await panel.boundingBox())?.width).toBe(320)
+            expect(await page.evaluate(() => history.length)).toBe(entries)
+            await page.keyboard.press('Escape')
+            await panel.waitFor({ state: 'hidden' })
+            const graph = page.locator('[data-local-graph]')
+            expect(await graph.evaluate((element) => getComputedStyle(element).position)).toBe(
+                'static'
+            )
+            expect(await page.locator('[data-sheet-close]').first().isVisible()).toBe(false)
+        } finally {
+            await context.close()
+        }
+    }, 60_000)
+
     // Issue 138: the panel opens under the header, inside the screen, with the
     // focus on the current theme; a choice shows at once; Escape and a tap
     // outside close it and give the focus back to the button.
