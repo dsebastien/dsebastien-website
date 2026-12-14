@@ -539,3 +539,78 @@ export function aliasesOf(source: string): Aliases {
         reserved: all.filter((alias) => isReservedRootName(firstPart(alias)))
     }
 }
+
+/** One property of a note, for the changes of a note (issue 213): its key and its value. */
+export interface PropertyEntry {
+    readonly key: string
+    /** The value after the colon, then the lines under the key (indented, list items). */
+    readonly value: string
+}
+
+/** The key and the value of a line that names a key: a key, in quotes or not, then a colon. */
+function entryOf(line: string): PropertyEntry | undefined {
+    if (line === '' || continues(line)) {
+        return undefined
+    }
+    const quote = line[0] === '"' || line[0] === "'" ? line[0] : undefined
+    let key: string
+    let at: number
+    if (quote === undefined) {
+        // A plain key ends at the first colon before a space, a tab or the end of the line.
+        at = line.search(/:(?=[ \t]|$)/u)
+        if (at < 1) {
+            return undefined
+        }
+        key = trim(line.slice(0, at))
+    } else {
+        const end = line.indexOf(quote, 1)
+        if (end < 0) {
+            return undefined
+        }
+        key = line.slice(1, end)
+        at = end + 1
+        while (isBlank(line[at])) {
+            at += 1
+        }
+    }
+    return line[at] === ':' ? { key, value: trim(line.slice(at + 1)) } : undefined
+}
+
+/**
+ * The closed properties of a note, per key, read by the rules of this file,
+ * for the changes of a note in the publication center (issue 213). `head` is
+ * the text up to the line that closes the properties, that line included,
+ * and `body` the rest, so `head + body` is the text. A line that names a key
+ * starts an entry, and the lines under it belong to it. A line that names no
+ * key belongs to the entry above it, or is an entry of its own with no value.
+ * A text with no closed properties is all body. It is a reader for the view
+ * only: it writes nothing, so it has no twin in Rust.
+ */
+export function readProperties(text: string): {
+    readonly head: string
+    readonly body: string
+    readonly entries: readonly PropertyEntry[]
+} {
+    const note = read(text)
+    if (note.close === undefined) {
+        return { head: '', body: text, entries: [] }
+    }
+    const entries: { key: string; lines: string[] }[] = []
+    for (const line of note.lines.slice(1, note.close)) {
+        const entry = entryOf(line.text)
+        const last = entries.at(-1)
+        if (entry !== undefined) {
+            entries.push({ key: entry.key, lines: entry.value === '' ? [] : [entry.value] })
+        } else if (last === undefined) {
+            entries.push({ key: trim(line.text), lines: [] })
+        } else {
+            last.lines.push(line.text)
+        }
+    }
+    const head = write({ ...note, lines: note.lines.slice(0, note.close + 1) })
+    return {
+        head,
+        body: text.slice(head.length),
+        entries: entries.map((entry) => ({ key: entry.key, value: entry.lines.join('\n') }))
+    }
+}

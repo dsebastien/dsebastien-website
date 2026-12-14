@@ -4,7 +4,9 @@ import { isCanvasFile } from './canvas.ts'
 import { fingerprintTextOf } from './clean.ts'
 import type { EditEvent } from './edits.ts'
 import { DIFF_LIMIT, lineDiff } from './line-diff.ts'
-import type { DiffLimit, LineDiff } from './line-diff.ts'
+import type { DiffLimit, DiffLine } from './line-diff.ts'
+import { readProperties } from './frontmatter.ts'
+import type { PropertyEntry } from './frontmatter.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { planLists, withGuardedAfterPlan } from './plan.ts'
 import type { NormalSelection, PublicationPlan } from './plan.ts'
@@ -1205,7 +1207,7 @@ export function withheldCardsText(item: WithheldCards): string {
     return `"${item.path}": ${cards} will show "Not published"${files}${addresses}`
 }
 
-/** The rows whose published text differs from the text of the vault (issue 213): their changes can show. */
+/** The rows whose published text differs from the text of the vault (issue 213). */
 const CHANGED_TEXT_GROUPS: ReadonlySet<RowGroup> = new Set(['changed', 'movedEdited', 'older'])
 
 /**
@@ -1219,12 +1221,12 @@ export function showsChanges(row: Row): boolean {
     return CHANGED_TEXT_GROUPS.has(row.group) && !isCanvasFile(row.path)
 }
 
-/** The path of the published text of a note: its former path when it moves at the next publication. */
+/** The path of the published text of a note: its former path when it moves at the next run. */
 export function publishedPathOf(queue: QueueLists, path: string): string {
     return queue.renamed.find((move) => move.to === path)?.from ?? path
 }
 
-/** A property whose value differs between the published text and the text of the vault (issue 213). */
+/** A property whose value differs between the published text and the vault (issue 213). */
 export interface PropertyChange {
     readonly key: string
     readonly kind: 'added' | 'removed' | 'changed'
@@ -1234,52 +1236,71 @@ export interface PropertyChange {
     readonly after?: string
 }
 
-/** What changed in a note since its publication (issue 213): the properties per key, and the body. */
-export interface NoteChanges {
-    readonly properties: readonly PropertyChange[]
-    readonly body: LineDiff
-}
-
-/** True when the line opens or closes the properties: `---`, then spaces and tabs only. */
-function isFenceLine(line: string): boolean {
-    return /^---[ \t]*$/u.test(line)
-}
-
-/** A key at the start of a line of the properties: plain or in quotes, then a colon. */
-const KEY_LINE = /^(?:"([^"]*)"|'([^']*)'|([^:\s][^:]*?))[ \t]*:(?:[ \t]+|$)(.*)$/u
+/**
+ * What changed in the properties (issue 213): per key, or the lines of the
+ * properties when a change per key cannot say it (a key moved, written two
+ * times or with spaces at its end, a line `---` changed). No key and no line
+ * when the properties did not change.
+ */
+export type PropertiesChange =
+    | { readonly kind: 'keys'; readonly keys: readonly PropertyChange[] }
+    | { readonly kind: 'lines'; readonly lines: readonly DiffLine[] }
 
 /**
- * The properties of a text by key, in their order, and its body: the text
- * after the closed properties. A line that names no key belongs to the key
- * above it (an item of a list, an indented line). A text with no closed
- * properties is all body.
+ * What changed in a note since its publication (issue 213): nothing but the
+ * properties that the fingerprint leaves out (`same`), a change too large to
+ * show, or the properties and the lines of the body (none when the body did
+ * not change).
  */
-function propertiesAndBody(text: string): { properties: Map<string, string>; body: string } {
-    const lines = text.split('\n')
-    const close = isFenceLine(lines[0] ?? '')
-        ? lines.findIndex((line, index) => index > 0 && isFenceLine(line))
-        : -1
-    if (close < 0) {
-        return { properties: new Map(), body: text }
+export type NoteChanges =
+    | { readonly kind: 'same' }
+    | { readonly kind: 'tooLarge' }
+    | {
+          readonly kind: 'changes'
+          readonly properties: PropertiesChange
+          readonly body: readonly DiffLine[]
+      }
+
+/** The lines that a value of a property shows: a value of several lines starts under its key. */
+export function propertyLines(key: string, value: string): string[] {
+    return value.includes('\n') ? [`${key}:`, ...value.split('\n')] : [`${key}: ${value}`]
+}
+
+/** The changes per key, or `undefined` when a key is written two times on a side. */
+function keyChanges(
+    before: readonly PropertyEntry[],
+    after: readonly PropertyEntry[]
+): PropertyChange[] | undefined {
+    const old = new Map(before.map((entry) => [entry.key, entry.value]))
+    const now = new Map(after.map((entry) => [entry.key, entry.value]))
+    if (old.size !== before.length || now.size !== after.length) {
+        return undefined
     }
-    const entries: { key: string; lines: string[] }[] = []
-    for (const line of lines.slice(1, close)) {
-        const match = /^[ \t-]/u.test(line) ? null : KEY_LINE.exec(line)
-        const last = entries.at(-1)
-        if (match !== null) {
-            const key = match[1] ?? match[2] ?? match[3] ?? ''
-            const value = (match[4] ?? '').trim()
-            entries.push({ key, lines: value === '' ? [] : [value] })
-        } else if (last === undefined) {
-            entries.push({ key: line, lines: [] })
-        } else {
-            last.lines.push(line)
+    const changes: PropertyChange[] = []
+    for (const [key, value] of now) {
+        const was = old.get(key)
+        if (was === undefined) {
+            changes.push({ key, kind: 'added', after: value })
+        } else if (was !== value) {
+            changes.push({ key, kind: 'changed', before: was, after: value })
         }
     }
-    return {
-        properties: new Map(entries.map((entry) => [entry.key, entry.lines.join('\n')])),
-        body: lines.slice(close + 1).join('\n')
+    for (const [key, value] of old) {
+        if (!now.has(key)) {
+            changes.push({ key, kind: 'removed', before: value })
+        }
     }
+    return changes
+}
+
+/** The count of the lines that the changes per key show. */
+function shownLines(changes: readonly PropertyChange[]): number {
+    const count = (key: string, value: string | undefined): number =>
+        value === undefined ? 0 : propertyLines(key, value).length
+    return changes.reduce(
+        (sum, change) => sum + count(change.key, change.before) + count(change.key, change.after),
+        0
+    )
 }
 
 /**
@@ -1288,9 +1309,11 @@ function propertiesAndBody(text: string): { properties: Map<string, string>; bod
  * against the text of the vault, both after the removals of the fingerprint
  * (`public_note` and the properties of `ignored`, `fingerprintIgnoredProperties`
  * of the configuration), so it never shows a change that the center does not
- * count (rule 22). The properties show per key, in the order of the vault,
- * then the removed ones; the body as a line diff, with its limit. Over the
- * limit of the characters, nothing is read: the change is too large.
+ * count (rule 22). It is `same` only when the two texts are then equal. The
+ * properties show per key, in the order of the vault, then the removed ones,
+ * else as lines. The body shows as a line diff. One limit holds for all of
+ * it: over the characters nothing is read, and the lines of the properties
+ * and the changed lines of the body share the most changes.
  */
 export function noteChanges(
     published: string,
@@ -1300,32 +1323,37 @@ export function noteChanges(
 ): NoteChanges {
     // The removals of the fingerprint cost as much as the diff on a large note.
     if (published.length + vault.length > limit.characters) {
-        return { properties: [], body: { kind: 'tooLarge' } }
+        return { kind: 'tooLarge' }
     }
-    const before = propertiesAndBody(fingerprintTextOf(published, ignored))
-    const after = propertiesAndBody(fingerprintTextOf(vault, ignored))
-    const properties: PropertyChange[] = []
-    for (const [key, value] of after.properties) {
-        const old = before.properties.get(key)
-        if (old === undefined) {
-            properties.push({ key, kind: 'added', after: value })
-        } else if (old !== value) {
-            properties.push({ key, kind: 'changed', before: old, after: value })
+    const beforeText = fingerprintTextOf(published, ignored)
+    const afterText = fingerprintTextOf(vault, ignored)
+    if (beforeText === afterText) {
+        return { kind: 'same' }
+    }
+    const before = readProperties(beforeText)
+    const after = readProperties(afterText)
+    let properties: PropertiesChange = { kind: 'keys', keys: [] }
+    let used = 0
+    if (before.head !== after.head) {
+        const keys = keyChanges(before.entries, after.entries)
+        if (keys !== undefined && keys.length > 0) {
+            properties = { kind: 'keys', keys }
+            used = shownLines(keys)
+        } else {
+            const diff = lineDiff(before.head, after.head, limit)
+            if (diff.kind === 'tooLarge') {
+                return diff
+            }
+            properties = { kind: 'lines', lines: diff.lines }
+            used = diff.lines.filter((line) => line.kind !== 'same').length
+        }
+        if (used > limit.changes) {
+            return { kind: 'tooLarge' }
         }
     }
-    for (const [key, value] of before.properties) {
-        if (!after.properties.has(key)) {
-            properties.push({ key, kind: 'removed', before: value })
-        }
+    if (before.body === after.body) {
+        return { kind: 'changes', properties, body: [] }
     }
-    return { properties, body: lineDiff(before.body, after.body, limit) }
-}
-
-/** True when the changes show nothing: only the properties that the fingerprint leaves out changed. */
-export function hasNoChange(changes: NoteChanges): boolean {
-    return (
-        changes.properties.length === 0 &&
-        changes.body.kind === 'lines' &&
-        changes.body.lines.every((line) => line.kind === 'same')
-    )
+    const body = lineDiff(before.body, after.body, { ...limit, changes: limit.changes - used })
+    return body.kind === 'tooLarge' ? body : { kind: 'changes', properties, body: body.lines }
 }

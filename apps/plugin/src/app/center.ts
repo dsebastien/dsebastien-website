@@ -2395,7 +2395,7 @@ export class PublicationCenter {
      * no fetch, against its text in the vault, both after the removals of the
      * fingerprint (`fingerprintIgnoredProperties` of the configuration of the
      * copy). It reads only when the author asks. A failure throws one plain
-     * sentence (rule 23); its details go to the console.
+     * sentence (rule 23), and its details go to the console.
      */
     async changesOf(path: string): Promise<NoteChanges> {
         const { queue } = this.#state

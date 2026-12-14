@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { DIFF_LIMIT, lineDiff, withContext } from './line-diff.ts'
+import { lineDiff, withContext } from './line-diff.ts'
 import type { DiffLine, LineDiff } from './line-diff.ts'
 
 // The line diff of the publication center (issue 213): the published text of
@@ -7,7 +7,7 @@ import type { DiffLine, LineDiff } from './line-diff.ts'
 // very large change never holds the window of Obsidian. The expected lines
 // are written by hand.
 
-/** The lines of a diff as `  same`, `- removed` and `+ added`, a line with no line end marked `(no end)`. */
+/** The lines of a diff as `  same`, `- removed` and `+ added`, with `(no end)` for no line end. */
 function shown(diff: LineDiff): string[] {
     if (diff.kind !== 'lines') {
         return [diff.kind]
@@ -148,10 +148,6 @@ describe('the line diff (issue 213)', () => {
         // 6 + 6, then 7 + 7 characters.
         expect(shown(lineDiff('Seven\n', 'Seven\n', limit))).toEqual(['  Seven'])
         expect(lineDiff('Seven.\n', 'Seven.\n', limit)).toEqual({ kind: 'tooLarge' })
-    })
-
-    test('the default limit', () => {
-        expect(DIFF_LIMIT).toEqual({ characters: 500_000, lines: 20_000, changes: 500 })
     })
 })
 

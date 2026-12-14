@@ -947,22 +947,26 @@ describe('the changes of a published note (issue 213)', () => {
 
         const changes = await center.changesOf(NOTE)
 
-        expect(changes.properties).toEqual([
-            { key: 'ai_generated', kind: 'changed', before: 'true', after: 'false' }
-        ])
-        expect(changes.body.kind === 'lines' ? changes.body.lines : []).toEqual([
-            { kind: 'same', text: '' },
-            { kind: 'same', text: '# Frost dates explained' },
-            { kind: 'same', text: '' },
-            {
-                kind: 'removed',
-                text: 'The last frost date is the average day of the last frost in spring. Tender plants go out after it.'
+        expect(changes).toEqual({
+            kind: 'changes',
+            properties: {
+                kind: 'keys',
+                keys: [{ key: 'ai_generated', kind: 'changed', before: 'true', after: 'false' }]
             },
-            {
-                kind: 'added',
-                text: 'The last frost date is the average day of the last frost in spring. Tender plants go out a week after it.'
-            }
-        ])
+            body: [
+                { kind: 'same', text: '' },
+                { kind: 'same', text: '# Frost dates explained' },
+                { kind: 'same', text: '' },
+                {
+                    kind: 'removed',
+                    text: 'The last frost date is the average day of the last frost in spring. Tender plants go out after it.'
+                },
+                {
+                    kind: 'added',
+                    text: 'The last frost date is the average day of the last frost in spring. Tender plants go out a week after it.'
+                }
+            ]
+        })
     }, 60_000)
 
     test('reads the published text of a moved note at its former path', async () => {
@@ -976,7 +980,11 @@ describe('the changes of a published note (issue 213)', () => {
 
         const changes = await center.changesOf(moved)
 
-        expect(changes.properties.map((change) => change.key)).toEqual(['ai_generated'])
+        expect(
+            changes.kind === 'changes' && changes.properties.kind === 'keys'
+                ? changes.properties.keys.map((change) => change.key)
+                : []
+        ).toEqual(['ai_generated'])
     }, 60_000)
 
     test('a published text that cannot be read gives one plain line; the details go to the console', async () => {

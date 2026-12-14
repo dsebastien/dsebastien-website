@@ -19,7 +19,7 @@ import {
     progressText,
     lastKnownText,
     withheldCardsText,
-    hasNoChange,
+    propertyLines,
     showsChanges
 } from '../publishing/center.ts'
 import type { Filter, NoteChanges, Row, RowGroup, ViewList } from '../publishing/center.ts'
@@ -318,17 +318,23 @@ function settingCounts(settings: StoreSettings | undefined): [string, number][] 
 
 /**
  * One line of the changes of a note (issue 213): its mark (`+` added, `-`
- * removed, a space unchanged), then its text; a value of several lines gives
- * one line each. A last line with no line end says so.
+ * removed, a space unchanged), then its text. A last line with no line break
+ * says so.
  */
-function diffLine(parent: HTMLElement, kind: DiffLine['kind'], text: string, noEnd = false): void {
-    const mark = kind === 'added' ? '+' : kind === 'removed' ? '-' : ' '
-    const cls = kind === 'same' ? 'vault-publish-diff-line' : `vault-publish-diff-line is-${kind}`
-    for (const part of text.split('\n')) {
-        const line = parent.createDiv({ cls, text: `${mark} ${part}` })
-        if (noEnd) {
-            line.createSpan({ cls: 'vault-publish-diff-no-end', text: ' (no line end)' })
-        }
+function diffLine(parent: HTMLElement, line: DiffLine): void {
+    const mark = line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '
+    const element = parent.createDiv({
+        cls:
+            line.kind === 'same'
+                ? 'vault-publish-diff-line'
+                : `vault-publish-diff-line is-${line.kind}`,
+        text: `${mark} ${line.text}`
+    })
+    if (line.noEnd === true) {
+        element.createSpan({
+            cls: 'vault-publish-diff-no-end',
+            text: ' (no line break at the end)'
+        })
     }
 }
 
@@ -347,7 +353,7 @@ export class PublicationCenterView extends ItemView {
     #shown: Row[] = []
     /** The tree of folders of the shown rows (issue 235); `undefined` in the flat layout. */
     #tree: FolderTree | undefined
-    /** The lines of the virtual list: the folders and the notes of the tree, or the flat rows, and the open changes. */
+    /** The lines of the virtual list: the folders and notes of the tree, or flat rows, and changes. */
     #lines: ListLine[] = []
     /** The notes whose changes show under their rows (issue 213), by path. */
     readonly #unfolded = new Map<string, Unfolded>()
@@ -1457,7 +1463,7 @@ export class PublicationCenterView extends ItemView {
     /**
      * The lines with the changes of each open note under its row (issue 213):
      * as many lines of the list as their height. The changes of a note that
-     * left the shown rows close; the ones of an earlier check are read again.
+     * left the shown rows close, and the ones of an earlier check are read again.
      */
     #withChanges(lines: readonly TreeLine[]): ListLine[] {
         const { queue } = this.host.center.state
@@ -1497,25 +1503,24 @@ export class PublicationCenterView extends ItemView {
      * scrolls inside.
      */
     #changesRows(unfolded: Unfolded): number {
-        if (unfolded.kind !== 'shown' || hasNoChange(unfolded.changes)) {
+        if (unfolded.kind !== 'shown' || unfolded.changes.kind !== 'changes') {
             // One plain line, which wraps on a narrow pane.
             return unfolded.kind === 'failed' ? 3 : 2
         }
         const { properties, body } = unfolded.changes
-        const valueLines = (value: string | undefined): number =>
-            value === undefined ? 0 : value.includes('\n') ? 1 + value.split('\n').length : 1
-        let lines =
-            properties.length === 0
-                ? 0
-                : 1 +
-                  properties.reduce(
-                      (sum, one) => sum + valueLines(one.before) + valueLines(one.after),
-                      0
-                  )
-        if (body.kind === 'tooLarge') {
-            lines += 4
-        } else if (body.lines.some((line) => line.kind !== 'same')) {
-            lines += 1 + withContext(body.lines, CHANGES_CONTEXT).length
+        let lines = 0
+        if (properties.kind === 'lines') {
+            lines += 1 + properties.lines.length
+        } else if (properties.keys.length > 0) {
+            lines += 1
+            for (const change of properties.keys) {
+                for (const value of [change.before, change.after]) {
+                    lines += value === undefined ? 0 : propertyLines(change.key, value).length
+                }
+            }
+        }
+        if (body.length > 0) {
+            lines += 1 + withContext(body, CHANGES_CONTEXT).length
         }
         const rows = Math.ceil((lines * CHANGES_LINE + CHANGES_PADDING) / ROW_HEIGHT)
         return Math.min(CHANGES_ROWS, Math.max(2, rows))
@@ -1597,36 +1602,17 @@ export class PublicationCenterView extends ItemView {
             return
         }
         const { changes } = unfolded
-        if (hasNoChange(changes)) {
+        if (changes.kind === 'same') {
             fold.createDiv({
                 cls: 'vault-publish-changes-line',
                 text: 'No change to show: only properties that are not compared changed.'
             })
             return
         }
-        if (changes.properties.length > 0) {
-            fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Properties' })
-            // A value of several lines (a list) starts on the line under its key.
-            const property = (key: string, value: string): string =>
-                value.includes('\n') ? `${key}:\n${value}` : `${key}: ${value}`
-            for (const change of changes.properties) {
-                if (change.before !== undefined) {
-                    diffLine(fold, 'removed', property(change.key, change.before))
-                }
-                if (change.after !== undefined) {
-                    diffLine(fold, 'added', property(change.key, change.after))
-                }
-            }
-        }
-        const { body } = changes
-        if (body.kind === 'lines' && body.lines.every((line) => line.kind === 'same')) {
-            return
-        }
-        fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Text' })
-        if (body.kind === 'tooLarge') {
+        if (changes.kind === 'tooLarge') {
             fold.createDiv({
                 cls: 'vault-publish-changes-line',
-                text: 'This change is too large to show here.'
+                text: 'The changes of this note are too large to show here.'
             })
             const open = fold.createEl('button', {
                 text: 'Open the note',
@@ -1637,14 +1623,39 @@ export class PublicationCenterView extends ItemView {
             })
             return
         }
-        for (const line of withContext(body.lines, CHANGES_CONTEXT)) {
+        const { properties, body } = changes
+        if (properties.kind === 'lines') {
+            fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Properties' })
+            for (const line of properties.lines) {
+                diffLine(fold, line)
+            }
+        } else if (properties.keys.length > 0) {
+            fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Properties' })
+            for (const change of properties.keys) {
+                for (const [kind, value] of [
+                    ['removed', change.before],
+                    ['added', change.after]
+                ] as const) {
+                    for (const text of value === undefined
+                        ? []
+                        : propertyLines(change.key, value)) {
+                        diffLine(fold, { kind, text })
+                    }
+                }
+            }
+        }
+        if (body.length === 0) {
+            return
+        }
+        fold.createDiv({ cls: 'vault-publish-changes-heading', text: 'Text' })
+        for (const line of withContext(body, CHANGES_CONTEXT)) {
             if (line.kind === 'skipped') {
                 fold.createDiv({
                     cls: 'vault-publish-changes-skipped',
                     text: `${line.count.toLocaleString()} unchanged lines`
                 })
             } else {
-                diffLine(fold, line.kind, line.text, line.noEnd === true)
+                diffLine(fold, line)
             }
         }
     }

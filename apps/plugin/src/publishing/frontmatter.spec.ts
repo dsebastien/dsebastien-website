@@ -5,6 +5,7 @@ import {
     aliasesOf,
     hasFlowProperties,
     namesInProperties,
+    readProperties,
     removeProperty,
     setProperty
 } from './frontmatter.ts'
@@ -105,5 +106,48 @@ describe('state property of a note', () => {
         expect(cases.flow.length).toBeGreaterThan(10)
         expect(cases.aliases.length).toBeGreaterThan(20)
         expect(cases.fingerprint.length).toBeGreaterThan(10)
+    })
+})
+
+// The reader of the properties for the changes of a note in the publication
+// center (issue 213): a reader only, with no Rust twin, as it writes nothing.
+describe('the properties of a note, read per key (issue 213)', () => {
+    test('gives each key with its value, the lines under it included, and the text around', () => {
+        const text = [
+            '---',
+            'title: Frost',
+            '"quoted key": a value',
+            'tags:',
+            '  - garden',
+            '  - frost',
+            'url: https://notes.example/a:b',
+            '---',
+            'Body.',
+            ''
+        ].join('\n')
+        const read = readProperties(text)
+        expect(read.entries).toEqual([
+            { key: 'title', value: 'Frost' },
+            { key: 'quoted key', value: 'a value' },
+            { key: 'tags', value: '  - garden\n  - frost' },
+            { key: 'url', value: 'https://notes.example/a:b' }
+        ])
+        expect(read.head).toBe(text.slice(0, -'Body.\n'.length))
+        expect(read.body).toBe('Body.\n')
+    })
+
+    test('a text with no closed properties is all body', () => {
+        for (const text of ['Body.\n', '---\ntitle: Open\nBody.\n', '']) {
+            expect(readProperties(text)).toEqual({ head: '', body: text, entries: [] })
+        }
+    })
+
+    test('a line that names no key belongs to the key above it, else it is its own entry', () => {
+        const read = readProperties('---\nodd line\ntitle: A\n# a comment\n---\n')
+        expect(read.entries).toEqual([
+            { key: 'odd line', value: '' },
+            { key: 'title', value: 'A\n# a comment' }
+        ])
+        expect(read.body).toBe('')
     })
 })

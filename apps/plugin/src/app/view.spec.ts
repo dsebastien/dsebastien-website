@@ -1980,18 +1980,19 @@ describe('the changes of a note in its row (issue 213)', () => {
         unchanged: ['Garden/Same.md']
     })
     const CHANGES: NoteChanges = {
-        properties: [
-            { key: 'status', kind: 'changed', before: 'draft', after: 'published' },
-            { key: 'rating', kind: 'added', after: '4' }
-        ],
-        body: {
-            kind: 'lines',
-            lines: [
-                { kind: 'same', text: '# Frost' },
-                { kind: 'removed', text: 'In April.' },
-                { kind: 'added', text: 'In May.' }
+        kind: 'changes',
+        properties: {
+            kind: 'keys',
+            keys: [
+                { key: 'status', kind: 'changed', before: 'draft', after: 'published' },
+                { key: 'rating', kind: 'added', after: '4' }
             ]
-        }
+        },
+        body: [
+            { kind: 'same', text: '# Frost' },
+            { kind: 'removed', text: 'In April.' },
+            { kind: 'added', text: 'In May.' }
+        ]
     }
     const rowOf = (path: string): HTMLElement => one(`.vault-publish-row[data-path="${path}"]`)
     const toggleOf = (path: string): HTMLElement | null =>
@@ -2091,23 +2092,53 @@ describe('the changes of a note in its row (issue 213)', () => {
     test('a change over the limit says so in one plain line and opens the note', async () => {
         CHIP_CACHE.set('Garden/Edited.md', {})
         const { center } = await openView({ queue: QUEUE })
-        center.changes.set('Garden/Edited.md', { properties: [], body: { kind: 'tooLarge' } })
+        center.changes.set('Garden/Edited.md', { kind: 'tooLarge' })
         listTab('Changed').click()
         toggleOf('Garden/Edited.md')?.click()
         await settled()
-        expect(foldText()).toEqual(['Text', 'This change is too large to show here.'])
+        expect(foldText()).toEqual(['The changes of this note are too large to show here.'])
         const open = one('.vault-publish-changes button')
         expect(open.textContent).toBe('Open the note')
         open.click()
         expect(openedNotes).toEqual(['Garden/Edited.md'])
     })
 
-    test('no change to show, and a failure, each in one plain line', async () => {
+    test('properties that change as lines, and a last line with no line break, in plain words', async () => {
         const { center } = await openView({ queue: QUEUE })
         center.changes.set('Garden/Edited.md', {
-            properties: [],
-            body: { kind: 'lines', lines: [{ kind: 'same', text: 'Same.' }] }
+            kind: 'changes',
+            properties: {
+                kind: 'lines',
+                lines: [
+                    { kind: 'same', text: '---' },
+                    { kind: 'removed', text: 'title: A' },
+                    { kind: 'added', text: 'title: A  ' },
+                    { kind: 'same', text: '---' }
+                ]
+            },
+            body: [
+                { kind: 'removed', text: 'End.', noEnd: true },
+                { kind: 'added', text: 'End.' }
+            ]
         })
+        listTab('Changed').click()
+        toggleOf('Garden/Edited.md')?.click()
+        await settled()
+        expect(foldText()).toEqual([
+            'Properties',
+            '  ---',
+            '- title: A',
+            '+ title: A  ',
+            '  ---',
+            'Text',
+            '- End. (no line break at the end)',
+            '+ End.'
+        ])
+    })
+
+    test('no change to show, and a failure, each in one plain line', async () => {
+        const { center } = await openView({ queue: QUEUE })
+        center.changes.set('Garden/Edited.md', { kind: 'same' })
         center.changes.set('Garden/Moved.md', new Error(CHANGES_NOT_SHOWN))
         listTab('Changed').click()
         toggleOf('Garden/Edited.md')?.click()

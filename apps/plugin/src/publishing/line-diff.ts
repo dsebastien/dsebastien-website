@@ -21,7 +21,7 @@ export interface DiffLine {
 export interface DiffLimit {
     /** The most characters of the two texts together: a larger text is not even cut in lines. */
     readonly characters: number
-    /** The most lines that it compares: the lines of both texts between the lines that they start and end with. */
+    /** The most lines that it compares: the lines between the same first and last lines. */
     readonly lines: number
     /** The most changes: the added and the removed lines. */
     readonly changes: number
@@ -51,7 +51,7 @@ export interface SkippedLines {
     readonly count: number
 }
 
-/** The lines of a text, each with its line end; a carriage return before a line feed is no part of it. */
+/** The lines of a text, each with its line end, without a carriage return before a line feed. */
 function piecesOf(text: string): string[] {
     const pieces = text.replaceAll('\r\n', '\n').split('\n')
     const last = pieces.pop() ?? ''
@@ -71,7 +71,7 @@ function lineOf(kind: DiffLine['kind'], piece: string): DiffLine {
 /**
  * The diff of the text `before` (the published text) against `after` (the
  * text of the vault): every line of both, in order, as `same`, `removed` or
- * `added`, with the fewest changes; a changed line is its old line removed,
+ * `added`, with the fewest changes. A changed line is its old line removed,
  * then its new line added.
  */
 export function lineDiff(before: string, after: string, limit: DiffLimit = DIFF_LIMIT): LineDiff {
@@ -125,7 +125,7 @@ export function lineDiff(before: string, after: string, limit: DiffLimit = DIFF_
     return { kind: 'lines', lines }
 }
 
-/** One step of the edits: a line of `before` (`same`, `removed`) or of `after` (`added`), by its index. */
+/** One step of the edits: a line of `before` (`same`, `removed`) or of `after` (`added`). */
 interface Edit {
     readonly kind: DiffLine['kind']
     readonly at: number
@@ -165,7 +165,7 @@ function editsOf(x: Int32Array, y: Int32Array, most: number): Edit[] | undefined
     return undefined
 }
 
-/** The edits, from the end back to the start, through the furthest points of each count of changes. */
+/** The edits, from the end back to the start, through the furthest points of each count. */
 function backtrack(trace: readonly Int32Array[], changes: number, n: number, m: number): Edit[] {
     const edits: Edit[] = []
     let i = n
@@ -202,7 +202,7 @@ function backtrack(trace: readonly Int32Array[], changes: number, n: number, m: 
 
 /**
  * The lines that the view shows: each change with `context` unchanged lines
- * before and after it; every other run of unchanged lines is its count. A run
+ * before and after it. Every other run of unchanged lines is its count. A run
  * of one line is shown: its count would take its place.
  */
 export function withContext(

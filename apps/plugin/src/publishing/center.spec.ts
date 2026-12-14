@@ -34,12 +34,12 @@ import {
     changedTicks,
     onlyChangedTicks,
     followsUp,
-    hasNoChange,
     noteChanges,
     publishedPathOf,
     showsChanges
 } from './center.ts'
-import type { Choices, Row } from './center.ts'
+import type { Choices, NoteChanges, Row } from './center.ts'
+import type { DiffLine } from './line-diff.ts'
 import { fileNoteTypes, nodeDevice } from './node/device.ts'
 import { plan, status } from './tool.ts'
 import {
@@ -1300,77 +1300,155 @@ describe('the changes of a note (issue 213)', () => {
         'Cover the seedlings.',
         ''
     ].join('\n')
+    /** The properties and the body of changes, as text: `+ added`, `- removed`, `  same`. */
+    const shown = (changes: NoteChanges): { properties: string[]; body: string[] } | string => {
+        if (changes.kind !== 'changes') {
+            return changes.kind
+        }
+        const mark = (line: DiffLine): string =>
+            `${line.kind === 'same' ? ' ' : line.kind === 'added' ? '+' : '-'} ${line.text}`
+        const { properties } = changes
+        return {
+            properties:
+                properties.kind === 'lines'
+                    ? properties.lines.map(mark)
+                    : properties.keys.map(
+                          (one) =>
+                              `${one.kind} ${one.key}: ${one.before ?? ''} > ${one.after ?? ''}`
+                      ),
+            body: changes.body.map(mark)
+        }
+    }
 
     test('lists the properties per key and the body line by line, without the ignored properties', () => {
-        const changes = noteChanges(PUBLISHED, VAULT, IGNORED)
-        expect(changes.properties).toEqual([
-            { key: 'status', kind: 'changed', before: 'draft', after: 'published' },
-            {
-                key: 'tags',
-                kind: 'changed',
-                before: '  - garden\n  - frost',
-                after: '  - garden\n  - weather'
-            },
-            { key: 'rating', kind: 'added', after: '4' },
-            { key: 'source', kind: 'removed', before: 'A seed catalog' }
-        ])
-        expect(changes.body).toEqual({
-            kind: 'lines',
-            lines: [
-                { kind: 'same', text: '# Frost dates' },
-                { kind: 'same', text: '' },
-                { kind: 'removed', text: 'The last frost comes in April.' },
-                { kind: 'added', text: 'The last frost comes in May.' },
-                { kind: 'same', text: 'Cover the seedlings.' }
+        expect(shown(noteChanges(PUBLISHED, VAULT, IGNORED))).toEqual({
+            properties: [
+                'changed status: draft > published',
+                'changed tags:   - garden\n  - frost >   - garden\n  - weather',
+                'added rating:  > 4',
+                'removed source: A seed catalog > '
+            ],
+            body: [
+                '  # Frost dates',
+                '  ',
+                '- The last frost comes in April.',
+                '+ The last frost comes in May.',
+                '  Cover the seedlings.'
             ]
         })
     })
 
-    test('a change of the ignored properties alone shows no change (rule 22, issue 230)', () => {
+    test('the same text but for the ignored properties is no change (rule 22, issue 230)', () => {
         const vault = PUBLISHED.replace('updated: 2031-02-01', 'Updated: 2031-03-09')
-        const changes = noteChanges(PUBLISHED, vault, IGNORED)
-        expect(changes.properties).toEqual([])
-        expect(hasNoChange(changes)).toBe(true)
+        expect(noteChanges(PUBLISHED, vault, IGNORED)).toEqual({ kind: 'same' })
         // With no ignored property, the date is a change.
-        expect(noteChanges(PUBLISHED, vault, []).properties).toEqual([
-            { key: 'Updated', kind: 'added', after: '2031-03-09' },
-            { key: 'updated', kind: 'removed', before: '2031-02-01' }
-        ])
-        expect(hasNoChange(noteChanges(PUBLISHED, VAULT, IGNORED))).toBe(false)
-    })
-
-    test('properties added to a note that had none, and a body after them', () => {
-        const changes = noteChanges('Plain text.\n', '---\ntitle: Plain\n---\nPlain text.\n', [])
-        expect(changes.properties).toEqual([{ key: 'title', kind: 'added', after: 'Plain' }])
-        expect(changes.body).toEqual({
-            kind: 'lines',
-            lines: [{ kind: 'same', text: 'Plain text.' }]
+        expect(shown(noteChanges(PUBLISHED, vault, []))).toEqual({
+            properties: ['added Updated:  > 2031-03-09', 'removed updated: 2031-02-01 > '],
+            body: []
         })
     })
 
-    test('a body over the limit is too large, its properties still show', () => {
-        const limit = { characters: 1_000, lines: 100, changes: 1 }
-        const changes = noteChanges(PUBLISHED, VAULT, IGNORED, limit)
-        expect(changes.body).toEqual({ kind: 'tooLarge' })
-        expect(changes.properties.map((change) => change.key)).toEqual([
-            'status',
-            'tags',
-            'rating',
-            'source'
+    test('a byte order mark on one side is no change', () => {
+        expect(noteChanges(PUBLISHED, `\uFEFF${PUBLISHED}`, IGNORED)).toEqual({ kind: 'same' })
+    })
+
+    test('properties added to a note that had none, with the same body', () => {
+        expect(
+            shown(noteChanges('Plain text.\n', '---\ntitle: Plain\n---\nPlain text.\n', []))
+        ).toEqual({
+            properties: ['added title:  > Plain'],
+            body: []
+        })
+    })
+
+    test('properties that are not closed on one side: they are text of the body there', () => {
+        const open = PUBLISHED.replace('---\n# Frost dates', '# Frost dates')
+        const changes = shown(noteChanges(PUBLISHED, open, IGNORED))
+        expect(typeof changes === 'string' ? [] : changes.properties).toEqual([
+            'removed title: Frost dates > ',
+            'removed status: draft > ',
+            'removed tags:   - garden\n  - frost > ',
+            'removed source: A seed catalog > '
+        ])
+        expect(typeof changes === 'string' ? [] : changes.body.slice(0, 3)).toEqual([
+            '+ ---',
+            '+ created: 2031-01-01',
+            '+ updated: 2031-02-01'
         ])
     })
 
-    test('two texts over the limit of the characters are too large as a whole', () => {
+    // A change that the list per key cannot say shows as the lines of the properties.
+    test('a key that moved shows the lines of the properties', () => {
+        const moved = '---\nstatus: draft\ntitle: Frost dates\n---\nBody.\n'
+        expect(
+            shown(noteChanges('---\ntitle: Frost dates\nstatus: draft\n---\nBody.\n', moved, []))
+        ).toEqual({
+            properties: [
+                '  ---',
+                '- title: Frost dates',
+                '  status: draft',
+                '+ title: Frost dates',
+                '  ---'
+            ],
+            body: []
+        })
+    })
+
+    test('spaces at the end of a value show the lines of the properties', () => {
+        expect(
+            shown(noteChanges('---\ntitle: Frost\n---\n', '---\ntitle: Frost  \n---\n', []))
+        ).toEqual({
+            properties: ['  ---', '- title: Frost', '+ title: Frost  ', '  ---'],
+            body: []
+        })
+    })
+
+    test('a key written two times shows the lines of the properties', () => {
+        expect(
+            shown(noteChanges('---\ntitle: A\n---\n', '---\ntitle: A\ntitle: B\n---\n', []))
+        ).toEqual({ properties: ['  ---', '  title: A', '+ title: B', '  ---'], body: [] })
+    })
+
+    test('a changed line --- shows the lines of the properties', () => {
+        expect(shown(noteChanges('---\ntitle: A\n---\n', '---\ntitle: A\n---  \n', []))).toEqual({
+            properties: ['  ---', '  title: A', '- ---', '+ ---  '],
+            body: []
+        })
+    })
+
+    test('a body that did not change has no line', () => {
+        const vault = PUBLISHED.replace('status: draft', 'status: done')
+        expect(shown(noteChanges(PUBLISHED, vault, IGNORED))).toEqual({
+            properties: ['changed status: draft > done'],
+            body: []
+        })
+    })
+
+    test('two texts over the limit of the characters are too large as a whole, with nothing read', () => {
         // 198 + 207 characters.
         expect(PUBLISHED.length + VAULT.length).toBe(405)
         const limit = { characters: 404, lines: 100, changes: 100 }
-        expect(noteChanges(PUBLISHED, VAULT, IGNORED, limit)).toEqual({
-            properties: [],
-            body: { kind: 'tooLarge' }
+        expect(noteChanges(PUBLISHED, VAULT, IGNORED, limit)).toEqual({ kind: 'tooLarge' })
+        expect(noteChanges(PUBLISHED, VAULT, IGNORED, { ...limit, characters: 405 }).kind).toBe(
+            'changes'
+        )
+    })
+
+    test('the lines of the properties and the changed lines of the body share the limit of the changes', () => {
+        // 2 + 6 + 1 + 1 lines of the properties (a list starts under its key), 2 of the body.
+        const limit = { characters: 1_000, lines: 100, changes: 11 }
+        expect(noteChanges(PUBLISHED, VAULT, IGNORED, limit)).toEqual({ kind: 'tooLarge' })
+        expect(noteChanges(PUBLISHED, VAULT, IGNORED, { ...limit, changes: 12 }).kind).toBe(
+            'changes'
+        )
+    })
+
+    test('a huge list property is too large to show', () => {
+        const items = Array.from({ length: 20_000 }, (_, index) => `  - tag${String(index)}`)
+        const vault = `---\ntags:\n${items.join('\n')}\n---\nBody.\n`
+        expect(noteChanges('---\ntags:\n  - one\n---\nBody.\n', vault, [])).toEqual({
+            kind: 'tooLarge'
         })
-        expect(
-            noteChanges(PUBLISHED, VAULT, IGNORED, { ...limit, characters: 405 }).properties
-        ).toHaveLength(4)
     })
 
     test('the rows that show their changes: a changed note, a moved and edited one, an older one; never a canvas', () => {
@@ -1385,11 +1463,11 @@ describe('the changes of a note (issue 213)', () => {
             unchanged: ['Same.md']
         })
         const rows = rowsOf(queue, NO_CHOICES)
-        const shown = Object.values(rows)
+        const shownRows = Object.values(rows)
             .flat()
             .filter(showsChanges)
             .map((row) => row.path)
-        expect(shown.sort()).toEqual(['Edited.md', 'Lagging.md', 'New place.md'])
+        expect(shownRows.sort()).toEqual(['Edited.md', 'Lagging.md', 'New place.md'])
         // A moved note was published under its former path.
         expect(publishedPathOf(queue, 'New place.md')).toBe('Old place.md')
         expect(publishedPathOf(queue, 'Edited.md')).toBe('Edited.md')
