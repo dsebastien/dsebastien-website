@@ -1,7 +1,7 @@
 import { mountFolderTree, type FolderTreeHere } from './folder-view.ts'
 import type { DrawerHandle } from './loader.ts'
 import { isPlainClick, panelHistory, type PanelHistory } from '../sheet-mode.ts'
-import { PHONE_QUERY, PIN_KEY, WIDE_QUERY } from './pin.ts'
+import { PHONE_QUERY, PIN_KEY, PIN_OFF, WIDE_QUERY } from './pin.ts'
 
 // The drawer of the folders (issue 211, slice 2, R147): the folder tree in
 // one native dialog that slides in from the left over the page, with the
@@ -15,8 +15,8 @@ import { PHONE_QUERY, PIN_KEY, WIDE_QUERY } from './pin.ts'
 // edge.
 //
 // On a wide screen the drawer has a Pin button: a pinned drawer stands beside
-// the text on every page, as a non-modal dialog, and the choice stays on the
-// device. The page keeps its place from the first paint (`pin.ts`, the style
+// the text on every page, as a non-modal dialog. It is pinned by default
+// (issue 255): an unpin keeps "off" on the device, and a pin keeps "1". The page keeps its place from the first paint (`pin.ts`, the style
 // sheet), so nothing moves when the drawer shows.
 //
 // On a phone (below the small breakpoint) the overlay fills the screen (issue
@@ -126,8 +126,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
 
     /** The folder list is loaded, or loading: a failed load is tried again at the next showing. */
     let mounted = false
-    /** A pin that the storage could not keep: it holds for this page. */
-    let sessionPin = false
+    /** The choice of the reader on this page, which the storage may not keep: it holds for this page. */
+    let sessionChoice: boolean | undefined
     /** The element that gets the focus back when the overlay closes. */
     let opener: HTMLElement | null = null
     let overlay = false
@@ -137,11 +137,14 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     let tracked = false
 
     const control = (): HTMLElement | null => document.querySelector('[data-folders-link]')
+    /** Pinned unless the reader unpinned it; a storage that cannot be read pins nothing (`pin.ts`). */
     const readPin = (): boolean => {
+        if (sessionChoice !== undefined) return sessionChoice
         try {
-            return sessionPin || stored()?.getItem(PIN_KEY) != null
+            const store = stored()
+            return store !== null && store.getItem(PIN_KEY) !== PIN_OFF
         } catch {
-            return sessionPin
+            return false
         }
     }
     const shows = (target: HTMLElement | null | undefined): target is HTMLElement =>
@@ -228,9 +231,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
 
     pin.addEventListener('click', () => {
         if (pinned()) {
-            sessionPin = false
+            sessionChoice = false
             try {
-                stored()?.removeItem(PIN_KEY)
+                stored()?.setItem(PIN_KEY, PIN_OFF)
             } catch {
                 // The choice cannot be kept: the drawer still closes.
             }
@@ -244,7 +247,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         } catch {
             // The choice cannot be kept: it holds for this page.
         }
-        sessionPin = true
+        sessionChoice = true
         root.setAttribute('data-folders-pinned', '')
         showPinned()
         pin.focus()

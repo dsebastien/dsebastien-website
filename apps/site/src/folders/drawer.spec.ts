@@ -4,7 +4,7 @@ import { Window } from 'happy-dom'
 import { createDrawer, type DrawerWide } from './drawer.ts'
 import { folderFilesOf, folderTreeOf } from './folder-tree.ts'
 import type { DrawerHandle } from './loader.ts'
-import { PIN_KEY } from './pin.ts'
+import { PIN_KEY, PIN_OFF } from './pin.ts'
 
 // The folder drawer (issue 211, slice 2): an overlay from the left, opened at
 // the folder of the current page, closed by Escape, the backdrop or a note;
@@ -113,6 +113,11 @@ function dialog(): HTMLDialogElement {
     const found = document.querySelector<HTMLDialogElement>('dialog.folders-drawer')
     if (found === null) throw new Error('no drawer')
     return found
+}
+
+/** True when the drawer is in the page and open: it is put in the page at its first showing. */
+function shown(): boolean {
+    return document.querySelector<HTMLDialogElement>('dialog.folders-drawer')?.open ?? false
 }
 
 function control(): HTMLElement {
@@ -342,7 +347,7 @@ describe('the drawer when things go wrong (issue 211, slice 2)', () => {
 })
 
 describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
-    test('offers the Pin button only on a wide screen, off by default', async () => {
+    test('offers the Pin button only on a wide screen, and an open overlay stays an overlay', async () => {
         const { drawer, wide } = made(wideQuery(false))
         drawer.open(control())
         await settle()
@@ -350,6 +355,41 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
         wide.set(true)
         expect(pinButton().hidden).toBe(false)
         expect(pinButton().getAttribute('aria-pressed')).toBe('false')
+    })
+
+    test('is pinned by default: a window that widens shows it to a reader who never chose (issue 255)', () => {
+        const { wide } = made(wideQuery(false))
+        expect(shown()).toBe(false)
+        wide.set(true)
+        expect(dialog().open).toBe(true)
+        expect(dialog().hasAttribute('data-pinned')).toBe(true)
+        expect(pinButton().getAttribute('aria-pressed')).toBe('true')
+    })
+
+    test('keeps an unpin for the page when the storage cannot write it', async () => {
+        Object.defineProperty(window, 'localStorage', {
+            get: () => ({
+                getItem: (): null => null,
+                setItem: (): never => {
+                    throw new Error('full')
+                }
+            })
+        })
+        const { drawer, wide } = made(wideQuery(true))
+        drawer.showPinned()
+        await settle()
+        pinButton().click()
+        expect(dialog().open).toBe(false)
+        wide.set(false)
+        wide.set(true)
+        expect(dialog().open).toBe(false)
+    })
+
+    test('a window that widens shows nothing to a reader who unpinned it (issue 255)', () => {
+        window.localStorage.setItem(PIN_KEY, PIN_OFF)
+        const { wide } = made(wideQuery(false))
+        wide.set(true)
+        expect(shown()).toBe(false)
     })
 
     test('pins the drawer beside the text: stored on the device, kept in the head, open with no backdrop', async () => {
@@ -376,13 +416,12 @@ describe('the pin of the drawer on a wide screen (issue 211, slice 2)', () => {
         expect(dialog().open).toBe(true)
     })
 
-    test('unpins: forgets the choice, closes the drawer and gives the focus back to its control', async () => {
+    test('unpins: keeps "off" on the device, closes the drawer and gives the focus back to its control', async () => {
         const { drawer } = made(wideQuery(true))
-        drawer.open(control())
+        drawer.showPinned()
         await settle()
         pinButton().click()
-        pinButton().click()
-        expect(window.localStorage.getItem(PIN_KEY)).toBeNull()
+        expect(window.localStorage.getItem(PIN_KEY)).toBe(PIN_OFF)
         expect(document.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
         expect(dialog().open).toBe(false)
         expect(document.activeElement).toBe(control())

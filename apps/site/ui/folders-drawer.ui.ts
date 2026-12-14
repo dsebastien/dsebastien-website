@@ -5,8 +5,9 @@ import { PAGES, openPage } from './pages.ts'
 // Folders button of the header opens it on a tablet and a desktop, the menu
 // button at the left of the header (issue 252), the More sheet and the palette
 // open it on a phone; it opens at the current note with
-// its path open, closes with Escape, the backdrop or a note, and a reader
-// can pin it beside the text on a wide screen without a layout shift.
+// its path open, closes with Escape, the backdrop or a note. On a wide screen
+// it is pinned beside the text by default (issue 255), with no layout shift,
+// and a reader who unpins it keeps that choice.
 
 const DRAWER = 'dialog.folders-drawer'
 
@@ -273,33 +274,81 @@ test.describe('the pinned drawer on a wide screen', () => {
         test.skip(!test.info().project.name.endsWith('-desktop'), 'a wide screen is a desktop')
     })
 
-    test('pins beside the text, stays on the next page, and unpins', async ({ page }) => {
+    test('is pinned on a first visit; an unpin stays across a reload and the next page, and so does a pin', async ({
+        page
+    }) => {
         await page.setViewportSize({ width: 1800, height: 900 })
         await openPage(page, 'short', 'dark')
-        await page.locator('header [data-folders-link]').click()
+        const html = page.locator('html')
         const drawer = page.locator(DRAWER)
-        await drawer.getByRole('button', { name: 'Pin' }).click()
+        await expect(html).toHaveAttribute('data-folders-pinned', '')
         await expect(drawer).toHaveAttribute('data-pinned', '')
-        await expect(page.locator('html')).toHaveAttribute('data-folders-pinned', '')
+        await expect(drawer).toHaveAttribute('open', '')
+        await expect(drawer.getByRole('button', { name: 'Pin' })).toHaveAttribute(
+            'aria-pressed',
+            'true'
+        )
         // No backdrop: the page stays usable beside it.
         await page.locator('[data-note-title]').click()
         await expect(drawer).toHaveAttribute('open', '')
         await page.goto(PAGES.person)
-        await expect(page.locator(DRAWER)).toHaveAttribute('data-pinned', '')
+        await expect(drawer).toHaveAttribute('data-pinned', '')
         await expect(page.locator(`${DRAWER} [aria-current="page"]`)).toBeVisible()
-        await page.getByRole('button', { name: 'Pin' }).click()
-        await expect(page.locator(DRAWER)).toBeHidden()
-        await expect(page.locator('html')).not.toHaveAttribute('data-folders-pinned')
+        await drawer.getByRole('button', { name: 'Pin' }).click()
+        await expect(drawer).toBeHidden()
+        await expect(html).not.toHaveAttribute('data-folders-pinned')
+        expect(await page.evaluate(() => localStorage.getItem('folders-pinned'))).toBe('off')
+        // A reload, then another page: no pin, no reserved place, no drawer.
+        for (const reload of [true, false]) {
+            if (reload) await page.reload()
+            else await page.goto(PAGES.short)
+            await expect(html).not.toHaveAttribute('data-folders-pinned')
+            await expect(page.locator('body')).toHaveCSS('padding-left', '0px')
+            await expect(drawer).toHaveCount(0)
+        }
+        // Pin again: it stays pinned on the next load.
+        await page.locator('header [data-folders-link]').click()
+        await drawer.getByRole('button', { name: 'Pin' }).click()
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        await page.reload()
+        await expect(html).toHaveAttribute('data-folders-pinned', '')
+        await expect(drawer).toHaveAttribute('data-pinned', '')
     })
 
-    test('keeps the text where it is from the first paint: no layout shift, and the text is not narrowed', async ({
+    test('leaves the folders page to its own tree: no pinned drawer and no reserved place', async ({
+        page
+    }) => {
+        await page.setViewportSize({ width: 1800, height: 900 })
+        const requests: string[] = []
+        page.on('request', (request) => requests.push(new URL(request.url()).pathname))
+        await page.goto('/-/folders')
+        await page.waitForTimeout(500)
+        await expect(page.locator('body')).toHaveCSS('padding-left', '0px')
+        await expect(page.locator(DRAWER)).toHaveCount(0)
+        expect(requests.filter((path) => path.includes('drawer-bundle'))).toEqual([])
+    })
+
+    test('with no script, pins nothing and reserves no place', async ({ browser, baseURL }) => {
+        const context = await browser.newContext({
+            javaScriptEnabled: false,
+            viewport: { width: 1800, height: 900 },
+            ...(baseURL === undefined ? {} : { baseURL })
+        })
+        try {
+            const page = await context.newPage()
+            await page.goto(PAGES.short)
+            await expect(page.locator('html')).not.toHaveAttribute('data-folders-pinned')
+            await expect(page.locator('body')).toHaveCSS('padding-left', '0px')
+        } finally {
+            await context.close()
+        }
+    })
+
+    test('keeps the text where it is from the first paint of a first visit: no layout shift, and the text is not narrowed', async ({
         page
     }) => {
         await page.setViewportSize({ width: 1800, height: 900 })
         await startShiftCount(page)
-        await page.addInitScript(() => {
-            localStorage.setItem('folders-pinned', '1')
-        })
         await page.clock.setFixedTime('2031-05-01T00:00:00Z')
         await page.goto(PAGES.long, { waitUntil: 'commit' })
         // Before the code of the drawer: the place is reserved, the text is where it will stay.
@@ -325,18 +374,17 @@ test.describe('the pinned drawer on a wide screen', () => {
         expect(shifts.names.filter((name) => frame.test(name))).toEqual([])
     })
 
-    test('on a screen that is not wide, a pinned reader gets the overlay and no drawer code at load', async ({
+    test('on a screen that is not wide, a first visit gets the overlay, no reserved place and no drawer code at load', async ({
         page
     }) => {
         await page.setViewportSize({ width: 1280, height: 800 })
-        await page.addInitScript(() => {
-            localStorage.setItem('folders-pinned', '1')
-        })
         const requests: string[] = []
         page.on('request', (request) => requests.push(new URL(request.url()).pathname))
         await openPage(page, 'short', 'dark')
         await page.waitForTimeout(500)
         expect(requests.filter((path) => path.startsWith('/-/folders'))).toEqual([])
+        expect(requests.filter((path) => path.includes('drawer-bundle'))).toEqual([])
+        await expect(page.locator('body')).toHaveCSS('padding-left', '0px')
         await page.locator('header [data-folders-link]').click()
         const drawer = page.locator(DRAWER)
         await expect(drawer).toHaveAttribute('open', '')

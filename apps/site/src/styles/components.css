@@ -1302,8 +1302,9 @@
 
 /* The place of the pinned drawer of the folders (issue 211, slice 2). On a screen
    that is wide enough (`WIDE_QUERY` of `folders/pin.ts`: the text column and two
-   rails of 18rem, with a drawer of 18rem beside them), a page of a reader who
-   pinned it keeps 18rem free at its left from the first paint: the head sets
+   rails of 18rem, with a drawer of 18rem beside them), the drawer is pinned by
+   default (issue 255): a page keeps 18rem free at its left from the first
+   paint, unless the reader unpinned it, as the head sets
    `data-folders-pinned` before any style. A column with the colors of the
    drawer holds the place until its code has loaded, so nothing moves when it
    shows (CLS, R57). The wide rail counts the screen without the drawer. The

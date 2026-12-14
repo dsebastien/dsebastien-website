@@ -5,10 +5,13 @@ import { WIDE_QUERY } from './pin.ts'
 // page, so a page with no script still leads to the folder tree. This script
 // makes it open the drawer on the same page. The drawer loads at its first
 // opening, with one dynamic import: before it, a page holds this loader only
-// (R57). A reader who pinned the drawer on a wide screen loads it with the
-// page, and only that reader: the head sets `data-folders-pinned` on the page
-// before the first paint (`pinnedHeadScript`), and the style sheet keeps the
-// place of the drawer, so nothing moves when it shows (CLS).
+// (R57). On a wide screen the drawer is pinned by default (issue 255, R158):
+// the page loads it after the first paint, unless the reader unpinned it. The
+// head sets `data-folders-pinned` on the page before the first paint
+// (`pinnedHeadScript`) unless the stored choice is "off", and the style sheet
+// keeps the place of the drawer on a wide screen only, so nothing moves when
+// it shows (CLS). Below that width the attribute does nothing and the drawer
+// loads at its first opening only.
 //
 // The loader names nothing of the tree, so a test can check that a page
 // loads nothing of it. The same attribute (`data-folders-link`) is the
@@ -111,6 +114,6 @@ export function startFoldersLoader(document: Document, options: LoaderOptions = 
         )
     }
     showPinned()
-    // A window that widens later: a reader who pinned the drawer gets it then.
+    // A window that widens later: a page that is pinned gets the drawer then.
     wide.addEventListener('change', showPinned)
 }

@@ -11,7 +11,11 @@ import { useSampleSiteInChrome } from './sample-site.ts'
 // local graph grows with the rail. Nothing changes below 1440 px, and the
 // reader mode keeps its layout. The rules are in the one style sheet of the
 // page (R57), so they apply before the first paint. The page of the built
-// fixture site in the installed Chrome, as a desktop with a mouse.
+// fixture site in the installed Chrome, as a desktop with a mouse. From
+// 1664 px the folder drawer is pinned by default (issue 255, R158): the
+// measures of the layout are those of a reader who unpinned it, and the
+// tests of a first visit (no move while it loads, the maximized graph) keep
+// the default.
 /** A note with an outline and a local graph (the long note of the budget sample). */
 const WITH_OUTLINE = BUDGET_SAMPLE.long
 /** A note with properties and a local graph, but no outline. */
@@ -45,8 +49,12 @@ setDefaultTimeout(60_000)
 // changes. Chrome starts while the site is built or found.
 const sample = useSampleSiteInChrome()
 
-/** A desktop screen of this width with a mouse; `reader` turns the reader mode on before the page loads. */
-async function desktop(width: number, reader = false): Promise<BrowserContext> {
+/**
+ * A desktop screen of this width with a mouse; `reader` turns the reader mode on before the page
+ * loads, and `firstVisit` keeps the folder drawer as a first visit gets it (pinned on a wide
+ * screen, issue 255) in place of the choice "off".
+ */
+async function desktop(width: number, reader = false, firstVisit = false): Promise<BrowserContext> {
     const { browser, server } = sample
     if (browser === undefined || server === undefined) {
         throw new Error('the site was not built or Chrome did not start')
@@ -61,6 +69,11 @@ async function desktop(width: number, reader = false): Promise<BrowserContext> {
     if (reader) {
         await context.addInitScript(() => {
             localStorage.setItem('reader', 'on')
+        })
+    }
+    if (!firstVisit) {
+        await context.addInitScript(() => {
+            localStorage.setItem('folders-pinned', 'off')
         })
     }
     return context
@@ -271,8 +284,8 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
         }
     })
 
-    test('at 1920 px the page does not move while it loads', async () => {
-        const context = await desktop(1920)
+    test('at 1920 px the page of a first visit, with the pinned drawer, does not move while it loads', async () => {
+        const context = await desktop(1920, false, true)
         try {
             const page = await context.newPage()
             await context.addInitScript(() => {
@@ -304,8 +317,8 @@ describe('the wide right rail of a note page (issue 158, R130)', () => {
         }
     })
 
-    test('at 1920 px the maximized local graph still covers the screen', async () => {
-        const context = await desktop(1920)
+    test('at 1920 px the maximized local graph of a first visit still covers the screen', async () => {
+        const context = await desktop(1920, false, true)
         try {
             const page = await context.newPage()
             await visit(page, canonicalPath(WITH_OUTLINE))

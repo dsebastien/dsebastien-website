@@ -6,7 +6,7 @@ import { FOLDERS_DATA_PATH, FOLDERS_PATH } from '@dsebastien-website/resolver'
 import { Window } from 'happy-dom'
 import { modeScript } from '../mode.ts'
 import { FOLDERS_LIST } from './drawer.ts'
-import { PIN_KEY, pinnedHeadScript, WIDE_QUERY } from './pin.ts'
+import { PIN_KEY, PIN_OFF, pinnedHeadScript, WIDE_QUERY } from './pin.ts'
 
 // What a page keeps for the pinned drawer from the first paint (issue 211,
 // slice 2): the head shows the stored pin before any style, and the style
@@ -39,23 +39,31 @@ function run(script: string, storage: Record<string, string> | 'broken'): Docume
 }
 
 describe('the pin of the drawer from the first paint (issue 211, slice 2)', () => {
-    test('the head marks the page when the reader pinned the drawer, and only then', () => {
-        const pinned = run(pinnedHeadScript, { [PIN_KEY]: '1' })
-        expect(pinned.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
-        expect(run(pinnedHeadScript, {}).documentElement.hasAttribute('data-folders-pinned')).toBe(
-            false
-        )
+    test('the head marks the page of a reader who never chose: pinned by default (issue 255)', () => {
+        const page = run(pinnedHeadScript, {})
+        expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
     })
 
-    test('the head does not fail when the storage is denied', () => {
+    test('the head keeps the choice of a reader who pinned the drawer before', () => {
+        const pinned = run(pinnedHeadScript, { [PIN_KEY]: '1' })
+        expect(pinned.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
+    })
+
+    test('the head does not mark the page of a reader who unpinned the drawer', () => {
+        const unpinned = run(pinnedHeadScript, { [PIN_KEY]: PIN_OFF })
+        expect(unpinned.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
+    })
+
+    test('the head does not fail when the storage is denied, and pins nothing', () => {
         const page = run(pinnedHeadScript, 'broken')
         expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
     })
 
     test('is part of the inline script of the head that shows the mode and the theme', () => {
         expect(modeScript).toContain(pinnedHeadScript)
-        const page = run(modeScript, { [PIN_KEY]: '1' })
-        expect(page.documentElement.hasAttribute('data-folders-pinned')).toBe(true)
+        expect(run(modeScript, {}).documentElement.hasAttribute('data-folders-pinned')).toBe(true)
+        const unpinned = run(modeScript, { [PIN_KEY]: PIN_OFF })
+        expect(unpinned.documentElement.hasAttribute('data-folders-pinned')).toBe(false)
     })
 
     test('the style sheet reserves the place of the drawer at the width where the drawer can be pinned', () => {
