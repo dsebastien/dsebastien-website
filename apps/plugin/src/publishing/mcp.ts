@@ -256,6 +256,24 @@ function pathsOf(tool: 'unpublish' | 'takedown', args: Record<string, unknown>):
     return value
 }
 
+/** What the argument `path` of an edit of the guards names, for its message. */
+function pathTextOf(tool: EditAction): string {
+    switch (tool) {
+        case 'ignore':
+        case 'unignore':
+            return 'the vault path of the note'
+        case 'topic':
+        case 'untopic':
+        case 'raise':
+            return 'the tag, without "#"'
+        case 'deny':
+        case 'allow':
+        case 'noindex':
+        case 'index':
+            return 'the vault path of the folder'
+    }
+}
+
 /**
  * The call of a tool with its arguments. It throws an `ArgumentError` with
  * the message for the agent when the arguments do not fit the tool.
@@ -312,9 +330,7 @@ export function toolCallOf(name: string, args: unknown): ToolCall {
         case 'raise': {
             const path = given['path']
             if (typeof path !== 'string') {
-                throw new ArgumentError(
-                    `${name} needs the argument "path": ${name === 'ignore' || name === 'unignore' ? 'the vault path of the note' : name === 'topic' || name === 'untopic' || name === 'raise' ? 'the tag, without "#"' : 'the vault path of the folder'}`
-                )
+                throw new ArgumentError(`${name} needs the argument "path": ${pathTextOf(name)}`)
             }
             return { tool: name, path }
         }

@@ -4853,20 +4853,25 @@ async function commitEvent(
 /**
  * The home topics after an edit of them (rule 8): a `topic` goes at the end,
  * an `untopic` takes the entry away, and a `raise` swaps the entry with the
- * one before it.
+ * one before it. Every other action is refused, as in `topics_after` of the
+ * Rust face.
  */
-function topicsAfter(topics: readonly string[], event: EditEvent): string[] {
-    if (event.action === 'topic') {
-        return [...topics, event.path]
+export function topicsAfter(topics: readonly string[], event: EditEvent): string[] {
+    switch (event.action) {
+        case 'topic':
+            return [...topics, event.path]
+        case 'untopic':
+            return topics.filter((one) => one !== event.path)
+        case 'raise': {
+            const at = topics.indexOf(event.path)
+            const before = topics[at - 1]
+            return at < 1 || before === undefined
+                ? [...topics]
+                : [...topics.slice(0, at - 1), event.path, before, ...topics.slice(at + 1)]
+        }
+        default:
+            throw new Error(`"${event.action}" is not an edit of the home topics`)
     }
-    const at = topics.indexOf(event.path)
-    if (event.action === 'untopic') {
-        return topics.filter((one) => one !== event.path)
-    }
-    const before = topics[at - 1]
-    return at < 1 || before === undefined
-        ? [...topics]
-        : [...topics.slice(0, at - 1), event.path, before, ...topics.slice(at + 1)]
 }
 
 /**

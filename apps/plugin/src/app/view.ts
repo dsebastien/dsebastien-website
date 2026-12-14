@@ -23,6 +23,7 @@ import {
 import type { Filter, Row, RowGroup, ViewList } from '../publishing/center.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
+import { foldedForm } from '../publishing/names.ts'
 import { chipLabel, parsePropertyChip, sameChip, tagName, tagsOf } from '../publishing/chips.ts'
 import type { Chip, ChipFacts } from '../publishing/chips.ts'
 import {
@@ -43,7 +44,7 @@ import type { FolderLine, FolderTree, NoteLine, TreeLine } from '../publishing/f
 import { sortByCodePoint } from '../publishing/order.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
-import { TextSuggest } from './folder-suggest.ts'
+import { TextSuggest } from './text-suggest.ts'
 import { addCopyButton, plainText } from './copy.ts'
 import { destinationText } from './destination.ts'
 import {
@@ -2245,18 +2246,20 @@ export class PublicationCenterView extends ItemView {
     /**
      * The tags of the vault, from the metadata cache of Obsidian (no file is
      * read), with the parent levels of a nested tag, as its notes write it,
-     * one time in any letter case, without the tags of the topics.
+     * one time per folded form, without the tags with the folded form of a
+     * topic: the ones that the list refuses (`foldedForm`, as the tool).
      */
     #vaultTags(topics: readonly string[]): string[] {
-        const seen = new Set(topics.map((tag) => tag.toLowerCase()))
+        const seen = new Set(topics.map(foldedForm))
         const tags: string[] = []
         for (const file of this.app.vault.getMarkdownFiles()) {
             for (const tag of tagsOf(this.app.metadataCache.getFileCache(file) ?? undefined)) {
                 const levels = tag.split('/')
                 for (let depth = 1; depth <= levels.length; depth += 1) {
                     const level = levels.slice(0, depth).join('/')
-                    if (!seen.has(level.toLowerCase())) {
-                        seen.add(level.toLowerCase())
+                    const folded = foldedForm(level)
+                    if (!seen.has(folded)) {
+                        seen.add(folded)
                         tags.push(level)
                     }
                 }

@@ -1017,6 +1017,20 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(fileReads).toBe(0)
     })
 
+    // The list refuses a tag with the folded form of a topic (NFC, then small
+    // letters), so the completion leaves out the same tags, and offers once a
+    // tag that the notes write in two Unicode forms.
+    test('the field of a topic leaves out the tags with the folded form of a topic', async () => {
+        const tags = (...names: string[]) => names.map((tag) => ({ tag }))
+        CHIP_CACHE.set('Garden/Beds.md', { tags: tags('#Café', '#Vélo') })
+        CHIP_CACHE.set('Garden/Mint.md', { tags: tags('#Vélo') })
+        await openView({ settings: { ...SETTINGS, homeTopics: ['café'] } })
+        const field = suggests.find((suggest) =>
+            suggest.inputEl.closest('.vault-publish-topics')
+        ) as unknown as { getSuggestions(query: string): string[] } | undefined
+        expect(field?.getSuggestions('')).toEqual(['Vélo'])
+    })
+
     test('a change of the settings shows in the line and in the tab at the next frame, and keeps the tab', async () => {
         const { center } = await openView({ settings: SETTINGS })
         tabOf('Settings').click()

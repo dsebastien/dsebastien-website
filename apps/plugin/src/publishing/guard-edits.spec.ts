@@ -10,6 +10,7 @@ import {
     type TestStores
 } from '@dsebastien-website/testing'
 import { makeEvent, parseEdits } from './edits.ts'
+import type { EditAction, EditEvent } from './edits.ts'
 import { contentHash } from './hash.ts'
 import type { Device } from './ports.ts'
 import {
@@ -24,6 +25,7 @@ import {
     reviewStoreSetting,
     status,
     statusWithEdits,
+    topicsAfter,
     unpublish
 } from './tool.ts'
 import type { Run } from './tool.ts'
@@ -1597,4 +1599,34 @@ describe('the hold of an unignored published canvas (rule 12, issue 164)', () =>
 
         expect(await entryText(copy)).not.toContain('updateHeld')
     }, 120_000)
+})
+
+describe('the home topics after an edit of them (R153)', () => {
+    const event = (action: EditAction, path: string): EditEvent =>
+        makeEvent({
+            action,
+            device: 'garden-shed',
+            face: 'plugin',
+            path,
+            state: 'applied',
+            time: AUTHOR.time
+        })
+
+    test('a topic goes at the end, an untopic takes the entry away, a raise moves it one place up', () => {
+        const topics = ['pond', 'garden/compost', 'reading']
+        expect(topicsAfter(topics, event('topic', 'seed'))).toEqual([...topics, 'seed'])
+        expect(topicsAfter(topics, event('untopic', 'garden/compost'))).toEqual(['pond', 'reading'])
+        expect(topicsAfter(topics, event('raise', 'reading'))).toEqual([
+            'pond',
+            'reading',
+            'garden/compost'
+        ])
+    })
+
+    // As topics_after of the Rust face: an edit of another list is never a raise.
+    test('an edit that is not topic, untopic or raise is refused', () => {
+        expect(() => topicsAfter(['pond', 'reading'], event('deny', 'reading'))).toThrow(
+            '"deny" is not an edit of the home topics'
+        )
+    })
 })

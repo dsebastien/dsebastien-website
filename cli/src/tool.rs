@@ -4033,7 +4033,7 @@ fn edit_locked(
         } else if is_topic_edit(action) {
             // A file without the key gets it (rule 8, R153).
             if let Some(object) = value.as_object_mut() {
-                let topics = topics_after(&context.configuration.home_topics, action, path);
+                let topics = topics_after(&context.configuration.home_topics, action, path)?;
                 object.insert("homeTopics".to_owned(), json!(topics));
             }
         } else if let Some(object) = value.as_object_mut() {
@@ -4535,19 +4535,21 @@ fn check_topic(context: &EditContext, action: &str, tag: &str) -> Result<(), Str
 
 /// The home topics after an edit of them (rule 8): a `topic` goes at the end,
 /// an `untopic` takes the entry away, and a `raise` swaps the entry with the
-/// one before it.
-fn topics_after(topics: &[String], action: &str, tag: &str) -> Vec<String> {
+/// one before it. Every other action is refused, as in `topicsAfter` of the
+/// TypeScript face.
+fn topics_after(topics: &[String], action: &str, tag: &str) -> Result<Vec<String>, String> {
     let mut after = topics.to_vec();
     match action {
         "topic" => after.push(tag.to_owned()),
         "untopic" => after.retain(|one| one != tag),
-        _ => {
+        "raise" => {
             if let Some(at) = after.iter().position(|one| one == tag).filter(|at| *at > 0) {
                 after.swap(at - 1, at);
             }
         }
+        _ => return Err(format!("\"{action}\" is not an edit of the home topics")),
     }
-    after
+    Ok(after)
 }
 
 /// Checks an edit of the list of ignored paths for a canvas (rule 3, R129).
@@ -4683,6 +4685,41 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::Path;
+
+    /// The home topics after an edit of them (R153), as `topicsAfter` of the
+    /// TypeScript face: an edit of another list is never a raise.
+    #[test]
+    fn the_home_topics_change_only_with_topic_untopic_and_raise() {
+        let topics: Vec<String> = ["pond", "garden/compost", "reading"]
+            .iter()
+            .map(|one| (*one).to_owned())
+            .collect();
+        assert_eq!(
+            topics_after(&topics, "topic", "seed"),
+            Ok(vec![
+                "pond".to_owned(),
+                "garden/compost".to_owned(),
+                "reading".to_owned(),
+                "seed".to_owned()
+            ])
+        );
+        assert_eq!(
+            topics_after(&topics, "untopic", "garden/compost"),
+            Ok(vec!["pond".to_owned(), "reading".to_owned()])
+        );
+        assert_eq!(
+            topics_after(&topics, "raise", "reading"),
+            Ok(vec![
+                "pond".to_owned(),
+                "reading".to_owned(),
+                "garden/compost".to_owned()
+            ])
+        );
+        assert_eq!(
+            topics_after(&topics, "deny", "reading"),
+            Err("\"deny\" is not an edit of the home topics".to_owned())
+        );
+    }
 
     /// A missing configuration is never an empty deny list (R67): after the
     /// push of a takedown, the tool writes no note when it cannot read one.
