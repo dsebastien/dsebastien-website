@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { testCacheFolder } from './test-cache.ts'
+import { buildConcurrency, DEFAULT_BUILD_CONCURRENCY, testCacheFolder } from './test-cache.ts'
 
 // The cache folder of a build that a test starts (`test-cache.ts`).
 describe('the cache folder of a build', () => {
@@ -15,5 +15,36 @@ describe('the cache folder of a build', () => {
 
     test('of a test process is set by the preload of the tests', () => {
         expect(testCacheFolder()).toContain('.astro-')
+    })
+})
+
+// The pages that the build renders at once (`build.concurrency` of Astro, issue 232).
+describe('the concurrency of a build', () => {
+    test('is the default when the variable is not set or empty', () => {
+        expect(buildConcurrency({})).toBe(DEFAULT_BUILD_CONCURRENCY)
+        expect(buildConcurrency({ SITE_BUILD_CONCURRENCY: '' })).toBe(DEFAULT_BUILD_CONCURRENCY)
+        expect(buildConcurrency({ SITE_BUILD_CONCURRENCY: '  ' })).toBe(DEFAULT_BUILD_CONCURRENCY)
+    })
+
+    test('is the whole number that the variable gives, with spaces around it', () => {
+        expect(buildConcurrency({ SITE_BUILD_CONCURRENCY: '1' })).toBe(1)
+        expect(buildConcurrency({ SITE_BUILD_CONCURRENCY: '24' })).toBe(24)
+        expect(buildConcurrency({ SITE_BUILD_CONCURRENCY: ' 8 ' })).toBe(8)
+    })
+
+    test('stops the build with a plain message on any other value', () => {
+        for (const value of ['0', '-2', '2.5', '1e3', '0x10', '08', 'four', '4 pages', '+4']) {
+            expect(() => buildConcurrency({ SITE_BUILD_CONCURRENCY: value })).toThrow(
+                `SITE_BUILD_CONCURRENCY must be a whole number of 1 or more (the pages that the build renders at once), not "${value}"`
+            )
+        }
+        expect(() => buildConcurrency({ SITE_BUILD_CONCURRENCY: '99999999999999999999' })).toThrow(
+            'SITE_BUILD_CONCURRENCY must be a whole number of 1 or more'
+        )
+    })
+
+    test('has a default of at least 1', () => {
+        expect(Number.isSafeInteger(DEFAULT_BUILD_CONCURRENCY)).toBe(true)
+        expect(DEFAULT_BUILD_CONCURRENCY).toBeGreaterThanOrEqual(1)
     })
 })

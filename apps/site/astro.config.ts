@@ -13,7 +13,7 @@ import { searchIndex } from './src/search/search-index.ts'
 import { selfContainedPages } from './src/self-contained.ts'
 import { siteChecks } from './src/site-checks.ts'
 import { contentSyncLock, syncLockFolder } from './src/content-sync-lock.ts'
-import { testCacheFolder } from './src/test-cache.ts'
+import { buildConcurrency, testCacheFolder } from './src/test-cache.ts'
 
 // A build that a test starts has a cache folder of its own; a build of real
 // notes has the default cache of Astro (`src/test-cache.ts`).
@@ -25,7 +25,9 @@ export default defineConfig({
     ...(cacheFolder === undefined ? {} : { cacheDir: cacheFolder }),
     // One file per page, with no folder and no slash at the end: the resolver
     // decides which URL leads to which file, not the layout of the output.
-    build: { format: 'file' },
+    // The pages that the build renders at once come from SITE_BUILD_CONCURRENCY
+    // (issue 232, R157; a wrong value stops the build).
+    build: { format: 'file', concurrency: buildConcurrency() },
     markdown: {
         // The remark processor with the parser of Obsidian and the steps of the
         // site (R50, `src/rendering/markup.ts`). The code is highlighted with

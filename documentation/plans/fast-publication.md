@@ -298,7 +298,7 @@ Taken on 2026-12-08 (issue 232):
 7. Page data in R2, not KV: yes.
 8. One Worker version per release: yes.
 9. The cache keyed by the input hash, no purge: yes.
-10. Parallel pages for a full build, the incremental flag for an incremental build: yes.
+10. Parallel pages for a full build, the incremental flag for an incremental build: yes. The parallel pages are built: `SITE_BUILD_CONCURRENCY`, 4 pages at once by default (R157).
 11. The Markdown forms in R2 early: yes. Also: the deploy counts the files before the upload and warns in plain words from 90,000 files, because Cloudflare refuses a deploy above 100,000 and nothing goes live then.
 12. The private site model of each release: yes, with three protections. The model is sealed and stored in the same step as the release (a release goes live only after its model is stored). Before an incremental release, the tool makes sure that the model is the one of the live release, and runs a full build by itself when it is not. The comparison test of decision 2. A full build runs only on demand, never on a schedule.
 13. The writes to R2 through the S3 API first, with a key limited to the bucket: yes.
