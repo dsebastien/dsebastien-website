@@ -1,7 +1,10 @@
 import { matchesChips } from './chips.ts'
 import type { Chip, ChipFacts } from './chips.ts'
 import { isCanvasFile } from './canvas.ts'
+import { fingerprintTextOf } from './clean.ts'
 import type { EditEvent } from './edits.ts'
+import { DIFF_LIMIT, lineDiff } from './line-diff.ts'
+import type { DiffLimit, LineDiff } from './line-diff.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
 import { planLists, withGuardedAfterPlan } from './plan.ts'
 import type { NormalSelection, PublicationPlan } from './plan.ts'
@@ -1200,4 +1203,124 @@ export function withheldCardsText(item: WithheldCards): string {
         item.addresses.length === 0 ? '' : `; addresses that cannot show: ${quoted(item.addresses)}`
     const cards = `${String(item.cards)} ${item.cards === 1 ? 'card' : 'cards'}`
     return `"${item.path}": ${cards} will show "Not published"${files}${addresses}`
+}
+
+/** The rows whose published text differs from the text of the vault (issue 213): their changes can show. */
+const CHANGED_TEXT_GROUPS: ReadonlySet<RowGroup> = new Set(['changed', 'movedEdited', 'older'])
+
+/**
+ * True when the row can show the changes of its note (issue 213): a changed
+ * note, a moved note whose text changed and a note older than the published
+ * version. Never a new note, a removal, a technical update (its text is the
+ * published one) or a canvas (its published form is a cleaned canvas, not
+ * its text).
+ */
+export function showsChanges(row: Row): boolean {
+    return CHANGED_TEXT_GROUPS.has(row.group) && !isCanvasFile(row.path)
+}
+
+/** The path of the published text of a note: its former path when it moves at the next publication. */
+export function publishedPathOf(queue: QueueLists, path: string): string {
+    return queue.renamed.find((move) => move.to === path)?.from ?? path
+}
+
+/** A property whose value differs between the published text and the text of the vault (issue 213). */
+export interface PropertyChange {
+    readonly key: string
+    readonly kind: 'added' | 'removed' | 'changed'
+    /** Its value in the published text. */
+    readonly before?: string
+    /** Its value in the vault. */
+    readonly after?: string
+}
+
+/** What changed in a note since its publication (issue 213): the properties per key, and the body. */
+export interface NoteChanges {
+    readonly properties: readonly PropertyChange[]
+    readonly body: LineDiff
+}
+
+/** True when the line opens or closes the properties: `---`, then spaces and tabs only. */
+function isFenceLine(line: string): boolean {
+    return /^---[ \t]*$/u.test(line)
+}
+
+/** A key at the start of a line of the properties: plain or in quotes, then a colon. */
+const KEY_LINE = /^(?:"([^"]*)"|'([^']*)'|([^:\s][^:]*?))[ \t]*:(?:[ \t]+|$)(.*)$/u
+
+/**
+ * The properties of a text by key, in their order, and its body: the text
+ * after the closed properties. A line that names no key belongs to the key
+ * above it (an item of a list, an indented line). A text with no closed
+ * properties is all body.
+ */
+function propertiesAndBody(text: string): { properties: Map<string, string>; body: string } {
+    const lines = text.split('\n')
+    const close = isFenceLine(lines[0] ?? '')
+        ? lines.findIndex((line, index) => index > 0 && isFenceLine(line))
+        : -1
+    if (close < 0) {
+        return { properties: new Map(), body: text }
+    }
+    const entries: { key: string; lines: string[] }[] = []
+    for (const line of lines.slice(1, close)) {
+        const match = /^[ \t-]/u.test(line) ? null : KEY_LINE.exec(line)
+        const last = entries.at(-1)
+        if (match !== null) {
+            const key = match[1] ?? match[2] ?? match[3] ?? ''
+            const value = (match[4] ?? '').trim()
+            entries.push({ key, lines: value === '' ? [] : [value] })
+        } else if (last === undefined) {
+            entries.push({ key: line, lines: [] })
+        } else {
+            last.lines.push(line)
+        }
+    }
+    return {
+        properties: new Map(entries.map((entry) => [entry.key, entry.lines.join('\n')])),
+        body: lines.slice(close + 1).join('\n')
+    }
+}
+
+/**
+ * The changes of a note (issue 213, decisions of the author of 2026-12-14):
+ * the published text (the cleaned note in the copy of the content store)
+ * against the text of the vault, both after the removals of the fingerprint
+ * (`public_note` and the properties of `ignored`, `fingerprintIgnoredProperties`
+ * of the configuration), so it never shows a change that the center does not
+ * count (rule 22). The properties show per key, in the order of the vault,
+ * then the removed ones; the body as a line diff, with its limit.
+ */
+export function noteChanges(
+    published: string,
+    vault: string,
+    ignored: readonly string[],
+    limit: DiffLimit = DIFF_LIMIT
+): NoteChanges {
+    const before = propertiesAndBody(fingerprintTextOf(published, ignored))
+    const after = propertiesAndBody(fingerprintTextOf(vault, ignored))
+    const properties: PropertyChange[] = []
+    for (const [key, value] of after.properties) {
+        const old = before.properties.get(key)
+        if (old === undefined) {
+            properties.push({ key, kind: 'added', after: value })
+        } else if (old !== value) {
+            properties.push({ key, kind: 'changed', before: old, after: value })
+        }
+    }
+    for (const [key, value] of before.properties) {
+        if (!after.properties.has(key)) {
+            properties.push({ key, kind: 'removed', before: value })
+        }
+    }
+    return { properties, body: lineDiff(before.body, after.body, limit) }
+}
+
+/** True when the changes show nothing: only the properties that the fingerprint leaves out changed. */
+export function hasNoChange(changes: NoteChanges): boolean {
+    return (
+        changes.properties.length === 0 &&
+        changes.body.kind === 'lines' &&
+        changes.body.lines.every((line) => line.kind === 'same')
+    )
 }
