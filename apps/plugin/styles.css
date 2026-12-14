@@ -312,14 +312,15 @@
 }
 
 /*
- * The changes of a note under its row (issue 213): they scroll inside their
- * place in the virtual list, and a long line wraps on a narrow pane. An added
- * line starts with "+" and a removed line with "-", so they differ without
- * their color too. The line height and the padding are the ones of
- * `CHANGES_LINE` and `CHANGES_PADDING` in `view.ts`.
+ * The changes of a note under its row (issue 213): at most the height of 12
+ * rows of the list (the one place of that cap, the view takes the height that
+ * results), they scroll inside it, and a long line wraps on a narrow pane. An
+ * added line starts with "+" and a removed line with "-", so they differ
+ * without their color too.
  */
 .vault-publish-changes {
     box-sizing: border-box;
+    max-height: 22.5rem;
     overflow: auto;
     padding: 8px var(--size-4-2);
     border-block: 1px solid var(--background-modifier-border);

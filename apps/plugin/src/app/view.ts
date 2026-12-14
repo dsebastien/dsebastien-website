@@ -26,6 +26,7 @@ import type { Filter, NoteChanges, Row, RowGroup, ViewList } from '../publishing
 import { withContext } from '../publishing/line-diff.ts'
 import type { DiffLine } from '../publishing/line-diff.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
+import type { PublicationQueue } from '../publishing/queue.ts'
 import { isCanvasFile } from '../publishing/canvas.ts'
 import { foldedForm } from '../publishing/names.ts'
 import { chipLabel, parsePropertyChip, sameChip, tagName, tagsOf } from '../publishing/chips.ts'
@@ -99,26 +100,31 @@ const ROW_HEIGHT = 30
 /** The rows that the virtual list renders above and below the visible ones. */
 const MARGIN_ROWS = 10
 
-/** The most rows of the list that the changes of a note take under its row; they scroll inside (issue 213). */
-const CHANGES_ROWS = 12
-
-/** The height of a line of the changes of a note, in pixels, and their padding above and below (`styles.css`). */
-const CHANGES_LINE = 20
-const CHANGES_PADDING = 16
-
-/** The wait after the last edit of a note whose changes are open, before they are read again (issue 213). */
+/** The wait after the last edit of a note whose changes are open, then a read (issue 213). */
 export const CHANGES_REREAD_DELAY = 500
 
 /** The unchanged lines that the changes of a note show around each change (issue 213). */
 const CHANGES_CONTEXT = 3
 
-/** The changes of a note under its row (issue 213): read when it opens, again after a check. */
+/**
+ * The changes of a note under its row (issue 213): read when it opens, again
+ * after a check. `checked` is the queue of the check that the lists showed
+ * when they were read: another queue is another check, so they are read again.
+ */
 type Unfolded =
-    | { readonly kind: 'reading'; readonly queue: unknown; readonly shown?: NoteChanges }
-    | { readonly kind: 'shown'; readonly queue: unknown; readonly changes: NoteChanges }
-    | { readonly kind: 'failed'; readonly queue: unknown }
+    | {
+          readonly kind: 'reading'
+          readonly checked: PublicationQueue | undefined
+          readonly shown?: NoteChanges
+      }
+    | {
+          readonly kind: 'shown'
+          readonly checked: PublicationQueue | undefined
+          readonly changes: NoteChanges
+      }
+    | { readonly kind: 'failed'; readonly checked: PublicationQueue | undefined }
 
-/** The changes that the fold shows: the ones read, or the earlier ones while they are read again. */
+/** The changes that the fold shows: the ones read, or the earlier ones during a new read. */
 function changesOf(unfolded: Unfolded): NoteChanges | undefined {
     return unfolded.kind === 'shown'
         ? unfolded.changes
@@ -369,14 +375,14 @@ export class PublicationCenterView extends ItemView {
     #shown: Row[] = []
     /** The tree of folders of the shown rows (issue 235); `undefined` in the flat layout. */
     #tree: FolderTree | undefined
-    /** The lines of the virtual list: the folders and notes of the tree, or flat rows, and changes. */
+    /** The lines of the virtual list: the folders and notes of the tree, or flat rows. */
     #lines: ListLine[] = []
     /** The notes whose changes show under their rows (issue 213), by path. */
     readonly #unfolded = new Map<string, Unfolded>()
-    /** The element of the changes of a note, drawn once, with its scroll. */
+    /** The element of the changes of a note, drawn once, with its rows and its scroll. */
     readonly #changesDrawn = new WeakMap<
         Unfolded,
-        { readonly element: HTMLElement; readonly parts: number; scrollTop: number }
+        { readonly element: HTMLElement; readonly rows: number; scrollTop: number }
     >()
     /** True when a row of the list has a check box: else the list has no column of boxes (Unchanged). */
     #hasBoxes = false
@@ -389,6 +395,8 @@ export class PublicationCenterView extends ItemView {
     /** What the last tick of a folder left, for the line under the filters (R132). */
     #folderNote: { readonly list: ViewList; readonly text: string } | undefined
     #frame = 0
+    /** The frame that gives the changes of a note the rows of their height (issue 213). */
+    #linesFrame = 0
     #renderFrame = 0
     /** The rows of the last queue and choices: a scroll and a filter do not compute them again. */
     #allRowsOf:
@@ -663,6 +671,7 @@ export class PublicationCenterView extends ItemView {
             window.clearTimeout(timer)
         }
         cancelAnimationFrame(this.#frame)
+        cancelAnimationFrame(this.#linesFrame)
         cancelAnimationFrame(this.#renderFrame)
         await Promise.resolve()
     }
@@ -1503,10 +1512,11 @@ export class PublicationCenterView extends ItemView {
                 continue
             }
             shown.add(path)
-            if (unfolded.queue !== queue && unfolded.kind !== 'reading') {
+            if (unfolded.checked !== queue && unfolded.kind !== 'reading') {
                 unfolded = this.#readChanges(path)
             }
-            const parts = this.#changesRows(unfolded)
+            // The rows of its last draw, one before its first draw.
+            const parts = this.#changesDrawn.get(unfolded)?.rows ?? 1
             for (let part = 0; part < parts; part += 1) {
                 all.push({ kind: 'changes', path, part, parts })
             }
@@ -1519,35 +1529,9 @@ export class PublicationCenterView extends ItemView {
         return all
     }
 
-    /**
-     * The rows of the list that the changes of a note take: the height of
-     * their lines (`CHANGES_LINE` each, as `styles.css` sets it), at least 2
-     * rows and at most `CHANGES_ROWS`. A line that wraps on a narrow pane
-     * scrolls inside.
-     */
-    #changesRows(unfolded: Unfolded): number {
-        const changes = changesOf(unfolded)
-        if (changes?.kind !== 'changes') {
-            // One plain line, which wraps on a narrow pane.
-            return unfolded.kind === 'failed' ? 3 : 2
-        }
-        const { properties, body } = changes
-        let lines = 0
-        if (properties.kind === 'lines') {
-            lines += 1 + properties.lines.length
-        } else if (properties.keys.length > 0) {
-            lines += 1
-            for (const change of properties.keys) {
-                for (const value of [change.before, change.after]) {
-                    lines += value === undefined ? 0 : propertyLines(change.key, value).length
-                }
-            }
-        }
-        if (body.length > 0) {
-            lines += 1 + withContext(body, CHANGES_CONTEXT).length
-        }
-        const rows = Math.ceil((lines * CHANGES_LINE + CHANGES_PADDING) / ROW_HEIGHT)
-        return Math.min(CHANGES_ROWS, Math.max(2, rows))
+    /** Whether the row can show the changes of its note, and whether they show (issue 213). */
+    #changesState(row: Row): 'none' | 'open' | 'closed' {
+        return !showsChanges(row) ? 'none' : this.#unfolded.has(row.path) ? 'open' : 'closed'
     }
 
     /** Opens or closes the changes of a note under its row (issue 213). */
@@ -1598,7 +1582,9 @@ export class PublicationCenterView extends ItemView {
                   ? before.shown
                   : undefined
         const reading: Unfolded =
-            shown === undefined ? { kind: 'reading', queue } : { kind: 'reading', queue, shown }
+            shown === undefined
+                ? { kind: 'reading', checked: queue }
+                : { kind: 'reading', checked: queue, shown }
         this.#unfolded.set(path, reading)
         const settle = (unfolded: Unfolded): void => {
             // Closed, or opened again, in the meantime.
@@ -1612,11 +1598,11 @@ export class PublicationCenterView extends ItemView {
         }
         center.changesOf(path).then(
             (changes) => {
-                settle({ kind: 'shown', queue, changes })
+                settle({ kind: 'shown', checked: queue, changes })
             },
             () => {
                 // The controller wrote the details to the console (rule 23).
-                settle({ kind: 'failed', queue })
+                settle({ kind: 'failed', checked: queue })
             }
         )
         return reading
@@ -1631,8 +1617,11 @@ export class PublicationCenterView extends ItemView {
      */
     #renderChanges(path: string, parts: number): void {
         const unfolded = this.#unfolded.get(path)
-        const drawn = unfolded === undefined ? undefined : this.#changesDrawn.get(unfolded)
-        if (drawn !== undefined && drawn.parts === parts) {
+        if (unfolded === undefined) {
+            return
+        }
+        const drawn = this.#changesDrawn.get(unfolded)
+        if (drawn !== undefined) {
             this.#body.append(drawn.element)
             drawn.element.scrollTop = drawn.scrollTop
             return
@@ -1641,16 +1630,30 @@ export class PublicationCenterView extends ItemView {
             cls: 'vault-publish-changes',
             attr: { 'data-changes': path, 'role': 'region', 'aria-label': `Changes of ${path}` }
         })
-        fold.style.height = `${String(parts * ROW_HEIGHT)}px`
-        if (unfolded !== undefined) {
-            const kept = { element: fold, parts, scrollTop: 0 }
-            this.#changesDrawn.set(unfolded, kept)
-            fold.addEventListener('scroll', () => {
-                kept.scrollTop = fold.scrollTop
+        this.#fillChanges(fold, path, unfolded)
+        // The styles cap the height of the changes (`max-height`), and the
+        // virtual list takes that height in whole rows.
+        const rows = Math.max(1, Math.ceil(fold.offsetHeight / ROW_HEIGHT))
+        fold.style.height = `${String(rows * ROW_HEIGHT)}px`
+        const kept = { element: fold, rows, scrollTop: 0 }
+        this.#changesDrawn.set(unfolded, kept)
+        fold.addEventListener('scroll', () => {
+            kept.scrollTop = fold.scrollTop
+        })
+        if (rows !== parts) {
+            cancelAnimationFrame(this.#linesFrame)
+            this.#linesFrame = requestAnimationFrame(() => {
+                const focused = this.#focused()
+                this.#renderLines()
+                this.#refocus(focused)
             })
         }
-        const changes = unfolded === undefined ? undefined : changesOf(unfolded)
-        if (unfolded?.kind === 'failed') {
+    }
+
+    /** The content of the changes of a note: its plain line, or its properties and its text. */
+    #fillChanges(fold: HTMLElement, path: string, unfolded: Unfolded): void {
+        const changes = changesOf(unfolded)
+        if (unfolded.kind === 'failed') {
             fold.createDiv({ cls: 'vault-publish-changes-line', text: CHANGES_NOT_SHOWN })
             return
         }
@@ -2010,8 +2013,9 @@ export class PublicationCenterView extends ItemView {
             line.createSpan({ cls: 'vault-publish-note', text: note })
         }
         // The changes of the note since its publication (issue 213).
-        if (showsChanges(row)) {
-            const open = this.#unfolded.has(row.path)
+        const changes = this.#changesState(row)
+        if (changes !== 'none') {
+            const open = changes === 'open'
             const toggle = line.createEl('button', {
                 cls: open
                     ? 'clickable-icon vault-publish-changes-toggle is-active'
@@ -2062,11 +2066,11 @@ export class PublicationCenterView extends ItemView {
                     })
             )
         }
-        if (showsChanges(row)) {
-            const open = this.#unfolded.has(row.path)
+        const changes = this.#changesState(row)
+        if (changes !== 'none') {
             menu.addItem((item) =>
                 item
-                    .setTitle(open ? 'Hide the changes' : 'Show the changes')
+                    .setTitle(changes === 'open' ? 'Hide the changes' : 'Show the changes')
                     .setIcon('file-diff')
                     .onClick(() => {
                         this.#toggleChanges(row.path)
