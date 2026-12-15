@@ -3,15 +3,16 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { unexpectedViolations } from './known-violations.ts'
 import { FIXED_TIME, PAGES, settle } from './pages.ts'
 
-// The newsletter of the home page in real engines (issue 200, decisions 2 to
-// 5 of the author): the subscribe block under the search of the hero below
-// 1024 px, and in a right column of the hero from 1024 px (issue 258), with
-// an envelope icon before its title, its form and its Knowii link, and a link to the subscribe page of the main
-// site with no script; the exit popup of a desktop with a mouse, after half
-// the page or 25 s, once in 7 days, never after a signup or a dismissal, an
-// accessible dialog; the signup service is a stub, no other host is reached
-// before a submit, and `newsletter_signup` follows a successful signup only.
-// The clock of the page is the clock of Playwright: no test waits 25 s.
+// The newsletter of the home page in real engines (issue 200, decisions 2 to 5
+// of the author): the subscribe block under the search of the hero below 1024
+// px, and in a right column of the hero from 1024 px (issue 258), with an
+// envelope icon before its title, its form and its Knowii link, and a link to
+// the subscribe page of the main site with no script; the exit popup of a
+// desktop with a mouse, after half the page or 25 s, once in 7 days, never
+// after a signup or a dismissal, an accessible dialog; the signup service is a
+// stub, no other host is reached before a submit, and `newsletter_signup`
+// follows a successful signup only. The clock of the page is the clock of
+// Playwright: no test waits 25 s.
 
 const BASE = process.env['UI_BASE_URL'] ?? ''
 const MEMBERS = 'https://www.dsebastien.net/members/api/'
@@ -223,9 +224,7 @@ async function openPopup(page: Page): Promise<void> {
 }
 
 test.describe('the subscribe block of the home page (issue 200)', () => {
-    test('shows under the search of the hero, with its form and its Knowii link', async ({
-        page
-    }) => {
+    test('shows in the hero, with its form and its Knowii link', async ({ page }) => {
         await guard(page)
         await openHome(page)
         const block = page.locator('[data-subscribe="home"]')

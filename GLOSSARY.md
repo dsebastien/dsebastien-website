@@ -440,7 +440,7 @@ The signup form of the newsletter of the author, fixed to the bottom of the scre
 _Avoid_: popup, banner
 
 **Subscribe block**:
-The signup form of the newsletter of the author on the home page, under the search of the hero, with a link to the Knowii community of the store.
+The signup form of the newsletter of the author on the home page, under the search of the hero (from 1024 px, in a right column of the hero), with a link to the Knowii community of the store.
 _Avoid_: banner, CTA
 
 **Exit popup**:
