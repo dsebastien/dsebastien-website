@@ -2645,14 +2645,16 @@ export class PublicationCenterView extends ItemView {
         publish.addEventListener('click', () => {
             void center.publish(performance.now())
         })
-        if (lastKnown) {
-            this.#footer.createDiv({
-                cls: 'vault-publish-waits',
-                text:
-                    state.activity === 'checking'
-                        ? 'Publish waits for the end of the check.'
-                        : 'Publish waits for a check of the notes.'
-            })
+        // Why Publish waits, while a check runs or when none runs (a check
+        // postponed or failed); another activity has its busy line only.
+        const waits =
+            state.activity === 'checking'
+                ? 'Publish waits for the end of the check.'
+                : state.activity === 'idle'
+                  ? 'Publish waits for a check of the notes: click Refresh.'
+                  : undefined
+        if (lastKnown && waits !== undefined) {
+            this.#footer.createDiv({ cls: 'vault-publish-waits', text: waits })
         }
         // Where the click publishes, before the click (issue 154).
         const { destination } = state

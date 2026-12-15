@@ -708,9 +708,24 @@ describe('Publish and the last known lists (issue 259)', () => {
         expect(publishButton().textContent).toBe('Publish 3 notes')
         expect(publishButton().disabled).toBe(true)
         expect(one('.vault-publish-waits').textContent).toBe(
-            'Publish waits for a check of the notes.'
+            'Publish waits for a check of the notes: click Refresh.'
         )
+        const refresh = Array.from(document.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Refresh'
+        )
+        expect(refresh?.disabled).toBe(false)
     })
+
+    for (const activity of ['pulling', 'unlocking', 'refreshing the lists'] as const) {
+        test(`while ${activity}, the busy line says it, with no line for Publish`, async () => {
+            await lastKnown(activity)
+            expect(publishButton().disabled).toBe(true)
+            expect(document.querySelector('.vault-publish-waits')).toBeNull()
+            expect(one('.vault-publish-busy').textContent).toBe(
+                'It runs in the background: you can close this tab and write.'
+            )
+        })
+    }
 
     test('while the check of the last known lists runs, the footer says that Publish waits for its end', async () => {
         await lastKnown('checking')

@@ -305,5 +305,12 @@ describe('the dates and times that the plugin shows (issue 259)', () => {
     test('a text that is not a canonical time shows as it is', () => {
         expect(shownTime('10:00')).toBe('10:00')
         expect(shownTime('2031-13-45T99:00:00Z')).toBe('2031-13-45T99:00:00Z')
+        expect(shownTime('10:00', 'clock')).toBe('10:00')
+        expect(shownTime('yesterday', 'clock')).toBe('yesterday')
+    })
+
+    test('a date that is not valid shows as an unknown time', () => {
+        expect(shownTime(new Date(Number.NaN))).toBe('an unknown time')
+        expect(shownTime(new Date('not a date'), 'clock')).toBe('an unknown time')
     })
 })
