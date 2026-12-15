@@ -399,6 +399,191 @@ describe('the keys and the mouse in the palette (SRCH-06)', () => {
     })
 })
 
+// Issue 257: a click is a press and a release on the same element. While a
+// press on a row is held, the answers of the search wait, so the row stays
+// under the pointer and the click opens it; they come after the click, or
+// after a press that ends with no click.
+describe('a press on a row while the full text arrives (issue 257)', () => {
+    type Pointer = 'mouse' | 'touch'
+
+    function options(): HTMLElement[] {
+        return [...dialog().querySelectorAll<HTMLElement>('[role="option"]')]
+    }
+
+    function list(): HTMLElement {
+        const element = dialog().querySelector<HTMLElement>('[role="listbox"]')
+        if (element === null) throw new Error('no list')
+        return element
+    }
+
+    function pointer(target: Element, type: string, kind: Pointer, buttons: number): void {
+        target.dispatchEvent(
+            new window.PointerEvent(type, {
+                bubbles: type !== 'pointerleave',
+                cancelable: true,
+                button: 0,
+                buttons,
+                isPrimary: true,
+                pointerType: kind
+            }) as unknown as Event
+        )
+    }
+
+    /** A press on the row at this place of the list. */
+    function press(index: number, kind: Pointer = 'mouse'): HTMLElement {
+        const row = options()[index]
+        if (row === undefined) throw new Error(`no row ${String(index)}`)
+        pointer(row, 'pointerdown', kind, 1)
+        return row
+    }
+
+    /**
+     * The release over the row that is now at the place of the press, then the
+     * click of the browser: on the pressed row when the release is on it, else
+     * on the list, the element that holds both.
+     */
+    function release(pressed: HTMLElement, index: number, kind: Pointer = 'mouse'): void {
+        const under = options()[index] ?? list()
+        pointer(under, 'pointerup', kind, 0)
+        // A finger that lifts leaves the list too, before the click of its tap.
+        if (kind === 'touch') pointer(list(), 'pointerleave', kind, 0)
+        ;(under === pressed ? pressed : list()).click()
+    }
+
+    /** The full text answers after the pause. */
+    async function fullText(): Promise<void> {
+        timer.run()
+        await settle()
+    }
+
+    const BEFORE = [
+        '# Titles',
+        'Compost basics',
+        'Compost tea',
+        '# In the text',
+        'All results for “com”'
+    ]
+    const AFTER = [
+        '# Titles',
+        'Compost basics',
+        'Compost tea',
+        '# In the text',
+        'Rain barrel',
+        'All results for “com”'
+    ]
+
+    test('a click whose press came before the full text opens the row, which stays still', async () => {
+        palette.open(null, '')
+        await type('com')
+        const row = press(1)
+        await fullText()
+        expect(row.isConnected).toBe(true)
+        expect(shown()).toEqual(BEFORE)
+        // A move over the rows with the button held keeps the hold.
+        pointer(options()[0] ?? list(), 'pointermove', 'mouse', 1)
+        pointer(row, 'pointermove', 'mouse', 1)
+        expect(shown()).toEqual(BEFORE)
+        release(row, 1)
+        await settle()
+        expect(done).toEqual(['go /10+Garden/Compost+tea'])
+        // The waiting answer comes after the click.
+        expect(shown()).toEqual(AFTER)
+        expect(status()).toBe('2 titles, 1 note with these words in the text')
+    })
+
+    test('a tap: the release of the finger draws nothing before the click, which opens the row', async () => {
+        palette.open(null, '')
+        await type('com')
+        const row = press(0, 'touch')
+        await fullText()
+        release(row, 0, 'touch')
+        await settle()
+        expect(done).toEqual(['go /10+Garden/Compost+basics'])
+        expect(shown()).toEqual(AFTER)
+    })
+
+    test('a press that ends with no click shows the waiting answer', async () => {
+        palette.open(null, '')
+        const ends: Record<string, () => void> = {
+            'the pointer leaves the list': () => {
+                pointer(field(), 'pointermove', 'mouse', 1)
+            },
+            'the browser cancels the press': () => {
+                pointer(list(), 'pointercancel', 'touch', 0)
+            },
+            'a long press shows the menu': () => {
+                list().dispatchEvent(
+                    new window.MouseEvent('contextmenu', { bubbles: true }) as unknown as Event
+                )
+            },
+            'no click comes after the release': () => {
+                pointer(list(), 'pointerup', 'touch', 0)
+                expect(shown()).toEqual(BEFORE)
+                timer.run()
+            }
+        }
+        for (const [name, end] of Object.entries(ends)) {
+            await type('')
+            await type('com')
+            press(1)
+            await fullText()
+            expect(shown(), name).toEqual(BEFORE)
+            end()
+            expect(shown(), name).toEqual(AFTER)
+            expect(done, name).toEqual([])
+        }
+    })
+
+    test('the keys work during a press: the arrows move on the shown rows, and a key of the field draws at once', async () => {
+        palette.open(null, '')
+        await type('com')
+        press(1)
+        await fullText()
+        key({ key: 'ArrowDown' })
+        expect(active()).toBe('Compost tea')
+        // The next row of the rows that the reader sees, not of the waiting answer.
+        key({ key: 'ArrowDown' })
+        expect(active()).toBe('All results for “com”')
+        await type('h')
+        expect(shown()).toEqual(['# Commands', 'Go to the home page'])
+        await type('com')
+        await fullText()
+        expect(shown()).toEqual(AFTER)
+    })
+
+    test('a press that the closing ends holds nothing at the next opening', async () => {
+        palette.open(null, '')
+        await type('com')
+        press(1)
+        palette.close()
+        palette.open(null, 'com')
+        await settle()
+        await fullText()
+        expect(shown()).toEqual(AFTER)
+    })
+
+    test('a press of another button or off the rows holds nothing', async () => {
+        palette.open(null, '')
+        await type('com')
+        options()[1]?.dispatchEvent(
+            new window.PointerEvent('pointerdown', {
+                bubbles: true,
+                button: 2,
+                buttons: 2,
+                isPrimary: true,
+                pointerType: 'mouse'
+            }) as unknown as Event
+        )
+        await fullText()
+        expect(shown()).toEqual(AFTER)
+        await type('')
+        await type('com')
+        pointer(list(), 'pointerdown', 'mouse', 1)
+        await fullText()
+        expect(shown()).toEqual(AFTER)
+    })
+})
+
 describe('the closing and the focus', () => {
     test('Escape clears the query first, then closes and gives the focus back', async () => {
         const text = document.getElementById('text')

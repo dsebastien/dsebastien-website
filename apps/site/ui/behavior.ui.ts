@@ -498,6 +498,126 @@ test.describe('the reader mode', () => {
     })
 })
 
+// Issue 257: the full text answers after a pause and draws the list again. A
+// press held on a row holds that drawing until its click, so the row stays
+// under the pointer or the finger, and the click opens it.
+test.describe('a press on a row of the palette while the full text arrives', () => {
+    /**
+     * The palette of a note page with "text" in its field: the command of the
+     * reader mode (its keyword) shows under the titles and the notes of the full
+     * text. The files of the full-text index wait until `answer()`, so the full
+     * text comes during the press; the titles are drawn before it starts.
+     */
+    async function heldPalette(
+        page: Page
+    ): Promise<{ row: Locator; list: Locator; answer: () => void }> {
+        let answer = (): void => undefined
+        const held = new Promise<void>((resolve) => {
+            answer = resolve
+        })
+        await page.route('**/-/search/pagefind/**', async (route) => {
+            await held
+            await route.continue()
+        })
+        await openPage(page, 'short', 'dark')
+        await page.locator('[data-note-title]').click()
+        await page.keyboard.press('/')
+        const field = page.locator('dialog [role="combobox"]')
+        await expect(field).toBeFocused()
+        // One query: the title answer of a shorter query cannot come later.
+        await field.fill('text')
+        const list = page.locator('dialog [role="listbox"]')
+        await expect(
+            page.getByRole('option', { name: /Headings with the same text/u })
+        ).toBeVisible()
+        const row = page.getByRole('option', { name: /Turn on the reader mode/u })
+        await expect(row).toBeVisible()
+        await expect(list).toHaveAttribute('aria-busy', 'true')
+        return { row, list, answer }
+    }
+
+    /** True when the engine can hold a finger on the screen (Chromium, through its protocol). */
+    function canHoldFinger(page: Page): boolean {
+        return page.context().browser()?.browserType().name() === 'chromium'
+    }
+
+    /** A finger on the middle of the row, held until `lift()` or `cancel()`. */
+    async function holdFinger(
+        page: Page,
+        row: Locator
+    ): Promise<{ lift: () => Promise<void>; cancel: () => Promise<void> }> {
+        const box = await row.boundingBox()
+        if (box === null) throw new Error('no row')
+        const session = await page.context().newCDPSession(page)
+        await session.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }]
+        })
+        const end = async (type: 'touchEnd' | 'touchCancel'): Promise<void> => {
+            await session.send('Input.dispatchTouchEvent', { type, touchPoints: [] })
+            await session.detach()
+        }
+        return { lift: () => end('touchEnd'), cancel: () => end('touchCancel') }
+    }
+
+    /** True while the element is still in the page: the list did not draw it again. */
+    async function still(row: Locator): Promise<() => Promise<boolean>> {
+        const pressed = await row.elementHandle()
+        return () => pressed.evaluate((element) => element.isConnected)
+    }
+
+    test('a click or a tap on the row opens it', async ({ page }, info) => {
+        const desktop = isDesktop(info.project.name)
+        test.skip(!desktop && !canHoldFinger(page), 'a held finger: Chromium only')
+        const { row, list, answer } = await heldPalette(page)
+        const box = await row.boundingBox()
+        if (box === null) throw new Error('no row')
+        const inPlace = await still(row)
+        let finger: Awaited<ReturnType<typeof holdFinger>> | undefined
+        if (desktop) {
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+            await page.mouse.down()
+        } else {
+            finger = await holdFinger(page, row)
+        }
+        answer()
+        await expect(list).toHaveAttribute('aria-busy', 'false')
+        expect(await inPlace()).toBe(true)
+        expect(await row.boundingBox()).toEqual(box)
+        if (finger === undefined) await page.mouse.up()
+        else await finger.lift()
+        await expect(page.locator('html')).toHaveAttribute('data-reader', 'on')
+    })
+
+    test('a press that ends with no click still shows the full text', async ({ page }, info) => {
+        const desktop = isDesktop(info.project.name)
+        test.skip(!desktop && !canHoldFinger(page), 'a held finger: Chromium only')
+        const { row, list, answer } = await heldPalette(page)
+        const inPlace = await still(row)
+        if (desktop) {
+            // The pointer leaves the list with the button held, to the field.
+            await row.hover()
+            await page.mouse.down()
+            answer()
+            await expect(list).toHaveAttribute('aria-busy', 'false')
+            expect(await inPlace()).toBe(true)
+            await page.locator('dialog [role="combobox"]').hover()
+            await expect.poll(inPlace).toBe(false)
+            await page.mouse.up()
+        } else {
+            // The browser cancels the press of the finger (a scroll takes it).
+            const finger = await holdFinger(page, row)
+            answer()
+            await expect(list).toHaveAttribute('aria-busy', 'false')
+            expect(await inPlace()).toBe(true)
+            await finger.cancel()
+            await expect.poll(inPlace).toBe(false)
+        }
+        await expect(page.locator('html')).not.toHaveAttribute('data-reader', 'on')
+        await expect(page.locator('dialog.palette')).toHaveAttribute('open', '')
+    })
+})
+
 test.describe('the outline', () => {
     test('it folds on a phone and is a rail on a desktop, and its link leads to the heading', async ({
         page

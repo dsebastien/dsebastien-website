@@ -1,5 +1,5 @@
 import { createSearch, type ExcerptPart, type FullTextHit, type Search } from '../search/engine.ts'
-import { createSession, type SearchView, type Timer } from '../search/session.ts'
+import { clock, createSession, type SearchView, type Timer } from '../search/session.ts'
 import { siteSources } from '../search/site-sources.ts'
 import type { TitleMatch } from '../search/titles.ts'
 import {
@@ -27,7 +27,9 @@ import { typeFamilyOfLabel } from '../type-labels.ts'
 // combobox with a list): the focus stays in the field, and the selected row
 // is its active descendant. The arrows move the selection, Enter opens it
 // (Ctrl or Cmd with Enter: in a new tab), the pointer selects a row and a
-// click opens it. Escape clears the query, then closes; the dialog gives the
+// click opens it. While a press on a row is held, the answers of the search
+// wait, so the row stays under the pointer or the finger until the click
+// (issue 257). Escape clears the query, then closes; the dialog gives the
 // focus back to the element that opened it. On a phone the dialog fills the
 // screen, with the field at the top, so the keyboard never hides it, and a
 // close button. Every text of a result goes into the page as text.
@@ -43,6 +45,13 @@ export interface PaletteOptions {
     readonly actions?: PageActions
     readonly timer?: Timer
 }
+
+/**
+ * The time after the release of a press for its click: a click that does not
+ * come by then never comes (a long press, a release off the row), and the
+ * answers that waited are drawn (issue 257).
+ */
+const CLICK_WAIT = 500
 
 /** The prefix of a query that asks for the commands alone. */
 export const COMMANDS_PREFIX = '>'
@@ -244,6 +253,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     const sources = siteSources(TITLES, FULL_TEXT)
     const search = options.search ?? createSearch(sources)
     const actions = options.actions ?? pageActions(document, sources)
+    const timer = options.timer ?? clock
 
     const dialog = element(document, 'dialog', 'palette')
     dialog.setAttribute('aria-label', 'Search and commands')
@@ -303,6 +313,12 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     let activeKey: string | undefined
     /** True when the reader moved the selection: it stays on its row as the answers come. */
     let chosen = false
+    /** True while a press on a row waits for its click: the answers wait too (issue 257). */
+    let pressed = false
+    /** True when an answer came during a press, and is drawn at its end. */
+    let waiting = false
+    /** The end of a press whose click did not come after its release. */
+    let noClick: unknown
 
     const query = (): string => input.value.trim()
     const commandsOnly = (): boolean => query().startsWith(COMMANDS_PREFIX)
@@ -403,7 +419,8 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         chosen.scrollIntoView({ block: 'nearest' })
     }
 
-    const render = (): void => {
+    const draw = (): void => {
+        waiting = false
         rows = rowsNow()
         const groups: HTMLElement[] = []
         let current: { name: Group; box: HTMLElement } | undefined
@@ -443,6 +460,32 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         if (status.textContent !== line) status.textContent = line
     }
 
+    /**
+     * Draws the list, or waits while a press on a row is held: a row that the
+     * list replaced between the press and the release would lose the click.
+     */
+    const render = (): void => {
+        if (pressed) {
+            waiting = true
+            return
+        }
+        draw()
+    }
+
+    /** The end of a press: the answer that waited is drawn. */
+    const release = (): void => {
+        timer.clear(noClick)
+        if (!pressed) return
+        pressed = false
+        if (waiting) draw()
+    }
+
+    /** A press that a key of the field or the closing ends: the next drawing ends it. */
+    const forget = (): void => {
+        timer.clear(noClick)
+        pressed = false
+    }
+
     const view: SearchView = {
         showTitles(matches) {
             titles = matches
@@ -468,9 +511,10 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             // The palette leaves the address of the page as it is.
         }
     }
-    const session = createSession(search, view, options.timer)
+    const session = createSession(search, view, timer)
 
     const changed = (): void => {
+        forget()
         notice = ''
         chosen = false
         session.type(commandsOnly() ? '' : query())
@@ -503,10 +547,34 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     list.addEventListener('mousedown', (event) => {
         event.preventDefault()
     })
+    // A press on a row holds the answers until its click, or until it ends with no click.
+    list.addEventListener('pointerdown', (event) => {
+        const option = elementOf(event.target)?.closest('[role="option"]')
+        if (option === null || option === undefined || event.button !== 0 || !event.isPrimary) {
+            return
+        }
+        timer.clear(noClick)
+        pressed = true
+    })
+    // The click of a tap comes after the release: the answers wait for it a little longer.
+    list.addEventListener('pointerup', () => {
+        if (!pressed) return
+        timer.clear(noClick)
+        noClick = timer.set(release, CLICK_WAIT)
+    })
+    list.addEventListener('pointercancel', release)
+    list.addEventListener('contextmenu', release)
+    // A pointer that leaves the list with its button held ends the press. Not a
+    // leave event: a finger that lifts leaves the list before its click, and a
+    // phone has no hover listener (the mobile rules). A held finger stays on its row.
+    dialog.addEventListener('pointermove', (event) => {
+        if (pressed && event.buttons !== 0 && !list.contains(elementOf(event.target))) release()
+    })
     list.addEventListener('click', (event) => {
         const option = elementOf(event.target)?.closest('[role="option"]')
         const row = rows[Number(option?.getAttribute('data-index') ?? -1)]
         if (row !== undefined) void run(row, event.ctrlKey || event.metaKey)
+        release()
     })
     // A click on the backdrop closes the palette: the panel fills the dialog. A
     // press that starts in the panel (a selection of the field) and ends on the
@@ -568,6 +636,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     // stay with it.
     const ended = (): void => {
         if (dialog.open) return
+        forget()
         document.documentElement.classList.remove('palette-open')
         if (opener?.isConnected === true) {
             opener.focus()

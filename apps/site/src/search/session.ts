@@ -48,7 +48,8 @@ export const SHORTEST_QUERY = 2
 const FAILED = 'The search could not load. Check the connection, then reload the page.'
 const FAILED_MORE = 'The next results could not load. Check the connection, then try again.'
 
-const clock: Timer = {
+/** The clock of the browser. */
+export const clock: Timer = {
     set: (callback, wait) => setTimeout(callback, wait),
     clear: (handle) => {
         clearTimeout(handle as ReturnType<typeof setTimeout>)
