@@ -3,6 +3,7 @@ import { applyRedirectList } from '@dsebastien-website/resolver'
 import { readRedirectList } from '../../content-store.ts'
 import { publishedSite } from '../../published-site.ts'
 import { resolverMapFor } from '../../site-files.ts'
+import { buildVaultStats } from '../../stats.ts'
 
 // The resolver map: what the build knows about the paths of the site. The
 // edge and the plain server read it, and the resolver decides with it. The
@@ -23,7 +24,9 @@ export const GET: APIRoute = async () => {
         ],
         site.removed,
         site.llmsIndexPaths,
-        { published: site.canvases, removed: site.removedCanvases }
+        { published: site.canvases, removed: site.removedCanvases },
+        // The stats page, in a build whose content store has stats (issue 58).
+        (await buildVaultStats()) !== undefined
     )
     const { map, dropped, kept } = applyRedirectList(base, await readRedirectList())
     const counts = [

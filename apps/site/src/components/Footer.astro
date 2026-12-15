@@ -11,6 +11,7 @@ import {
 import { ctaAttributes, FOOTER_POSITION } from '../ads/cta.ts'
 import { MEMBERS_SITE } from '../newsletter/signup.ts'
 import { AUTHOR, LICENSE, SITE_NAME, STORE_CATALOG_URL } from '../site.ts'
+import { buildVaultStats, STATS_PATH } from '../stats.ts'
 
 // The footer of every page (issue 201), close to the one of the main site
 // (`ghost-theme-dsebastien`), by the decision of the author on the issue: the
@@ -23,6 +24,8 @@ import { AUTHOR, LICENSE, SITE_NAME, STORE_CATALOG_URL } from '../site.ts'
 // store sends `cta_clicked` with the position `footer` (business rule 9); the
 // other links send nothing, as on the main site. `page` is the property
 // `page` of that event: the vault path of a note, else the path of the page.
+// The stats page has its link only in a build whose content store has stats
+// (issue 58).
 interface Props {
     page: string
 }
@@ -32,6 +35,7 @@ const { page } = Astro.props
 const MAIN = MEMBERS_SITE
 /** The store: the host of its catalog. */
 const STORE = new URL(STORE_CATALOG_URL).origin
+const stats = (await buildVaultStats()) !== undefined
 
 interface FooterLink {
     readonly name: string
@@ -50,6 +54,7 @@ const groups: readonly { readonly title: string; readonly links: readonly Footer
             { name: 'Tags', href: TAGS_PATH },
             { name: 'Note types', href: TYPES_PATH },
             { name: 'Folders', href: FOLDERS_PATH },
+            ...(stats ? [{ name: 'Statistics', href: STATS_PATH }] : []),
             { name: 'For AI agents', href: LLMS_PATH }
         ]
     },

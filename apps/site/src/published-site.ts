@@ -61,6 +61,7 @@ import {
 import { lastUpdateOf, recentListsOf } from './recent.ts'
 import { RelatedNotes, STUB_WORDS, type RelatedSignal } from './related.ts'
 import { sitemapEntriesOf, type SitemapEntry } from './sitemaps.ts'
+import { buildVaultStats, STATS_PATH } from './stats.ts'
 import { buildPreviews } from './link-previews/build-previews.ts'
 import type { LinkPreview, PreviewTarget } from './link-previews/previews.ts'
 import {
@@ -243,6 +244,8 @@ async function read(): Promise<PublishedSite> {
     const noindexFolders = await readNoindexFolders()
     // The topics of the home page that the author chose (R153).
     const homeTopics = await readHomeTopics()
+    // The stats page exists only when the content store has stats (issue 58).
+    const withStats = (await buildVaultStats()) !== undefined
     for (const { folder, near } of unusedNoindexFolders(noindexFolders, [
         ...published.map((note) => note.vaultPath),
         ...canvases.map((canvas) => canvas.vaultPath)
@@ -466,7 +469,8 @@ async function read(): Promise<PublishedSite> {
         draftLists,
         removed,
         llmsIndexPaths,
-        { published: canvases, removed: removedCanvases }
+        { published: canvases, removed: removedCanvases },
+        withStats
     )
     const titles = uniqueTitles(
         notes.map((note) => {
@@ -849,7 +853,13 @@ async function read(): Promise<PublishedSite> {
                 ...lists.recentLists
             ],
             library,
-            pages: [typeIndex, ...tagIndex.pages, recentIndex]
+            pages: [
+                typeIndex,
+                ...tagIndex.pages,
+                recentIndex,
+                // The stats page is indexed (IDX-22), in a build with stats (issue 58).
+                ...(withStats ? [{ path: STATS_PATH, indexed: true }] : [])
+            ]
         }),
         llms,
         llmsIndexPaths,

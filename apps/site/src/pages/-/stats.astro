@@ -1,0 +1,541 @@
+---
+import latinFont from '@fontsource-variable/noto-sans/files/noto-sans-latin-wght-normal.woff2?url'
+import { pageTrail } from '../../breadcrumb.ts'
+import Ad from '../../components/Ad.astro'
+import Breadcrumb from '../../components/Breadcrumb.astro'
+import Page from '../../layouts/Page.astro'
+import { fullTitle } from '../../page-titles.ts'
+import { publishedSite } from '../../published-site.ts'
+import { barChart, heatmapSvg, lineChart, meterSvg, type ChartPoint } from '../../stats-charts.ts'
+import { buildVaultStats, STATS_PATH, statsAdOf, statsPageOf } from '../../stats.ts'
+
+// The stats page (issue 58, slice C, STAT-01): the figures of `stats.json` of
+// the content store, and nothing else (business rule 3), in the design of the
+// site (business rule 11). The charts are SVG of the build (`stats-charts.ts`):
+// no chart script, no other host. Each chart has a text alternative and its
+// numbers as text or in a table. The closing call is the ad of the notes
+// (AD-01). A build whose content store has no stats file writes no page:
+// an answer with no body is no file (and the footer has no link to it).
+const stats = await buildVaultStats()
+if (stats === undefined) {
+    return new Response(null, { status: 204 })
+}
+const page = statsPageOf(stats)
+const products = statsAdOf((await publishedSite()).products)
+const NAME = 'Statistics'
+const TYPES_SHOWN = 12
+const shownTypes = page.noteTypes.slice(0, TYPES_SHOWN)
+const otherTypes = page.noteTypes.slice(TYPES_SHOWN)
+const shownProgress = page.progress.slice(0, TYPES_SHOWN)
+const otherProgress = page.progress.slice(TYPES_SHOWN)
+const numbers = (value: number): string => value.toLocaleString('en-US')
+const tables: Readonly<
+    Record<string, { caption: string; head: string; points: readonly ChartPoint[] }>
+> = {
+    cumulative: { caption: 'Notes made until each month', head: 'Month', points: page.cumulative },
+    published: {
+        caption: 'Notes published each month',
+        head: 'Month',
+        points: page.publishedByMonth
+    },
+    year: {
+        caption: 'Notes created each month of the last year',
+        head: 'Month',
+        points: page.yearByMonth
+    },
+    commits: { caption: 'Git commits each month', head: 'Month', points: page.commits }
+}
+const first = (points: readonly ChartPoint[]): string => points[0]?.label ?? ''
+const last = (points: readonly ChartPoint[]): string => points.at(-1)?.label ?? ''
+const busiest = page.year.busiest
+---
+
+<Page title={fullTitle('Statistics of the notes')} description={page.description} path={STATS_PATH}>
+    {/* The text of the page uses this file: a late font moves the text (R57, issue 227). */}
+    <link slot='head' rel='preload' href={latinFont} as='font' type='font/woff2' crossorigin />
+    <Breadcrumb trail={pageTrail({ name: NAME, path: STATS_PATH })} />
+    <p class='section-title mt-4'>{NAME}</p>
+    <h1 class='display text-3xl sm:text-4xl'>Statistics of the notes</h1>
+    <p class='mt-2 max-w-2xl text-muted'>
+        The vault behind this site, measured on <time datetime={page.day}>{page.measured}</time>:
+        the published notes and the private ones. Each publication brings the figures up to date.
+    </p>
+
+    <dl class='mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4' data-stats-headline>
+        {page.headline.map((figure) => (
+            <div class='card flex min-w-0 flex-col p-4 sm:p-5'>
+                <dt class='text-sm text-muted'>{figure.label}</dt>
+                <dd class='display text-2xl wrap-anywhere text-primary sm:text-3xl'>
+                    {figure.value}
+                </dd>
+                <dd class='mt-1 text-sm text-muted'>{figure.detail}</dd>
+            </div>
+        ))}
+    </dl>
+    <dl class='mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4'>
+        {page.equivalents.map((figure) => (
+            <div class='flex min-w-0 flex-col rounded-card border border-border p-4'>
+                <dt class='text-sm text-muted'>{figure.label}</dt>
+                <dd class='font-semibold wrap-anywhere'>{figure.value}</dd>
+                <dd class='text-sm text-muted'>{figure.detail}</dd>
+            </div>
+        ))}
+    </dl>
+
+    <section class='mt-14' aria-labelledby='stats-growth'>
+        <h2 id='stats-growth' class='section-title'>
+            Growth over time
+        </h2>
+        <div class='grid gap-6 lg:grid-cols-2'>
+            {[
+                {
+                    key: 'cumulative',
+                    title: 'Notes in the vault',
+                    text: 'Every note made, month after month.',
+                    svg: lineChart(page.cumulative, {
+                        label: `Line chart: the notes in the vault grow from ${numbers(page.cumulative[0]?.value ?? 0)} in ${first(page.cumulative)} to ${numbers(page.cumulative.at(-1)?.value ?? 0)} in ${last(page.cumulative)}.`,
+                        tone: 'blue'
+                    })
+                },
+                {
+                    key: 'published',
+                    title: 'Notes published per month',
+                    text: 'What joins the public garden.',
+                    svg: lineChart(page.publishedByMonth, {
+                        label: `Line chart: the notes published each month, from ${first(page.publishedByMonth)} to ${last(page.publishedByMonth)}, at most ${numbers(Math.max(0, ...page.publishedByMonth.map((point) => point.value)))} in a month.`,
+                        tone: 'magenta'
+                    })
+                }
+            ].map((chart) => (
+                <figure class='card min-w-0 p-5' data-stats-chart={chart.key}>
+                    <figcaption>
+                        <h3 class='font-semibold'>{chart.title}</h3>
+                        <p class='text-sm text-muted'>{chart.text}</p>
+                    </figcaption>
+                    <div class='mt-4'>
+                        <Fragment set:html={chart.svg} />
+                    </div>
+                    <details class='mt-3 text-sm'>
+                        <summary class='link-control w-fit text-muted'>Data table</summary>
+                        <div
+                            class='mt-2 max-h-64 overflow-y-auto'
+                            tabindex='0'
+                            role='region'
+                            aria-label={tables[chart.key]?.caption}
+                        >
+                            <table class='w-full text-left'>
+                                <caption class='visually-hidden'>
+                                    {tables[chart.key]?.caption}
+                                </caption>
+                                <thead>
+                                    <tr>
+                                        <th scope='col' class='py-1 pr-4'>
+                                            {tables[chart.key]?.head}
+                                        </th>
+                                        <th scope='col' class='py-1 text-right'>
+                                            Notes
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {tables[chart.key]?.points.map((point) => (
+                                        <tr>
+                                            <td class='py-0.5 pr-4'>{point.label}</td>
+                                            <td class='py-0.5 text-right tabular-nums'>
+                                                {numbers(point.value)}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                </figure>
+            ))}
+        </div>
+        {page.publishedByYear.length > 0 && (
+            <p class='mt-4 text-sm text-muted'>
+                Published by year:{' '}
+                {page.publishedByYear
+                    .map((point) => `${point.label}: ${numbers(point.value)}`)
+                    .join(', ')}
+                .
+            </p>
+        )}
+    </section>
+
+    <section class='mt-14' aria-labelledby='stats-activity'>
+        <h2 id='stats-activity' class='section-title'>
+            Creation activity
+        </h2>
+        <figure class='card min-w-0 p-5' data-stats-chart='activity'>
+            <figcaption class='text-sm text-muted'>
+                One square per day, brighter for more notes created.{' '}
+                <strong class='text-primary'>{numbers(page.year.total)}</strong> notes created in
+                the last 12 months
+                {busiest !== undefined && (
+                    <>
+                        ; the busiest day: <time datetime={busiest.date}>{busiest.date}</time> (
+                        {numbers(busiest.count)} {busiest.count === 1 ? 'note' : 'notes'})
+                    </>
+                )}
+                .
+            </figcaption>
+            <div class='mt-4 hidden sm:block'>
+                <Fragment
+                    set:html={heatmapSvg(page.year, {
+                        label: `Heat map of the notes created each day of the last 12 months: ${numbers(page.year.total)} notes.`,
+                        titles: true
+                    })}
+                />
+            </div>
+            <div class='mt-4 sm:hidden'>
+                <Fragment
+                    set:html={heatmapSvg(page.halfYear, {
+                        label: `Heat map of the notes created each day of the last 6 months: ${numbers(page.halfYear.total)} notes.`,
+                        titles: false
+                    })}
+                />
+            </div>
+            <details class='mt-3 text-sm'>
+                <summary class='link-control w-fit text-muted'>Data table</summary>
+                <table class='mt-2 w-full text-left'>
+                    <caption class='visually-hidden'>{tables['year']?.caption}</caption>
+                    <thead>
+                        <tr>
+                            <th scope='col' class='py-1 pr-4'>
+                                Month
+                            </th>
+                            <th scope='col' class='py-1 text-right'>
+                                Notes
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {page.yearByMonth.map((point) => (
+                            <tr>
+                                <td class='py-0.5 pr-4'>{point.label}</td>
+                                <td class='py-0.5 text-right tabular-nums'>
+                                    {numbers(point.value)}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </details>
+        </figure>
+    </section>
+
+    <section class='mt-14' aria-labelledby='stats-public'>
+        <h2 id='stats-public' class='section-title'>
+            Public by default
+        </h2>
+        <div class='card flex flex-col gap-5 p-5 md:flex-row md:items-center'>
+            <p class='shrink-0'>
+                <span class='display block text-4xl text-secondary-text sm:text-5xl'>
+                    {page.ratio.percentage}%
+                </span>
+                <span class='text-sm text-muted'>of the notes are published</span>
+            </p>
+            <div class='min-w-0 flex-1'>
+                <Fragment set:html={meterSvg([{ share: page.ratio.share, tone: 'magenta' }])} />
+                <p class='mt-2 flex flex-wrap justify-between gap-x-4 text-sm text-muted'>
+                    <span>{page.ratio.public} published notes</span>
+                    <span>{page.ratio.private} private notes</span>
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section class='mt-14' aria-labelledby='stats-inside'>
+        <h2 id='stats-inside' class='section-title'>
+            What is inside
+        </h2>
+        <div class='grid gap-6 lg:grid-cols-2'>
+            <div class='card min-w-0 p-5'>
+                <h3 class='font-semibold'>Notes by type</h3>
+                <ul class='mt-4 space-y-2' data-stats-types>
+                    {shownTypes.map((bar) => (
+                        <li class='grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]'>
+                            <span class='wrap-anywhere'>{bar.label}</span>
+                            <Fragment
+                                set:html={meterSvg([{ share: bar.share, tone: 'magenta' }])}
+                            />
+                            <span class='text-right tabular-nums text-muted'>{bar.value}</span>
+                        </li>
+                    ))}
+                </ul>
+                {otherTypes.length > 0 && (
+                    <details class='mt-3'>
+                        <summary class='link-control w-fit text-sm'>
+                            All {page.noteTypes.length} note types
+                        </summary>
+                        <ul class='mt-3 space-y-2'>
+                            {otherTypes.map((bar) => (
+                                <li class='grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]'>
+                                    <span class='wrap-anywhere'>{bar.label}</span>
+                                    <Fragment
+                                        set:html={meterSvg([{ share: bar.share, tone: 'magenta' }])}
+                                    />
+                                    <span class='text-right tabular-nums text-muted'>
+                                        {bar.value}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    </details>
+                )}
+                <p class='mt-4 text-sm text-muted'>{page.coverage}</p>
+            </div>
+            <div class='flex min-w-0 flex-col gap-6'>
+                <div class='card p-5'>
+                    <h3 class='font-semibold'>Age of the notes</h3>
+                    <ul class='mt-4 space-y-2'>
+                        {page.ages.map((bar) => (
+                            <li class='grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]'>
+                                <span>{bar.label}</span>
+                                <Fragment
+                                    set:html={meterSvg([{ share: bar.share, tone: 'blue' }])}
+                                />
+                                <span class='text-right tabular-nums text-muted'>{bar.value}</span>
+                            </li>
+                        ))}
+                    </ul>
+                    <p class='mt-4 text-sm text-muted'>
+                        A living garden: {page.youngShare}% of the notes are less than 6 months old.
+                    </p>
+                </div>
+                {page.topics.length > 0 && (
+                    <div class='card p-5'>
+                        <h3 class='font-semibold'>Published topics</h3>
+                        <ul class='mt-3 flex flex-wrap gap-2' data-stats-topics>
+                            {page.topics.map((topic) => (
+                                <li class='inline-flex max-w-full items-center gap-1.5 rounded-pill bg-well px-3 py-1 text-sm wrap-anywhere'>
+                                    {topic.label}{' '}
+                                    <span class='tabular-nums text-muted'>{topic.count}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+            </div>
+        </div>
+    </section>
+
+    {page.progress.length > 0 && (
+        <section class='mt-14' aria-labelledby='stats-done'>
+            <h2 id='stats-done' class='section-title'>
+                Getting things done
+            </h2>
+            <div class='card p-5'>
+                <p class='text-sm text-muted'>
+                    Each note type with a status: its notes done (green) and active (blue), of all
+                    its notes.
+                </p>
+                <ul class='mt-4 space-y-2'>
+                    {shownProgress.map((type) => (
+                        <li class='grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_12rem]'>
+                            <span class='wrap-anywhere'>{type.label}</span>
+                            <Fragment
+                                set:html={meterSvg([
+                                    { share: type.doneShare, tone: 'green' },
+                                    { share: type.activeShare, tone: 'blue' }
+                                ])}
+                            />
+                            <span class='col-start-2 tabular-nums text-muted sm:col-start-auto sm:text-right'>
+                                {numbers(type.done)} done, {numbers(type.active)} active, of{' '}
+                                {numbers(type.total)}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+                {otherProgress.length > 0 && (
+                    <details class='mt-3'>
+                        <summary class='link-control w-fit text-sm'>
+                            All {page.progress.length} note types with a status
+                        </summary>
+                        <ul class='mt-3 space-y-2'>
+                            {otherProgress.map((type) => (
+                                <li class='grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_12rem]'>
+                                    <span class='wrap-anywhere'>{type.label}</span>
+                                    <Fragment
+                                        set:html={meterSvg([
+                                            { share: type.doneShare, tone: 'green' },
+                                            { share: type.activeShare, tone: 'blue' }
+                                        ])}
+                                    />
+                                    <span class='col-start-2 tabular-nums text-muted sm:col-start-auto sm:text-right'>
+                                        {numbers(type.done)} done, {numbers(type.active)} active, of{' '}
+                                        {numbers(type.total)}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    </details>
+                )}
+            </div>
+        </section>
+    )}
+
+    <section class='mt-14' aria-labelledby='stats-rhythms'>
+        <h2 id='stats-rhythms' class='section-title'>
+            Rhythms and the AI layer
+        </h2>
+        <dl class='grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5'>
+            {page.periodic.map((figure) => (
+                <div class='card flex min-w-0 flex-col p-4'>
+                    <dt class='text-sm text-muted'>{figure.label}</dt>
+                    <dd class='display text-2xl'>{figure.value}</dd>
+                    <dd class='text-sm text-muted'>{figure.detail}</dd>
+                </div>
+            ))}
+        </dl>
+        <p class='mt-4 text-sm text-muted'>
+            The daily notes: a streak of{' '}
+            <strong class='text-primary'>{page.streak.current} days</strong> now, and of{' '}
+            <strong class='text-primary'>{page.streak.longest} days</strong> at the longest
+            {page.streak.longestDays > 365
+                ? `: ${(page.streak.longestDays / 365).toFixed(1)} years without a missed day`
+                : ''}
+            .
+        </p>
+        <dl class='mt-6 grid gap-3 sm:grid-cols-3'>
+            {page.ai.map((figure) => (
+                <div class='card flex min-w-0 flex-col p-4'>
+                    <dt class='text-sm text-muted'>{figure.label}</dt>
+                    <dd class='display text-2xl text-secondary-text'>{figure.value}</dd>
+                    <dd class='text-sm text-muted'>{figure.detail}</dd>
+                </div>
+            ))}
+        </dl>
+    </section>
+
+    {page.folders.length > 0 && (
+        <section class='mt-14' aria-labelledby='stats-areas'>
+            <h2 id='stats-areas' class='section-title'>
+                The largest areas
+            </h2>
+            <ul class='grid gap-3 sm:grid-cols-2 lg:grid-cols-3' data-stats-folders>
+                {page.folders.map((folder) => (
+                    <li class='card min-w-0 p-4'>
+                        <h3 class='font-semibold wrap-anywhere'>{folder.name}</h3>
+                        <p class='text-xs text-muted wrap-anywhere'>{folder.path}</p>
+                        <dl class='mt-3 grid grid-cols-3 gap-2 text-center'>
+                            <div class='flex flex-col'>
+                                <dt class='text-xs text-muted'>notes</dt>
+                                <dd class='order-first font-semibold tabular-nums'>
+                                    {folder.notes}
+                                </dd>
+                            </div>
+                            <div class='flex flex-col'>
+                                <dt class='text-xs text-muted'>words</dt>
+                                <dd class='order-first font-semibold tabular-nums'>
+                                    {folder.words}
+                                </dd>
+                            </div>
+                            <div class='flex flex-col'>
+                                <dt class='text-xs text-muted'>new a month</dt>
+                                <dd class='order-first font-semibold tabular-nums'>
+                                    {folder.growth}
+                                </dd>
+                            </div>
+                        </dl>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    )}
+
+    <section class='mt-14' aria-labelledby='stats-engine'>
+        <h2 id='stats-engine' class='section-title'>
+            Engine room
+        </h2>
+        <div class='grid gap-6 lg:grid-cols-2'>
+            <figure class='card min-w-0 p-5' data-stats-chart='commits'>
+                <figcaption>
+                    <h3 class='font-semibold'>Git commits per month</h3>
+                    <p class='text-sm text-muted'>
+                        Every change of the vault, kept: the last 24 months.
+                    </p>
+                </figcaption>
+                <div class='mt-4'>
+                    <Fragment
+                        set:html={barChart(page.commits, {
+                            label: `Bar chart: the git commits of each month from ${first(page.commits)} to ${last(page.commits)}: ${numbers(page.commits.reduce((sum, point) => sum + point.value, 0))} in all.`,
+                            tone: 'green'
+                        })}
+                    />
+                </div>
+                <details class='mt-3 text-sm'>
+                    <summary class='link-control w-fit text-muted'>Data table</summary>
+                    <div
+                        class='mt-2 max-h-64 overflow-y-auto'
+                        tabindex='0'
+                        role='region'
+                        aria-label={tables['commits']?.caption}
+                    >
+                        <table class='w-full text-left'>
+                            <caption class='visually-hidden'>{tables['commits']?.caption}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope='col' class='py-1 pr-4'>
+                                        Month
+                                    </th>
+                                    <th scope='col' class='py-1 text-right'>
+                                        Commits
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {page.commits.map((point) => (
+                                    <tr>
+                                        <td class='py-0.5 pr-4'>{point.label}</td>
+                                        <td class='py-0.5 text-right tabular-nums'>
+                                            {numbers(point.value)}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            </figure>
+            <dl class='grid grid-cols-2 content-start gap-3'>
+                {page.engine.map((figure) => (
+                    <div class='card flex min-w-0 flex-col p-4'>
+                        <dt class='text-sm text-muted'>{figure.label}</dt>
+                        <dd class='text-xl font-semibold wrap-anywhere'>{figure.value}</dd>
+                        <dd class='text-sm text-muted'>{figure.detail}</dd>
+                    </div>
+                ))}
+            </dl>
+        </div>
+    </section>
+
+    <section class='mt-14' aria-labelledby='stats-fresh'>
+        <h2 id='stats-fresh' class='section-title'>
+            Freshness
+        </h2>
+        <p class='mb-4 text-sm text-muted'>The notes updated in each period.</p>
+        <dl class='grid grid-cols-2 gap-3 md:grid-cols-4'>
+            {page.freshness.map((figure) => (
+                <div class='card flex min-w-0 flex-col p-4'>
+                    <dt class='text-sm text-muted'>{figure.label}</dt>
+                    <dd class='display text-2xl'>{figure.value}</dd>
+                    <dd class='text-sm text-muted'>{figure.detail}</dd>
+                </div>
+            ))}
+        </dl>
+    </section>
+
+    <section class='mt-16' aria-labelledby='stats-yours'>
+        <h2 id='stats-yours' class='display text-2xl sm:text-3xl'>
+            Want a knowledge base like this?
+        </h2>
+        <p class='mt-3 max-w-2xl text-muted'>
+            This vault runs on the structure, the templates and the workflows of the Obsidian
+            Starter Kit: the same system behind every number on this page.
+        </p>
+        {products.length > 0 && <Ad products={products} page={STATS_PATH} />}
+    </section>
+</Page>

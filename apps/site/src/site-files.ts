@@ -27,6 +27,7 @@ import { INDEXNOW_KEY_PATH } from './indexnow.ts'
 import { tagIndexOf } from './list-indexes.ts'
 import { LLMS_PATH } from './llms.ts'
 import { SITEMAP_INDEX_PATH, sitemapGroupsOf, sitemapPath } from './sitemaps.ts'
+import { STATS_PATH } from './stats.ts'
 
 /** The Bing Webmaster Tools ownership file, kept byte for byte in `public/`. */
 export const BING_SITE_AUTH_PATH = '/BingSiteAuth.xml'
@@ -195,6 +196,9 @@ export const TYPES_FILE = '-/types.html'
 /** The file of the recent page (issue 236). */
 export const RECENT_FILE = '-/recent.html'
 
+/** The file of the stats page (issue 58), in a build whose content store has stats. */
+export const STATS_PAGE_FILE = '-/stats.html'
+
 /**
  * The file of a page of the tag index (issue 236): `-/tags.html` for
  * `/-/tags`, `-/tags/letter/<letter>.html` for the page of another letter.
@@ -210,6 +214,7 @@ export function tagIndexFile(path: string): string {
  * @param lists the type hubs and the tag pages, which give the pages of the tag index too
  * @param llmsIndexes the paths of the indexes for agents (issue 10)
  * @param canvases the published and the unpublished canvases (issue 165)
+ * @param stats true when the build has stats: the stats page (issue 58)
  */
 export function resolverMapFor(
     notes: readonly PublishedNote[],
@@ -220,7 +225,8 @@ export function resolverMapFor(
     canvases: {
         readonly published: readonly PublishedCanvas[]
         readonly removed: readonly RemovedCanvas[]
-    } = { published: [], removed: [] }
+    } = { published: [], removed: [] },
+    stats = false
 ): ResolverMap {
     const attachments: Record<string, string> = {}
     for (const note of [...notes, ...canvases.published]) {
@@ -240,6 +246,9 @@ export function resolverMapFor(
     // The parents of the lists (issue 236).
     generated[TYPES_PATH] = TYPES_FILE
     generated[RECENT_PATH] = RECENT_FILE
+    if (stats) {
+        generated[STATS_PATH] = STATS_PAGE_FILE
+    }
     for (const page of tagIndexOf(lists).pages) {
         generated[page.path] = tagIndexFile(page.path)
     }
