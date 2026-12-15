@@ -425,6 +425,14 @@ test.describe('the reader mode', () => {
         await openPage(page, 'short', 'dark')
         const root = page.locator('html')
         const field = page.locator('dialog [role="combobox"]')
+        // The full text answers after a pause and draws the list again, with its
+        // rows above the commands: a click in that time lands on no row (issue
+        // 256). The list is no longer busy once the last answer is drawn.
+        const choose = async (name: RegExp): Promise<void> => {
+            const list = page.locator('dialog [role="listbox"]')
+            await expect(list).toHaveAttribute('aria-busy', 'false')
+            await page.getByRole('option', { name }).click()
+        }
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('/')
         await expect(field).toBeFocused()
@@ -432,12 +440,12 @@ test.describe('the reader mode', () => {
         await expect(field).toHaveValue('r')
         await expect(root).not.toHaveAttribute('data-reader', 'on')
         await page.keyboard.type('eader mode')
-        await page.getByRole('option', { name: /Turn on the reader mode/u }).click()
+        await choose(/Turn on the reader mode/u)
         await expect(root).toHaveAttribute('data-reader', 'on')
         await page.keyboard.press('/')
         await expect(field).toBeFocused()
         await page.keyboard.type('reader mode')
-        await page.getByRole('option', { name: /Turn off the reader mode/u }).click()
+        await choose(/Turn off the reader mode/u)
         await expect(root).not.toHaveAttribute('data-reader', 'on')
     })
 
