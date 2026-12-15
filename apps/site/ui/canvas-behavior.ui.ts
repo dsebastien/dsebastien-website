@@ -176,19 +176,21 @@ async function drag(
  * touch at the place of before can miss the picture.
  */
 async function middle(page: Page): Promise<{ x: number; y: number }> {
-    const still = () =>
-        page.evaluate(
-            () =>
-                new Promise<boolean>((done) => {
-                    const first = scrollY
-                    requestAnimationFrame(() => {
-                        requestAnimationFrame(() => {
-                            done(scrollY === first)
-                        })
-                    })
-                })
-        )
-    await expect.poll(still).toBe(true)
+    // Still: the same scroll over five frames in a row.
+    await page.evaluate(
+        () =>
+            new Promise<void>((done) => {
+                let last = scrollY
+                let same = 0
+                const frame = (): void => {
+                    same = scrollY === last ? same + 1 : 0
+                    last = scrollY
+                    if (same >= 5) done()
+                    else requestAnimationFrame(frame)
+                }
+                requestAnimationFrame(frame)
+            })
+    )
     return page.locator(PICTURE).evaluate((element) => {
         element.scrollIntoView({ block: 'center' })
         const box = element.getBoundingClientRect()
@@ -538,12 +540,12 @@ test.describe('the board on a touch screen (issue 167)', () => {
         await expect(page.locator('[data-cv-full]')).toHaveAttribute('data-graph-maximized', '')
         const full = await page.locator(PICTURE).boundingBox()
         if (full === null) throw new Error('no picture')
-        const middle = { x: full.x + full.width / 2, y: full.y + full.height / 2 }
+        const center = { x: full.x + full.width / 2, y: full.y + full.height / 2 }
         const view = await viewBox(page)
         await fingers(page, [
-            [[middle.x, middle.y]],
-            [[middle.x, middle.y - 20]],
-            [[middle.x, middle.y - 40]]
+            [[center.x, center.y]],
+            [[center.x, center.y - 20]],
+            [[center.x, center.y - 40]]
         ])
         await expect.poll(async () => (await viewBox(page))[1]).toBeGreaterThan(view[1] ?? 0)
         expect(await kept(page, 'touchmove')).toBe('false')
@@ -604,13 +606,15 @@ test.describe('the board on a touch screen (issue 167)', () => {
         await fingers(page, [[[mx, my]], [[mx, my - 30]]])
         await expect(hint).not.toHaveText('')
         const { x: tx, y: ty } = await middle(page)
+        // Still shown (it hides after 3 s by itself), so only the two fingers can empty it now.
+        await expect(hint).not.toHaveText('')
         await fingers(page, [
             [
                 [tx - 20, ty],
                 [tx + 20, ty]
             ]
         ])
-        await expect(hint).toHaveText('')
+        await expect(hint).toHaveText('', { timeout: 500 })
     })
 
     test('a tap on a link of a card opens it', async ({ page }, info) => {
