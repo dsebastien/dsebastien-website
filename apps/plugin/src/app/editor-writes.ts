@@ -109,3 +109,37 @@ export async function saveUnsavedEditors<File>(
         }
     }
 }
+
+/** What a re-read of a note from the disk needs of Obsidian (issue 260). */
+export interface RereadFace {
+    /** True when the file of this vault path is on disk now. */
+    onDisk(path: string): boolean
+    /** The adapter of the vault of Obsidian, whose internal `reconcileFile` reads a file again. */
+    readonly adapter: unknown
+}
+
+/**
+ * Makes Obsidian read a note again from the disk, as its file watcher does
+ * (issue 260), through `reconcileFile` of its adapter, internal to Obsidian:
+ * without it, this throws, and the check goes on as before. A note gone from
+ * the disk since the list is left alone: a reconcile of a missing file
+ * removes it from the vault.
+ */
+export async function rereadFromDisk(path: string, face: RereadFace): Promise<void> {
+    const { adapter } = face
+    const reconcile =
+        typeof adapter === 'object' && adapter !== null
+            ? (adapter as { reconcileFile?: unknown }).reconcileFile
+            : undefined
+    if (typeof reconcile !== 'function') {
+        throw new Error('Obsidian has no reconcileFile')
+    }
+    if (!face.onDisk(path)) {
+        return
+    }
+    await (reconcile as (this: unknown, normalized: string, path: string) => unknown).call(
+        adapter,
+        path,
+        path
+    )
+}

@@ -47,7 +47,7 @@ import {
     PublicationCenter
 } from './center.ts'
 import type { FileStat, PropertyWrite } from './center.ts'
-import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
+import { editorWrites, rereadFromDisk, saveUnsavedEditors } from './editor-writes.ts'
 import { isolateNames, lockState } from './messages.ts'
 import { obsidianLinks } from './note-links.ts'
 import { noteTarget, vaultPathOf, writePathOf } from './note-paths.ts'
@@ -240,7 +240,15 @@ export class VaultPublishPlugin extends Plugin {
             // re-read before a check (issue 260).
             missedChanges: {
                 list: () => Promise.resolve().then(() => this.#missedChanges()),
-                reread: (path) => this.#reread(path)
+                // Just before the call: a file gone from the disk is never reconciled.
+                reread: (path) =>
+                    rereadFromDisk(path, {
+                        onDisk: (file) =>
+                            statSync(join(vaultFolder(this.app), file), {
+                                throwIfNoEntry: false
+                            }) !== undefined,
+                        adapter: this.app.vault.adapter
+                    })
             },
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
@@ -1017,27 +1025,6 @@ export class VaultPublishPlugin extends Plugin {
             }
         }
         return missed
-    }
-
-    /**
-     * Makes Obsidian read a file again from the disk, as its file watcher
-     * does (issue 260). `reconcileFile` is internal to Obsidian: without it,
-     * this throws, and the check goes on as before.
-     */
-    async #reread(path: string): Promise<void> {
-        const adapter: unknown = this.app.vault.adapter
-        const reconcile =
-            typeof adapter === 'object' && adapter !== null
-                ? (adapter as { reconcileFile?: unknown }).reconcileFile
-                : undefined
-        if (typeof reconcile !== 'function') {
-            throw new Error('Obsidian has no reconcileFile')
-        }
-        await (reconcile as (this: unknown, normalized: string, path: string) => unknown).call(
-            adapter,
-            path,
-            path
-        )
     }
 
     /**

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { Vault } from '../publishing/ports.ts'
-import { editorWrites, saveUnsavedEditors } from './editor-writes.ts'
+import { editorWrites, rereadFromDisk, saveUnsavedEditors } from './editor-writes.ts'
 import type { EditorVault } from './editor-writes.ts'
 
 // The writes of the tool into the notes, through the vault of Obsidian (issue
@@ -193,5 +193,56 @@ describe('the time limit of the writes through Obsidian', () => {
 
         expect(message).toContain('"A.md"')
         expect(message).toContain('did not end within')
+    })
+})
+
+// A note whose change Obsidian missed is read again from the disk (issue 260)
+// through the internal `reconcileFile` of its adapter. On a path gone from the
+// disk, that call removes the file from the vault: it is never made then.
+describe('the re-read of a note from the disk', () => {
+    /** A fake adapter of Obsidian: the files on disk, and the paths that it reconciled. */
+    function fakeObsidian(onDisk: Set<string>) {
+        const reconciled: [string, string][] = []
+        return {
+            reconciled,
+            face: {
+                onDisk: (path: string) => onDisk.has(path),
+                adapter: {
+                    reconcileFile(normalized: string, path: string) {
+                        reconciled.push([normalized, path])
+                        return Promise.resolve()
+                    }
+                }
+            }
+        }
+    }
+
+    test('a note on disk is reconciled with its path', async () => {
+        const { reconciled, face } = fakeObsidian(new Set(['Folder/A.md']))
+
+        await rereadFromDisk('Folder/A.md', face)
+
+        expect(reconciled).toEqual([['Folder/A.md', 'Folder/A.md']])
+    })
+
+    test('a note gone from the disk since the list is not reconciled: nothing leaves the vault', async () => {
+        const onDisk = new Set(['Folder/A.md'])
+        const { reconciled, face } = fakeObsidian(onDisk)
+        // The list saw the note; it goes from the disk before the re-read.
+        onDisk.delete('Folder/A.md')
+
+        await rereadFromDisk('Folder/A.md', face)
+
+        expect(reconciled).toEqual([])
+    })
+
+    test('without the internal call, the re-read fails and reconciles nothing', async () => {
+        const error = await rereadFromDisk('Folder/A.md', {
+            onDisk: () => true,
+            adapter: {}
+        }).catch((caught: unknown) => caught)
+
+        expect(error).toBeInstanceOf(Error)
+        expect((error as Error).message).toBe('Obsidian has no reconcileFile')
     })
 })

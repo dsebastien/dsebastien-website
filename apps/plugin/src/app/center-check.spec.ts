@@ -10,12 +10,13 @@ import {
 import type { TestStores } from '@dsebastien-website/testing'
 import { NO_CHOICES, toggleRow } from '../publishing/center.ts'
 import { fileNoteTypes } from '../publishing/node/device.ts'
-import { onlyProgressChanged, NOT_READY_RETRY } from './center.ts'
+import { onlyProgressChanged, NOT_READY_RETRY, rereadMissed } from './center.ts'
 import type { CenterHost, CheckProgress, PublicationCenter } from './center.ts'
 import { LONG_WAIT_MINUTES, PUBLICATION_WAITS } from './messages.ts'
 import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { RetryClock } from './starter-kit.ts'
 import type { Vault } from '../publishing/ports.ts'
+import { CheckStop, CheckStopped } from './stoppable.ts'
 import { NOTE, planOfAgent, setUp, countsOf } from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): a check: its steps, its pace, its
@@ -467,6 +468,31 @@ describe('the publication center', () => {
                 'Vault Publish: Obsidian could not read again 1 note that changed on disk with no event of its own: the call is missing'
             )
         }, 60_000)
+
+        test('a stop of the quiet check asked before the re-reads skips the list', async () => {
+            const stop = new AbortController()
+            stop.abort()
+            let listed = 0
+            const reread: string[] = []
+
+            const error = await rereadMissed(
+                {
+                    list: () => {
+                        listed += 1
+                        return Promise.resolve(['A.md'])
+                    },
+                    reread: (path) => {
+                        reread.push(path)
+                        return Promise.resolve()
+                    }
+                },
+                new CheckStop(stop.signal)
+            ).catch((caught: unknown) => caught)
+
+            expect(error).toBeInstanceOf(CheckStopped)
+            expect(listed).toBe(0)
+            expect(reread).toEqual([])
+        })
 
         test('a list of the missed notes that fails leaves the check as before', async () => {
             await using stores = await makeMemoryStores()
