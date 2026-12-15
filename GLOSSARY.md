@@ -82,7 +82,7 @@ The panel at the top of the publication center: one row per ticked note with its
 What the tool says about the deploy of the site that follows the push of a publication, an unpublish or a takedown: the push, the build and the deploy apart, whether the new release is live and its URL, the warnings and the error. It is apart from the publication report: the publication is done at the push, and a failed deploy never undoes it. In the code, in the output of the command line program and in the MCP server, it is the object `deployment`.
 
 **Vault statistics**:
-The figures of the whole vault and of its published notes, in the file `stats.json`: the counts of notes and words, the note types, the folders, the tags, the topics and the activity. The publishing tool computes them in the background after each deploy and on the command "Update the stats now", and keeps the file in its folder of the vault until the next publication seals it into the content store (`stats.json` at its root). A note of a private note type gives no figure of its own. The stats page shows them.
+The figures of the whole vault and of its published notes, in the file `stats.json`: the counts of notes and words, the note types, the folders, the tags, the topics and the activity. The publishing tool computes them in the background after each deploy and on the command "Update the stats now", and keeps the file in its folder of the vault until the next publication seals it into the content store (`stats.json` at its root). A note of a private note type gives no figure of its own. The stats page (`/-/stats`) shows them, and only them; a build whose content store has no `stats.json` has no stats page.
 _Avoid_: stats note (the vault note that a template wrote before)
 
 **Publication queue**:
