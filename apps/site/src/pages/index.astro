@@ -26,9 +26,13 @@ import { SITE_NAME } from '../site.ts'
 // Under it, the subscribe block of the newsletter, the one call to action of
 // the home page, with a link to the Knowii community of the store; the exit
 // popup of a desktop has the same content (issue 200,
-// `components/HomeNewsletter.astro`). Behind the hero, across the whole width
-// of the page, a network of nodes drifts slowly (issue 81); the text of the
-// hero carries `data-network-quiet`, so that the network stays faint behind it.
+// `components/HomeNewsletter.astro`). From the breakpoint `lg` (1024 px), the
+// hero has two columns: the text and the search on the left, the subscribe
+// block on the right, centered on the height of the hero (issue 258); below
+// it, the block stays under the search. Behind the hero, across the whole
+// width of the page, a network of nodes drifts slowly (issue 81); the text of
+// both columns carries `data-network-quiet`, so that the network stays faint
+// behind it.
 const site = await publishedSite()
 const knowii = productAddress(site.products, KNOWII_PRODUCT)
 const recent = site.recentLists.filter((list) => list.key === 'added' || list.key === 'updated')
@@ -47,22 +51,24 @@ function counted(value: number, one: string, many: string): string {
 <Page title={HOME.title} description={HOME.description} path='/' bare>
     <section class='hero relative isolate' data-network-scope>
         <NetworkBackground />
-        <div class='relative mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24'>
-            <p
-                class='text-sm font-semibold tracking-widest text-muted uppercase'
-                data-network-quiet
-            >
-                A digital garden
-            </p>
-            <h1 class='display mt-3 max-w-3xl text-4xl sm:text-5xl' data-network-quiet>
-                {SITE_NAME}
-            </h1>
-            <p class='mt-5 max-w-2xl text-lg text-muted' data-network-quiet>
-                Thousands of connected notes about knowledge management, personal productivity,
-                software and the books, movies and games that I read, watch and play.
-            </p>
-            <div class='mt-8'>
-                <SearchForm id='home-search' palette />
+        <div class='relative mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:grid lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-center lg:gap-x-12'>
+            <div class='min-w-0'>
+                <p
+                    class='text-sm font-semibold tracking-widest text-muted uppercase'
+                    data-network-quiet
+                >
+                    A digital garden
+                </p>
+                <h1 class='display mt-3 max-w-3xl text-4xl sm:text-5xl' data-network-quiet>
+                    {SITE_NAME}
+                </h1>
+                <p class='mt-5 max-w-2xl text-lg text-muted' data-network-quiet>
+                    Thousands of connected notes about knowledge management, personal productivity,
+                    software and the books, movies and games that I read, watch and play.
+                </p>
+                <div class='mt-8'>
+                    <SearchForm id='home-search' palette />
+                </div>
             </div>
             <HomeNewsletter place={HOME_POSITION} knowii={knowii} />
         </div>

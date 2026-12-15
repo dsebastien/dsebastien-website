@@ -920,11 +920,19 @@
     }
 
     /* The newsletter of the home page (issue 200): the subscribe block under
-       the search of the hero, and the exit popup, a modal dialog with the same
-       content over a dimmed backdrop. Its panel fills it, so a click on the
-       dialog itself is a click on the backdrop. No motion. */
+       the search of the hero, in the right column of the hero from the
+       breakpoint lg (issue 258), and the exit popup, a modal dialog with the
+       same content over a dimmed backdrop. Its panel fills it, so a click on
+       the dialog itself is a click on the backdrop. No motion. */
     .subscribe-block {
-        @apply card mt-10 max-w-2xl;
+        @apply card mt-10 max-w-2xl lg:mt-0;
+    }
+
+    /* The envelope before the title of both (issue 258): the stroke of the
+       close button, in the magenta of the theme, as high as a line of the
+       title and as wide as its letters are high. Decoration only. */
+    .subscribe-icon {
+        @apply h-lh w-[1em] shrink-0 text-secondary-text;
     }
 
     .subscribe-panel {

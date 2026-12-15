@@ -1,11 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { unexpectedViolations } from './known-violations.ts'
 import { FIXED_TIME, PAGES, settle } from './pages.ts'
 
 // The newsletter of the home page in real engines (issue 200, decisions 2 to
-// 5 of the author): the subscribe block under the search of the hero, with
-// its form and its Knowii link, and a link to the subscribe page of the main
+// 5 of the author): the subscribe block under the search of the hero below
+// 1024 px, and in a right column of the hero from 1024 px (issue 258), with
+// an envelope icon before its title, its form and its Knowii link, and a link to the subscribe page of the main
 // site with no script; the exit popup of a desktop with a mouse, after half
 // the page or 25 s, once in 7 days, never after a signup or a dismissal, an
 // accessible dialog; the signup service is a stub, no other host is reached
@@ -133,6 +134,81 @@ async function popupOpen(page: Page): Promise<boolean> {
     return page.locator(POPUP).evaluate((dialog: HTMLDialogElement) => dialog.open)
 }
 
+/** The width of the breakpoint `lg` of Tailwind, where the hero gets two columns (issue 258). */
+const LARGE = 1024
+
+/** The edges of a box on the page, in CSS pixels. */
+interface Box {
+    readonly left: number
+    readonly top: number
+    readonly right: number
+    readonly bottom: number
+}
+
+/** The boxes of the hero: the hero, its text (the label, the title, the intro), its search and the subscribe block. */
+async function heroLayout(
+    page: Page
+): Promise<{ hero: Box; text: Box[]; search: Box; block: Box }> {
+    return page.evaluate(() => {
+        const box = (element: Element | null): Box => {
+            const rect = element?.getBoundingClientRect()
+            return {
+                left: rect?.left ?? Number.NaN,
+                top: rect?.top ?? Number.NaN,
+                right: rect?.right ?? Number.NaN,
+                bottom: rect?.bottom ?? Number.NaN
+            }
+        }
+        const hero = document.querySelector('.hero')
+        const block = document.querySelector('[data-subscribe="home"]')
+        return {
+            hero: box(hero),
+            text: [...(hero?.querySelectorAll('p, h1') ?? [])]
+                .filter((element) => block?.contains(element) !== true)
+                .map(box),
+            search: box(document.querySelector('#home-search')),
+            block: box(block)
+        }
+    })
+}
+
+/**
+ * The envelope before the title of a subscribe box: an inline drawing in the
+ * stroke of the theme, hidden from assistive technology, on the left of the
+ * first word, and the title keeps its text (no emoji).
+ */
+async function expectEnvelope(box: Locator): Promise<void> {
+    const title = box.getByRole('heading', { level: 2 })
+    await expect(title).toHaveText(TITLE)
+    const icon = title.locator('svg')
+    await expect(icon).toHaveCount(1)
+    await expect(icon).toBeVisible()
+    await expect(icon).toHaveAttribute('aria-hidden', 'true')
+    await expect(icon).toHaveAttribute('fill', 'none')
+    await expect(icon).toHaveAttribute('stroke', 'currentColor')
+    const place = await title.evaluate((heading) => {
+        const svg = heading.querySelector('svg')?.getBoundingClientRect()
+        const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT)
+        let text: Node | null = walker.nextNode()
+        while (text !== null && (text.textContent ?? '').trim() === '') text = walker.nextNode()
+        const range = document.createRange()
+        if (text !== null) range.selectNodeContents(text)
+        const first = range.getClientRects()[0]
+        return {
+            iconRight: svg?.right ?? Number.NaN,
+            iconTop: svg?.top ?? Number.NaN,
+            iconBottom: svg?.bottom ?? Number.NaN,
+            textLeft: first?.left ?? Number.NaN,
+            textTop: first?.top ?? Number.NaN,
+            textBottom: first?.bottom ?? Number.NaN
+        }
+    })
+    // Before the first word, on the first line.
+    expect(place.iconRight).toBeLessThanOrEqual(place.textLeft)
+    expect(place.iconBottom).toBeGreaterThan(place.textTop)
+    expect(place.iconTop).toBeLessThan(place.textBottom)
+}
+
 /** True when the page runs on a desktop with a mouse, by the media query of the popup. */
 async function desktop(page: Page): Promise<boolean> {
     return page.evaluate((query) => window.matchMedia(query).matches, DESKTOP_MEDIA)
@@ -164,15 +240,65 @@ test.describe('the subscribe block of the home page (issue 200)', () => {
         await expect(knowii).toHaveAttribute('data-cta-position', 'home')
         await expect(knowii).toHaveAttribute('data-cta-slot', '0')
         await expect(knowii).toHaveAttribute('data-cta-page', '/')
-        // Under the search, in the hero, within the screen.
-        const search = await page.locator('#home-search').boundingBox()
+        // In the hero, within the screen; its place by the width is the next test.
         const box = await block.boundingBox()
-        expect(box?.y ?? 0).toBeGreaterThan((search?.y ?? 0) + (search?.height ?? 0))
         expect(await block.evaluate((element) => element.closest('.hero') !== null)).toBe(true)
         expect((box?.x ?? -1) >= 0).toBe(true)
         expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
             page.viewportSize()?.width ?? 0
         )
+    })
+
+    // Issue 258: under the search below 1024 px (phones and tablets, as
+    // before), in a right column next to the text and the search from 1024 px,
+    // centered on the height of the hero. A desktop also checks the edges of
+    // the breakpoint.
+    test('sits under the search below 1024 px, and in a right column from 1024 px', async ({
+        page
+    }, info) => {
+        await guard(page)
+        await openHome(page)
+        const widths = info.project.name.endsWith('-desktop')
+            ? [1023, LARGE, page.viewportSize()?.width ?? 0]
+            : [page.viewportSize()?.width ?? 0]
+        for (const width of widths) {
+            if (width !== page.viewportSize()?.width) {
+                await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 800 })
+            }
+            const hero = await heroLayout(page)
+            const where = `at ${String(width)} px`
+            expect(hero.block.right, where).toBeLessThanOrEqual(width)
+            if (width >= LARGE) {
+                // Right of the label, the title, the intro and the search, beside them.
+                const text = Math.max(...hero.text.map((box) => box.right))
+                expect(hero.block.left, where).toBeGreaterThan(text)
+                expect(hero.block.top, where).toBeLessThan(hero.search.bottom)
+                expect(hero.block.bottom, where).toBeGreaterThan(hero.text[0]?.top ?? 0)
+                const middle = (box: Box): number => (box.top + box.bottom) / 2
+                expect(Math.abs(middle(hero.block) - middle(hero.hero)), where).toBeLessThanOrEqual(
+                    1
+                )
+            } else {
+                // Under the search, on its left edge, at most 42 rem wide.
+                expect(hero.block.top, where).toBeGreaterThan(hero.search.bottom)
+                expect(Math.abs(hero.block.left - hero.search.left), where).toBeLessThanOrEqual(0.5)
+                expect(hero.block.right - hero.block.left, where).toBeLessThanOrEqual(672)
+            }
+        }
+    })
+
+    test('shows an envelope icon before its title, hidden from assistive technology', async ({
+        page
+    }) => {
+        await guard(page)
+        await openHome(page)
+        const block = page.locator('[data-subscribe="home"]')
+        // The name of the block stays its title.
+        await expect(page.getByRole('region', { name: TITLE })).toHaveAttribute(
+            'data-subscribe',
+            'home'
+        )
+        await expectEnvelope(block)
     })
 
     test('signs up through the service, and sends newsletter_signup once, after a success only', async ({
@@ -281,8 +407,9 @@ test.describe('the exit popup of the home page (issue 200)', () => {
         await expect(
             page.locator(POPUP).getByRole('link', { name: 'Or go deeper with Knowii' })
         ).toHaveAttribute('data-cta-position', 'exit')
-        // Its name, and no motion for a reader who asked for less.
+        // Its name, its icon, and no motion for a reader who asked for less.
         await expect(page.getByRole('dialog', { name: TITLE })).toBeVisible()
+        await expectEnvelope(page.locator(POPUP))
         expect(
             await page
                 .locator(POPUP)

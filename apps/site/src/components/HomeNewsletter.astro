@@ -4,9 +4,12 @@ import { ctaAttributes } from '../ads/cta.ts'
 import { EXIT_POSITION, HOME_POSITION, SIGNUP_PAGE } from '../newsletter/signup.ts'
 
 // The newsletter of the home page (issue 200, decisions 2 to 5 of the author):
-// the subscribe block under the search of the hero (`place='home'`), and the
-// exit popup with the same content (`place='exit'`), a modal dialog that is
-// closed in the HTML. The words are the ones of the subscription popup of the
+// the subscribe block under the search of the hero, or in its right column
+// from 1024 px (`place='home'`, issue 258), and the exit popup with the same
+// content (`place='exit'`), a modal dialog that is closed in the HTML. An
+// envelope drawn in the stroke of the close button goes before the title of
+// both, hidden from assistive technology: the name of the box stays its
+// title (issue 258). The words are the ones of the subscription popup of the
 // main site. The form is the form of the bar of a note page. It keeps its
 // place but stays `invisible` until its script takes its submit over, so a
 // submit before (or with no module) never puts the address in the URL of the
@@ -57,8 +60,21 @@ const event = ctaAttributes(KNOWII_PRODUCT, place, 0, '/')
                 </svg>
             </button>
         )}
-        <h2 id={title} class='display text-2xl sm:text-3xl'>
-            Turn Information Overload into Clear Thinking
+        <h2 id={title} class='display flex items-start gap-3 text-2xl sm:text-3xl'>
+            <svg
+                class='subscribe-icon'
+                viewBox='0 0 24 24'
+                fill='none'
+                stroke='currentColor'
+                stroke-width='2'
+                stroke-linecap='round'
+                stroke-linejoin='round'
+                aria-hidden='true'
+            >
+                <rect x='3' y='5' width='18' height='14' rx='2' />
+                <path d='m3 7 9 6 9-6' />
+            </svg>
+            <span>Turn Information Overload into Clear Thinking</span>
         </h2>
         <p class='mt-3 text-muted'>
             Every week, I share practical systems, tools, and frameworks to help you organize your
