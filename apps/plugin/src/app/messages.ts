@@ -339,7 +339,7 @@ export function starterKitText(
               'The Obsidian Starter Kit gave note types that Vault Publish cannot read.',
               `Update both plugins, then click Refresh. ${DETAILS}`
           ]
-        : problemOf(kind, step)
+        : problemOf(kind, step, noteOf(error))
     const parts =
         step.kind === 'change'
             ? [problem, STOPPED, action]
@@ -380,15 +380,19 @@ function longWaitText(note: string | undefined, step: FailedStep): string {
     return (step.kind === 'after' ? [step.done, ...parts] : parts).join(' ')
 }
 
-/** What does not work, and what to do, for each kind of error of the Starter Kit. */
+/** What does not work, and what to do, for each kind of error of the Starter Kit, with the note of a busy answer. */
 function problemOf(
     kind: ReturnType<typeof starterKitProblemOf>,
-    step: FailedStep
+    step: FailedStep,
+    note: string | undefined
 ): [problem: string, action: string] {
     switch (kind) {
         case 'busy':
+            // The note that the busy answer names, when it names one (issue 260).
             return [
-                'The note types are not ready yet: Obsidian has not indexed all the notes.',
+                note === undefined
+                    ? 'The note types are not ready yet: Obsidian has not indexed all the notes.'
+                    : `The note types are not ready yet: Obsidian has not indexed the note "${note}".`,
                 step.kind === 'change'
                     ? 'Try again once the lists refresh by themselves.'
                     : 'The lists refresh by themselves when it is ready.'

@@ -209,6 +209,20 @@ describe('the message of a Starter Kit that gives no note types', () => {
         expect(starterKitText(busy, CHANGE)?.busy).toBe(true)
     })
 
+    // A check postponed for a busy note names that note at once (issue 260).
+    test('a busy answer that names a note: the line names it', async () => {
+        const busy = await failureOf(
+            new StarterKitProblem('busy', 'not indexed', 'Garden/Seed trays.md')
+        )
+
+        expect(starterKitText(busy, CHECK)?.text).toBe(
+            'The note types are not ready yet: Obsidian has not indexed the note "Garden/Seed trays.md". The lists refresh by themselves when it is ready.'
+        )
+        expect(starterKitText(busy, CHANGE)?.text).toBe(
+            `The note types are not ready yet: Obsidian has not indexed the note "Garden/Seed trays.md". ${STOPPED} Try again once the lists refresh by themselves.`
+        )
+    })
+
     // The background checks have an end for the author (issue 219): after a
     // long wait, the message names the note that Obsidian does not index.
     test('after a long wait, names the note that Obsidian has not indexed, and what to do', async () => {

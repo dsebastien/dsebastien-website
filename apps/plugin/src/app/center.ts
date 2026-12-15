@@ -262,6 +262,17 @@ export interface CenterHost {
      * Without it, the vault of the device gives them.
      */
     readonly files?: FileTree
+    /**
+     * The Markdown files of the vault whose change on disk Obsidian missed
+     * (issue 260): the size or the time that Obsidian holds differs from the
+     * disk. `reread` makes Obsidian read one again, as its file watcher does.
+     * A check reads them again before it asks the note types. Without it,
+     * nothing is read again.
+     */
+    readonly missedChanges?: {
+        list(): Promise<readonly string[]>
+        reread(path: string): Promise<void>
+    }
     /** True while the publication center is open. Without it, it counts as open. */
     viewOpen?(): boolean
     /** The time limit of the deploy in the settings, in minutes: the slow warning of a step with no history waits for it. */
@@ -4009,6 +4020,7 @@ export class PublicationCenter {
         if (this.#state.queue === undefined) {
             await this.#showLastKnown(device)
         }
+        await this.#rereadMissed(stop)
         await noteTypesReady(device.noteTypes)
         await device.attachments.ready?.()
         // The copy is fetched first, when the network allows it, so that
@@ -4117,6 +4129,52 @@ export class PublicationCenter {
         this.#log(
             `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${reached ? '' : ' (no network: the last fetch)'}`
         )
+    }
+
+    /**
+     * Makes Obsidian read again the notes whose change on disk it missed
+     * (issue 260), before the check asks the note types: the Starter Kit
+     * answers busy for a note that Obsidian holds with an older size or
+     * time. Nothing in the center (rule 23): a console line gives the count.
+     * A list or a re-read that fails leaves the check as before. A stop of
+     * the quiet check stops it between two notes.
+     */
+    async #rereadMissed(stop: CheckStop | undefined): Promise<void> {
+        const missed = this.host.missedChanges
+        if (missed === undefined) {
+            return
+        }
+        const what = 'that changed on disk with no event'
+        let paths: readonly string[]
+        try {
+            paths = await missed.list()
+        } catch (error) {
+            console.warn(
+                `Vault Publish: the notes ${what} of Obsidian could not be listed: ${messageOf(error)}`
+            )
+            return
+        }
+        let read = 0
+        const failures: string[] = []
+        for (const path of paths) {
+            stop?.check()
+            try {
+                await missed.reread(path)
+                read += 1
+            } catch (error) {
+                failures.push(messageOf(error))
+            }
+        }
+        const notes = (count: number): string =>
+            `${count.toLocaleString('en-US')} ${count === 1 ? 'note' : 'notes'} ${what} of ${count === 1 ? 'its' : 'their'} own`
+        if (read > 0) {
+            console.warn(`Vault Publish: Obsidian read again ${notes(read)}`)
+        }
+        if (failures.length > 0) {
+            console.warn(
+                `Vault Publish: Obsidian could not read again ${notes(failures.length)}: ${failures[0] ?? ''}`
+            )
+        }
     }
 
     /**

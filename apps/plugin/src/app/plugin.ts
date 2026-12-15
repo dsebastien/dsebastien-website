@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process'
+import { statSync } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { hostname } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
     getAllTags,
@@ -111,6 +114,9 @@ const STATE_ICONS: Record<NoteStateKind, string> = {
     forced: 'shield-alert',
     excluded: 'lock'
 }
+
+/** The difference of time between Obsidian and the disk above which a note changed with no event (issue 260). */
+const MISSED_TIME = 2000
 
 /** The folder of the vault on this desktop: the logic reads the vault as files (TOOL-01: desktop only). */
 function vaultFolder(app: App): string {
@@ -229,6 +235,12 @@ export class VaultPublishPlugin extends Plugin {
                         : { size: file.stat.size, mtime: file.stat.mtime }
                 },
                 list: (folder) => this.#treeList(folder)
+            },
+            // The notes whose change on disk Obsidian missed, and their
+            // re-read before a check (issue 260).
+            missedChanges: {
+                list: () => Promise.resolve().then(() => this.#missedChanges()),
+                reread: (path) => this.#reread(path)
             },
             // The wait for the metadata cache before the refresh after a run (R84).
             indexed: (written, limit) => this.#indexed(written, limit),
@@ -976,6 +988,56 @@ export class VaultPublishPlugin extends Plugin {
         } catch {
             return undefined
         }
+    }
+
+    /**
+     * The Markdown files of the vault whose size or time in Obsidian differs
+     * from the disk (issue 260): a change that Obsidian missed, such as an
+     * edit outside Obsidian that a sync wrote. The time differs by more than
+     * `MISSED_TIME`. A file missing on disk, or that cannot be read, is
+     * skipped: nothing is deleted.
+     */
+    #missedChanges(): string[] {
+        const folder = vaultFolder(this.app)
+        const missed: string[] = []
+        for (const file of this.app.vault.getMarkdownFiles()) {
+            let disk: Stats | undefined
+            try {
+                disk = statSync(join(folder, file.path), { throwIfNoEntry: false })
+            } catch {
+                // A file that cannot be read is left to the check.
+                continue
+            }
+            if (
+                disk !== undefined &&
+                (disk.size !== file.stat.size ||
+                    Math.abs(disk.mtimeMs - file.stat.mtime) > MISSED_TIME)
+            ) {
+                missed.push(file.path)
+            }
+        }
+        return missed
+    }
+
+    /**
+     * Makes Obsidian read a file again from the disk, as its file watcher
+     * does (issue 260). `reconcileFile` is internal to Obsidian: without it,
+     * this throws, and the check goes on as before.
+     */
+    async #reread(path: string): Promise<void> {
+        const adapter: unknown = this.app.vault.adapter
+        const reconcile =
+            typeof adapter === 'object' && adapter !== null
+                ? (adapter as { reconcileFile?: unknown }).reconcileFile
+                : undefined
+        if (typeof reconcile !== 'function') {
+            throw new Error('Obsidian has no reconcileFile')
+        }
+        await (reconcile as (this: unknown, normalized: string, path: string) => unknown).call(
+            adapter,
+            path,
+            path
+        )
     }
 
     /**

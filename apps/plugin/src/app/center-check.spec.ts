@@ -238,8 +238,9 @@ describe('the publication center', () => {
             success: false,
             error: 'Obsidian has not indexed the note yet: "A.md" (no metadata after 10 s). Try again once Obsidian has indexed the vault'
         }
+        // The line names the note of the busy answer (issue 260).
         const NOT_READY =
-            'The note types are not ready yet: Obsidian has not indexed all the notes. The lists refresh by themselves when it is ready.'
+            'The note types are not ready yet: Obsidian has not indexed the note "A.md". The lists refresh by themselves when it is ready.'
         const LONG_WAIT = (LONG_WAIT_MINUTES + 1) * 60 * 1000
 
         /** The Starter Kit of Obsidian: busy while `busy` is set, else it answers from the fixture. */
@@ -270,7 +271,12 @@ describe('the publication center', () => {
         async function setUpBusy(
             stores: TestStores,
             busy: boolean,
-            options: { readyAfterWait?: boolean; pull?: CenterHost['pull'] } = {}
+            options: {
+                readyAfterWait?: boolean
+                pull?: CenterHost['pull']
+                /** The notes whose change Obsidian missed on disk, and their re-read (issue 260). */
+                missed?: (kit: Kit) => NonNullable<CenterHost['missedChanges']>
+            } = {}
         ): Promise<Busy> {
             const kit: Kit = { busy, asked: 0 }
             const waits: number[] = []
@@ -327,7 +333,8 @@ describe('the publication center', () => {
                     },
                     viewOpen: () => later.open,
                     ticks: () => time.ms,
-                    ...(options.pull === undefined ? {} : { pull: options.pull })
+                    ...(options.pull === undefined ? {} : { pull: options.pull }),
+                    ...(options.missed === undefined ? {} : { missedChanges: options.missed(kit) })
                 }
             )
             return { center, kit, later, waits, time }
@@ -401,6 +408,82 @@ describe('the publication center', () => {
             expect(later.asked).toEqual([NOT_READY_RETRY])
             expect(warnings).toHaveLength(1)
             expect(warnings[0]).toContain('Obsidian has not indexed the note yet')
+        }, 60_000)
+
+        // A note that changed on disk with no event of Obsidian keeps an older
+        // size and time in Obsidian, so the Starter Kit answers busy for it
+        // until Obsidian reads it again (issue 260).
+        test('a note whose change Obsidian missed is read again before the question: the check ends with no postponement and nothing in the center', async () => {
+            await using stores = await makeMemoryStores()
+            const reread: string[] = []
+            const { center, kit, waits, later } = await setUpBusy(stores, true, {
+                missed: (kit) => ({
+                    list: () => Promise.resolve(kit.busy ? ['A.md'] : []),
+                    reread: (path) => {
+                        reread.push(path)
+                        kit.busy = false
+                        return Promise.resolve()
+                    }
+                })
+            })
+            const warnings = await quietly(() => center.check())
+
+            expect(reread).toEqual(['A.md'])
+            expect(kit.asked).toBeGreaterThan(0)
+            expect(waits).toEqual([])
+            expect(center.state.notReady).toBeUndefined()
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.queue).toBeDefined()
+            expect(later.asked).toEqual([])
+            const log = center.state.log.map((line) => line.text)
+            expect(log).toHaveLength(2)
+            expect(log[0]).toBe('Check started')
+            expect(log[1]).toStartWith('Check done:')
+            // The console only: the count.
+            expect(warnings).toEqual([
+                'Vault Publish: Obsidian read again 1 note that changed on disk with no event of its own'
+            ])
+        }, 60_000)
+
+        test('a re-read that fails leaves the check as before: postponed, with the note named', async () => {
+            await using stores = await makeMemoryStores()
+            const { center, later } = await setUpBusy(stores, true, {
+                missed: () => ({
+                    list: () => Promise.resolve(['A.md']),
+                    reread: () => Promise.reject(new Error('the call is missing'))
+                })
+            })
+
+            const warnings = await quietly(() => center.check())
+
+            expect(center.state.notReady).toBe(NOT_READY)
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.log.map((line) => line.text)).toEqual([
+                'Check started',
+                `Check postponed: ${NOT_READY}`
+            ])
+            expect(later.asked).toEqual([NOT_READY_RETRY])
+            expect(warnings[0]).toBe(
+                'Vault Publish: Obsidian could not read again 1 note that changed on disk with no event of its own: the call is missing'
+            )
+        }, 60_000)
+
+        test('a list of the missed notes that fails leaves the check as before', async () => {
+            await using stores = await makeMemoryStores()
+            const { center } = await setUpBusy(stores, false, {
+                missed: () => ({
+                    list: () => Promise.reject(new Error('the disk cannot be read')),
+                    reread: () => Promise.resolve()
+                })
+            })
+
+            const warnings = await quietly(() => center.check())
+
+            expect(center.state.error).toBeUndefined()
+            expect(center.state.log.at(-1)?.text).toStartWith('Check done:')
+            expect(warnings).toEqual([
+                'Vault Publish: the notes that changed on disk with no event of Obsidian could not be listed: the disk cannot be read'
+            ])
         }, 60_000)
 
         test('the background retry removes the line as soon as the answer comes', async () => {

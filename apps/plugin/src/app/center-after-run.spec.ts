@@ -279,6 +279,69 @@ describe('the quiet check after the deploy (decision of the author of 2026-12-12
         )
     }, 60_000)
 
+    // A note that changed on disk with no event of Obsidian is read again
+    // first (issue 260), and the stop of the quiet check stops that too.
+    test('it first reads again the notes whose change Obsidian missed, and a click on Publish stops it between two of them', async () => {
+        await using stores = await makeMemoryStores()
+        const reread: string[] = []
+        let missed: string[] = []
+        let hold: Promise<void> | undefined
+        let holding = (): void => undefined
+        const { center, seen, fake } = await published(stores, {
+            missedChanges: {
+                list: () => Promise.resolve(missed),
+                reread: async (path) => {
+                    reread.push(path)
+                    const held = hold
+                    hold = undefined
+                    if (held !== undefined) {
+                        holding()
+                        await held
+                    }
+                }
+            }
+        })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        missed = ['Missed one.md', 'Missed two.md']
+        let letGo = (): void => undefined
+        hold = new Promise<void>((resolve) => {
+            letGo = resolve
+        })
+        const waits = new Promise<void>((resolve) => {
+            holding = resolve
+        })
+        const lines = center.state.log.length
+
+        fake.release()
+        await deployEnd(center)
+        await waits
+        expect(reread).toEqual(['Missed one.md'])
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        const publishing = center.publish()
+        letGo()
+        await publishing
+
+        // The stop came between the two notes, before the check took the lock.
+        expect(reread).toEqual(['Missed one.md'])
+        expect(seen.checks).toBe(0)
+        const report = center.state.report?.kind === 'publication' ? center.state.report : undefined
+        expect(report?.report.published).toEqual([SECOND])
+        // The quiet check after the deploy of the click reads them again, with nothing in the center.
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        expect(reread).toEqual(['Missed one.md', 'Missed one.md', 'Missed two.md'])
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.notReady).toBeUndefined()
+        expect(
+            center.state.log
+                .slice(lines)
+                .map((line) => line.text)
+                .filter((text) => /check|read again/iu.test(text))
+        ).toEqual([])
+    }, 60_000)
+
     test('a check that the author asks during it stops it and runs in its place', async () => {
         await using stores = await makeMemoryStores()
         const { vault, center, seen, fake } = await published(stores)
