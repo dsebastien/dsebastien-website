@@ -1630,7 +1630,6 @@ export class PublicationCenter {
         return this.#state
     }
 
-    /** Calls the listener after each change of the state. The result removes it. */
     /**
      * Tells the listener the path of each event of a note that Obsidian
      * reports (the same events as `noteChanged`), until the returned function
@@ -1642,6 +1641,7 @@ export class PublicationCenter {
         return () => this.#noteListeners.delete(listener)
     }
 
+    /** Calls the listener after each change of the state. The result removes it. */
     subscribe(listener: () => void): () => void {
         this.#listeners.add(listener)
         return () => this.#listeners.delete(listener)
