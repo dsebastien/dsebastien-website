@@ -11,6 +11,7 @@
 mod support;
 
 use std::any::Any;
+use std::env;
 use std::fs;
 use std::io::Write;
 use std::num::NonZeroUsize;
@@ -855,41 +856,56 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
 /// Runs every step of one scenario on its own setup: its own vault, content
 /// store, copy, attachment storage and files of answers, in a folder of its
 /// own. The result is the kinds of its steps. A step that fails ends the
-/// scenario, and the error names the scenario and the step.
-fn run_scenario(scenario: &Value) -> Result<Vec<String>, String> {
-    let name = scenario["name"].as_str().expect("a scenario has a name");
-    let steps = scenario["steps"].as_array().expect("a scenario has steps");
-    let mut label = format!("{name}, setup");
+/// scenario, and the error names the scenario and the step. A scenario with
+/// no name is named by its number in the file.
+fn run_scenario(number: usize, scenario: &Value) -> Result<Vec<String>, String> {
+    let mut label = format!("scenario {number}");
     let run = panic::catch_unwind(AssertUnwindSafe(|| {
+        let name = scenario["name"].as_str().expect("a scenario has a name");
+        label = format!("{name}, setup");
+        let steps = scenario["steps"].as_array().expect("a scenario has steps");
         let setup = Setup::scenario(scenario);
         let mut plans = Plans::default();
+        let mut kinds = Vec::new();
         for (index, step) in steps.iter().enumerate() {
             let why = step["why"].as_str().expect("a step says why");
             label = format!("{name}, step {}: {why}", index + 1);
             run_step(&setup, step, &label, &mut plans);
+            kinds.push(step["do"].as_str().unwrap_or_default().to_owned());
         }
+        kinds
     }));
-    match run {
-        Ok(()) => Ok(steps
-            .iter()
-            .map(|step| step["do"].as_str().unwrap_or_default().to_owned())
-            .collect()),
-        Err(payload) => {
-            // Most assertions of a step already name it.
-            let text = panic_text(payload.as_ref());
-            Err(if text.contains(&label) {
-                text
-            } else {
-                format!("{label}: {text}")
-            })
+    run.map_err(|payload| {
+        // Most assertions of a step already name it.
+        let text = panic_text(payload.as_ref());
+        if text.contains(&label) {
+            text
+        } else {
+            format!("{label}: {text}")
         }
-    }
+    })
 }
 
-/// The scenarios run on parallel threads, one per core (issue 232): each one
-/// has its own setup, and the program and git get every setting by their
-/// arguments and their own environment, so no scenario sees the files of
-/// another. Every failure is reported, in the order of the file.
+/// The number of threads for the scenarios: `RUST_TEST_THREADS` when it is
+/// set, so that a run on one thread stays serial, else every core but one,
+/// which the other tests of the file keep.
+fn scenario_threads() -> usize {
+    env::var("RUST_TEST_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|threads| *threads > 0)
+        .unwrap_or_else(|| {
+            thread::available_parallelism()
+                .map_or(1, NonZeroUsize::get)
+                .saturating_sub(1)
+                .max(1)
+        })
+}
+
+/// The scenarios run on parallel threads (issue 232, R162): each one has its
+/// own setup, and the program and git get every setting by their arguments
+/// and their own environment, so no scenario sees the files of another. Every
+/// failure is reported, in the order of the file.
 #[test]
 fn every_step_of_the_shared_scenarios_gives_what_the_file_states() {
     let file: Value = serde_json::from_str(SCENARIOS).expect("the scenarios file is JSON");
@@ -897,9 +913,7 @@ fn every_step_of_the_shared_scenarios_gives_what_the_file_states() {
         .as_array()
         .expect("the file has scenarios");
     assert!(scenarios.len() >= 3);
-    let threads = thread::available_parallelism()
-        .map_or(1, NonZeroUsize::get)
-        .min(scenarios.len());
+    let threads = scenario_threads().min(scenarios.len());
     let next = AtomicUsize::new(0);
 
     let mut results: Vec<(usize, Result<Vec<String>, String>)> = thread::scope(|scope| {
@@ -912,7 +926,7 @@ fn every_step_of_the_shared_scenarios_gives_what_the_file_states() {
                         let Some(scenario) = scenarios.get(index) else {
                             return done;
                         };
-                        done.push((index, run_scenario(scenario)));
+                        done.push((index, run_scenario(index + 1, scenario)));
                     }
                 })
             })
