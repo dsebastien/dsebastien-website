@@ -81,7 +81,7 @@ import type {
 import { ROW_LABELS, SLOW, stepLine, WORKING } from '../publishing/progress-view.ts'
 import { succeeded } from '../publishing/deploy.ts'
 import type { Measures } from './measures.ts'
-import { isolateName, isolateNames, waysOut } from './messages.ts'
+import { isolateName, isolateNames, shownTime, waysOut } from './messages.ts'
 import { noteTarget } from './note-paths.ts'
 import { loadListLayout, saveListLayout } from './settings.ts'
 import type { ListLayout } from './settings.ts'
@@ -247,7 +247,7 @@ function eventLine(parent: HTMLElement, event: EditEvent): void {
     name(event.face)
     parent.appendText(', ')
     name(event.device)
-    parent.appendText(`, ${event.time}`)
+    parent.appendText(`, ${shownTime(event.time)}`)
 }
 
 /** A text isolated from the text around it in an attribute (`isolateName`): an aria-label has no element of its own. */
@@ -278,10 +278,6 @@ function names(parent: HTMLElement, from: string, to: string): void {
     parent.createSpan({ cls: 'vault-publish-name', text: from, attr: { dir: 'auto' } })
     parent.appendText(' → ')
     parent.createSpan({ cls: 'vault-publish-name', text: to, attr: { dir: 'auto' } })
-}
-
-function timeOf(date: Date): string {
-    return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
 /**
@@ -1204,7 +1200,7 @@ export class PublicationCenterView extends ItemView {
             state.activity === 'idle'
                 ? state.checkedAt === undefined
                     ? 'Not checked yet'
-                    : `Checked at ${timeOf(state.checkedAt)}`
+                    : `Checked at ${shownTime(state.checkedAt, 'clock')}`
                 : `${state.activity[0]?.toUpperCase() ?? ''}${state.activity.slice(1)}…`
         line.createSpan({ text: activity })
         // The last known lists of the stored state, marked, while the first
@@ -1212,13 +1208,7 @@ export class PublicationCenterView extends ItemView {
         if (state.listsAsOf !== undefined) {
             line.createSpan({
                 cls: 'vault-publish-progress',
-                text: ` · ${lastKnownText(
-                    state.listsAsOf.toLocaleString(undefined, {
-                        dateStyle: 'short',
-                        timeStyle: 'short'
-                    }),
-                    state.activity === 'checking'
-                )}`
+                text: ` · ${lastKnownText(shownTime(state.listsAsOf), state.activity === 'checking')}`
             })
         }
         // The step of the check that runs, also of the check at the end of a
@@ -3041,7 +3031,7 @@ export class PublicationCenterView extends ItemView {
         for (const line of [...log].reverse()) {
             lines.createDiv({
                 cls: 'vault-publish-log-line',
-                text: `${line.time} ${isolateNames(line.text)}`
+                text: `${shownTime(line.time)} ${isolateNames(line.text)}`
             })
         }
     }

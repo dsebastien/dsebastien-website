@@ -731,6 +731,63 @@ describe('Publish and the last known lists (issue 259)', () => {
     })
 })
 
+describe('the dates and times of the center, whatever the locale (issue 259)', () => {
+    const originals = (['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'] as const).map(
+        (name) => [name, Object.getOwnPropertyDescriptor(Date.prototype, name)] as const
+    )
+
+    /** The system in `locale`: every call with no locale takes it. */
+    function systemIn(locale: string): void {
+        for (const [name, original] of originals) {
+            const format: unknown = original?.value
+            if (typeof format !== 'function') {
+                throw new Error(`no Date.prototype.${name}`)
+            }
+            Object.defineProperty(Date.prototype, name, {
+                ...original,
+                value(
+                    this: Date,
+                    asked?: Intl.LocalesArgument,
+                    options?: Intl.DateTimeFormatOptions
+                ): string {
+                    return String(Reflect.apply(format, this, [asked ?? locale, options]))
+                }
+            })
+        }
+    }
+
+    afterEach(() => {
+        for (const [name, original] of originals) {
+            if (original !== undefined) {
+                Object.defineProperty(Date.prototype, name, original)
+            }
+        }
+    })
+
+    // A local moment: the result never depends on the time zone of the machine.
+    const moment = new Date(2031, 3, 1, 15, 5, 42)
+
+    for (const locale of ['en-US', 'de-DE']) {
+        test(`the header: the time of the check is HH:mm, the last known lists YYYY-MM-DD HH:mm (${locale})`, async () => {
+            systemIn(locale)
+            await openView({ checkedAt: moment, listsAsOf: moment })
+            expect(one('.vault-publish-state').textContent).toBe(
+                'Checked at 15:05 · Last known lists, as of 2031-04-01 15:05: check to publish'
+            )
+        })
+
+        test(`the run log: each line starts with YYYY-MM-DD HH:mm (${locale})`, async () => {
+            systemIn(locale)
+            await openView({
+                log: [{ time: `${moment.toISOString().slice(0, 19)}Z`, text: 'Check started' }]
+            })
+            expect(one('.vault-publish-page-log .vault-publish-log-line').textContent).toBe(
+                '2031-04-01 15:05 Check started'
+            )
+        })
+    }
+})
+
 const LOG = [
     { time: '10:00', text: 'Check started' },
     { time: '10:01', text: 'Check done: 3 notes to publish' },

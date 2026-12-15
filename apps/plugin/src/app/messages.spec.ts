@@ -5,6 +5,7 @@ import {
     isolateNames,
     lockState,
     LONG_WAIT_MINUTES,
+    shownTime,
     starterKitText,
     waysOut
 } from './messages.ts'
@@ -279,5 +280,30 @@ describe('the message of a Starter Kit that gives no note types', () => {
     test('leaves every other error as it is', () => {
         expect(starterKitText(new Error('check the vault first'), CHECK)).toBeUndefined()
         expect(starterKitText('it failed', CHANGE)).toBeUndefined()
+    })
+})
+
+describe('the dates and times that the plugin shows (issue 259)', () => {
+    // A local moment, so that the result never depends on the time zone of the machine.
+    const moment = new Date(2031, 3, 1, 15, 5, 42)
+    const canonical = `${moment.toISOString().slice(0, 19)}Z`
+
+    test('a moment is YYYY-MM-DD HH:mm, local, on a 24-hour clock', () => {
+        expect(shownTime(moment)).toBe('2031-04-01 15:05')
+        expect(shownTime(new Date(2031, 11, 9, 0, 7))).toBe('2031-12-09 00:07')
+    })
+
+    test('the clock alone is HH:mm on a 24-hour clock', () => {
+        expect(shownTime(moment, 'clock')).toBe('15:05')
+        expect(shownTime(new Date(2031, 0, 1, 9, 0), 'clock')).toBe('09:00')
+    })
+
+    test('a time in the canonical form shows as the local moment', () => {
+        expect(shownTime(canonical)).toBe('2031-04-01 15:05')
+    })
+
+    test('a text that is not a canonical time shows as it is', () => {
+        expect(shownTime('10:00')).toBe('10:00')
+        expect(shownTime('2031-13-45T99:00:00Z')).toBe('2031-13-45T99:00:00Z')
     })
 })

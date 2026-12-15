@@ -11,6 +11,37 @@ import { StarterKitProblem, starterKitProblemOf } from './starter-kit.ts'
 const FSI = '⁨'
 const PDI = '⁩'
 
+/** A time in the canonical form: UTC, cut to the second (`canonicalTime`). */
+const CANONICAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u
+
+/**
+ * A moment as the plugin shows it (issue 259): `YYYY-MM-DD HH:mm`, or the
+ * clock alone (`HH:mm`), in local time on a 24-hour clock, whatever the
+ * locale of the system. A time in the canonical form is read first; any
+ * other text shows as it is.
+ */
+export function shownTime(
+    moment: Date | string,
+    part: 'date and time' | 'clock' = 'date and time'
+): string {
+    const date =
+        typeof moment === 'string'
+            ? CANONICAL_TIME.test(moment)
+                ? new Date(moment)
+                : undefined
+            : moment
+    if (date === undefined || Number.isNaN(date.getTime())) {
+        return typeof moment === 'string' ? moment : 'an unknown time'
+    }
+    const two = (value: number): string => String(value).padStart(2, '0')
+    const clock = `${two(date.getHours())}:${two(date.getMinutes())}`
+    if (part === 'clock') {
+        return clock
+    }
+    const year = String(date.getFullYear()).padStart(4, '0')
+    return `${year}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${clock}`
+}
+
 /** The isolates and the embeddings of the bidirectional algorithm: U+202A to U+202E and U+2066 to U+2069. */
 const CONTROLS = /[‪-‮⁦-⁩]/gu
 
