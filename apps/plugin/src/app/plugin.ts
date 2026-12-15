@@ -733,12 +733,15 @@ export class VaultPublishPlugin extends Plugin {
             id: 'update-stats',
             name: 'Update the stats now',
             callback: () => {
-                void this.center.updateStats().then((result) => {
-                    notify(
-                        result.failure === undefined
-                            ? 'Vault Publish: the stats are up to date.'
-                            : 'Vault Publish could not update the stats. The console of Obsidian says why.'
-                    )
+                void this.center.updateStats().then((outcome) => {
+                    // A run that an action of the author stopped says nothing (rule 23).
+                    if (outcome !== 'stopped') {
+                        notify(
+                            outcome === 'written'
+                                ? 'Vault Publish: the stats are up to date.'
+                                : 'Vault Publish could not update the stats.'
+                        )
+                    }
                 })
             }
         })
@@ -936,13 +939,15 @@ export class VaultPublishPlugin extends Plugin {
             noteTypes: () => askStarterKit('listNoteTypes'),
             noteTypeStatus: (id) => askStarterKit('getNoteTypeStatus', id),
             recognize: (path) => askStarterKit('recognizeNoteType', path),
-            git: async (args) =>
+            // A stop of the stats stops git too (issue 58).
+            git: async (args, signal) =>
                 (
                     await runFile(git, [...args], {
                         cwd: folder,
                         env: gitEnvironment(),
                         maxBuffer: 10 * 1024 * 1024,
-                        windowsHide: true
+                        windowsHide: true,
+                        ...(signal === undefined ? {} : { signal })
                     })
                 ).stdout,
             hiddenFolders: async (path) =>

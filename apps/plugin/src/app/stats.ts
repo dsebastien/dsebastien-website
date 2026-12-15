@@ -132,8 +132,11 @@ export interface StatsSource {
     noteTypeStatus(id: string): Promise<unknown>
     /** The answer of `recognizeNoteType`. It throws when the API is missing. */
     recognize(path: string): Promise<unknown>
-    /** The standard output of git with these arguments in the vault. It throws when git fails. */
-    git(args: readonly string[]): Promise<string>
+    /**
+     * The standard output of git with these arguments in the vault. It
+     * throws when git fails; `signal` stops git.
+     */
+    git(args: readonly string[], signal?: AbortSignal): Promise<string>
     /** The folders in a hidden folder of the vault, by their vault paths; none when it does not exist. */
     hiddenFolders(folder: string): Promise<readonly string[]>
     /** True when this file of a hidden folder exists. */
@@ -228,9 +231,10 @@ function statusOf(answer: unknown): StatusDefinition | undefined {
     }
 }
 
-/** The note types of the Starter Kit. It throws when its API gives none. */
-async function noteTypesOf(source: StatsSource): Promise<StatsNoteType[]> {
+/** The note types of the Starter Kit. It throws when its API gives none, and `stop` after each answer. */
+async function noteTypesOf(source: StatsSource, stop: () => void): Promise<StatsNoteType[]> {
     const answer = await source.noteTypes()
+    stop()
     const data = isRecord(answer) && answer['success'] === true ? answer['data'] : undefined
     if (!Array.isArray(data) || data.length === 0) {
         throw new Error('the Obsidian Starter Kit plugin gave no note types')
@@ -256,7 +260,7 @@ async function noteTypesOf(source: StatsSource): Promise<StatsNoteType[]> {
             name,
             tags,
             folder: typeRootFolder(item['associatedFolder']),
-            status: item['status'] ? statusOf(await source.noteTypeStatus(id)) : undefined,
+            status: item['status'] ? statusOf(await statusAnswer(source, id, stop)) : undefined,
             periodic: periodic?.split('/').pop(),
             excluded: EXCLUDED_NOTE_TYPES_PATTERN.test(`${name} ${description}`),
             private: tags.some((tag) =>
@@ -265,6 +269,13 @@ async function noteTypesOf(source: StatsSource): Promise<StatsNoteType[]> {
         })
     }
     return types
+}
+
+/** The answer of the Starter Kit for the status of a note type, then the check of a stop. */
+async function statusAnswer(source: StatsSource, id: string, stop: () => void): Promise<unknown> {
+    const answer = await source.noteTypeStatus(id)
+    stop()
+    return answer
 }
 
 /** The bucket of a status value: `done`, `abandoned`, `active`, `backlog`… or `other`, `unset`. */
@@ -529,10 +540,15 @@ function largest<T>(entries: readonly (readonly [string, T])[], count: (item: T)
 
 /** The number of commits of the vault, and the number per month. It throws when git fails. */
 async function commitsOf(
-    source: StatsSource
+    source: StatsSource,
+    stop: () => void,
+    signal: AbortSignal | undefined
 ): Promise<{ total: number; byMonth: Record<string, number> }> {
-    const total = Number.parseInt((await source.git(['rev-list', '--count', 'HEAD'])).trim(), 10)
-    const log = await source.git(['log', '--date=format:%Y-%m', '--format=%ad'])
+    const count = await source.git(['rev-list', '--count', 'HEAD'], signal)
+    stop()
+    const total = Number.parseInt(count.trim(), 10)
+    const log = await source.git(['log', '--date=format:%Y-%m', '--format=%ad'], signal)
+    stop()
     const months = new Map<string, number>()
     for (const line of log.trim().split('\n')) {
         const month = line.trim()
@@ -549,11 +565,16 @@ async function commitsOf(
 /** The skills of Claude Code, the agents and the wikis of the vault. */
 async function aiAssetsOf(
     source: StatsSource,
-    entries: readonly StatsEntry[]
+    entries: readonly StatsEntry[],
+    stop: () => void
 ): Promise<{ skills: number; agents: number; wikis: number }> {
     let skills = 0
-    for (const folder of await source.hiddenFolders(SKILLS_FOLDER)) {
-        if (await source.hiddenExists(`${folder}/SKILL.md`)) {
+    const skillFolders = await source.hiddenFolders(SKILLS_FOLDER)
+    stop()
+    for (const folder of skillFolders) {
+        const exists = await source.hiddenExists(`${folder}/SKILL.md`)
+        stop()
+        if (exists) {
             skills += 1
         }
     }
@@ -605,15 +626,23 @@ interface FolderTally {
     note_count: number
 }
 
+/** What the stats read of the content store. */
+export interface StatsSite {
+    /** The published paths of the manifest (`publishedPaths()`). */
+    readonly published: ReadonlySet<string>
+    /** The deny list of the configuration of the content store. */
+    readonly denyList: readonly string[]
+}
+
 /**
  * The vault statistics of the vault of `source`, with the published paths
- * of the manifest of the content store (`publishedPaths()`). It throws when
- * the Starter Kit or git gives no answer, and `StatsStopped` once `signal`
- * is aborted: never a part of the stats.
+ * and the deny list of the content store. It throws when the Starter Kit or
+ * git gives no answer, and `StatsStopped` once `signal` is aborted, after
+ * any answer that it waits for: never a part of the stats.
  */
 export async function vaultStats(
     source: StatsSource,
-    published: ReadonlySet<string>,
+    { published, denyList }: StatsSite,
     signal?: AbortSignal,
     turns: Turns = WINDOW_TURNS
 ): Promise<VaultStats> {
@@ -624,7 +653,7 @@ export async function vaultStats(
     }
     stop()
     const now = source.now()
-    const allNoteTypes = await noteTypesOf(source)
+    const allNoteTypes = await noteTypesOf(source, stop)
     const noteTypes = allNoteTypes.filter((type) => !type.excluded)
     const noteTypesById = new Map(noteTypes.map((type) => [type.id, type]))
     const typeTags = new Set([...allNoteTypes.flatMap((type) => type.tags), ...EXTRA_TYPE_TAGS])
@@ -678,9 +707,8 @@ export async function vaultStats(
     if (notes.length === 0) {
         throw new Error('the vault has no note')
     }
-    const commits = await commitsOf(source)
-    const ai = await aiAssetsOf(source, entries)
-    stop()
+    const commits = await commitsOf(source, stop, signal)
+    const ai = await aiAssetsOf(source, entries, stop)
 
     // The files: sizes, kinds and folders.
     const folders = new Set<string>()
@@ -724,6 +752,8 @@ export async function vaultStats(
     const typeTallies = new Map<string, { type: StatsNoteType; tally: TypeTally }>()
     const coverage = { typed: 0, untyped: 0, excluded: 0 }
     const folderTallies = new Map<string, FolderTally>()
+    /** The folders with a published note: only they can be top folders. */
+    const publishedFolders = new Set<string>()
     const folderDates = new Map<string, Date[]>()
     const topicDates = new Map<string, Date[]>()
     const tagUsage = new Map<string, number>()
@@ -756,6 +786,7 @@ export async function vaultStats(
     for (const note of notes) {
         stop()
         const text = await source.read(note.path)
+        stop()
         const words = countWords(text)
         totalWords += words
         const metadata = source.metadata(note.path)
@@ -767,6 +798,7 @@ export async function vaultStats(
             : []
         const folder = parentOf(note.path)
         const recognized = await source.recognize(note.path)
+        stop()
         const data =
             isRecord(recognized) && recognized['success'] === true ? recognized['data'] : undefined
         const id = isRecord(data) && typeof data['id'] === 'string' ? data['id'] : undefined
@@ -779,6 +811,7 @@ export async function vaultStats(
         const modified = new Date(note.mtime)
 
         if (published.has(note.path)) {
+            publishedFolders.add(folder)
             publishedNotes += 1
             publishedWords += words
             add(publishedByYear, String(created.getFullYear()))
@@ -943,12 +976,17 @@ export async function vaultStats(
         }
     }
 
-    // The largest folders of the areas, but the folders of the people and of the voice notes.
+    // The largest folders of the areas, but the folders of the people and of
+    // the voice notes. A top folder is a folder of the site: it has a
+    // published note and is not under the deny list (decision of the author
+    // of 2026-12-15); its count stays the count of all its notes.
     const topFolders: Record<string, FolderStats> = {}
     const areaFolders = [...folderTallies].filter(
         ([folder]) =>
             areasFolder !== undefined &&
             folder.startsWith(`${areasFolder}/`) &&
+            publishedFolders.has(folder) &&
+            !denyList.some((denied) => isUnderFolder(folder, denied)) &&
             ![...peopleFolders, ...voiceNoteFolders].some((other) => isUnderFolder(folder, other))
     )
     for (const [folder, tally] of largest(areaFolders, (one) => one.note_count).slice(0, 12)) {

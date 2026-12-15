@@ -350,6 +350,9 @@ export interface CheckProgress extends Progress {
 }
 
 /** The result of one activity: refused, failed, or done. */
+/** The outcome of a run of the vault statistics (issue 58): written, stopped by an action of the author, or failed. */
+export type StatsOutcome = 'written' | 'stopped' | 'failed'
+
 export type RunResult =
     | { readonly refused: string; readonly failure?: never }
     | { readonly refused?: never; readonly failure?: string }
@@ -1619,11 +1622,13 @@ export class PublicationCenter {
     #quietCheck: { readonly stop: AbortController; readonly done: Promise<void> } | undefined
     /** True when the vault statistics are owed: after a deploy, or after a background run that an action stopped (issue 58). */
     #statsOwed = false
+    /** The end of a run of the vault statistics that was stopped: no run starts before it (its git). */
+    #statsEnding: Promise<void> | undefined
     /** The computation of the vault statistics that runs now: in the background after a deploy, or for the command. */
     #stats:
         | {
               readonly stop: AbortController
-              readonly done: Promise<RunResult>
+              readonly done: Promise<StatsOutcome>
               readonly background: boolean
           }
         | undefined
@@ -3061,6 +3066,8 @@ export class PublicationCenter {
     }
 
     #startDeploy(run: NonNullable<CenterHost['deploy']>, kind: DeployKind): Promise<Deployment> {
+        // Every deploy stops the vault statistics, also one that no activity starts (issue 58).
+        this.#stopStats()
         this.#log(kind.takedown ? 'Deploy started, after a takedown' : 'Deploy started')
         this.#drop('stopNote', 'deployProgress')
         this.#set({ deployment: { running: true } })
@@ -3149,25 +3156,34 @@ export class PublicationCenter {
     /**
      * Updates the vault statistics now (issue 58, slice A, the command
      * "Update the stats now"): `stats.json` in the folder of the plugin. A
-     * background run of them stops and this one goes in its place; a second
-     * request joins the one that runs. It writes nothing in the center: the
-     * technical text of a failure goes to the console, and the result tells
-     * the plugin what to say.
+     * background run of them stops and this one goes after its end; a
+     * second request joins the one that runs. Any action of the author
+     * stops it too (`#run`, a deploy, the unload), with no write. It writes
+     * nothing in the center: the technical text of a failure goes to the
+     * console, and the outcome tells the plugin what to say.
      */
-    async updateStats(): Promise<RunResult> {
-        const running = this.#stats
-        if (running !== undefined && !running.background) {
-            return await running.done
+    async updateStats(): Promise<StatsOutcome> {
+        for (;;) {
+            const running = this.#stats
+            if (running !== undefined && !running.background) {
+                return await running.done
+            }
+            this.#stopStats()
+            const ending = this.#statsEnding
+            if (ending === undefined) {
+                break
+            }
+            await ending
         }
-        this.#stopBackgroundStats()
-        return await this.#startStats(false)
+        return this.#stopped ? 'stopped' : await this.#startStats(false)
     }
 
     /**
      * Starts the vault statistics that are owed after a deploy (issue 58),
-     * when nothing else runs: no activity, no deploy, no check. As the quiet
-     * check, it blocks nothing, shows nothing, and any action of the author
-     * stops it (`#run`) and goes first; it runs again after that action.
+     * when nothing else runs: no activity, no deploy, no check, and no
+     * stopped run of them that still ends (its git). As the quiet check, it
+     * blocks nothing, shows nothing, and any action of the author stops it
+     * and goes first; it runs again after that action.
      */
     #startOwedStats(): void {
         if (
@@ -3175,6 +3191,7 @@ export class PublicationCenter {
             this.host.stats === undefined ||
             this.#stopped ||
             this.#stats !== undefined ||
+            this.#statsEnding !== undefined ||
             this.#quietCheck !== undefined ||
             this.#checking !== undefined ||
             this.#state.activity !== 'idle' ||
@@ -3188,45 +3205,64 @@ export class PublicationCenter {
     }
 
     /**
-     * Stops the background run of the vault statistics at once, with no
-     * wait: it holds nothing, and a stopped run writes nothing. It is owed
-     * again.
+     * Stops the run of the vault statistics, of the background or of the
+     * command, with no wait: it holds nothing, and a stopped run writes
+     * nothing. They are owed again, and the next run starts only after the
+     * end of the stopped one.
      */
-    #stopBackgroundStats(): void {
+    #stopStats(): void {
         const running = this.#stats
-        if (running?.background !== true) {
+        if (running === undefined) {
             return
         }
         running.stop.abort()
         this.#stats = undefined
         this.#statsOwed = true
+        const ending = running.done.then(() => undefined)
+        this.#statsEnding = ending
+        void ending.then(() => {
+            if (this.#statsEnding === ending) {
+                this.#statsEnding = undefined
+                this.#startOwedStats()
+            }
+        })
     }
 
     /** Computes the vault statistics and writes them, all or nothing. */
-    #startStats(background: boolean): Promise<RunResult> {
+    #startStats(background: boolean): Promise<StatsOutcome> {
         const stats = this.host.stats
         if (stats === undefined) {
-            return Promise.resolve({ failure: 'the plugin gives no vault statistics' })
+            return Promise.resolve('failed')
         }
         const stop = new AbortController()
-        const done = (async (): Promise<RunResult> => {
+        // A stop, or the unload of the plugin, ends the run at its next step.
+        const stopped = (): void => {
+            if (stop.signal.aborted || this.#stopped) {
+                throw new StatsStopped()
+            }
+        }
+        const done = (async (): Promise<StatsOutcome> => {
             try {
                 const device = this.host.device()
-                const published = publishedPaths(await readManifest(device.store))
-                const text = statsText(await vaultStats(stats.source(), published, stop.signal))
-                if (stop.signal.aborted) {
-                    throw new StatsStopped()
+                const manifest = await readManifest(device.store)
+                stopped()
+                const configuration = parseConfiguration(await configurationText(device))
+                stopped()
+                const site = {
+                    published: publishedPaths(manifest),
+                    denyList: configuration.denyList
                 }
+                const text = statsText(await vaultStats(stats.source(), site, stop.signal))
+                stopped()
                 await stats.write(text)
-                return {}
+                return 'written'
             } catch (error) {
-                if (error instanceof StatsStopped || stop.signal.aborted) {
-                    return {}
+                if (error instanceof StatsStopped || stop.signal.aborted || this.#stopped) {
+                    return 'stopped'
                 }
                 // No message in the center (rule 23): the console only.
-                const text = messageOf(error)
-                console.warn(`Vault Publish: the stats were not updated: ${text}`)
-                return { failure: text }
+                console.warn(`Vault Publish: the stats were not updated: ${messageOf(error)}`)
+                return 'failed'
             } finally {
                 if (this.#stats?.stop === stop) {
                     this.#stats = undefined
@@ -3338,8 +3374,8 @@ export class PublicationCenter {
         work: () => Promise<void>,
         after: 'none' | 'author' | 'agent' = 'none'
     ): Promise<RunResult> {
-        // The quiet check after a deploy blocks nothing (issue 232, S4), nor do the stats (issue 58).
-        this.#stopBackgroundStats()
+        // The quiet check after a deploy blocks nothing (issue 232, S4), nor do the stats, whoever asked them (issue 58).
+        this.#stopStats()
         while (this.#quietCheck !== undefined) {
             await this.#stopQuietCheck()
         }
@@ -3878,7 +3914,7 @@ export class PublicationCenter {
     stopRetries(): void {
         this.#stopped = true
         this.#quietCheck?.stop.abort()
-        this.#stopBackgroundStats()
+        this.#stopStats()
         this.#retry?.()
         this.#retry = undefined
         this.#wake?.()

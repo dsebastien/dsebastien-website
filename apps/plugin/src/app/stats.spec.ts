@@ -9,7 +9,7 @@ import {
     TYPE_TAGS,
     vaultStats
 } from './stats.ts'
-import type { StatsSource } from './stats.ts'
+import type { StatsSite, StatsSource } from './stats.ts'
 
 // The vault statistics (issue 58, slice A): the plugin computes `stats.json`
 // as the vault template did, through a source that Obsidian gives. Every note,
@@ -37,11 +37,13 @@ interface FakeVault {
     readonly folders?: readonly string[]
     readonly types?: unknown
     readonly statuses?: Readonly<Record<string, unknown>>
-    readonly git?: (args: readonly string[]) => Promise<string>
+    readonly git?: (args: readonly string[], signal?: AbortSignal) => Promise<string>
     readonly hidden?: Readonly<Record<string, readonly string[]>>
     readonly hiddenFiles?: readonly string[]
     readonly templates?: string
     readonly recognize?: (path: string) => unknown
+    readonly noteTypes?: () => Promise<unknown>
+    readonly read?: (path: string) => void
 }
 
 /** The moment of the run: 1 April 2031, noon, local time. */
@@ -104,6 +106,11 @@ const PUBLISHED = new Set([
     'Loose note.md',
     'Files/photo.png'
 ])
+
+/** The content store of a test: these published paths, and a deny list. */
+function site(published: ReadonlySet<string>, denyList: readonly string[] = []): StatsSite {
+    return { published, denyList }
+}
 
 /** The invented vault of most tests. */
 const GARDEN: FakeVault = {
@@ -223,6 +230,7 @@ function sourceOf(vault: FakeVault): StatsSource {
             }))
         ],
         read: (path) => {
+            vault.read?.(path)
             const note = notes.get(path)
             return note === undefined
                 ? Promise.reject(new Error(`no note ${path}`))
@@ -250,7 +258,7 @@ function sourceOf(vault: FakeVault): StatsSource {
                 tasks: note.tasks ?? 0
             }
         },
-        noteTypes: () => Promise.resolve(vault.types),
+        noteTypes: vault.noteTypes ?? (() => Promise.resolve(vault.types)),
         noteTypeStatus: (id) => Promise.resolve(vault.statuses?.[id] ?? { success: false }),
         recognize: (path) =>
             Promise.resolve(
@@ -273,7 +281,7 @@ function sourceOf(vault: FakeVault): StatsSource {
 
 describe('the vault statistics (issue 58, slice A)', () => {
     test('the counts, the words and the published notes of the manifest', async () => {
-        const stats = await vaultStats(sourceOf(GARDEN), PUBLISHED)
+        const stats = await vaultStats(sourceOf(GARDEN), site(PUBLISHED))
 
         expect(stats.generated_at).toBe('2031-04-01 12:00:00')
         expect(stats.overall.total_notes).toBe(8)
@@ -301,7 +309,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
     })
 
     test('the note types: the private ones stay out, an excluded type counts apart, a status is bucketed', async () => {
-        const stats = await vaultStats(sourceOf(GARDEN), PUBLISHED)
+        const stats = await vaultStats(sourceOf(GARDEN), site(PUBLISHED))
 
         expect(stats.overall.note_type_coverage).toEqual({ typed: 6, untyped: 1, excluded: 1 })
         expect(Object.keys(stats.overall.note_types)).toEqual(['seed_packets', 'days', 'ideas'])
@@ -336,7 +344,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
     })
 
     test('the periodic notes and the streak of the daily notes', async () => {
-        const stats = await vaultStats(sourceOf(GARDEN), PUBLISHED)
+        const stats = await vaultStats(sourceOf(GARDEN), site(PUBLISHED))
 
         expect(stats.overall.periodic_notes).toEqual({
             daily: {
@@ -367,7 +375,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
             notes: ['2031-03-20', '2031-03-21', '2031-03-22', '2031-03-29', 'Notes'].map(daily)
         }
 
-        const stats = await vaultStats(sourceOf(vault), new Set())
+        const stats = await vaultStats(sourceOf(vault), site(new Set()))
 
         expect(stats.overall.activity.daily_note_streak).toEqual({ current: 0, longest: 3 })
     })
@@ -375,7 +383,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
     test('the folders: the system, private, periodic, excluded and template folders stay out; the top folders are under the areas', async () => {
         const vault: FakeVault = { ...GARDEN, folders: ['Kit/Templates', '.trash'] }
 
-        const stats = await vaultStats(sourceOf(vault), PUBLISHED)
+        const stats = await vaultStats(sourceOf(vault), site(PUBLISHED))
 
         // The root, Beds, Beds/Seeds, Beds/Ideas and Files.
         expect(stats.overall.folders.count).toBe(5)
@@ -400,8 +408,37 @@ describe('the vault statistics (issue 58, slice A)', () => {
         })
     })
 
+    test('a top folder has a published note and is not under the deny list, even when another folder is larger (decision of the author of 2026-12-15)', async () => {
+        const unpublished = ['One', 'Two', 'Three'].map((name) => ({
+            path: `Beds/Sheds/${name}.md`,
+            text: `${name} shed.`,
+            created: '2031-03-01'
+        }))
+        const denied = ['One', 'Two', 'Three'].map((name) => ({
+            path: `Beds/Locked/${name}.md`,
+            text: `${name} lock.`,
+            created: '2031-03-01'
+        }))
+        const deep = ['One', 'Two', 'Three'].map((name) => ({
+            path: `Beds/Locked/Deep/${name}.md`,
+            text: `${name} deep.`,
+            created: '2031-03-01'
+        }))
+        const vault: FakeVault = {
+            ...GARDEN,
+            notes: [...GARDEN.notes, ...unpublished, ...denied, ...deep]
+        }
+        const published = new Set([...PUBLISHED, 'Beds/Locked/One.md', 'Beds/Locked/Deep/One.md'])
+
+        const stats = await vaultStats(sourceOf(vault), site(published, ['Beds/Locked']))
+
+        expect(Object.keys(stats.overall.folders.top_folders)).toEqual(['Beds/Seeds', 'Beds/Ideas'])
+        // The count of a top folder stays the count of all its notes, published or not.
+        expect(stats.overall.folders.top_folders['Beds/Seeds']?.note_count).toBe(2)
+    })
+
     test('the tags and the topics of the published notes', async () => {
-        const stats = await vaultStats(sourceOf(GARDEN), PUBLISHED)
+        const stats = await vaultStats(sourceOf(GARDEN), site(PUBLISHED))
 
         expect(stats.overall.tags).toEqual({
             total: 4,
@@ -419,7 +456,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
     })
 
     test('the age of the content, its updates and the activity', async () => {
-        const stats = await vaultStats(sourceOf(GARDEN), PUBLISHED)
+        const stats = await vaultStats(sourceOf(GARDEN), site(PUBLISHED))
 
         expect(stats.overall.content_age).toEqual({
             average_days: { days: 168, formatted: '5 months, 18 days' },
@@ -502,7 +539,10 @@ describe('the vault statistics (issue 58, slice A)', () => {
             ]
         }
 
-        const stats = await vaultStats(sourceOf(vault), new Set())
+        const stats = await vaultStats(
+            sourceOf(vault),
+            site(new Set(['Beds/Ideas/Mulch.md', 'Beds/Maps/Soil map.md']))
+        )
 
         // Internal: 1 + 1 of the map, 1 of the person. External: 1 link and 1 raw address, 1 link.
         expect(stats.overall.links).toEqual({
@@ -522,6 +562,8 @@ describe('the vault statistics (issue 58, slice A)', () => {
 
     test('the commits of the vault and its AI assets', async () => {
         const asked: string[][] = []
+        const signals: (AbortSignal | undefined)[] = []
+        const stop = new AbortController()
         const vault: FakeVault = {
             ...GARDEN,
             notes: [
@@ -538,15 +580,18 @@ describe('the vault statistics (issue 58, slice A)', () => {
                 ]
             },
             hiddenFiles: ['.claude/skills/water/SKILL.md', '.claude/skills/prune/SKILL.md'],
-            git: (args) => {
+            git: (args, signal) => {
                 asked.push([...args])
+                signals.push(signal)
                 return Promise.resolve(args[0] === 'rev-list' ? '42\n' : '2031-04\n')
             }
         }
 
-        const stats = await vaultStats(sourceOf(vault), PUBLISHED)
+        const stats = await vaultStats(sourceOf(vault), site(PUBLISHED), stop.signal)
 
         expect(stats.overall.ai).toEqual({ skills: 2, agents: 1, wikis: 2 })
+        // A stop stops git too.
+        expect(signals).toEqual([stop.signal, stop.signal])
         expect(stats.overall.size.git_commits).toBe(42)
         expect(stats.overall.activity.git_commits_by_month).toEqual({ '2031-04': 1 })
         expect(asked).toEqual(
@@ -563,7 +608,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
             notes: [...GARDEN.notes, { path: 'Kit/Templates/TPL Seed.md', text: 'Template.' }]
         }
 
-        const stats = await vaultStats(sourceOf(vault), PUBLISHED)
+        const stats = await vaultStats(sourceOf(vault), site(PUBLISHED))
 
         expect(stats.overall.special_files.templates).toBe(1)
         expect(stats.overall.size).toMatchObject({ total_bytes: 270, md_files_bytes: 80 })
@@ -571,7 +616,7 @@ describe('the vault statistics (issue 58, slice A)', () => {
     })
 
     test('the stats pass their schema', async () => {
-        const stats = await vaultStats(sourceOf(GARDEN), PUBLISHED)
+        const stats = await vaultStats(sourceOf(GARDEN), site(PUBLISHED))
 
         expect(vaultStatsFrom(JSON.parse(statsText(stats)) as unknown)).toEqual(stats)
     })
@@ -595,7 +640,7 @@ describe('the vault statistics are all or nothing (rule 23)', () => {
     test('without the note types of the Starter Kit, there are no stats', async () => {
         const vault: FakeVault = { ...GARDEN, types: { success: false, error: 'not ready' } }
 
-        expect(await failureOf(vaultStats(sourceOf(vault), PUBLISHED))).toThrow(
+        expect(await failureOf(vaultStats(sourceOf(vault), site(PUBLISHED)))).toThrow(
             /the Obsidian Starter Kit plugin gave no note types/u
         )
     })
@@ -606,20 +651,62 @@ describe('the vault statistics are all or nothing (rule 23)', () => {
             git: () => Promise.reject(new Error('spawn git ENOENT'))
         }
 
-        expect(await failureOf(vaultStats(sourceOf(vault), PUBLISHED))).toThrow(/spawn git ENOENT/u)
+        expect(await failureOf(vaultStats(sourceOf(vault), site(PUBLISHED)))).toThrow(
+            /spawn git ENOENT/u
+        )
     })
 
     test('a vault with no note gives no stats', async () => {
         const vault: FakeVault = { ...GARDEN, notes: [] }
 
-        expect(await failureOf(vaultStats(sourceOf(vault), PUBLISHED))).toThrow(/no note/u)
+        expect(await failureOf(vaultStats(sourceOf(vault), site(PUBLISHED)))).toThrow(/no note/u)
     })
 
-    test('a stop ends the computation with no stats', async () => {
+    test('a stop while the Starter Kit answers ends the computation there: git never runs', async () => {
+        const stop = new AbortController()
+        const asked: string[][] = []
+        const vault: FakeVault = {
+            ...GARDEN,
+            noteTypes: () => {
+                stop.abort()
+                return Promise.resolve(GARDEN.types)
+            },
+            git: (args) => {
+                asked.push([...args])
+                return Promise.resolve('1\n')
+            }
+        }
+
+        expect(await failureOf(vaultStats(sourceOf(vault), site(PUBLISHED), stop.signal))).toThrow(
+            StatsStopped
+        )
+        expect(asked).toEqual([])
+    })
+
+    test('a stop in the loop of the notes ends it at the note that it reads', async () => {
+        const stop = new AbortController()
+        const reads: string[] = []
+        const vault: FakeVault = {
+            ...GARDEN,
+            read: (path) => {
+                reads.push(path)
+                if (reads.length === 2) {
+                    stop.abort()
+                }
+            }
+        }
+
+        expect(await failureOf(vaultStats(sourceOf(vault), site(PUBLISHED), stop.signal))).toThrow(
+            StatsStopped
+        )
+        expect(reads).toHaveLength(2)
+    })
+
+    test('a stop before the start ends the computation with no stats', async () => {
         const stop = new AbortController()
         stop.abort()
 
-        expect(await failureOf(vaultStats(sourceOf(GARDEN), PUBLISHED, stop.signal))).toThrow(
+        expect(await failureOf(vaultStats(sourceOf(GARDEN), site(PUBLISHED), stop.signal))).toThrow(
             StatsStopped
         )
     })

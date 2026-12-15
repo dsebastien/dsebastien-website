@@ -381,6 +381,29 @@ function publishedNotesOf(text: string | undefined): unknown {
     return stats.publication?.published_notes_md
 }
 
+/** The published notes and files of the manifest in a text of the stats. */
+function totalPublishedOf(text: string | undefined): unknown {
+    const stats = JSON.parse(text ?? '{}') as { publication?: { total_published?: unknown } }
+    return stats.publication?.total_published
+}
+
+/** Holds the next read of a note of the stats: `holding` once it waits, `letGo()` to end the hold. */
+function holdStats(stats: ReturnType<typeof statsHost>) {
+    let letGo = (): void => undefined
+    stats.run.hold = new Promise<void>((resolve) => {
+        letGo = resolve
+    })
+    const holding = new Promise<void>((resolve) => {
+        stats.run.holding = resolve
+    })
+    return {
+        holding,
+        letGo: () => {
+            letGo()
+        }
+    }
+}
+
 describe('the vault statistics after a deploy and on the command (issue 58, slice A)', () => {
     test('they are written when the deploy has ended, from the manifest, with no line and no message in the center', async () => {
         await using stores = await makeMemoryStores()
@@ -398,6 +421,8 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
 
         expect(stats.written).toHaveLength(1)
         expect(publishedNotesOf(stats.written[0])).toBe(1)
+        // The manifest after the publication: the one published note.
+        expect(totalPublishedOf(stats.written[0])).toBe(1)
         expect(center.state.error).toBeUndefined()
         expect(
             center.state.log
@@ -438,6 +463,8 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
         await statsWritten(stats.written, 1)
         expect(stats.written).toHaveLength(1)
         expect(publishedNotesOf(stats.written[0])).toBe(1)
+        // The manifest after the second publication: both notes (the source knows the first one only).
+        expect(totalPublishedOf(stats.written[0])).toBe(2)
     }, 60_000)
 
     test('the command writes them now; without the note types of the Starter Kit it writes nothing, the console gets the technical text and the center says nothing', async () => {
@@ -447,7 +474,7 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
             stats: stats.host
         })
 
-        expect(await center.updateStats()).toEqual({})
+        expect(await center.updateStats()).toBe('written')
         expect(stats.written).toHaveLength(1)
         expect(publishedNotesOf(stats.written[0])).toBe(0)
 
@@ -458,15 +485,64 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
             warnings.push(args.map(String).join(' '))
         }
         try {
-            const result = await center.updateStats()
-            expect(result).toEqual({
-                failure: expect.stringMatching(/no note types/u) as unknown as string
-            })
+            expect(await center.updateStats()).toBe('failed')
         } finally {
             console.warn = warn
         }
         expect(stats.written).toHaveLength(1)
         expect(warnings).toEqual([expect.stringMatching(/no note types/u) as unknown as string])
         expect(center.state.error).toBeUndefined()
+    }, 60_000)
+
+    test('a deploy again, which runs no activity, stops them with no write, and they run after its end', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center, seen, fake } = await published(stores, { stats: stats.host })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const hold = holdStats(stats)
+        fake.release()
+        await deployEnd(center)
+        await hold.holding
+
+        const deploying = center.deploy()
+        hold.letGo()
+        await Bun.sleep(50)
+
+        expect(stats.written).toEqual([])
+        fake.release()
+        await deploying
+        await quietCheckEnd(center, seen, 2)
+        await statsWritten(stats.written, 1)
+        expect(stats.written).toHaveLength(1)
+    }, 60_000)
+
+    test('a click on Publish and the unload stop the run of the command, with no write', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center, fake } = await published(stores, { stats: stats.host })
+        const first = holdStats(stats)
+        const command = center.updateStats()
+        await first.holding
+
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        first.letGo()
+
+        expect(await command).toBe('stopped')
+        expect(stats.written).toEqual([])
+
+        const second = holdStats(stats)
+        const again = center.updateStats()
+        await second.holding
+        center.stopRetries()
+        second.letGo()
+
+        expect(await again).toBe('stopped')
+        // Nothing runs after the unload, also when the deploy ends.
+        fake.release()
+        await deployEnd(center)
+        await Bun.sleep(100)
+        expect(stats.written).toEqual([])
     }, 60_000)
 })
