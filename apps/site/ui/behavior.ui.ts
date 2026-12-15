@@ -656,6 +656,8 @@ test.describe('the sheets of a phone', () => {
         await page.keyboard.press('/')
         await expect(page.locator('dialog [role="combobox"]')).toBeFocused()
         await page.keyboard.type('properties')
+        // The full text draws the list again after a pause (issue 256): wait for it.
+        await expect(page.locator('dialog [role="listbox"]')).toHaveAttribute('aria-busy', 'false')
         await page.getByRole('option', { name: /properties of this note/u }).click()
         await expect(page.locator('[data-sheet="properties"]')).toBeVisible()
         await expect(page.locator('[data-properties] > summary')).toBeFocused()
