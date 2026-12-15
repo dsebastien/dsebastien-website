@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os'
-import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { losslessCompressPng } from '@napi-rs/image'
 import sharp from 'sharp'
@@ -19,6 +19,9 @@ import sharp from 'sharp'
 // pixel (RGBA): a file whose pixels differ stops the command and stays as it
 // was. A file that would not get smaller stays as it was, so a second run
 // changes nothing.
+//
+// `mergedParts()` merges the images that the parts of a run of the job `ui`
+// kept (R160), for `bun run ui:accept`.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -113,6 +116,79 @@ export async function smallerImages(
         )
     }
     return { count: files.length, before, after }
+}
+
+/** The files of a folder and of its folders, by path with `/`. */
+async function filesOf(folder: string): Promise<string[]> {
+    return (await readdir(folder, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/'))
+}
+
+/** The bytes of a file, or nothing when it does not exist. */
+async function readIfThere(file: string): Promise<Buffer | undefined> {
+    try {
+        return await readFile(file)
+    } catch (error) {
+        if (error instanceof Error && Reflect.get(error, 'code') === 'ENOENT') return undefined
+        throw error
+    }
+}
+
+/** True when two files hold the same image: the same bytes, or PNG files with the same pixels. */
+async function sameImage(path: string, a: Buffer, b: Buffer): Promise<boolean> {
+    return a.equals(b) || (path.endsWith('.png') && (await samePixels(a, b)))
+}
+
+/**
+ * Merges the reference images of the parts of a run of the job `ui` (R160)
+ * into the empty folder `into`, and gives the number and the size of its files. Each part that
+ * failed keeps the whole folder of its checkout, with the new images of its
+ * own tests that failed. An image that every part holds the same is taken as
+ * it is. Where the parts differ, the image that a part drew is the one that
+ * differs from the image of the tree (`tree`, the images checked out); two
+ * parts that drew two other images of one file stop the merge. A file that no
+ * part has is left out, as the copy of the one artifact did before R160.
+ */
+export async function mergedParts(
+    parts: readonly string[],
+    tree: string,
+    into: string
+): Promise<{ count: number; bytes: number }> {
+    const paths = new Set((await Promise.all(parts.map(filesOf))).flat())
+    let bytes = 0
+    for (const path of [...paths].sort()) {
+        const versions: Buffer[] = []
+        for (const part of parts) {
+            const content = await readIfThere(join(part, ...path.split('/')))
+            if (content === undefined) continue
+            let known = false
+            for (const version of versions) {
+                if (await sameImage(path, version, content)) {
+                    known = true
+                    break
+                }
+            }
+            if (!known) versions.push(content)
+        }
+        let drawn = versions
+        if (versions.length > 1) {
+            const old = await readIfThere(join(tree, ...path.split('/')))
+            drawn = []
+            for (const version of versions) {
+                if (old === undefined || !(await sameImage(path, version, old))) drawn.push(version)
+            }
+        }
+        const [image] = drawn
+        if (drawn.length !== 1 || image === undefined) {
+            throw new Error(`the parts of the run drew different images of ${path}`)
+        }
+        const file = join(into, ...path.split('/'))
+        await mkdir(dirname(file), { recursive: true })
+        await writeFile(file, image)
+        bytes += image.length
+    }
+    return { count: paths.size, bytes }
 }
 
 /** A size in megabytes, for the messages. */

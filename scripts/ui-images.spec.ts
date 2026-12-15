@@ -1,10 +1,17 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import sharp from 'sharp'
 import { SCRIPT } from './ui-container.ts'
-import { pixelsOf, samePixels, smallerImages, smallerPng, UI_IMAGES } from './ui-images.ts'
+import {
+    mergedParts,
+    pixelsOf,
+    samePixels,
+    smallerImages,
+    smallerPng,
+    UI_IMAGES
+} from './ui-images.ts'
 
 // The reference images of the UI tests get smaller with no change of their
 // pixels (issue 139, R119).
@@ -154,5 +161,127 @@ describe('smaller reference images', () => {
             before: sizes.after,
             after: sizes.after
         })
+    })
+})
+
+// The job `ui` runs in four parts (R160): each part that fails keeps the whole
+// folder of the images, with the new images of its own tests that failed.
+// `bun run ui:accept` merges them.
+describe('the reference images of the parts of a run', () => {
+    /** A PNG file whose pixel `mark` differs from the plain picture. */
+    async function drawn(mark: number): Promise<Buffer> {
+        const rgba = picture(() => 255)
+        rgba[mark * 4] = (rgba[mark * 4] ?? 0) ^ 0x40
+        return await largePng(rgba)
+    }
+
+    /** A new folder with these files (paths with `/`). */
+    async function folderOf(files: Record<string, Uint8Array | string>): Promise<string> {
+        const folder = await mkdtemp(join(tmpdir(), 'ui-parts-'))
+        folders.push(folder)
+        for (const [path, content] of Object.entries(files)) {
+            const file = join(folder, ...path.split('/'))
+            await mkdir(join(file, '..'), { recursive: true })
+            await writeFile(file, content)
+        }
+        return folder
+    }
+
+    /** The files of a folder, by path with `/`. */
+    async function filesOf(folder: string): Promise<Map<string, Buffer>> {
+        const files = new Map<string, Buffer>()
+        for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+            if (!entry.isFile()) continue
+            const file = join(entry.parentPath, entry.name)
+            const path = relative(folder, file).split(sep).join('/')
+            files.set(path, await readFile(file))
+        }
+        return files
+    }
+
+    async function emptyFolder(): Promise<string> {
+        const folder = await mkdtemp(join(tmpdir(), 'ui-merged-'))
+        folders.push(folder)
+        return folder
+    }
+
+    test('take the one part as it is, also the run of one artifact before R160', async () => {
+        const [old, nearly] = [await drawn(1), await drawn(2)]
+        const tree = await folderOf({ 'chromium-phone/home.png': old })
+        const part = await folderOf({
+            'chromium-phone/home.png': nearly,
+            'webkit-phone/home.png': old
+        })
+        const into = await emptyFolder()
+        expect(await mergedParts([part], tree, into)).toEqual({
+            count: 2,
+            bytes: nearly.length + old.length
+        })
+        const merged = await filesOf(into)
+        expect([...merged.keys()].sort()).toEqual([
+            'chromium-phone/home.png',
+            'webkit-phone/home.png'
+        ])
+        expect(merged.get('chromium-phone/home.png')?.equals(nearly)).toBe(true)
+    })
+
+    test('take each new image from the part that drew it', async () => {
+        const [plain, first, second] = [await drawn(1), await drawn(2), await drawn(3)]
+        const tree = await folderOf({
+            'a/one.png': plain,
+            'b/two.png': plain,
+            'c/three.png': plain
+        })
+        const parts = [
+            await folderOf({ 'a/one.png': first, 'b/two.png': plain, 'c/three.png': plain }),
+            await folderOf({ 'a/one.png': plain, 'b/two.png': second, 'c/three.png': plain }),
+            // An image with no reference image yet: only its part has it.
+            await folderOf({
+                'a/one.png': plain,
+                'b/two.png': plain,
+                'c/three.png': plain,
+                'd/four.png': first
+            })
+        ]
+        const into = await emptyFolder()
+        expect((await mergedParts(parts, tree, into)).count).toBe(4)
+        const merged = await filesOf(into)
+        expect(merged.get('a/one.png')?.equals(first)).toBe(true)
+        expect(merged.get('b/two.png')?.equals(second)).toBe(true)
+        expect(merged.get('c/three.png')?.equals(plain)).toBe(true)
+        expect(merged.get('d/four.png')?.equals(first)).toBe(true)
+    })
+
+    test('leave out an image of the tree that no part has, as the copy of one artifact did', async () => {
+        const plain = await drawn(1)
+        const tree = await folderOf({ 'a/one.png': plain, 'a/gone.png': plain })
+        const into = await emptyFolder()
+        await mergedParts([await folderOf({ 'a/one.png': plain })], tree, into)
+        expect([...(await filesOf(into)).keys()]).toEqual(['a/one.png'])
+    })
+
+    test('see the same pixels in other bytes as the same image', async () => {
+        const [plain, first] = [await drawn(1), await drawn(2)]
+        const smaller = await smallerPng(plain)
+        expect(smaller.length).toBeLessThan(plain.length)
+        const tree = await folderOf({ 'a/one.png': smaller })
+        const parts = [
+            await folderOf({ 'a/one.png': first }),
+            await folderOf({ 'a/one.png': plain })
+        ]
+        const into = await emptyFolder()
+        await mergedParts(parts, tree, into)
+        expect((await filesOf(into)).get('a/one.png')?.equals(first)).toBe(true)
+    })
+
+    test('refuse two parts that drew two other images of one file', async () => {
+        const [plain, first, second] = [await drawn(1), await drawn(2), await drawn(3)]
+        const tree = await folderOf({ 'a/one.png': plain })
+        const parts = [
+            await folderOf({ 'a/one.png': first }),
+            await folderOf({ 'a/one.png': second })
+        ]
+        const into = await emptyFolder()
+        expect(mergedParts(parts, tree, into)).rejects.toThrow('a/one.png')
     })
 })

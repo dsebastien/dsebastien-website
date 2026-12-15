@@ -196,11 +196,18 @@ jobs:
     # The UI tests (issue 92): Playwright opens the built fixture site in
     # Chromium, WebKit and Firefox. The job runs in the one pinned container
     # image that draws the reference images (`scripts/ui-container.ts`, a guard
-    # test checks the digest): a screenshot is compared only there.
+    # test checks the digest): a screenshot is compared only there. It runs in
+    # four parts at the same time (R160), each with a quarter of the tests
+    # (`--shard` of Playwright), as the tests of the job `checks`; a part that
+    # fails does not stop the others.
     ui:
         if: ${{ github.event_name != 'schedule' }}
         runs-on: ubuntu-latest
         timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                part: ['1', '2', '3', '4']
         container:
             image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
             options: --ipc=host
@@ -227,6 +234,7 @@ jobs:
 
             # The rule of the paths (issue 249): a branch whose changes cannot
             # reach the site or the UI tests skips the next steps, and passes.
+            # Each part reads the same rule, so the four parts skip together.
             # The checkout belongs to another user than the one of the container.
             - name: Changes of the branch
               id: scope
@@ -248,20 +256,22 @@ jobs:
             # Firefox refuses a home folder that another user owns.
             - name: UI tests
               if: steps.scope.outputs.run == 'true'
-              run: bun run ui
+              run: bun run ui --shard=${{ matrix.part }}/4
               env:
                   HOME: /root
 
-            # The report, the traces and the images of the differences.
+            # The report, the traces and the images of the differences. Each part
+            # keeps its own artifact: two jobs cannot keep one name.
             - name: Results of the UI tests
               if: ${{ !success() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
-                  name: ui-results
+                  name: ui-results-${{ matrix.part }}
                   path: .cache/ui
                   include-hidden-files: true
 
             # The new images of the tests that failed, for `bun run ui:accept`.
+            # The last run is the one of this part only, so it needs no shard.
             - name: New reference images
               if: ${{ failure() }}
               run: bun run ui --last-failed --update-snapshots=changed --reporter=list
@@ -273,11 +283,13 @@ jobs:
               if: ${{ failure() }}
               run: bun run ui:images
 
+            # The whole folder, with the new images of this part. `bun run
+            # ui:accept` merges the folders of the parts that failed.
             - name: Reference images
               if: ${{ failure() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
-                  name: ui-reference-images
+                  name: ui-reference-images-${{ matrix.part }}
                   path: apps/site/ui/__screenshots__
 
     # The command line program of the publishing tool runs on Linux and on

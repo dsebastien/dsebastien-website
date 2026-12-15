@@ -32,6 +32,9 @@ function readSteps(job: Record<string, unknown>): Record<string, unknown>[] {
     return Array.isArray(steps) ? steps.filter(isRecord) : []
 }
 
+/** The step of the UI tests: one part of four (R160). */
+const UI_TESTS = 'bun run ui --shard=${{ matrix.part }}/4'
+
 async function readCommands(): Promise<string[]> {
     const jobs = readJobs(await readWorkflow())
     return jobs
@@ -239,12 +242,22 @@ describe('CI workflow', () => {
     })
 
     // The UI tests (issue 92): a job of their own, in the one pinned image that
-    // draws the reference images, which keeps the images of a failure.
-    test('runs the UI tests in a job of their own, in the pinned container image', async () => {
+    // draws the reference images, which keeps the images of a failure. The job
+    // runs in four parts at the same time (R160), each with a quarter of the
+    // tests and artifacts of its own name.
+    test('runs the UI tests in a job of their own, in four parts, in the pinned container image', async () => {
         const jobs = readJobs(await readWorkflow())
-        const ui = jobs.filter((job) => readSteps(job).some((step) => step['run'] === 'bun run ui'))
+        const ui = jobs.filter((job) => readSteps(job).some((step) => step['run'] === UI_TESTS))
         expect(ui).toHaveLength(1)
+        expect(jobs.flatMap(readSteps).filter((step) => step['run'] === 'bun run ui')).toHaveLength(
+            0
+        )
         const job = ui[0] ?? {}
+        // A part that fails does not stop the others: each keeps its own images.
+        expect(job['strategy']).toEqual({
+            'fail-fast': false,
+            'matrix': { part: ['1', '2', '3', '4'] }
+        })
         const container = job['container']
         expect(isRecord(container) ? container['image'] : undefined).toBe(UI_CONTAINER_IMAGE)
         expect(UI_CONTAINER_IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/u)
@@ -261,7 +274,11 @@ describe('CI workflow', () => {
             const options = step['with']
             return isRecord(options) ? options['name'] : undefined
         })
-        expect(names).toEqual(['ui-results', 'ui-reference-images'])
+        // Two jobs of one run cannot keep two artifacts of one name.
+        expect(names).toEqual([
+            'ui-results-${{ matrix.part }}',
+            'ui-reference-images-${{ matrix.part }}'
+        ])
         expect(uploads.every((step) => step['if'] !== undefined)).toBe(true)
         // The new images get smaller before the job keeps them (issue 139).
         const update = steps.findIndex(
@@ -269,9 +286,15 @@ describe('CI workflow', () => {
         )
         const smaller = steps.findIndex((step) => step['run'] === 'bun run ui:images')
         const kept = steps.findIndex(
-            (step) => isRecord(step['with']) && step['with']['name'] === 'ui-reference-images'
+            (step) =>
+                isRecord(step['with']) &&
+                step['with']['name'] === 'ui-reference-images-${{ matrix.part }}'
         )
         expect(update).toBeGreaterThanOrEqual(0)
+        // The run of the failed tests reads the last run of its own part: no shard.
+        expect(steps[update]?.['run']).toBe(
+            'bun run ui --last-failed --update-snapshots=changed --reporter=list'
+        )
         expect(smaller).toBeGreaterThan(update)
         expect(kept).toBeGreaterThan(smaller)
         expect(steps[smaller]?.['if']).toBe(steps[kept]?.['if'])

@@ -1425,7 +1425,7 @@ The suite `apps/site/ui/` opens the built fixture site with the budget sample (a
 5. The reference images are PNG files in the repository, next to the suite (`apps/site/ui/__screenshots__/<engine>-<size>/`). A shot is the first screen of the page, so the long note costs no more than a short one (all the images together: about 14 MB, as small as a PNG file gets with the same pixels: issue 139, R119); the photos and the videos of a note are a flat box of their place and size (their pixels are noise).
 6. Noise: animations and transitions off, the caret hidden, reduced motion (the network of the home hero, issue 81, then draws its still frame from a fixed seed, so it stays in the shot), a fixed clock and a fixed time of publication, the fonts and every image loaded before the shot.
 7. The allowed difference: 20 pixels of a shot (`maxDiffPixels: 20`), where a pixel counts when its color differs by more than 5 percent (`threshold: 0.05`). In one image, with the same browsers and fonts, the same commit draws the same pixels: two runs of the job `ui` on one commit gave the same images. A part that moves, hides or changes size changes far more: a button of 40 by 40 px that moves by 1 px changes its two edges, about 80 px, and a line of text that moves changes hundreds. A ratio of the shot would not do: 0.1 percent of a desktop shot (1,000 px) lets a button move by 4 px.
-8. A failure keeps the report, the traces and the images of the difference as the artifact `ui-results`.
+8. The job runs in four parts at the same time (R160). A failure keeps the report, the traces and the images of the difference as the artifact `ui-results-<part>` of its part.
 
 ## 19. Migration and switch
 
