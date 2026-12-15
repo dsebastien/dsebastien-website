@@ -6,7 +6,16 @@ import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRemoval, toggleRow } from '../publishing/center.ts'
 import type { Device } from '../publishing/ports.ts'
 import type { CenterHost, PublicationCenter } from './center.ts'
-import { NOTE, SECOND, NEW_BED, setUp, fakeDeploy, deployEnd, live } from './center-test-setup.ts'
+import {
+    NOTE,
+    SECOND,
+    NEW_BED,
+    setUp,
+    fakeDeploy,
+    deployEnd,
+    live,
+    git
+} from './center-test-setup.ts'
 import type { StatsSource } from './stats.ts'
 
 // No check of the vault after a run (issue 232, item 4b, S4): the lists take
@@ -407,7 +416,9 @@ function statsHost() {
         /** The answer of the Starter Kit for its note types. */
         types: { success: true, data: [{ id: 'beds', name: 'Beds' }] } as unknown,
         /** The sources asked: one per run that read the manifest and the configuration. */
-        sources: 0
+        sources: 0,
+        /** The file `stats.json` of the plugin: the last text written, or another one of the test. */
+        file: undefined as string | undefined
     }
     const source = (): StatsSource => {
         run.sources += 1
@@ -445,8 +456,10 @@ function statsHost() {
         source,
         write: (text) => {
             written.push(text)
+            run.file = text
             return Promise.resolve()
-        }
+        },
+        read: () => Promise.resolve(run.file)
     }
     return { host, written, run }
 }
@@ -685,5 +698,91 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
         expect(await again).toBe('stopped')
         await Bun.sleep(100)
         expect(stats.written).toEqual([])
+    }, 60_000)
+})
+
+// The next publication seals `stats.json` into the content store (issue 58,
+// slice B, R166): the file of the plugin, checked against the schema of the
+// stats. A file that is missing or breaks the schema is not sealed; the
+// center says nothing, and the console gets one line.
+describe('the vault statistics in the next publication (issue 58, slice B)', () => {
+    /** Runs a publication of NOTE with the stats file of the test, and gives the console lines. */
+    async function publishWith(stores: TestStores, file: string | undefined) {
+        const stats = statsHost()
+        const setup = await setUp(stores, true, undefined, undefined, undefined, {
+            stats: stats.host
+        })
+        expect(await setup.center.updateStats()).toBe('written')
+        const sealed = stats.run.file
+        stats.run.file = file === undefined ? undefined : file.replace('FILE', sealed ?? '')
+        await setup.center.check()
+        setup.center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const lines = setup.center.state.log.length
+        const warnings: string[] = []
+        const { warn } = console
+        // The lines of the stats only: the timing table of the write is a line too.
+        console.warn = (...args: unknown[]) => {
+            const text = args.map(String).join(' ')
+            if (/stats/u.test(text)) {
+                warnings.push(text)
+            }
+        }
+        try {
+            await setup.center.publish()
+        } finally {
+            console.warn = warn
+        }
+        expect(setup.center.state.error).toBeUndefined()
+        expect(
+            setup.center.state.log
+                .slice(lines)
+                .map((line) => line.text)
+                .filter((text) => /stat/iu.test(text))
+        ).toEqual([])
+        return { sealed, warnings, setup }
+    }
+
+    test('a click on Publish seals the stats file of the plugin into its commit', async () => {
+        await using stores = await makeMemoryStores()
+
+        const { sealed, warnings, setup } = await publishWith(stores, 'FILE')
+
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:stats.json')).toBe(
+            (sealed ?? '').trim()
+        )
+        expect(warnings).toEqual([])
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+    }, 60_000)
+
+    test('a stats file that breaks the schema is not sealed: one console line, and the publication goes on', async () => {
+        await using stores = await makeMemoryStores()
+
+        const { warnings } = await publishWith(stores, '{\n  "generated_at": 1\n}\n')
+
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:notes/' + NOTE)).not.toBe(
+            ''
+        )
+        expect(
+            await git('--git-dir', stores.contentStore, 'show', 'main:stats.json').catch(
+                () => 'none'
+            )
+        ).toBe('none')
+        expect(warnings).toEqual([expect.stringMatching(/stats/u) as unknown as string])
+    }, 60_000)
+
+    test('with no stats file the publication goes on with no stats and one console line', async () => {
+        await using stores = await makeMemoryStores()
+
+        const { warnings } = await publishWith(stores, undefined)
+
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:notes/' + NOTE)).not.toBe(
+            ''
+        )
+        expect(
+            await git('--git-dir', stores.contentStore, 'show', 'main:stats.json').catch(
+                () => 'none'
+            )
+        ).toBe('none')
+        expect(warnings).toEqual([expect.stringMatching(/stats/u) as unknown as string])
     }, 60_000)
 })

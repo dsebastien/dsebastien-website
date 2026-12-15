@@ -251,6 +251,13 @@ export type TakedownReport = {
 /** The form of the id of a plan: 16 hexadecimal digits. An id is never used as a path in another form. */
 const PLAN_ID = /^[0-9a-f]{16}$/
 
+/**
+ * The vault statistics in the content store (issue 58, R166): a publication
+ * of the plugin writes the text that `Device.stats` gives, in its commit.
+ * No other run writes it, and the logic never reads it.
+ */
+export const STORE_STATS_FILE = 'stats.json'
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -601,6 +608,7 @@ function isStorePath(path: string): boolean {
             path === CONFIGURATION_FILE ||
             path === EDITS_FILE ||
             path === WITHDRAWN_FILE ||
+            path === STORE_STATS_FILE ||
             path.startsWith(`${NOTES_FOLDER}/`) ||
             path.startsWith(`${CANVASES_FOLDER}/`) ||
             (path.startsWith(`${MANIFEST_FOLDER}/`) && path.split('/').length === 2))
@@ -1794,7 +1802,15 @@ export async function publishPrepared(
         // Only the author lets an agent take an entry away (rule 10).
         refuseUnaccepted(prepared.computed.plan, prepared.computed.selection, run.face)
         await refuseChangedTicks(device, prepared.computed)
-        return await applyCurrent(device, prepared.stored.id, run, ownLock, owed, prepared.computed)
+        return await applyCurrent(
+            device,
+            prepared.stored.id,
+            run,
+            ownLock,
+            owed,
+            prepared.computed,
+            true
+        )
     })
 }
 
@@ -2783,6 +2799,8 @@ async function writeAll(
         readonly rewrites: readonly CanvasRewrite[]
         /** The configuration with the ignored paths after the moves, when they moved (R129). */
         readonly configuration: string | undefined
+        /** The text of the vault statistics to seal, or `undefined` (issue 58). */
+        readonly stats: string | undefined
     }
 ): Promise<Written> {
     const { scan, texts } = computed
@@ -3076,6 +3094,15 @@ async function writeAll(
     if (await journal.apply({ path: WITHDRAWN_FILE, text: withdrawn })) {
         written.push(WITHDRAWN_FILE)
     }
+    // The vault statistics, in the same sealed commit (issue 58, R166), only
+    // with another change: the same text is no change.
+    if (
+        run.stats !== undefined &&
+        written.length > 0 &&
+        (await journal.apply({ path: STORE_STATS_FILE, text: run.stats }))
+    ) {
+        written.push(STORE_STATS_FILE)
+    }
     const planned = new Set([...lists.update, ...lists.remove])
     const skipped = scan.queue.changed.filter((path) => !planned.has(path))
     // The notes of this run whose original is not verified (IDX-13).
@@ -3233,7 +3260,8 @@ export async function unpublish(
         // Only the author lets an agent take an entry away (rule 10).
         refuseUnaccepted(computed.plan, computed.selection, run.face)
         const id = await store(device, computed)
-        return await applyCurrent(device, id, run, ownLock, owed, computed)
+        // An unpublish is no publication of the stats (issue 58).
+        return await applyCurrent(device, id, run, ownLock, owed, computed, false)
     })
 }
 
@@ -3655,6 +3683,18 @@ function noteTypeChanges(stored: string, current: string): string[] {
     return lines
 }
 
+/**
+ * The text of the vault statistics of the device (issue 58), or `undefined`:
+ * a failure of the stats never stops a publication.
+ */
+async function statsOf(device: Device): Promise<string | undefined> {
+    try {
+        return await device.stats?.()
+    } catch {
+        return undefined
+    }
+}
+
 /** The publication of a plan, with the lock of the device. */
 async function apply(
     device: Device,
@@ -3693,14 +3733,15 @@ async function apply(
     }
     // Only the author lets an agent take an entry away (rule 10).
     refuseUnaccepted(current.plan, selection, run.face)
-    return await applyCurrent(device, id, run, ownLock, owed, current)
+    return await applyCurrent(device, id, run, ownLock, owed, current, true)
 }
 
 /**
  * The writes of a plan whose record was just computed, with the lock of the
  * device: the journal, the files, the commit and the push, the correction of
  * the property and the cleanup of the storage. `owed` is true when an earlier
- * publication still owes its correction.
+ * publication still owes its correction. `withStats` is true for a
+ * publication, which seals the vault statistics of the device (issue 58).
  */
 async function applyCurrent(
     device: Device,
@@ -3708,7 +3749,8 @@ async function applyCurrent(
     run: Run,
     ownLock: () => Promise<void>,
     owed: boolean,
-    current: Computed
+    current: Computed,
+    withStats: boolean
 ): Promise<PublicationReport> {
     const { scan } = current
     // The journal comes before the first write into the copy: a run that
@@ -3732,12 +3774,16 @@ async function applyCurrent(
             manifestFile(rewrite.entry.id)
         ])
     ])
-    const paths =
+    const writes =
         planned.length > 0 ||
         (await withdrawnAfter(device, scan, scan.manifest)) !==
             (await device.store.read(WITHDRAWN_FILE))
             ? sortByCodePoint([...planned, WITHDRAWN_FILE])
             : planned
+    // The vault statistics go with a commit that the run makes anyway, never
+    // alone (issue 58, R166): read once, before the journal names the file.
+    const stats = withStats && writes.length > 0 ? await statsOf(device) : undefined
+    const paths = stats === undefined ? writes : sortByCodePoint([...writes, STORE_STATS_FILE])
     // The posts on the main site of the notes to publish and to update are
     // checked before the first write (PUB-100). A check never stops the
     // publication: a note without a verified post is noindex (IDX-13).
@@ -3781,7 +3827,8 @@ async function applyCurrent(
             ownLock,
             originals,
             rewrites,
-            configuration
+            configuration,
+            stats
         })
     } catch (error) {
         // Another run took the copy: this run touches nothing of it any more,

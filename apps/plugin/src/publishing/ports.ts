@@ -511,4 +511,13 @@ export interface Device {
      * get no verified URL, so they are `noindex` (IDX-13).
      */
     readonly mainSite?: MainSite
+    /**
+     * The text of the vault statistics that a publication seals into its
+     * commit (`stats.json` at the root of the content store, issue 58, R166),
+     * already checked against their schema, or `undefined` when there are
+     * none to seal: the store keeps the stats that it has. It never throws.
+     * Only the plugin gives it: the command line program never writes the
+     * file, and an unpublish, a takedown and an edit of the guards never ask.
+     */
+    readonly stats?: () => Promise<string | undefined>
 }

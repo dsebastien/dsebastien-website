@@ -358,14 +358,20 @@ fn journal_text(journal: &RunJournal) -> Result<String, String> {
     }
 }
 
-/// True when the path is a path of a note or of a manifest entry in the
-/// content store.
+/// The vault statistics in the content store (issue 58, R166). Only a
+/// publication of the plugin writes them; this program never writes,
+/// removes or reads the file, but a run journal of the plugin can name it.
+const STATS_FILE: &str = "stats.json";
+
+/// True when the path is a path of the content store that a run can write:
+/// a note, a manifest entry, or a file of the store.
 fn is_store_path(path: &str) -> bool {
     is_vault_path(path)
         && (path == RENAMES_FILE
             || path == CONFIGURATION_FILE
             || path == EDITS_FILE
             || path == WITHDRAWN_FILE
+            || path == STATS_FILE
             || path.starts_with(&format!("{NOTES_FOLDER}/"))
             || path.starts_with(&format!("{CANVASES_FOLDER}/"))
             || (path.starts_with(&format!("{MANIFEST_FOLDER}/")) && path.split('/').count() == 2))
@@ -4719,6 +4725,52 @@ mod tests {
             topics_after(&topics, "deny", "reading"),
             Err("\"deny\" is not an edit of the home topics".to_owned())
         );
+    }
+
+    /// The run journal of a publication of the plugin names `stats.json`
+    /// when it seals the vault statistics (issue 58, R166): this program
+    /// reads that journal, so it puts the file back as the last commit has
+    /// it, and it never writes the file itself.
+    #[test]
+    fn a_run_journal_that_names_the_vault_statistics_can_be_read() {
+        let root = std::env::temp_dir().join(format!(
+            "vault-publish-stats-journal-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let store = root.join("store");
+        let local = store.join(".git").join("vault-publish");
+        fs::create_dir_all(&local).expect("the folder can be made");
+        fs::write(
+            local.join("journal.json"),
+            "{\"correctionOwed\":false,\"paths\":[\"manifest/0123456789abcdef.json\",\"stats.json\",\"withdrawn.json\"],\"plan\":\"0123456789abcdef\",\"step\":\"write\"}
+",
+        )
+        .expect("the journal is written");
+        let device = Device {
+            vault: Vault::new(&root),
+            store: ContentStore::new(&store),
+            renames: crate::renames::RenameJournals::new(root.join("renames")),
+            note_types: StarterKit::new(Path::new("no-such-program"), &root),
+            main_site: MainSite::network(),
+            seal: crate::seal::SealSource::new(&root),
+        };
+
+        let journal = read_journal(&device);
+
+        let _ = fs::remove_dir_all(&root);
+        match journal {
+            Ok(Some(RunJournal::Write { paths, .. })) => assert_eq!(
+                paths,
+                [
+                    "manifest/0123456789abcdef.json",
+                    "stats.json",
+                    "withdrawn.json"
+                ]
+            ),
+            Ok(_) => panic!("the journal is not a journal of a write"),
+            Err(error) => panic!("{error}"),
+        }
     }
 
     /// A missing configuration is never an empty deny list (R67): after the

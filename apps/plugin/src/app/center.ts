@@ -166,7 +166,7 @@ import type { Destination } from './destination.ts'
 import { readManifest } from '../publishing/manifest.ts'
 import { publishedPaths, StatsStopped, vaultStats } from './stats.ts'
 import type { StatsSource } from './stats.ts'
-import { statsText } from './stats-schema.ts'
+import { statsText, vaultStatsFrom } from './stats-schema.ts'
 
 // The controller of the publication center (issue 39, decision R67): what the
 // view starts, one activity at a time, in the background. It holds the last
@@ -287,11 +287,38 @@ export interface CenterHost {
     /**
      * The vault statistics (issue 58, slice A): their source in Obsidian, and
      * the write of `stats.json` into the folder of the plugin in the vault.
-     * Without it, there are no stats.
+     * `read` gives that file, or `undefined` when there is none: the next
+     * publication seals it into the content store (slice B, R166). Without
+     * it, there are no stats.
      */
     readonly stats?: {
         source(): StatsSource
         write(text: string): Promise<void>
+        read(): Promise<string | undefined>
+    }
+}
+
+/**
+ * The text of the stats file of the plugin that a publication seals into the
+ * content store (issue 58, slice B, R166): the file checked against the
+ * schema of the stats, in the form that the plugin writes. A file that is
+ * missing, cannot be read or breaks the schema gives `undefined`: the store
+ * keeps the stats that it has, the center says nothing, and the console gets
+ * one line (business rule 23). It never throws.
+ */
+async function statsToSeal(stats: NonNullable<CenterHost['stats']>): Promise<string | undefined> {
+    try {
+        const text = await stats.read()
+        if (text === undefined) {
+            console.warn('Vault Publish: no stats file to publish yet; the published stats stay')
+            return undefined
+        }
+        return statsText(vaultStatsFrom(JSON.parse(text) as unknown))
+    } catch (error) {
+        console.warn(
+            `Vault Publish: the stats file was not published, the published stats stay: ${error instanceof Error ? error.message : String(error)}`
+        )
+        return undefined
     }
 }
 
@@ -2139,8 +2166,12 @@ export class PublicationCenter {
     #plainDevice(): Device {
         const given = this.host.device()
         const seen = this.#seen
-        const device =
+        const seeing =
             seen === undefined ? given : { ...given, vault: seeingVault(given.vault, seen) }
+        const stats = this.host.stats
+        // The stats file of the plugin, which a publication seals (issue 58, R166).
+        const device: Device =
+            stats === undefined ? seeing : { ...seeing, stats: () => statsToSeal(stats) }
         const { lists } = device
         if (lists === undefined) {
             return device

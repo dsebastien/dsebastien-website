@@ -1617,3 +1617,119 @@ describe('a folder that is not the copy of the content store', () => {
         )
     }, 60_000)
 })
+
+// The vault statistics (issue 58, slice B, R166): the plugin gives the text
+// of `stats.json`, already checked against its schema, and a publication
+// writes it into its own sealed commit. Nothing else writes it: an unpublish
+// and a takedown keep the file as the store has it. The texts are invented:
+// the logic does not read them.
+describe('the vault statistics in a publication (issue 58, slice B)', () => {
+    const LATER = { ...RUN, time: '2031-04-02T08:00:00Z' }
+    const FIRST_STATS = '{\n  "generated_at": "2031-04-01 12:00:00"\n}\n'
+    const SECOND_STATS = '{\n  "generated_at": "2031-04-02 12:00:00"\n}\n'
+    const withStats = (device: Device, text: string | undefined): Device => ({
+        ...device,
+        stats: () => Promise.resolve(text)
+    })
+    const changedPaths = async (copy: string): Promise<string[]> =>
+        (await git('-C', copy, 'show', '--name-only', '--format=', 'HEAD')).split('\n')
+
+    test('a publication writes the stats into its commit, which the seal covers', async () => {
+        await using stores = await makeMemoryStores()
+        const setup = await setUp(stores)
+        const device = withStats(setup.device, FIRST_STATS)
+
+        await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:stats.json')).toBe(
+            FIRST_STATS.trimEnd()
+        )
+        expect(await changedPaths(setup.copy)).toContain('stats.json')
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+        // The next run trusts the state: the seal covers the file.
+        expect((await status(device)).new).not.toContain(NOTE)
+    }, 60_000)
+
+    test('the same stats change nothing in the next commit', async () => {
+        await using stores = await makeMemoryStores()
+        const setup = await setUp(stores)
+        const device = withStats(setup.device, FIRST_STATS)
+        await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+
+        await publish(device, (await plan(device, { include: [SECOND] })).id, LATER)
+
+        expect(await changedPaths(setup.copy)).not.toContain('stats.json')
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:stats.json')).toBe(
+            FIRST_STATS.trimEnd()
+        )
+    }, 60_000)
+
+    test('a publication with no stats to give keeps the stats of the store', async () => {
+        await using stores = await makeMemoryStores()
+        const setup = await setUp(stores)
+        const device = withStats(setup.device, FIRST_STATS)
+        await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+        const none = withStats(setup.device, undefined)
+
+        await publish(none, (await plan(none, { include: [SECOND] })).id, LATER)
+
+        expect(await changedPaths(setup.copy)).not.toContain('stats.json')
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:stats.json')).toBe(
+            FIRST_STATS.trimEnd()
+        )
+    }, 60_000)
+
+    test('a publication with nothing else to commit writes no stats', async () => {
+        await using stores = await makeMemoryStores()
+        const setup = await setUp(stores)
+        const device = withStats(setup.device, FIRST_STATS)
+        await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+        const head = await git('-C', setup.copy, 'rev-parse', 'HEAD')
+        const later = withStats(setup.device, SECOND_STATS)
+
+        await publish(later, (await plan(later, { include: [] })).id, LATER)
+
+        expect(await git('-C', setup.copy, 'rev-parse', 'HEAD')).toBe(head)
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+    }, 60_000)
+
+    test('an unpublish and a takedown never write the stats', async () => {
+        await using stores = await makeMemoryStores()
+        const setup = await setUp(stores)
+        const device = withStats(setup.device, FIRST_STATS)
+        await publish(device, (await plan(device, { include: [NOTE, SECOND] })).id, RUN)
+        const later = withStats(setup.device, SECOND_STATS)
+
+        await unpublish(later, [NOTE], LATER)
+        expect(await git('-C', setup.copy, 'show', 'HEAD:stats.json')).toBe(FIRST_STATS.trimEnd())
+        await takedown(later, [SECOND], LATER)
+
+        expect(await git('--git-dir', stores.contentStore, 'show', 'main:stats.json')).toBe(
+            FIRST_STATS.trimEnd()
+        )
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+    }, 60_000)
+
+    test('a publication that stops halfway names the stats in its journal, and the next run puts them back', async () => {
+        await using stores = await makeMemoryStores()
+        const setup = await setUp(stores)
+        const device = withStats(setup.device, FIRST_STATS)
+        await publish(device, (await plan(device, { include: [NOTE] })).id, RUN)
+        const later = withStats(setup.device, SECOND_STATS)
+        const planned = await plan(later, { include: [SECOND] })
+        const stopped = crashingStore(later.store, setup.copy, 'write')
+        void publish({ ...later, store: stopped.store }, planned.id, LATER)
+        await stopped.reached
+        const journal = join(setup.copy, '.git', 'vault-publish', 'journal.json')
+        expect(JSON.parse(await Bun.file(journal).text())).toMatchObject({
+            paths: expect.arrayContaining(['stats.json']) as unknown
+        })
+        expect(await Bun.file(join(setup.copy, 'stats.json')).text()).toBe(SECOND_STATS)
+        expect(await unlock(setup.device)).toBe(true)
+
+        await plan(setup.device, { include: [SECOND] })
+
+        expect(await Bun.file(join(setup.copy, 'stats.json')).text()).toBe(FIRST_STATS)
+        expect(await git('-C', setup.copy, 'status', '--porcelain')).toBe('')
+    }, 60_000)
+})

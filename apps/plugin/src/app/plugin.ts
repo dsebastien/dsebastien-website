@@ -314,16 +314,17 @@ export class VaultPublishPlugin extends Plugin {
             },
             record: () => deployFiles(loadSettings(this.app).contentStore),
             // The vault statistics (issue 58): `stats.json` in the folder of
-            // the plugin, never a note of the vault and never the content store.
+            // the plugin, never a note of the vault. Only the next
+            // publication seals it into the content store (slice B, R166).
             stats: {
                 source: () => this.#statsSource(),
-                write: (text) =>
-                    this.app.vault.adapter.write(
-                        normalizePath(
-                            `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${STATS_FILE}`
-                        ),
-                        text
-                    )
+                write: (text) => this.app.vault.adapter.write(this.#statsPath(), text),
+                read: async () => {
+                    const path = this.#statsPath()
+                    return (await this.app.vault.adapter.exists(path))
+                        ? await this.app.vault.adapter.read(path)
+                        : undefined
+                }
             },
             now: () => new Date(),
             deviceName: hostname().replace(/\s+/gu, ' ').trim() || 'unnamed device',
@@ -898,6 +899,13 @@ export class VaultPublishPlugin extends Plugin {
      * folder of the vault, the hidden folders through the adapter, and the
      * folder of the templates of Templater.
      */
+    /** The path of `stats.json` in the folder of the plugin (issue 58). */
+    #statsPath(): string {
+        return normalizePath(
+            `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${STATS_FILE}`
+        )
+    }
+
     #statsSource(): StatsSource {
         const { vault, metadataCache } = this.app
         const plugins = (this.app as unknown as PluginHost).plugins.plugins

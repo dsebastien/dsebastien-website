@@ -990,3 +990,58 @@ describe('parity of a publication that stops halfway', () => {
         expect(Object.keys(neverStopped.storage)).toEqual([IMAGE_KEY])
     }, 120_000)
 })
+
+// The vault statistics (issue 58, slice B, R166): only a publication of the
+// plugin writes `stats.json` into the content store. The command line
+// program never writes it, never removes it and never reads it, but it reads
+// the run journal of the plugin, so it puts the file back after a stopped
+// run, and its own commits keep the file as it is.
+describe('the vault statistics of the plugin and the command line program', () => {
+    const FIRST = ['Welcome.md', '10 Garden/Bean trellis.md']
+    const SECOND = ['10 Garden/Frost dates explained.md', '10 Garden/Garden plan.md']
+    const SEALED = '{\n  "generated_at": "2031-04-01 12:00:00"\n}\n'
+    const NEWER = '{\n  "generated_at": "2031-04-02 12:00:00"\n}\n'
+
+    function committed(copy: string): string {
+        const shown = Bun.spawnSync(['git', '-C', copy, 'show', 'HEAD:stats.json'])
+        return new TextDecoder().decode(shown.stdout)
+    }
+
+    test('the program puts back the stats of a stopped publication of the plugin, and keeps them through its own runs', async () => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        const device = nodeDevice({
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            vault,
+            contentStore: copy,
+            attachmentStorage: storageOf(copy)
+        })
+        const run = { time: TIME, device: DEVICE, face: 'plugin' } as const
+        const sealing = { ...device, stats: () => Promise.resolve(SEALED) }
+        await publish(sealing, (await plan(sealing, { include: FIRST })).id, run)
+        expect(committed(copy)).toBe(SEALED)
+        // A later publication of the plugin stops after its writes, before its commit.
+        const newer = { ...device, stats: () => Promise.resolve(NEWER) }
+        const planned = await plan(newer, { include: SECOND })
+        const stopped = crashingStore(newer.store, copy, 'write')
+        void publish({ ...newer, store: stopped.store }, planned.id, {
+            ...run,
+            time: '2031-04-02T09:00:00Z'
+        })
+        await stopped.reached
+        expect(await Bun.file(join(copy, 'stats.json')).text()).toBe(NEWER)
+        await runRustProgram(rustProgram(), ['unlock', '--content-store', copy])
+        const program = rustTool(vault, copy)
+
+        await program.publish({ include: SECOND }, '2031-04-02T10:00:00Z')
+
+        expect(await Bun.file(join(copy, 'stats.json')).text()).toBe(SEALED)
+        expect(committed(copy)).toBe(SEALED)
+        await program.unpublish([SECOND[0] ?? ''], '2031-04-02T11:00:00Z')
+        await program.takedown([FIRST[0] ?? ''], '2031-04-02T12:00:00Z')
+        expect(committed(copy)).toBe(SEALED)
+        const status = Bun.spawnSync(['git', '-C', copy, 'status', '--porcelain'])
+        expect(new TextDecoder().decode(status.stdout)).toBe('')
+    }, 120_000)
+})
