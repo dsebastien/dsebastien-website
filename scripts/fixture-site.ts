@@ -13,7 +13,14 @@ import {
     testSealKey
 } from '@dsebastien-website/testing'
 import { fileNoteTypes, nodeDevice } from '../apps/plugin/src/publishing/node/device.ts'
-import { plan, publish, status, takedown, unpublish } from '../apps/plugin/src/publishing/tool.ts'
+import {
+    plan,
+    publish,
+    status,
+    STORE_STATS_FILE,
+    takedown,
+    unpublish
+} from '../apps/plugin/src/publishing/tool.ts'
 import type { Subprocess } from 'bun'
 import { startServer, type Server } from '../apps/site/server/serve.ts'
 import { writeReleaseVariants } from '../apps/site/worker/image-variants.ts'
@@ -64,6 +71,11 @@ export interface FixtureSiteOptions {
     buildLog?: boolean
     /** Stops the site at any step, also during the publication or the build. */
     signal?: AbortSignal
+    /**
+     * The text of the stats file of the content store (issue 58): the site
+     * then has the stats page and its link in the footer. None by default.
+     */
+    stats?: string
 }
 
 export interface FixtureSite {
@@ -169,6 +181,10 @@ export async function startFixtureSite(options: FixtureSiteOptions): Promise<Fix
         console.error(
             `Took down ${TAKEN_DOWN_NOTE}, and ${String(takenDown.attachmentsDeleted.length)} file(s) of the attachment storage.`
         )
+
+        if (options.stats !== undefined) {
+            await writeFile(join(contentStore, STORE_STATS_FILE), options.stats)
+        }
 
         // The output of the build shows its warnings, as a build of real notes
         // gives them after a takedown or an unpublish (R65). The notes are

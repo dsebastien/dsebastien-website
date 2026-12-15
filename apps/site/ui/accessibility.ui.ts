@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import { unexpectedViolations } from './known-violations.ts'
-import { MODES, PAGE_TYPES, openPage } from './pages.ts'
+import { FIXED_TIME, MODES, PAGE_TYPES, openPage, settle } from './pages.ts'
 
 // The accessibility scan of the UI tests (issue 92): axe on each page type in
 // both modes, in Chromium, WebKit and Firefox, at the phone and the desktop
@@ -19,4 +19,21 @@ for (const mode of MODES) {
             expect(unexpectedViolations(type, results.violations)).toEqual([])
         })
     }
+}
+
+// Issue 58 (slice C): the stats page of the site of the suite, which has a stats file.
+for (const mode of MODES) {
+    test(`the stats page in the ${mode} mode has no violation of level A and AA`, async ({
+        page
+    }) => {
+        await page.clock.setFixedTime(FIXED_TIME)
+        await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
+        expect((await page.goto('/-/stats', { waitUntil: 'load' }))?.status()).toBe(200)
+        await settle(page)
+        // Every data table opens, so its text is scanned too.
+        for (const summary of await page.locator('main details > summary').all())
+            await summary.click()
+        const results = await new AxeBuilder({ page }).withTags(TAGS).analyze()
+        expect(unexpectedViolations('stats', results.violations)).toEqual([])
+    })
 }

@@ -1322,6 +1322,8 @@ test.describe('the footer (issue 201)', () => {
         ['Tags', '/-/tags'],
         ['Note types', '/-/types'],
         ['Folders', '/-/folders'],
+        // The site of the suite has stats (issue 58).
+        ['Statistics', '/-/stats'],
         ['For AI agents', '/llms.txt']
     ] as const
     /** The store: its links send `cta_clicked` with the position `footer` (business rule 9). */
@@ -1486,6 +1488,42 @@ test.describe('the keyboard', () => {
                 await links.nth(index).evaluate((element) => getComputedStyle(element).outlineStyle)
             ).not.toBe('none')
         }
+    })
+})
+
+// Issue 58 (slice C): the stats page of the site of the suite, from its stats file.
+test.describe('the stats page (issue 58)', () => {
+    test('shows the figures and the charts within the screen, each chart with its text alternative', async ({
+        page
+    }, info) => {
+        await page.clock.setFixedTime(FIXED_TIME)
+        const answer = await page.goto('/-/stats', { waitUntil: 'load' })
+        expect(answer?.status()).toBe(200)
+        await settle(page)
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Statistics of the notes')
+        await expect(page.locator('[data-stats-headline] dd').first()).toHaveText('640')
+        // The charts are images of the build, each with a name, and no chart script.
+        const charts = page.locator('main svg[role="img"]')
+        expect(await charts.count()).toBeGreaterThan(3)
+        for (const chart of await charts.all()) {
+            expect((await chart.getAttribute('aria-label'))?.length ?? 0).toBeGreaterThan(20)
+        }
+        // The data of the breadcrumb is the only script element of the text.
+        expect(await page.locator('main script:not([type="application/ld+json"])').count()).toBe(0)
+        // A chart over time has its numbers in a table too.
+        for (const key of ['cumulative', 'published', 'activity', 'commits']) {
+            await expect(page.locator(`[data-stats-chart="${key}"] table`)).toHaveCount(1)
+        }
+        // A phone shows the heat map of half a year, a wider screen the one of a year.
+        const heatMaps = page.locator('[data-stats-chart="activity"] svg[role="img"]')
+        const shown = await heatMaps.evaluateAll((maps) =>
+            maps
+                .filter((map) => map.getBoundingClientRect().width > 0)
+                .map((map) => map.getAttribute('aria-label'))
+        )
+        expect(shown).toHaveLength(1)
+        expect(shown[0]).toContain(info.project.name.endsWith('-phone') ? '6 months' : '12 months')
+        expect(await outsideTheScreen(page)).toEqual([])
     })
 })
 
