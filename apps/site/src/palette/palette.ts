@@ -313,12 +313,17 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     let activeKey: string | undefined
     /** True when the reader moved the selection: it stays on its row as the answers come. */
     let chosen = false
-    /** True while a press on a row waits for its click: the answers wait too (issue 257). */
-    let pressed = false
-    /** True when an answer came during a press, and is drawn at its end. */
-    let waiting = false
-    /** The end of a press whose click did not come after its release. */
-    let noClick: unknown
+    /** The last busy state of the full text that the session gave: the list shows it when it draws. */
+    let busy: boolean | undefined
+    /** A press on a row that waits for its click: the answers wait too (issue 257). */
+    const hold: {
+        /** True from the press to its click, or to its end with no click. */
+        pressed: boolean
+        /** True when an answer came during the press: it is drawn at the end. */
+        waiting: boolean
+        /** The end of a press whose click did not come after its release. */
+        clickWait: unknown
+    } = { pressed: false, waiting: false, clickWait: undefined }
 
     const query = (): string => input.value.trim()
     const commandsOnly = (): boolean => query().startsWith(COMMANDS_PREFIX)
@@ -419,8 +424,13 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         chosen.scrollIntoView({ block: 'nearest' })
     }
 
+    const showBusy = (): void => {
+        if (busy !== undefined) list.setAttribute('aria-busy', String(busy))
+    }
+
     const draw = (): void => {
-        waiting = false
+        hold.waiting = false
+        showBusy()
         rows = rowsNow()
         const groups: HTMLElement[] = []
         let current: { name: Group; box: HTMLElement } | undefined
@@ -465,8 +475,8 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
      * list replaced between the press and the release would lose the click.
      */
     const render = (): void => {
-        if (pressed) {
-            waiting = true
+        if (hold.pressed) {
+            hold.waiting = true
             return
         }
         draw()
@@ -474,16 +484,16 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
 
     /** The end of a press: the answer that waited is drawn. */
     const release = (): void => {
-        timer.clear(noClick)
-        if (!pressed) return
-        pressed = false
-        if (waiting) draw()
+        timer.clear(hold.clickWait)
+        if (!hold.pressed) return
+        hold.pressed = false
+        if (hold.waiting) draw()
     }
 
     /** A press that a key of the field or the closing ends: the next drawing ends it. */
     const forget = (): void => {
-        timer.clear(noClick)
-        pressed = false
+        timer.clear(hold.clickWait)
+        hold.pressed = false
     }
 
     const view: SearchView = {
@@ -499,8 +509,11 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
             hits = []
             render()
         },
+        // The busy state waits with the list: the live region speaks them together.
         textPending(pending) {
-            list.setAttribute('aria-busy', String(pending))
+            busy = pending
+            if (hold.pressed) hold.waiting = true
+            else showBusy()
         },
         // The palette has no "More results": the session gives it no shorter announcement.
         say(message) {
@@ -553,23 +566,44 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
         if (option === null || option === undefined || event.button !== 0 || !event.isPrimary) {
             return
         }
-        timer.clear(noClick)
-        pressed = true
+        timer.clear(hold.clickWait)
+        hold.pressed = true
     })
     // The click of a tap comes after the release: the answers wait for it a little longer.
     list.addEventListener('pointerup', () => {
-        if (!pressed) return
-        timer.clear(noClick)
-        noClick = timer.set(release, CLICK_WAIT)
+        if (!hold.pressed) return
+        timer.clear(hold.clickWait)
+        hold.clickWait = timer.set(release, CLICK_WAIT)
     })
     list.addEventListener('pointercancel', release)
     list.addEventListener('contextmenu', release)
     // A pointer that leaves the list with its button held ends the press. Not a
     // leave event: a finger that lifts leaves the list before its click, and a
     // phone has no hover listener (the mobile rules). A held finger stays on its row.
+    // A mouse that moves with no button held lost its release (out of the window).
     dialog.addEventListener('pointermove', (event) => {
-        if (pressed && event.buttons !== 0 && !list.contains(elementOf(event.target))) release()
+        if (!hold.pressed) return
+        const left = event.buttons !== 0 && !list.contains(elementOf(event.target))
+        if (left || (event.pointerType === 'mouse' && event.buttons === 0)) release()
     })
+    // A release that the page never gets: the window loses the focus, or the page is hidden.
+    // These listeners live while the palette is open.
+    let listening = false
+    const hidden = (): void => {
+        if (document.visibilityState === 'hidden') release()
+    }
+    const listen = (on: boolean): void => {
+        if (listening === on) return
+        listening = on
+        const page = document.defaultView
+        if (on) {
+            page?.addEventListener('blur', release)
+            document.addEventListener('visibilitychange', hidden)
+        } else {
+            page?.removeEventListener('blur', release)
+            document.removeEventListener('visibilitychange', hidden)
+        }
+    }
     list.addEventListener('click', (event) => {
         const option = elementOf(event.target)?.closest('[role="option"]')
         const row = rows[Number(option?.getAttribute('data-index') ?? -1)]
@@ -637,6 +671,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
     const ended = (): void => {
         if (dialog.open) return
         forget()
+        listen(false)
         document.documentElement.classList.remove('palette-open')
         if (opener?.isConnected === true) {
             opener.focus()
@@ -657,6 +692,7 @@ export function createPalette(document: Document, options: PaletteOptions = {}):
                 input.value = typed
                 document.documentElement.classList.add('palette-open')
                 dialog.showModal()
+                listen(true)
                 changed()
             }
             input.focus()

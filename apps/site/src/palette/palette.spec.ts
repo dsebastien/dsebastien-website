@@ -56,19 +56,23 @@ const search: Search = {
         )
 }
 
-/** A clock that runs its callbacks when the test says. */
+/** A clock that runs its callbacks when the test says; a cleared callback never runs. */
 function manualTimer(): Timer & { run(): void } {
-    let waiting: (() => void)[] = []
+    let waiting = new Map<number, () => void>()
+    let last = 0
     return {
         set: (callback) => {
-            waiting.push(callback)
-            return waiting.length
+            last += 1
+            waiting.set(last, callback)
+            return last
         },
-        clear: () => undefined,
+        clear: (handle) => {
+            if (typeof handle === 'number') waiting.delete(handle)
+        },
         run: () => {
             const now = waiting
-            waiting = []
-            for (const callback of now) callback()
+            waiting = new Map()
+            for (const callback of now.values()) callback()
         }
     }
 }
@@ -520,6 +524,21 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
                 pointer(list(), 'pointerup', 'touch', 0)
                 expect(shown()).toEqual(BEFORE)
                 timer.run()
+            },
+            // A release that the page never got (out of the window, a dialog of the system).
+            'the mouse moves with no button held': () => {
+                pointer(field(), 'pointermove', 'mouse', 0)
+            },
+            'the window loses the focus': () => {
+                window.dispatchEvent(new window.Event('blur'))
+            },
+            'the page is hidden': () => {
+                Object.defineProperty(document, 'visibilityState', {
+                    value: 'hidden',
+                    configurable: true
+                })
+                document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event)
+                Reflect.deleteProperty(document, 'visibilityState')
             }
         }
         for (const [name, end] of Object.entries(ends)) {
@@ -532,6 +551,68 @@ describe('a press on a row while the full text arrives (issue 257)', () => {
             expect(shown(), name).toEqual(AFTER)
             expect(done, name).toEqual([])
         }
+    })
+
+    test('a second press soon after a tap with no click holds again: the wait of the first one ends nothing', async () => {
+        palette.open(null, '')
+        await type('com')
+        press(1, 'touch')
+        pointer(list(), 'pointerup', 'touch', 0)
+        const row = press(1, 'touch')
+        await fullText()
+        expect(row.isConnected).toBe(true)
+        expect(shown()).toEqual(BEFORE)
+        release(row, 1, 'touch')
+        await settle()
+        expect(done).toEqual(['go /10+Garden/Compost+tea'])
+    })
+
+    test('a moving finger and a move of the mouse with its button held keep the hold', async () => {
+        palette.open(null, '')
+        await type('com')
+        press(1, 'touch')
+        await fullText()
+        pointer(options()[0] ?? list(), 'pointermove', 'touch', 1)
+        pointer(field(), 'pointermove', 'touch', 0)
+        expect(shown()).toEqual(BEFORE)
+    })
+
+    test('the busy state and the count wait with the list, as the live region speaks them', async () => {
+        palette.open(null, '')
+        await type('com')
+        const busy = (): string | null => list().getAttribute('aria-busy')
+        const before = status()
+        expect(busy()).toBe('true')
+        const row = press(1)
+        await fullText()
+        expect(busy()).toBe('true')
+        expect(status()).toBe(before)
+        release(row, 1)
+        expect(busy()).toBe('false')
+        expect(status()).toBe('2 titles, 1 note with these words in the text')
+    })
+
+    test('the listeners of the window and the page go with the closing', () => {
+        const added: string[] = []
+        const removed: string[] = []
+        for (const target of [window, document] as unknown as EventTarget[]) {
+            const add = target.addEventListener.bind(target)
+            const remove = target.removeEventListener.bind(target)
+            target.addEventListener = (type, ...rest) => {
+                added.push(type)
+                add(type, ...rest)
+            }
+            target.removeEventListener = (type, ...rest) => {
+                removed.push(type)
+                remove(type, ...rest)
+            }
+        }
+        palette.open(null, '')
+        expect(added).toContain('blur')
+        expect(added).toContain('visibilitychange')
+        palette.close()
+        dialog().dispatchEvent(new window.Event('close') as unknown as Event)
+        expect(removed.toSorted()).toEqual(added.toSorted())
     })
 
     test('the keys work during a press: the arrows move on the shown rows, and a key of the field draws at once', async () => {

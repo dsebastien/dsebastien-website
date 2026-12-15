@@ -507,18 +507,40 @@ test.describe('a press on a row of the palette while the full text arrives', () 
      * reader mode (its keyword) shows under the titles and the notes of the full
      * text. The files of the full-text index wait until `answer()`, so the full
      * text comes during the press; the titles are drawn before it starts.
+     * `answer()` lets the files go and ends when they all came: the page shows
+     * nothing of an answer that waits for a press, so the test watches the files.
      */
     async function heldPalette(
         page: Page
-    ): Promise<{ row: Locator; list: Locator; answer: () => void }> {
-        let answer = (): void => undefined
+    ): Promise<{ row: Locator; list: Locator; answer: () => Promise<void> }> {
+        let open = (): void => undefined
         const held = new Promise<void>((resolve) => {
-            answer = resolve
+            open = resolve
         })
-        await page.route('**/-/search/pagefind/**', async (route) => {
+        const FULL_TEXT_FILES = '/-/search/pagefind/'
+        let loading = 0
+        let asked = 0
+        let changed = Date.now()
+        const count = (step: number) => (request: { url(): string }) => {
+            if (!request.url().includes(FULL_TEXT_FILES)) return
+            loading += step
+            if (step > 0) asked += 1
+            changed = Date.now()
+        }
+        page.on('request', count(1))
+        page.on('requestfinished', count(-1))
+        page.on('requestfailed', count(-1))
+        await page.route(`**${FULL_TEXT_FILES}**`, async (route) => {
             await held
             await route.continue()
         })
+        const answer = async (): Promise<void> => {
+            open()
+            // No file of the full text in flight, and none asked for in half a second.
+            await expect
+                .poll(() => loading === 0 && Date.now() - changed >= 500, { intervals: [100] })
+                .toBe(true)
+        }
         await openPage(page, 'short', 'dark')
         await page.locator('[data-note-title]').click()
         await page.keyboard.press('/')
@@ -533,6 +555,8 @@ test.describe('a press on a row of the palette while the full text arrives', () 
         const row = page.getByRole('option', { name: /Turn on the reader mode/u })
         await expect(row).toBeVisible()
         await expect(list).toHaveAttribute('aria-busy', 'true')
+        // The pause of the full text is over: its first file waits.
+        await expect.poll(() => asked).toBeGreaterThan(0)
         return { row, list, answer }
     }
 
@@ -580,8 +604,9 @@ test.describe('a press on a row of the palette while the full text arrives', () 
         } else {
             finger = await holdFinger(page, row)
         }
-        answer()
-        await expect(list).toHaveAttribute('aria-busy', 'false')
+        await answer()
+        // The list, its busy state and its count wait for the click.
+        await expect(list).toHaveAttribute('aria-busy', 'true')
         expect(await inPlace()).toBe(true)
         expect(await row.boundingBox()).toEqual(box)
         if (finger === undefined) await page.mouse.up()
@@ -598,8 +623,8 @@ test.describe('a press on a row of the palette while the full text arrives', () 
             // The pointer leaves the list with the button held, to the field.
             await row.hover()
             await page.mouse.down()
-            answer()
-            await expect(list).toHaveAttribute('aria-busy', 'false')
+            await answer()
+            await expect(list).toHaveAttribute('aria-busy', 'true')
             expect(await inPlace()).toBe(true)
             await page.locator('dialog [role="combobox"]').hover()
             await expect.poll(inPlace).toBe(false)
@@ -607,12 +632,13 @@ test.describe('a press on a row of the palette while the full text arrives', () 
         } else {
             // The browser cancels the press of the finger (a scroll takes it).
             const finger = await holdFinger(page, row)
-            answer()
-            await expect(list).toHaveAttribute('aria-busy', 'false')
+            await answer()
+            await expect(list).toHaveAttribute('aria-busy', 'true')
             expect(await inPlace()).toBe(true)
             await finger.cancel()
             await expect.poll(inPlace).toBe(false)
         }
+        await expect(list).toHaveAttribute('aria-busy', 'false')
         await expect(page.locator('html')).not.toHaveAttribute('data-reader', 'on')
         await expect(page.locator('dialog.palette')).toHaveAttribute('open', '')
     })
