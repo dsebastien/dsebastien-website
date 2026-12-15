@@ -17,7 +17,7 @@
         "@coderline/alphatab": "1.9.0",
         "@dsebastien-website/deploy-progress": "workspace:*",
         "@dsebastien-website/resolver": "workspace:*",
-        "@dsebastien/music-notation": "0.26.0",
+        "@dsebastien/music-notation": "0.26.1",
         "@dsebastien/music-notation-sounds": "0.1.1",
         "@fontsource-variable/noto-sans": "5.3.0",
         "@quartz-community/remark-obsidian": "2.2.1",
