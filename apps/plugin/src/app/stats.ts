@@ -217,6 +217,11 @@ function statusOf(answer: unknown): StatusDefinition | undefined {
         return undefined
     }
     const data = answer['data']
+    // A type with no status definition: `{"success": true, "data": null}`, as
+    // the template read it (`status?.success ? status.data : null`).
+    if (data === null || data === undefined) {
+        return undefined
+    }
     if (!isRecord(data) || typeof data['property'] !== 'string' || !Array.isArray(data['values'])) {
         throw new Error('the Obsidian Starter Kit plugin gave a status that the stats cannot read')
     }

@@ -637,6 +637,34 @@ async function failureOf(computation: Promise<unknown>): Promise<() => never> {
 }
 
 describe('the vault statistics are all or nothing (rule 23)', () => {
+    // The answer of the Starter Kit for a note type with a status but no
+    // status definition, as a real vault gives it: the template read it as no
+    // status.
+    test('a status answer with no data is no status of the type', async () => {
+        const answer = JSON.parse('{"success":true,"data":null}') as unknown
+        const vault: FakeVault = { ...GARDEN, statuses: { seeds: answer } }
+
+        const stats = await vaultStats(sourceOf(vault), site(PUBLISHED))
+
+        expect(stats.overall.note_types['seed_packets']).toEqual({
+            count: 2,
+            formatted_name: 'Seed Packets',
+            words: 10,
+            average_words: 5,
+            average_internal_links: '1.0',
+            created_by_year: { '2030': 1, '2031': 1 }
+        })
+    })
+
+    test('a status whose data has another shape gives no stats', async () => {
+        const answer = { success: true, data: { property: 7, values: [] } }
+        const vault: FakeVault = { ...GARDEN, statuses: { seeds: answer } }
+
+        expect(await failureOf(vaultStats(sourceOf(vault), site(PUBLISHED)))).toThrow(
+            /gave a status that the stats cannot read/u
+        )
+    })
+
     test('without the note types of the Starter Kit, there are no stats', async () => {
         const vault: FakeVault = { ...GARDEN, types: { success: false, error: 'not ready' } }
 
