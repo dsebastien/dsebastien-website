@@ -10,10 +10,15 @@
 
 mod support;
 
+use std::any::Any;
 use std::fs;
 use std::io::Write;
+use std::num::NonZeroUsize;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use serde_json::{Value, json};
 
@@ -834,6 +839,57 @@ fn run_step(setup: &Setup, step: &Value, label: &str, plans: &mut Plans) {
     }
 }
 
+/// The message of a panic: the text of an `assert!` or an `expect`.
+fn panic_text(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
+        .unwrap_or_else(|| "a panic with no text".to_owned())
+}
+
+/// Runs every step of one scenario on its own setup: its own vault, content
+/// store, copy, attachment storage and files of answers, in a folder of its
+/// own. The result is the kinds of its steps. A step that fails ends the
+/// scenario, and the error names the scenario and the step.
+fn run_scenario(scenario: &Value) -> Result<Vec<String>, String> {
+    let name = scenario["name"].as_str().expect("a scenario has a name");
+    let steps = scenario["steps"].as_array().expect("a scenario has steps");
+    let mut label = format!("{name}, setup");
+    let run = panic::catch_unwind(AssertUnwindSafe(|| {
+        let setup = Setup::scenario(scenario);
+        let mut plans = Plans::default();
+        for (index, step) in steps.iter().enumerate() {
+            let why = step["why"].as_str().expect("a step says why");
+            label = format!("{name}, step {}: {why}", index + 1);
+            run_step(&setup, step, &label, &mut plans);
+        }
+    }));
+    match run {
+        Ok(()) => Ok(steps
+            .iter()
+            .map(|step| step["do"].as_str().unwrap_or_default().to_owned())
+            .collect()),
+        Err(payload) => {
+            // Most assertions of a step already name it.
+            let text = panic_text(payload.as_ref());
+            Err(if text.contains(&label) {
+                text
+            } else {
+                format!("{label}: {text}")
+            })
+        }
+    }
+}
+
+/// The scenarios run on parallel threads, one per core (issue 232): each one
+/// has its own setup, and the program and git get every setting by their
+/// arguments and their own environment, so no scenario sees the files of
+/// another. Every failure is reported, in the order of the file.
 #[test]
 fn every_step_of_the_shared_scenarios_gives_what_the_file_states() {
     let file: Value = serde_json::from_str(SCENARIOS).expect("the scenarios file is JSON");
@@ -841,24 +897,49 @@ fn every_step_of_the_shared_scenarios_gives_what_the_file_states() {
         .as_array()
         .expect("the file has scenarios");
     assert!(scenarios.len() >= 3);
-    let mut kinds = Vec::new();
+    let threads = thread::available_parallelism()
+        .map_or(1, NonZeroUsize::get)
+        .min(scenarios.len());
+    let next = AtomicUsize::new(0);
 
-    for scenario in scenarios {
-        let name = scenario["name"].as_str().expect("a scenario has a name");
-        let setup = Setup::scenario(scenario);
-        let steps = scenario["steps"].as_array().expect("a scenario has steps");
-        let mut plans = Plans::default();
-        for (index, step) in steps.iter().enumerate() {
-            let why = step["why"].as_str().expect("a step says why");
-            run_step(
-                &setup,
-                step,
-                &format!("{name}, step {}: {why}", index + 1),
-                &mut plans,
-            );
-            kinds.push(step["do"].as_str().unwrap_or_default().to_owned());
+    let mut results: Vec<(usize, Result<Vec<String>, String>)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(scenario) = scenarios.get(index) else {
+                            return done;
+                        };
+                        done.push((index, run_scenario(scenario)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a thread of scenarios ends"))
+            .collect()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    assert_eq!(results.len(), scenarios.len(), "every scenario ran");
+
+    let mut kinds = Vec::new();
+    let mut failures = Vec::new();
+    for (_, result) in results {
+        match result {
+            Ok(done) => kinds.extend(done),
+            Err(failure) => failures.push(failure),
         }
     }
+    assert!(
+        failures.is_empty(),
+        "{} of {} scenarios failed:\n\n{}",
+        failures.len(),
+        scenarios.len(),
+        failures.join("\n\n")
+    );
 
     kinds.sort();
     kinds.dedup();
