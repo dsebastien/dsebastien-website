@@ -131,7 +131,7 @@ describe('the files of a run', () => {
             workers: [],
             serial: [queueGit]
         })
-        expect(planRun(run(['apps/plugin']), files, new Map()).serial).toEqual([queueGit])
+        expect(planRun(run(['apps/plugin']), files, new Map()).serial).toContain(queueGit)
     })
 
     test('a path that selects no file fails the run', () => {

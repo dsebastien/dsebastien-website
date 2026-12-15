@@ -38,6 +38,8 @@ export const LOCAL_DURATIONS = '.cache/test-durations.json'
  * remove the generated files.
  */
 export const SERIAL: Readonly<Record<string, string>> = {
+    'apps/plugin/src/app/deploy.spec.ts':
+        'its deploy runs below the normal priority under a time limit of 300 ms, and next to busy workers it started its program after the limit (issue 256)',
     'apps/plugin/src/publishing/queue-git.spec.ts':
         'it runs real git processes under the default time limit of a test, and next to the browser specs they passed 5 s (CI of 2026-12-14)'
 }

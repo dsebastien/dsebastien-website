@@ -146,12 +146,20 @@ async function waitingChild(folder: string): Promise<{ file: string; pids: strin
     return { file, pids }
 }
 
-async function grandchildOf(pids: string): Promise<number> {
+/** The process id of the grandchild; an error when the deploy ended before it wrote it. */
+async function grandchildOf(pids: string, running: Promise<unknown>): Promise<number> {
+    const run = { ended: false }
+    const end = (): void => {
+        run.ended = true
+    }
+    void running.then(end, end)
     for (;;) {
+        const over = run.ended
         const text = await readFile(pids, 'utf8').catch(() => '')
         if (text !== '') {
             return Number(text)
         }
+        if (over) throw new Error('the deploy ended before it started its program')
         await Bun.sleep(10)
     }
 }
@@ -161,13 +169,16 @@ describe.skipIf(process.platform === 'win32')('the stop of the deploy (issue 32)
         await using stores = await makeTestStores()
         const { file, pids } = await waitingChild(stores.root)
 
+        // The limit counts from the start of the child, which runs below the
+        // normal priority: next to busy workers it can start its program after
+        // the limit (issue 256), so this file is in SERIAL of `scripts/test.ts`.
         const running = childProcess({ minuteMs: 300, graceMs: 200 }).run({
             program: process.execPath,
             args: [file, pids],
             folder: stores.root,
             timeoutMinutes: 1
         })
-        const grandchild = await grandchildOf(pids)
+        const grandchild = await grandchildOf(pids, running)
         const run = await running
         await Bun.sleep(100)
 
@@ -190,7 +201,7 @@ describe.skipIf(process.platform === 'win32')('the stop of the deploy (issue 32)
             },
             stop.signal
         )
-        const grandchild = await grandchildOf(pids)
+        const grandchild = await grandchildOf(pids, running)
         stop.abort()
         const run = await running
         await Bun.sleep(100)
