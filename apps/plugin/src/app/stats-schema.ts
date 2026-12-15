@@ -388,8 +388,10 @@ function check(value: unknown, shape: Shape, at: string, problems: string[]): vo
                 problems.push(`${at === '' ? 'the stats' : at} is not an object`)
                 return
             }
+            // Own fields only: `in` finds the names of Object.prototype too
+            // (`constructor`, `__proto__`), which would leave the vault unseen.
             for (const [key, field] of Object.entries(shape.fields)) {
-                if (!(key in value)) {
+                if (!Object.hasOwn(value, key)) {
                     if (shape.optional?.includes(key) !== true) {
                         problems.push(`${placeOf(at, key)} is missing`)
                     }
@@ -398,7 +400,7 @@ function check(value: unknown, shape: Shape, at: string, problems: string[]): vo
                 check(value[key], field, placeOf(at, key), problems)
             }
             for (const key of Object.keys(value)) {
-                if (!(key in shape.fields)) {
+                if (!Object.hasOwn(shape.fields, key)) {
                     problems.push(`${placeOf(at, key)} is not a field of the stats`)
                 }
             }

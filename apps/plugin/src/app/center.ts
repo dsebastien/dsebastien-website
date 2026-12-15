@@ -166,7 +166,7 @@ import type { Destination } from './destination.ts'
 import { readManifest } from '../publishing/manifest.ts'
 import { publishedPaths, StatsStopped, vaultStats } from './stats.ts'
 import type { StatsSource } from './stats.ts'
-import { statsText, vaultStatsFrom } from './stats-schema.ts'
+import { StatsBroken, statsText, vaultStatsFrom } from './stats-schema.ts'
 
 // The controller of the publication center (issue 39, decision R67): what the
 // view starts, one activity at a time, in the background. It holds the last
@@ -298,26 +298,50 @@ export interface CenterHost {
     }
 }
 
+/** The largest stats file that a publication reads as JSON (issue 58): a larger one is not sealed. */
+export const MOST_STATS_BYTES = 1024 * 1024
+
+/** The problems of a broken stats file that its console line names: the others are counted. */
+const MOST_STATS_PROBLEMS = 5
+
 /**
  * The text of the stats file of the plugin that a publication seals into the
  * content store (issue 58, slice B, R166): the file checked against the
  * schema of the stats, in the form that the plugin writes. A file that is
- * missing, cannot be read or breaks the schema gives `undefined`: the store
- * keeps the stats that it has, the center says nothing, and the console gets
- * one line (business rule 23). It never throws.
+ * missing, cannot be read, is over `MOST_STATS_BYTES` or breaks the schema
+ * gives `undefined`: the store keeps the stats that it has, the center says
+ * nothing, and the console gets one line (business rule 23). It never throws.
  */
 async function statsToSeal(stats: NonNullable<CenterHost['stats']>): Promise<string | undefined> {
+    const skip = (why: string): void => {
+        console.warn(
+            `Vault Publish: the stats file was not published, the published stats stay: ${why}`
+        )
+    }
     try {
         const text = await stats.read()
         if (text === undefined) {
             console.warn('Vault Publish: no stats file to publish yet; the published stats stay')
             return undefined
         }
+        // Each UTF-16 unit is one byte at least: a long text is too large without an encoding.
+        const bytes =
+            text.length > MOST_STATS_BYTES ? text.length : new TextEncoder().encode(text).length
+        if (bytes > MOST_STATS_BYTES) {
+            skip(`it is over 1 MB (${String(bytes)} bytes or more)`)
+            return undefined
+        }
         return statsText(vaultStatsFrom(JSON.parse(text) as unknown))
     } catch (error) {
-        console.warn(
-            `Vault Publish: the stats file was not published, the published stats stay: ${error instanceof Error ? error.message : String(error)}`
-        )
+        if (error instanceof StatsBroken) {
+            const { problems } = error
+            const more = problems.length - MOST_STATS_PROBLEMS
+            skip(
+                `it breaks the schema of the stats (${String(problems.length)} problems): ${problems.slice(0, MOST_STATS_PROBLEMS).join('; ')}${more > 0 ? `, and ${String(more)} more` : ''}`
+            )
+            return undefined
+        }
+        skip(error instanceof Error ? error.message : String(error))
         return undefined
     }
 }
@@ -1715,6 +1739,8 @@ export class PublicationCenter {
     #statsStops = 0
     /** The end of a run of the vault statistics that was stopped: no run starts before it (its git). */
     #statsEnding: Promise<void> | undefined
+    /** The write of `stats.json` that runs, if one runs: a publication reads the file after its end. */
+    #statsWriting: Promise<void> | undefined
     /** The computation of the vault statistics that runs now: in the background after a deploy, or for the command. */
     #stats:
         | {
@@ -2171,7 +2197,19 @@ export class PublicationCenter {
         const stats = this.host.stats
         // The stats file of the plugin, which a publication seals (issue 58, R166).
         const device: Device =
-            stats === undefined ? seeing : { ...seeing, stats: () => statsToSeal(stats) }
+            stats === undefined
+                ? seeing
+                : {
+                      ...seeing,
+                      stats: async () => {
+                          // A run of the stats that the publication stopped
+                          // can be in its write: the file is read after the
+                          // end of that write, never half written. A click
+                          // never waits for the rest of a run.
+                          await this.#statsWriting?.catch(() => undefined)
+                          return await statsToSeal(stats)
+                      }
+                  }
         const { lists } = device
         if (lists === undefined) {
             return device
@@ -3387,7 +3425,16 @@ export class PublicationCenter {
                 }
                 const text = statsText(await vaultStats(stats.source(), site, stop.signal))
                 stopped()
-                await stats.write(text)
+                // A stop after this point lets the write end: the file is never half written.
+                const writing = stats.write(text)
+                this.#statsWriting = writing
+                try {
+                    await writing
+                } finally {
+                    if (this.#statsWriting === writing) {
+                        this.#statsWriting = undefined
+                    }
+                }
                 return 'written'
             } catch (error) {
                 if (error instanceof StatsStopped || stop.signal.aborted || this.#stopped) {

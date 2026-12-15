@@ -418,7 +418,11 @@ function statsHost() {
         /** The sources asked: one per run that read the manifest and the configuration. */
         sources: 0,
         /** The file `stats.json` of the plugin: the last text written, or another one of the test. */
-        file: undefined as string | undefined
+        file: undefined as string | undefined,
+        /** Holds the next write half way: the file holds the first bytes until the test lets it go. */
+        writeHold: undefined as Promise<void> | undefined,
+        /** Tells the test that a write waits on the hold. */
+        writeHolding: undefined as (() => void) | undefined
     }
     const source = (): StatsSource => {
         run.sources += 1
@@ -454,10 +458,17 @@ function statsHost() {
     })
     const host: NonNullable<CenterHost['stats']> = {
         source,
-        write: (text) => {
+        write: async (text) => {
+            const hold = run.writeHold
+            if (hold !== undefined) {
+                run.writeHold = undefined
+                // A write that is not done: the file holds its first bytes.
+                run.file = text.slice(0, 40)
+                run.writeHolding?.()
+                await hold
+            }
             written.push(text)
             run.file = text
-            return Promise.resolve()
         },
         read: () => Promise.resolve(run.file)
     }
@@ -784,5 +795,114 @@ describe('the vault statistics in the next publication (issue 58, slice B)', () 
             )
         ).toBe('none')
         expect(warnings).toEqual([expect.stringMatching(/stats/u) as unknown as string])
+    }, 60_000)
+})
+
+describe('the stats file that a publication reads (review of issue 58, slice B)', () => {
+    /** The console lines of the stats during `work`. */
+    async function statsLines(work: () => Promise<unknown>): Promise<string[]> {
+        const lines: string[] = []
+        const { warn } = console
+        console.warn = (...args: unknown[]) => {
+            const text = args.map(String).join(' ')
+            if (/stats/u.test(text)) {
+                lines.push(text)
+            }
+        }
+        try {
+            await work()
+        } finally {
+            console.warn = warn
+        }
+        return lines
+    }
+
+    async function sealedStats(stores: TestStores): Promise<string> {
+        return await git('--git-dir', stores.contentStore, 'show', 'main:stats.json').catch(
+            () => 'none'
+        )
+    }
+
+    test('a file over 1 MB is not read as JSON, not sealed, and the console says its size', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            stats: stats.host
+        })
+        stats.run.file = `{"generated_at": "${'9'.repeat(1024 * 1024)}"}`
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        const parse = JSON.parse
+        let parsed = 0
+        JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+            if (typeof args[0] === 'string' && args[0].length > 1024 * 1024) {
+                parsed += 1
+            }
+            return parse(...args) as unknown
+        }) as typeof JSON.parse
+
+        let lines: string[]
+        try {
+            lines = await statsLines(() => center.publish())
+        } finally {
+            JSON.parse = parse
+        }
+
+        expect(parsed).toBe(0)
+        expect(await sealedStats(stores)).toBe('none')
+        expect(lines).toEqual([expect.stringMatching(/over 1 MB/u) as unknown as string])
+        expect(center.state.error).toBeUndefined()
+    }, 60_000)
+
+    test('the console line of a broken file names the first 5 problems and their count', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            stats: stats.host
+        })
+        const keys = Array.from({ length: 12 }, (_, index) => `"extra${String(index)}": 1`)
+        stats.run.file = `{${keys.join(', ')}}`
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+
+        const lines = await statsLines(() => center.publish())
+
+        expect(await sealedStats(stores)).toBe('none')
+        expect(lines).toHaveLength(1)
+        const line = lines[0] ?? ''
+        // The schema finds the 3 missing fields and the 12 unknown ones.
+        expect(line).toContain('15 problems')
+        expect(line).toContain('generated_at is missing')
+        expect(line).not.toContain('extra2 ')
+        expect(line.match(/; /gu)?.length).toBe(4)
+    }, 60_000)
+
+    test('a click during a write of the stats reads the file after the write, never half of it', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            stats: stats.host
+        })
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        let letGo = (): void => undefined
+        stats.run.writeHold = new Promise<void>((resolve) => {
+            letGo = resolve
+        })
+        const holding = new Promise<void>((resolve) => {
+            stats.run.writeHolding = resolve
+        })
+        const command = center.updateStats()
+        await holding
+
+        const publishing = center.publish()
+        await Bun.sleep(100)
+        letGo()
+        await publishing
+        await command
+
+        expect(stats.written).toHaveLength(1)
+        expect(await sealedStats(stores)).toBe((stats.written[0] ?? '').trim())
+        expect(center.state.error).toBeUndefined()
     }, 60_000)
 })

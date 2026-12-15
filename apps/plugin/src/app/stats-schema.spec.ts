@@ -159,6 +159,46 @@ describe('the schema of the vault statistics (issue 58)', () => {
         expect(problemsOf(value)).toEqual(['publication.paths is not a field of the stats'])
     })
 
+    // The names of Object.prototype are fields like any other: a check with
+    // `in` found them, so they left the vault unseen (review of slice B).
+    test('a field with the name of a property of every object is refused, at the top and inside', () => {
+        const text = JSON.stringify(valid()).replace(
+            /^\{/u,
+            '{"constructor":"Secret","__proto__":{"x":1},"toString":"Secret","hasOwnProperty":"Secret",'
+        )
+        const nested = text.replace(
+            '"overall":{',
+            '"overall":{"constructor":"Secret","__proto__":{"x":1},"toString":"Secret","hasOwnProperty":"Secret",'
+        )
+
+        expect(problemsOf(JSON.parse(nested) as unknown).sort()).toEqual(
+            [
+                '__proto__ is not a field of the stats',
+                'constructor is not a field of the stats',
+                'hasOwnProperty is not a field of the stats',
+                'overall.__proto__ is not a field of the stats',
+                'overall.constructor is not a field of the stats',
+                'overall.hasOwnProperty is not a field of the stats',
+                'overall.toString is not a field of the stats',
+                'toString is not a field of the stats'
+            ].sort()
+        )
+        expect(() => statsText(JSON.parse(nested) as VaultStats)).toThrow(StatsBroken)
+    })
+
+    test('a field that the object only inherits is missing', () => {
+        const value = changed((stats) => {
+            const overall = at(stats, 'overall')
+            overall['size'] = Object.create(overall['size'] as object) as unknown
+        })
+        expect(problemsOf(value)).toEqual([
+            'overall.size.total_bytes is missing',
+            'overall.size.md_files_bytes is missing',
+            'overall.size.attachments_bytes is missing',
+            'overall.size.git_commits is missing'
+        ])
+    })
+
     test('a count that is not a whole number of zero or more is refused', () => {
         const value = changed((stats) => {
             at(stats, 'overall')['total_notes'] = -1
