@@ -1,11 +1,11 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { StatsBroken, vaultStatsFrom, type VaultStats } from '../../plugin/src/app/stats-schema.ts'
 import type { Product } from './ads/catalog.ts'
 import { adProductsOf } from './ads/matching.ts'
 import { contentStoreFolder } from './content-store.ts'
 import { SITE_NAME } from './site.ts'
-import type { ChartPoint, HeatDay, Heatmap } from './stats-charts.ts'
+import { largestOf, type ChartPoint, type HeatDay, type Heatmap } from './stats-charts.ts'
 
 // The stats page (issue 58, slice C, STAT-01): the build reads `stats.json`
 // at the root of the content store, which a publication of the plugin seals
@@ -31,6 +31,9 @@ const MOST_SHOWN_PROBLEMS = 5
 /** The longest problem that the message shows: a longer one is cut. */
 const LONGEST_PROBLEM = 120
 
+/** The most months that a series by month of the page spans: 50 years. */
+export const MOST_MONTHS = 600
+
 /** The line of the build log for a content store with no stats file. */
 export const NO_STATS_LINE = `[stats] the content store has no ${STATS_FILE}: the build has no stats page and no link to it`
 
@@ -55,18 +58,23 @@ export async function readVaultStats(store: string | undefined): Promise<VaultSt
     if (store === undefined) {
         return undefined
     }
-    // The build runs in Node: no API of Bun here.
+    // The build runs in Node: no API of Bun here. The size is read first:
+    // a larger file is never read.
+    const file = join(store, STATS_FILE)
     let text: string
     try {
-        text = await readFile(join(store, STATS_FILE), 'utf8')
+        if ((await stat(file)).size > MOST_STATS_BYTES) {
+            throw new Error(`${STATS_FILE} of the content store is over 1 MB`)
+        }
+        text = await readFile(file, 'utf8')
     } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
             return undefined
         }
+        if (error instanceof Error && !('code' in error)) {
+            throw error
+        }
         throw new Error(`${STATS_FILE} of the content store cannot be read`, { cause: error })
-    }
-    if (text.length > MOST_STATS_BYTES || Buffer.byteLength(text) > MOST_STATS_BYTES) {
-        throw new Error(`${STATS_FILE} of the content store is over 1 MB`)
     }
     let value: unknown
     try {
@@ -75,18 +83,68 @@ export async function readVaultStats(store: string | undefined): Promise<VaultSt
         // The message of the parser can quote the file: it names only the file.
         throw new Error(`${STATS_FILE} of the content store is not JSON`)
     }
+    let stats: VaultStats
     try {
-        return vaultStatsFrom(value)
+        stats = vaultStatsFrom(value)
     } catch (error) {
         if (error instanceof StatsBroken) {
-            const { problems } = error
-            // eslint-disable-next-line preserve-caught-error -- the cause holds every problem: the message caps them
-            throw new Error(
-                `${STATS_FILE} of the content store breaks the schema of the stats (${String(problems.length)} ${problems.length === 1 ? 'problem' : 'problems'}): ${statsProblemsText(problems)}`
-            )
+            // No cause: it holds every problem, and the message caps them.
+            throw brokenStats(error.problems)
         }
         throw error
     }
+    const months = monthProblemsOf(stats)
+    if (months.length > 0) {
+        throw brokenStats(months)
+    }
+    return stats
+}
+
+/** The error of a stats file that breaks the schema, with the file and its first problems. */
+function brokenStats(problems: readonly string[]): Error {
+    return new Error(
+        `${STATS_FILE} of the content store breaks the schema of the stats (${String(problems.length)} ${problems.length === 1 ? 'problem' : 'problems'}): ${statsProblemsText(problems)}`
+    )
+}
+
+/** The number of a month (`YYYY-MM`) from the year 0: the months between two are a subtraction. */
+function monthIndex(month: string): number {
+    return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1
+}
+
+/**
+ * The problems of the records by month of the page, which the schema lets
+ * through: a month `00` or over `12`, and a record that spans more than
+ * `MOST_MONTHS`, whose chart and table the page would fill month by month.
+ */
+export function monthProblemsOf(stats: VaultStats): string[] {
+    const records = [
+        ['overall.activity.created_by_month', stats.overall.activity.created_by_month],
+        ['overall.activity.git_commits_by_month', stats.overall.activity.git_commits_by_month],
+        ['publication.published_by_month', stats.publication.published_by_month]
+    ] as const
+    const problems: string[] = []
+    for (const [place, record] of records) {
+        const months = Object.keys(record).sort()
+        const wrong = months.filter((month) => {
+            const number = Number(month.slice(5, 7))
+            return number < 1 || number > 12
+        })
+        for (const month of wrong) {
+            problems.push(`${place}.${month} is not a month (YYYY-MM)`)
+        }
+        const first = months[0]
+        const last = months.at(-1)
+        if (wrong.length === 0 && first !== undefined && last !== undefined) {
+            const span = monthIndex(last) - monthIndex(first) + 1
+            if (span > MOST_MONTHS) {
+                problems.push(
+                    `${place} spans ${String(span)} months, more than ${String(MOST_MONTHS)}`
+                )
+            }
+        }
+    }
+    return problems
 }
 
 let built: Promise<VaultStats | undefined> | undefined
@@ -147,6 +205,12 @@ export interface StatsPage {
     /** The notes made until each month, from the first month to the last, with no month left out. */
     readonly cumulative: readonly ChartPoint[]
     readonly publishedByMonth: readonly ChartPoint[]
+    /** The text alternatives of the charts over time: "no data yet" for a chart with no point. */
+    readonly labels: {
+        readonly cumulative: string
+        readonly published: string
+        readonly commits: string
+    }
     readonly publishedByYear: readonly ChartPoint[]
     /** The notes created by day: the last year, and the last half year for a phone. */
     readonly year: Heatmap
@@ -165,11 +229,7 @@ export interface StatsPage {
     readonly youngShare: string
     readonly progress: readonly Progress[]
     readonly coverage: string
-    readonly topics: readonly {
-        readonly label: string
-        readonly count: string
-        readonly growth: string
-    }[]
+    readonly topics: readonly { readonly label: string; readonly count: string }[]
     readonly periodic: readonly Figure[]
     readonly streak: {
         readonly current: string
@@ -256,7 +316,12 @@ function monthsFrom(
     last: string
 ): ChartPoint[] {
     const points: ChartPoint[] = []
-    for (let month = first; month <= last; month = nextMonth(month)) {
+    // A checked file spans `MOST_MONTHS` at most (`monthProblemsOf()`): the bound holds for any other.
+    for (
+        let month = first;
+        month <= last && points.length < MOST_MONTHS;
+        month = nextMonth(month)
+    ) {
         points.push({ label: monthLabel(month), value: counts.get(month) ?? 0 })
     }
     return points
@@ -349,7 +414,7 @@ function monthsOfHeatmap(heat: Heatmap): ChartPoint[] {
 
 /** The rows of a bar list, each as a share of the largest value. */
 function barsOf(rows: readonly { readonly label: string; readonly value: number }[]): Bar[] {
-    const largest = Math.max(0, ...rows.map((row) => row.value))
+    const largest = largestOf(rows.map((row) => row.value))
     return rows.map((row) => ({
         label: row.label,
         value: count(row.value),
@@ -374,8 +439,17 @@ const PERIODS = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly']
 
 /** The first month of the commits of the last 24 months, to the month `last`. */
 function monthsBefore(last: string, months: number): string {
-    const index = Number(last.slice(0, 4)) * 12 + Number(last.slice(5, 7)) - 1 - (months - 1)
+    const index = monthIndex(last) - (months - 1)
     return `${String(Math.floor(index / 12)).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`
+}
+
+/** The text alternative of a chart over time: its kind, then its span, or no data yet. */
+function seriesLabel(
+    kind: string,
+    points: readonly ChartPoint[],
+    span: (points: readonly ChartPoint[]) => string
+): string {
+    return points.length === 0 ? `${kind}: no data yet.` : `${kind}, ${span(points)}.`
 }
 
 /** A share of 100 in whole percent, as text. */
@@ -398,6 +472,13 @@ export function statsPageOf(stats: VaultStats): StatsPage {
         status === undefined ? 0 : (new Map(Object.entries(status)).get(key) ?? 0)
     const commitCounts = countsOf(activity.git_commits_by_month)
     const lastMonth = day.slice(0, 7)
+    let made = 0
+    const cumulative = everyMonth(activity.created_by_month).map((point) => {
+        made += point.value
+        return { label: point.label, value: made }
+    })
+    const publishedByMonth = everyMonth(publication.published_by_month)
+    const commits = monthsFrom(commitCounts, monthsBefore(lastMonth, 24), lastMonth)
     return {
         day,
         measured,
@@ -425,13 +506,17 @@ export function statsPageOf(stats: VaultStats): StatsPage {
             }
         ],
         equivalents: [
-            { label: 'Reading time', value: overall.reading_time.formatted, detail: 'non-stop' },
+            {
+                label: 'Reading time',
+                value: overall.reading_time.formatted,
+                detail: 'to read every note'
+            },
             {
                 label: 'Words per day',
                 value: count(
                     overall.total_words / Math.max(1, overall.content_age.oldest_note.days)
                 ),
-                detail: `over ${overall.content_age.oldest_note.formatted}`
+                detail: `since the oldest note, ${overall.content_age.oldest_note.formatted} ago`
             },
             {
                 label: 'Published words',
@@ -441,17 +526,31 @@ export function statsPageOf(stats: VaultStats): StatsPage {
             {
                 label: 'Git commits',
                 value: count(overall.size.git_commits),
-                detail: 'every change kept'
+                detail: 'in the history of the vault'
             }
         ],
-        cumulative: everyMonth(activity.created_by_month).reduce<ChartPoint[]>(
-            (points, point) => [
-                ...points,
-                { label: point.label, value: (points.at(-1)?.value ?? 0) + point.value }
-            ],
-            []
-        ),
-        publishedByMonth: everyMonth(publication.published_by_month),
+        cumulative,
+        publishedByMonth,
+        labels: {
+            cumulative: seriesLabel(
+                'Line chart of the notes in the vault at the end of each month',
+                cumulative,
+                (points) =>
+                    `from ${count(points[0]?.value ?? 0)} in ${points[0]?.label ?? ''} to ${count(points.at(-1)?.value ?? 0)} in ${points.at(-1)?.label ?? ''}`
+            ),
+            published: seriesLabel(
+                'Line chart of the notes published each month',
+                publishedByMonth,
+                (points) =>
+                    `from ${points[0]?.label ?? ''} to ${points.at(-1)?.label ?? ''}, at most ${count(largestOf(points.map((point) => point.value)))} in a month`
+            ),
+            commits: seriesLabel(
+                'Bar chart of the git commits of each month',
+                commits,
+                (points) =>
+                    `from ${points[0]?.label ?? ''} to ${points.at(-1)?.label ?? ''}, ${count(points.reduce((sum, point) => sum + point.value, 0))} in all`
+            )
+        },
         publishedByYear: Object.entries(publication.published_by_year)
             .sort(([one], [two]) => Number(one) - Number(two))
             .map(([label, value]) => ({ label, value })),
@@ -498,11 +597,7 @@ export function statsPageOf(stats: VaultStats): StatsPage {
         topics: Object.entries(publication.topics)
             .map(([, topic]) => topic)
             .sort((one, two) => two.count - one.count)
-            .map((topic) => ({
-                label: topic.formatted_name,
-                count: count(topic.count),
-                growth: topic.growth_rate
-            })),
+            .map((topic) => ({ label: topic.formatted_name, count: count(topic.count) })),
         periodic: Object.entries(overall.periodic_notes)
             .sort(([one], [two]) => {
                 const rank = (kind: string): number =>
@@ -527,15 +622,11 @@ export function statsPageOf(stats: VaultStats): StatsPage {
             growth: folder.growth_rate
         })),
         ai: [
-            { label: 'AI skills', value: count(overall.ai.skills), detail: 'abilities on demand' },
-            { label: 'AI agents', value: count(overall.ai.agents), detail: 'roles with a memory' },
-            {
-                label: 'LLM wikis',
-                value: count(overall.ai.wikis),
-                detail: 'knowledge bases that AI keeps'
-            }
+            { label: 'AI skills', value: count(overall.ai.skills), detail: 'in the vault' },
+            { label: 'AI agents', value: count(overall.ai.agents), detail: 'in the vault' },
+            { label: 'LLM wikis', value: count(overall.ai.wikis), detail: 'in the vault' }
         ],
-        commits: monthsFrom(commitCounts, monthsBefore(lastMonth, 24), lastMonth),
+        commits,
         engine: [
             {
                 label: 'Vault size',
@@ -566,12 +657,12 @@ export function statsPageOf(stats: VaultStats): StatsPage {
             {
                 label: 'Canvases',
                 value: count(overall.special_files.canvases),
-                detail: 'visual maps'
+                detail: 'canvas files'
             },
             {
                 label: 'Templates',
                 value: count(overall.special_files.templates),
-                detail: 'to start a note'
+                detail: 'note templates'
             }
         ],
         freshness: (

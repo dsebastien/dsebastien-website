@@ -215,6 +215,24 @@ describe('the stats file of the content store', () => {
         )
     })
 
+    test('stops the build when a month of a record is no month', async () => {
+        const text = JSON.stringify(sample())
+            .replace('"2031-01":10', '"2031-13":10')
+            .replace('"2031-04":7', '"2031-00":7')
+        const message = await rejectionOf(readVaultStats(await store(text)))
+        expect(message).toBe(
+            'stats.json of the content store breaks the schema of the stats (2 problems): overall.activity.created_by_month.2031-13 is not a month (YYYY-MM); overall.activity.git_commits_by_month.2031-00 is not a month (YYYY-MM)'
+        )
+    })
+
+    test('stops the build when a record by month spans more than 600 months', async () => {
+        const text = JSON.stringify(sample()).replace('"2030-12":60', '"0000-01":60')
+        const message = await rejectionOf(readVaultStats(await store(text)))
+        expect(message).toBe(
+            'stats.json of the content store breaks the schema of the stats (1 problem): publication.published_by_month spans 24374 months, more than 600'
+        )
+    })
+
     test('names the first 5 problems and counts the others', () => {
         expect(statsProblemsText(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe(
             'a; b; c; d; e, and 2 more'
@@ -344,10 +362,18 @@ describe('what the page shows', () => {
 
     test('the figures that put the numbers in words', () => {
         expect(page.equivalents).toEqual([
-            { label: 'Reading time', value: '2 days, 2 hours, 41 minutes', detail: 'non-stop' },
-            { label: 'Words per day', value: '1,000', detail: 'over 2 years' },
+            {
+                label: 'Reading time',
+                value: '2 days, 2 hours, 41 minutes',
+                detail: 'to read every note'
+            },
+            {
+                label: 'Words per day',
+                value: '1,000',
+                detail: 'since the oldest note, 2 years ago'
+            },
             { label: 'Published words', value: '400,000', detail: 'about 4 books' },
-            { label: 'Git commits', value: '2,500', detail: 'every change kept' }
+            { label: 'Git commits', value: '2,500', detail: 'in the history of the vault' }
         ])
     })
 
@@ -368,6 +394,36 @@ describe('what the page shows', () => {
             { label: '2030', value: 500 },
             { label: '2031', value: 100 }
         ])
+    })
+
+    test('a text alternative of each chart over time', () => {
+        expect(page.labels).toEqual({
+            cumulative:
+                'Line chart of the notes in the vault at the end of each month, from 5 in Nov 2030 to 35 in Mar 2031.',
+            published:
+                'Line chart of the notes published each month, from Dec 2030 to Feb 2031, at most 60 in a month.',
+            commits:
+                'Bar chart of the git commits of each month, from May 2029 to Apr 2031, 10 in all.'
+        })
+    })
+
+    test('a text alternative that says when a chart has no data yet', () => {
+        const empty = sample()
+        const none = statsPageOf({
+            ...empty,
+            overall: {
+                ...empty.overall,
+                activity: { ...empty.overall.activity, created_by_month: {} }
+            },
+            publication: { ...empty.publication, published_by_month: {} }
+        })
+        expect(none.cumulative).toEqual([])
+        expect(none.labels.cumulative).toBe(
+            'Line chart of the notes in the vault at the end of each month: no data yet.'
+        )
+        expect(none.labels.published).toBe(
+            'Line chart of the notes published each month: no data yet.'
+        )
     })
 
     test('the commits of the last 24 months, to the month of the stats', () => {
@@ -428,18 +484,43 @@ describe('what the page shows', () => {
 
     test('the topics, the largest first', () => {
         expect(page.topics).toEqual([
-            { label: 'Water', count: '90', growth: '3.0' },
-            { label: 'Compost', count: '40', growth: '1.5' }
+            { label: 'Water', count: '90' },
+            { label: 'Compost', count: '40' }
         ])
     })
 
-    test('a topic with the name of a field of every object is a topic like any other', () => {
-        const stats = JSON.parse(
-            JSON.stringify(sample()).replace('"topics":{"compost"', '"topics":{"__proto__"')
-        ) as VaultStats
-        const shown = statsPageOf(stats)
-        expect(shown.topics.map((topic) => topic.label)).toEqual(['Water', 'Compost'])
+    /** The sample with the key `key` after `before` renamed `__proto__`, as JSON.parse reads it: an own key. */
+    function withProto(before: string, key: string): VaultStats {
+        const text = JSON.stringify(sample())
+        expect(text).toContain(`${before}"${key}":`)
+        return JSON.parse(text.replace(`${before}"${key}":`, `${before}"__proto__":`)) as VaultStats
+    }
+
+    test('a record key with the name of a field of every object is a key like any other', () => {
+        const topics = statsPageOf(withProto('"topics":{', 'compost'))
+        expect(topics.topics.map((topic) => topic.label)).toEqual(['Water', 'Compost'])
+        const types = statsPageOf(withProto('', 'beds'))
+        expect(types.noteTypes[0]).toEqual({ label: 'Beds', value: '300', share: 100 })
+        const periodic = statsPageOf(withProto('', 'weekly'))
+        expect(periodic.periodic.map((figure) => figure.label)).toEqual([
+            'Daily notes',
+            '__proto__ notes'
+        ])
+        const folders = statsPageOf(withProto('', 'Garden/Beds'))
+        expect(folders.folders.map((folder) => [folder.name, folder.notes])).toEqual([
+            ['__proto__', '310']
+        ])
+        const status = statsPageOf(withProto('"status":{"done":10,"active":5,', 'backlog'))
+        expect(status.progress.find((type) => type.label === 'Seeds')).toEqual({
+            label: 'Seeds',
+            done: 10,
+            active: 5,
+            total: 30,
+            doneShare: 100 / 3,
+            activeShare: 50 / 3
+        })
         expect(({} as Record<string, unknown>)['count']).toBeUndefined()
+        expect(({} as Record<string, unknown>)['backlog']).toBeUndefined()
     })
 
     test('the periodic notes, from the day to the year', () => {
@@ -463,9 +544,9 @@ describe('what the page shows', () => {
 
     test('the AI assets, the parts of the vault and its freshness', () => {
         expect(page.ai).toEqual([
-            { label: 'AI skills', value: '12', detail: 'abilities on demand' },
-            { label: 'AI agents', value: '3', detail: 'roles with a memory' },
-            { label: 'LLM wikis', value: '1', detail: 'knowledge bases that AI keeps' }
+            { label: 'AI skills', value: '12', detail: 'in the vault' },
+            { label: 'AI agents', value: '3', detail: 'in the vault' },
+            { label: 'LLM wikis', value: '1', detail: 'in the vault' }
         ])
         expect(page.engine).toEqual([
             { label: 'Vault size', value: '50 MB', detail: '10 MB of Markdown' },
@@ -474,8 +555,8 @@ describe('what the page shows', () => {
             { label: 'Tags', value: '150', detail: '2.5 per note' },
             { label: 'People notes', value: '80', detail: '2.0 links each' },
             { label: 'Tasks', value: '900', detail: 'in the notes' },
-            { label: 'Canvases', value: '6', detail: 'visual maps' },
-            { label: 'Templates', value: '30', detail: 'to start a note' }
+            { label: 'Canvases', value: '6', detail: 'canvas files' },
+            { label: 'Templates', value: '30', detail: 'note templates' }
         ])
         expect(page.freshness).toEqual([
             { label: 'Last week', value: '12', detail: '1.0% of the notes' },

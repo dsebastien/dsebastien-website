@@ -6,7 +6,15 @@ import Breadcrumb from '../../components/Breadcrumb.astro'
 import Page from '../../layouts/Page.astro'
 import { fullTitle } from '../../page-titles.ts'
 import { publishedSite } from '../../published-site.ts'
-import { barChart, heatmapSvg, lineChart, meterSvg, type ChartPoint } from '../../stats-charts.ts'
+import {
+    barChart,
+    barRowsHtml,
+    dataTableHtml,
+    heatmapSvg,
+    lineChart,
+    meterSvg,
+    type BarRow
+} from '../../stats-charts.ts'
 import { buildVaultStats, STATS_PATH, statsAdOf, statsPageOf } from '../../stats.ts'
 
 // The stats page (issue 58, slice C, STAT-01): the figures of `stats.json` of
@@ -23,30 +31,90 @@ if (stats === undefined) {
 const page = statsPageOf(stats)
 const products = statsAdOf((await publishedSite()).products)
 const NAME = 'Statistics'
-const TYPES_SHOWN = 12
-const shownTypes = page.noteTypes.slice(0, TYPES_SHOWN)
-const otherTypes = page.noteTypes.slice(TYPES_SHOWN)
-const shownProgress = page.progress.slice(0, TYPES_SHOWN)
-const otherProgress = page.progress.slice(TYPES_SHOWN)
+/** The rows of a long bar list shown at once: the others fold. */
+const SHOWN_ROWS = 12
 const numbers = (value: number): string => value.toLocaleString('en-US')
-const tables: Readonly<
-    Record<string, { caption: string; head: string; points: readonly ChartPoint[] }>
-> = {
-    cumulative: { caption: 'Notes made until each month', head: 'Month', points: page.cumulative },
-    published: {
-        caption: 'Notes published each month',
-        head: 'Month',
-        points: page.publishedByMonth
-    },
-    year: {
-        caption: 'Notes created each month of the last year',
-        head: 'Month',
-        points: page.yearByMonth
-    },
-    commits: { caption: 'Git commits each month', head: 'Month', points: page.commits }
+/** A bar list: its rows, the label of the fold of the rows after the first 12, and its kind of text. */
+const barList = (rows: readonly BarRow[], more: string, longText = false) => ({
+    shown: barRowsHtml(rows.slice(0, SHOWN_ROWS), { longText }),
+    folded: barRowsHtml(rows.slice(SHOWN_ROWS), { longText }),
+    more: rows.length > SHOWN_ROWS ? more.replace('{count}', String(rows.length)) : undefined
+})
+const lists = {
+    types: barList(
+        page.noteTypes.map((bar) => ({
+            label: bar.label,
+            parts: [{ share: bar.share, tone: 'magenta' as const }],
+            text: bar.value
+        })),
+        'All {count} note types'
+    ),
+    ages: barList(
+        page.ages.map((bar) => ({
+            label: bar.label,
+            parts: [{ share: bar.share, tone: 'blue' as const }],
+            text: bar.value
+        })),
+        ''
+    ),
+    progress: barList(
+        page.progress.map((type) => ({
+            label: type.label,
+            parts: [
+                { share: type.doneShare, tone: 'green' as const },
+                { share: type.activeShare, tone: 'blue' as const }
+            ],
+            text: `${numbers(type.done)} done, ${numbers(type.active)} active, of ${numbers(type.total)}`
+        })),
+        'All {count} note types with a status',
+        true
+    )
 }
-const first = (points: readonly ChartPoint[]): string => points[0]?.label ?? ''
-const last = (points: readonly ChartPoint[]): string => points.at(-1)?.label ?? ''
+/** The charts over time, each with its figure, its picture and its data table. */
+const growth = [
+    {
+        key: 'cumulative',
+        title: 'Notes in the vault',
+        text: 'The notes in the vault at the end of each month, by their date of creation.',
+        svg: lineChart(page.cumulative, { label: page.labels.cumulative, tone: 'blue' }),
+        table: dataTableHtml({
+            caption: 'Notes in the vault at the end of each month',
+            head: 'Month',
+            valueHead: 'Notes',
+            points: page.cumulative
+        })
+    },
+    {
+        key: 'published',
+        title: 'Notes published per month',
+        text: 'The notes published each month.',
+        svg: lineChart(page.publishedByMonth, { label: page.labels.published, tone: 'magenta' }),
+        table: dataTableHtml({
+            caption: 'Notes published each month',
+            head: 'Month',
+            valueHead: 'Notes',
+            points: page.publishedByMonth
+        })
+    }
+]
+const commits = {
+    key: 'commits',
+    title: 'Git commits per month',
+    text: 'The commits of the git history of the vault, in the last 24 months.',
+    svg: barChart(page.commits, { label: page.labels.commits, tone: 'green' }),
+    table: dataTableHtml({
+        caption: 'Git commits each month',
+        head: 'Month',
+        valueHead: 'Commits',
+        points: page.commits
+    })
+}
+const activityTable = dataTableHtml({
+    caption: 'Notes created each month of the last year',
+    head: 'Month',
+    valueHead: 'Notes',
+    points: page.yearByMonth
+})
 const busiest = page.year.busiest
 ---
 
@@ -58,13 +126,13 @@ const busiest = page.year.busiest
     <h1 class='display text-3xl sm:text-4xl'>Statistics of the notes</h1>
     <p class='mt-2 max-w-2xl text-muted'>
         The vault behind this site, measured on <time datetime={page.day}>{page.measured}</time>:
-        the published notes and the private ones. Each publication brings the figures up to date.
+        the published notes and the private ones.
     </p>
 
     <dl class='mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4' data-stats-headline>
         {page.headline.map((figure) => (
             <div class='card flex min-w-0 flex-col p-4 sm:p-5'>
-                <dt class='text-sm text-muted'>{figure.label}</dt>
+                <dt class='text-sm wrap-anywhere text-muted'>{figure.label}</dt>
                 <dd class='display text-2xl wrap-anywhere text-primary sm:text-3xl'>
                     {figure.value}
                 </dd>
@@ -75,7 +143,7 @@ const busiest = page.year.busiest
     <dl class='mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4'>
         {page.equivalents.map((figure) => (
             <div class='flex min-w-0 flex-col rounded-card border border-border p-4'>
-                <dt class='text-sm text-muted'>{figure.label}</dt>
+                <dt class='text-sm wrap-anywhere text-muted'>{figure.label}</dt>
                 <dd class='font-semibold wrap-anywhere'>{figure.value}</dd>
                 <dd class='text-sm text-muted'>{figure.detail}</dd>
             </div>
@@ -87,26 +155,7 @@ const busiest = page.year.busiest
             Growth over time
         </h2>
         <div class='grid gap-6 lg:grid-cols-2'>
-            {[
-                {
-                    key: 'cumulative',
-                    title: 'Notes in the vault',
-                    text: 'Every note made, month after month.',
-                    svg: lineChart(page.cumulative, {
-                        label: `Line chart: the notes in the vault grow from ${numbers(page.cumulative[0]?.value ?? 0)} in ${first(page.cumulative)} to ${numbers(page.cumulative.at(-1)?.value ?? 0)} in ${last(page.cumulative)}.`,
-                        tone: 'blue'
-                    })
-                },
-                {
-                    key: 'published',
-                    title: 'Notes published per month',
-                    text: 'What joins the public garden.',
-                    svg: lineChart(page.publishedByMonth, {
-                        label: `Line chart: the notes published each month, from ${first(page.publishedByMonth)} to ${last(page.publishedByMonth)}, at most ${numbers(Math.max(0, ...page.publishedByMonth.map((point) => point.value)))} in a month.`,
-                        tone: 'magenta'
-                    })
-                }
-            ].map((chart) => (
+            {growth.map((chart) => (
                 <figure class='card min-w-0 p-5' data-stats-chart={chart.key}>
                     <figcaption>
                         <h3 class='font-semibold'>{chart.title}</h3>
@@ -115,41 +164,7 @@ const busiest = page.year.busiest
                     <div class='mt-4'>
                         <Fragment set:html={chart.svg} />
                     </div>
-                    <details class='mt-3 text-sm'>
-                        <summary class='link-control w-fit text-muted'>Data table</summary>
-                        <div
-                            class='mt-2 max-h-64 overflow-y-auto'
-                            tabindex='0'
-                            role='region'
-                            aria-label={tables[chart.key]?.caption}
-                        >
-                            <table class='w-full text-left'>
-                                <caption class='visually-hidden'>
-                                    {tables[chart.key]?.caption}
-                                </caption>
-                                <thead>
-                                    <tr>
-                                        <th scope='col' class='py-1 pr-4'>
-                                            {tables[chart.key]?.head}
-                                        </th>
-                                        <th scope='col' class='py-1 text-right'>
-                                            Notes
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {tables[chart.key]?.points.map((point) => (
-                                        <tr>
-                                            <td class='py-0.5 pr-4'>{point.label}</td>
-                                            <td class='py-0.5 text-right tabular-nums'>
-                                                {numbers(point.value)}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </details>
+                    <Fragment set:html={chart.table} />
                 </figure>
             ))}
         </div>
@@ -197,38 +212,13 @@ const busiest = page.year.busiest
                     })}
                 />
             </div>
-            <details class='mt-3 text-sm'>
-                <summary class='link-control w-fit text-muted'>Data table</summary>
-                <table class='mt-2 w-full text-left'>
-                    <caption class='visually-hidden'>{tables['year']?.caption}</caption>
-                    <thead>
-                        <tr>
-                            <th scope='col' class='py-1 pr-4'>
-                                Month
-                            </th>
-                            <th scope='col' class='py-1 text-right'>
-                                Notes
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {page.yearByMonth.map((point) => (
-                            <tr>
-                                <td class='py-0.5 pr-4'>{point.label}</td>
-                                <td class='py-0.5 text-right tabular-nums'>
-                                    {numbers(point.value)}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </details>
+            <Fragment set:html={activityTable} />
         </figure>
     </section>
 
     <section class='mt-14' aria-labelledby='stats-public'>
         <h2 id='stats-public' class='section-title'>
-            Public by default
+            Published notes
         </h2>
         <div class='card flex flex-col gap-5 p-5 md:flex-row md:items-center'>
             <p class='shrink-0'>
@@ -254,35 +244,11 @@ const busiest = page.year.busiest
         <div class='grid gap-6 lg:grid-cols-2'>
             <div class='card min-w-0 p-5'>
                 <h3 class='font-semibold'>Notes by type</h3>
-                <ul class='mt-4 space-y-2' data-stats-types>
-                    {shownTypes.map((bar) => (
-                        <li class='grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]'>
-                            <span class='wrap-anywhere'>{bar.label}</span>
-                            <Fragment
-                                set:html={meterSvg([{ share: bar.share, tone: 'magenta' }])}
-                            />
-                            <span class='text-right tabular-nums text-muted'>{bar.value}</span>
-                        </li>
-                    ))}
-                </ul>
-                {otherTypes.length > 0 && (
+                <ul class='mt-4 space-y-2' data-stats-types set:html={lists.types.shown} />
+                {lists.types.more !== undefined && (
                     <details class='mt-3'>
-                        <summary class='link-control w-fit text-sm'>
-                            All {page.noteTypes.length} note types
-                        </summary>
-                        <ul class='mt-3 space-y-2'>
-                            {otherTypes.map((bar) => (
-                                <li class='grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]'>
-                                    <span class='wrap-anywhere'>{bar.label}</span>
-                                    <Fragment
-                                        set:html={meterSvg([{ share: bar.share, tone: 'magenta' }])}
-                                    />
-                                    <span class='text-right tabular-nums text-muted'>
-                                        {bar.value}
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
+                        <summary class='link-control w-fit text-sm'>{lists.types.more}</summary>
+                        <ul class='mt-3 space-y-2' set:html={lists.types.folded} />
                     </details>
                 )}
                 <p class='mt-4 text-sm text-muted'>{page.coverage}</p>
@@ -290,19 +256,9 @@ const busiest = page.year.busiest
             <div class='flex min-w-0 flex-col gap-6'>
                 <div class='card p-5'>
                     <h3 class='font-semibold'>Age of the notes</h3>
-                    <ul class='mt-4 space-y-2'>
-                        {page.ages.map((bar) => (
-                            <li class='grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]'>
-                                <span>{bar.label}</span>
-                                <Fragment
-                                    set:html={meterSvg([{ share: bar.share, tone: 'blue' }])}
-                                />
-                                <span class='text-right tabular-nums text-muted'>{bar.value}</span>
-                            </li>
-                        ))}
-                    </ul>
+                    <ul class='mt-4 space-y-2' set:html={lists.ages.shown} />
                     <p class='mt-4 text-sm text-muted'>
-                        A living garden: {page.youngShare}% of the notes are less than 6 months old.
+                        {page.youngShare}% of the notes are less than 6 months old.
                     </p>
                 </div>
                 {page.topics.length > 0 && (
@@ -325,52 +281,18 @@ const busiest = page.year.busiest
     {page.progress.length > 0 && (
         <section class='mt-14' aria-labelledby='stats-done'>
             <h2 id='stats-done' class='section-title'>
-                Getting things done
+                Note types with a status
             </h2>
             <div class='card p-5'>
                 <p class='text-sm text-muted'>
                     Each note type with a status: its notes done (green) and active (blue), of all
                     its notes.
                 </p>
-                <ul class='mt-4 space-y-2'>
-                    {shownProgress.map((type) => (
-                        <li class='grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_12rem]'>
-                            <span class='wrap-anywhere'>{type.label}</span>
-                            <Fragment
-                                set:html={meterSvg([
-                                    { share: type.doneShare, tone: 'green' },
-                                    { share: type.activeShare, tone: 'blue' }
-                                ])}
-                            />
-                            <span class='col-start-2 tabular-nums text-muted sm:col-start-auto sm:text-right'>
-                                {numbers(type.done)} done, {numbers(type.active)} active, of{' '}
-                                {numbers(type.total)}
-                            </span>
-                        </li>
-                    ))}
-                </ul>
-                {otherProgress.length > 0 && (
+                <ul class='mt-4 space-y-2' set:html={lists.progress.shown} />
+                {lists.progress.more !== undefined && (
                     <details class='mt-3'>
-                        <summary class='link-control w-fit text-sm'>
-                            All {page.progress.length} note types with a status
-                        </summary>
-                        <ul class='mt-3 space-y-2'>
-                            {otherProgress.map((type) => (
-                                <li class='grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_12rem]'>
-                                    <span class='wrap-anywhere'>{type.label}</span>
-                                    <Fragment
-                                        set:html={meterSvg([
-                                            { share: type.doneShare, tone: 'green' },
-                                            { share: type.activeShare, tone: 'blue' }
-                                        ])}
-                                    />
-                                    <span class='col-start-2 tabular-nums text-muted sm:col-start-auto sm:text-right'>
-                                        {numbers(type.done)} done, {numbers(type.active)} active, of{' '}
-                                        {numbers(type.total)}
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
+                        <summary class='link-control w-fit text-sm'>{lists.progress.more}</summary>
+                        <ul class='mt-3 space-y-2' set:html={lists.progress.folded} />
                     </details>
                 )}
             </div>
@@ -379,12 +301,12 @@ const busiest = page.year.busiest
 
     <section class='mt-14' aria-labelledby='stats-rhythms'>
         <h2 id='stats-rhythms' class='section-title'>
-            Rhythms and the AI layer
+            Periodic notes and AI assets
         </h2>
         <dl class='grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5'>
             {page.periodic.map((figure) => (
                 <div class='card flex min-w-0 flex-col p-4'>
-                    <dt class='text-sm text-muted'>{figure.label}</dt>
+                    <dt class='text-sm wrap-anywhere text-muted'>{figure.label}</dt>
                     <dd class='display text-2xl'>{figure.value}</dd>
                     <dd class='text-sm text-muted'>{figure.detail}</dd>
                 </div>
@@ -392,17 +314,14 @@ const busiest = page.year.busiest
         </dl>
         <p class='mt-4 text-sm text-muted'>
             The daily notes: a streak of{' '}
-            <strong class='text-primary'>{page.streak.current} days</strong> now, and of{' '}
-            <strong class='text-primary'>{page.streak.longest} days</strong> at the longest
-            {page.streak.longestDays > 365
-                ? `: ${(page.streak.longestDays / 365).toFixed(1)} years without a missed day`
-                : ''}
-            .
+            <strong class='text-primary'>{page.streak.current} days</strong>
+            now, and of <strong class='text-primary'>{page.streak.longest} days</strong> at the
+            longest.
         </p>
         <dl class='mt-6 grid gap-3 sm:grid-cols-3'>
             {page.ai.map((figure) => (
                 <div class='card flex min-w-0 flex-col p-4'>
-                    <dt class='text-sm text-muted'>{figure.label}</dt>
+                    <dt class='text-sm wrap-anywhere text-muted'>{figure.label}</dt>
                     <dd class='display text-2xl text-secondary-text'>{figure.value}</dd>
                     <dd class='text-sm text-muted'>{figure.detail}</dd>
                 </div>
@@ -421,24 +340,16 @@ const busiest = page.year.busiest
                         <h3 class='font-semibold wrap-anywhere'>{folder.name}</h3>
                         <p class='text-xs text-muted wrap-anywhere'>{folder.path}</p>
                         <dl class='mt-3 grid grid-cols-3 gap-2 text-center'>
-                            <div class='flex flex-col'>
-                                <dt class='text-xs text-muted'>notes</dt>
-                                <dd class='order-first font-semibold tabular-nums'>
-                                    {folder.notes}
-                                </dd>
-                            </div>
-                            <div class='flex flex-col'>
-                                <dt class='text-xs text-muted'>words</dt>
-                                <dd class='order-first font-semibold tabular-nums'>
-                                    {folder.words}
-                                </dd>
-                            </div>
-                            <div class='flex flex-col'>
-                                <dt class='text-xs text-muted'>new a month</dt>
-                                <dd class='order-first font-semibold tabular-nums'>
-                                    {folder.growth}
-                                </dd>
-                            </div>
+                            {[
+                                ['notes', folder.notes],
+                                ['words', folder.words],
+                                ['new notes a month', folder.growth]
+                            ].map(([label, value]) => (
+                                <div class='flex flex-col'>
+                                    <dt class='text-xs text-muted'>{label}</dt>
+                                    <dd class='order-first font-semibold tabular-nums'>{value}</dd>
+                                </div>
+                            ))}
                         </dl>
                     </li>
                 ))}
@@ -448,62 +359,23 @@ const busiest = page.year.busiest
 
     <section class='mt-14' aria-labelledby='stats-engine'>
         <h2 id='stats-engine' class='section-title'>
-            Engine room
+            The vault
         </h2>
         <div class='grid gap-6 lg:grid-cols-2'>
-            <figure class='card min-w-0 p-5' data-stats-chart='commits'>
+            <figure class='card min-w-0 p-5' data-stats-chart={commits.key}>
                 <figcaption>
-                    <h3 class='font-semibold'>Git commits per month</h3>
-                    <p class='text-sm text-muted'>
-                        Every change of the vault, kept: the last 24 months.
-                    </p>
+                    <h3 class='font-semibold'>{commits.title}</h3>
+                    <p class='text-sm text-muted'>{commits.text}</p>
                 </figcaption>
                 <div class='mt-4'>
-                    <Fragment
-                        set:html={barChart(page.commits, {
-                            label: `Bar chart: the git commits of each month from ${first(page.commits)} to ${last(page.commits)}: ${numbers(page.commits.reduce((sum, point) => sum + point.value, 0))} in all.`,
-                            tone: 'green'
-                        })}
-                    />
+                    <Fragment set:html={commits.svg} />
                 </div>
-                <details class='mt-3 text-sm'>
-                    <summary class='link-control w-fit text-muted'>Data table</summary>
-                    <div
-                        class='mt-2 max-h-64 overflow-y-auto'
-                        tabindex='0'
-                        role='region'
-                        aria-label={tables['commits']?.caption}
-                    >
-                        <table class='w-full text-left'>
-                            <caption class='visually-hidden'>{tables['commits']?.caption}</caption>
-                            <thead>
-                                <tr>
-                                    <th scope='col' class='py-1 pr-4'>
-                                        Month
-                                    </th>
-                                    <th scope='col' class='py-1 text-right'>
-                                        Commits
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {page.commits.map((point) => (
-                                    <tr>
-                                        <td class='py-0.5 pr-4'>{point.label}</td>
-                                        <td class='py-0.5 text-right tabular-nums'>
-                                            {numbers(point.value)}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </details>
+                <Fragment set:html={commits.table} />
             </figure>
             <dl class='grid grid-cols-2 content-start gap-3'>
                 {page.engine.map((figure) => (
                     <div class='card flex min-w-0 flex-col p-4'>
-                        <dt class='text-sm text-muted'>{figure.label}</dt>
+                        <dt class='text-sm wrap-anywhere text-muted'>{figure.label}</dt>
                         <dd class='text-xl font-semibold wrap-anywhere'>{figure.value}</dd>
                         <dd class='text-sm text-muted'>{figure.detail}</dd>
                     </div>
@@ -520,7 +392,7 @@ const busiest = page.year.busiest
         <dl class='grid grid-cols-2 gap-3 md:grid-cols-4'>
             {page.freshness.map((figure) => (
                 <div class='card flex min-w-0 flex-col p-4'>
-                    <dt class='text-sm text-muted'>{figure.label}</dt>
+                    <dt class='text-sm wrap-anywhere text-muted'>{figure.label}</dt>
                     <dd class='display text-2xl'>{figure.value}</dd>
                     <dd class='text-sm text-muted'>{figure.detail}</dd>
                 </div>
@@ -528,14 +400,5 @@ const busiest = page.year.busiest
         </dl>
     </section>
 
-    <section class='mt-16' aria-labelledby='stats-yours'>
-        <h2 id='stats-yours' class='display text-2xl sm:text-3xl'>
-            Want a knowledge base like this?
-        </h2>
-        <p class='mt-3 max-w-2xl text-muted'>
-            This vault runs on the structure, the templates and the workflows of the Obsidian
-            Starter Kit: the same system behind every number on this page.
-        </p>
-        {products.length > 0 && <Ad products={products} page={STATS_PATH} />}
-    </section>
+    {products.length > 0 && <Ad products={products} page={STATS_PATH} />}
 </Page>

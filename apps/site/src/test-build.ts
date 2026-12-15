@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url'
 // budgets: 41 s against 12 s alone on Windows). A deploy builds with
 // `production`, so a test builds with it too. No code of the site reads
 // NODE_ENV, `import.meta.env.PROD` or `import.meta.env.MODE`, and the only
-// read of `import.meta.env.DEV` is that one: no test relies on a branch of
-// development. The 45 builds of the specs gave the same output folders, byte
+// reads of `import.meta.env.DEV` are that one and the same one of
+// `buildVaultStats()` (the stats file, issue 58): no test relies on a branch
+// of development. The 45 builds of the specs gave the same output folders, byte
 // for byte, with both values.
 
 /** The folder of the site, where its build runs. */
