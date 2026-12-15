@@ -687,7 +687,7 @@ describe('a large canvas, far', () => {
 })
 
 describe('a large canvas', () => {
-    test('30,000 units and 2,000 cards: the first use and a drag stay fast', () => {
+    test('30,000 units and 2,000 cards: the first use and a drag write no card', () => {
         const nodes: Canvas['nodes'] = Array.from({ length: 2000 }, (_, index) => ({
             id: `n${String(index)}`,
             type: 'text' as const,
@@ -717,18 +717,42 @@ describe('a large canvas', () => {
                 bottom: 900
             })
         })
-        const begin = performance.now()
+        // The writes in the DOM, counted: a slow runner changes the time, not the count.
+        const writes = new window.MutationObserver(() => undefined) as unknown as MutationObserver
+        writes.observe(document.body, {
+            attributes: true,
+            childList: true,
+            characterData: true,
+            subtree: true
+        })
         startBoard(figure)
+        // The start prepares each card once: its stop of the keys and its line (`lit.ts`).
+        const atStart = writes.takeRecords()
         wheel(picture, -400)
         pointer(picture, 'pointerdown', 100, 100)
         for (let step = 1; step <= 200; step += 1)
             pointer(picture, 'pointermove', 100 + step, 100 + step)
         pointer(picture, 'pointerup', 300, 300, 0)
-        const spent = performance.now() - begin
+        const events = 1 + 1 + 200 + 1
+        const atUse = writes.takeRecords()
+        writes.disconnect()
+        const inCards = atUse.filter((record) => {
+            const node = record.target
+            const element = node.nodeType === 1 ? (node as Element) : node.parentElement
+            return element?.closest('[data-cv-card]') != null
+        })
 
-        // The module touches one attribute per event, never the cards: a generous bound.
-        expect(spent).toBeLessThan(1_000)
-    })
+        expect(atStart.length).toBeLessThanOrEqual(4 * nodes.length + 4)
+        // The module touches one attribute per event, never the cards: the viewBox of the picture.
+        expect(atUse.length).toBeGreaterThan(0)
+        expect(atUse.length).toBeLessThanOrEqual(events)
+        expect(inCards).toHaveLength(0)
+        expect(
+            new Set(atUse.map((record) => `${record.type} ${record.attributeName ?? ''}`))
+        ).toEqual(new Set(['attributes viewBox']))
+        expect(atUse.every((record) => record.target === picture)).toBe(true)
+        // The render of 2,000 cards in happy-dom is slow on a slow runner: not what is checked.
+    }, 20_000)
 })
 
 test('the module writes the viewBox only: no style attribute', () => {
