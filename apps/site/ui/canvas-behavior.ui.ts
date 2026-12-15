@@ -72,6 +72,14 @@ async function nearCard(page: Page, info: TestInfo): Promise<void> {
     await expect(page.locator(`${LINKED_CARD} foreignObject`).first()).toBeVisible()
 }
 
+/**
+ * The address without the fragment of a card. A selection names its card in the address
+ * 200 ms after it rests (issue 177), so before and after a press the fragment may be there or not.
+ */
+function withoutCard(url: string): string {
+    return url.replace(/#card-[\w-]{1,64}$/u, '')
+}
+
 /** A point of the screen over the board, on what `kind` names, found from the page. */
 async function pointOn(
     page: Page,
@@ -160,6 +168,32 @@ async function drag(
     await page.mouse.down()
     await page.mouse.move(from.x + dx, from.y + dy, { steps: 6 })
     await page.mouse.up()
+}
+
+/**
+ * The middle of the picture, in the middle of the screen, once the page is still. A drag of
+ * one finger can fling the page after the finger lifts, as far as under the header, so a later
+ * touch at the place of before can miss the picture.
+ */
+async function middle(page: Page): Promise<{ x: number; y: number }> {
+    const still = () =>
+        page.evaluate(
+            () =>
+                new Promise<boolean>((done) => {
+                    const first = scrollY
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(() => {
+                            done(scrollY === first)
+                        })
+                    })
+                })
+        )
+    await expect.poll(still).toBe(true)
+    return page.locator(PICTURE).evaluate((element) => {
+        element.scrollIntoView({ block: 'center' })
+        const box = element.getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    })
 }
 
 /**
@@ -396,7 +430,7 @@ test.describe('the board with a mouse (issue 167)', () => {
             expect(await page.evaluate(() => getSelection()?.toString() ?? ''), kind).toBe('')
             // A press on a card selects it, and the address follows the selection (issue 177):
             // only the fragment of a card may come.
-            expect(page.url().replace(/#card-[\w-]{1,64}$/u, ''), kind).toBe(start)
+            expect(withoutCard(page.url()), kind).toBe(start)
         }
         // The drag gave the board the focus (a link of a card that the press took keeps it).
         expect(
@@ -412,11 +446,10 @@ test.describe('the board with a mouse (issue 167)', () => {
     test('a click on a link of a card opens it', async ({ page }, info) => {
         await openBoard(page, info)
         await nearCard(page, info)
-        const before = page.url()
+        const before = withoutCard(page.url())
         const link = await pointOn(page, 'link')
         await page.mouse.click(link.x, link.y)
-        // The press selects the card, so the fragment of the card may come first (issue 177).
-        await expect.poll(() => page.url().replace(/#card-[\w-]{1,64}$/u, '')).not.toBe(before)
+        await expect.poll(() => withoutCard(page.url())).not.toBe(before)
         expect(new URL(page.url()).pathname).not.toContain('.canvas')
     })
 })
@@ -526,12 +559,26 @@ test.describe('the board on a touch screen (issue 167)', () => {
         const hint = page.locator('[data-cv-hint]')
         await expect(hint).toHaveAttribute('aria-live', 'polite')
         await expect(hint).toHaveText('')
-        const box = await page.locator(PICTURE).boundingBox()
-        const bar = await page.locator('[data-cv-controls]').boundingBox()
-        if (box === null || bar === null) throw new Error('no picture')
+        // The boxes and the scroll of the page, read in one frame: the browser can scroll
+        // after a drag over a few frames, and two reads could fall on either side of one.
+        const places = () =>
+            page.evaluate(() => {
+                const at = (selector: string) => {
+                    const rect = document.querySelector(selector)?.getBoundingClientRect()
+                    if (rect === undefined) throw new Error(`no ${selector}`)
+                    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+                }
+                return {
+                    picture: at('[data-cv-picture]'),
+                    bar: at('[data-cv-controls]'),
+                    hint: at('[data-cv-hint]'),
+                    scroll: scrollY
+                }
+            })
+        const before = await places()
+        const box = before.picture
         const x = box.x + box.width / 2
         const y = box.y + box.height / 2
-        const scrolled = await page.evaluate(() => scrollY)
         const sent = await fingers(page, [[[x, y]], [[x, y - 20]], [[x, y - 40]]])
         test.skip(!sent, 'this engine makes no touch event in a page')
         await expect(hint).toHaveText(
@@ -539,34 +586,28 @@ test.describe('the board on a touch screen (issue 167)', () => {
         )
         // Over the picture, inside the screen, and nothing moved in the page (the
         // drag may scroll it, when the page is long enough): no shift of the layout.
-        const shown = await hint.boundingBox()
-        const after = await page.locator(PICTURE).boundingBox()
-        const barAfter = await page.locator('[data-cv-controls]').boundingBox()
-        const scroll = (await page.evaluate(() => scrollY)) - scrolled
-        expect(shown).not.toBeNull()
-        expect((after?.y ?? 0) + scroll).toBeCloseTo(box.y, 0)
-        expect((barAfter?.y ?? 0) + scroll).toBeCloseTo(bar.y, 0)
-        expect(shown?.y ?? 0).toBeGreaterThanOrEqual(after?.y ?? 0)
-        expect((shown?.y ?? 0) + (shown?.height ?? 0)).toBeLessThanOrEqual(
-            (after?.y ?? 0) + (after?.height ?? 0)
-        )
-        expect(shown?.x ?? -1).toBeGreaterThanOrEqual(0)
-        expect((shown?.x ?? 0) + (shown?.width ?? 0)).toBeLessThanOrEqual(
-            page.viewportSize()?.width ?? 0
-        )
+        await expect(hint).toBeVisible()
+        const now = await places()
+        const after = now.picture
+        const shown = now.hint
+        const scroll = now.scroll - before.scroll
+        expect(after.y + scroll).toBeCloseTo(box.y, 0)
+        expect(now.bar.y + scroll).toBeCloseTo(before.bar.y, 0)
+        expect(shown.y).toBeGreaterThanOrEqual(after.y)
+        expect(shown.y + shown.height).toBeLessThanOrEqual(after.y + after.height)
+        expect(shown.x).toBeGreaterThanOrEqual(0)
+        expect(shown.x + shown.width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0)
         // It hides after a few seconds.
         await expect(hint).toHaveText('', { timeout: 5_000 })
         // Two fingers take it away at once.
-        const top = await page.locator(PICTURE).boundingBox()
-        if (top === null) throw new Error('no picture')
-        const mx = top.x + top.width / 2
-        const my = top.y + top.height / 2
+        const { x: mx, y: my } = await middle(page)
         await fingers(page, [[[mx, my]], [[mx, my - 30]]])
         await expect(hint).not.toHaveText('')
+        const { x: tx, y: ty } = await middle(page)
         await fingers(page, [
             [
-                [mx - 20, my],
-                [mx + 20, my]
+                [tx - 20, ty],
+                [tx + 20, ty]
             ]
         ])
         await expect(hint).toHaveText('')
@@ -575,10 +616,11 @@ test.describe('the board on a touch screen (issue 167)', () => {
     test('a tap on a link of a card opens it', async ({ page }, info) => {
         await openBoard(page, info)
         await nearCard(page, info)
-        const before = page.url()
+        const before = withoutCard(page.url())
         const link = await pointOn(page, 'link')
         await page.touchscreen.tap(link.x, link.y)
-        await expect.poll(() => page.url()).not.toBe(before)
+        await expect.poll(() => withoutCard(page.url())).not.toBe(before)
+        expect(new URL(page.url()).pathname).not.toContain('.canvas')
     })
 })
 

@@ -251,8 +251,10 @@ test.describe('a selected card is lit with its edges and its neighbors (issue 17
         await press(page, info, 'North corner')
         await expect.poll(async () => (await litState(page)).lit).toEqual(['North corner'])
         // The whole canvas (`0` keeps the selection), with the text of every card, set by hand.
-        // The pointer leaves the board first: over a card it would light that card.
-        if (isDesktop(info)) await page.mouse.move(1, 1)
+        // The pointer leaves the board and its bar first, on every screen: over a card it would
+        // light that card, and the tap of a phone leaves it in WebKit, where the hover of a button
+        // under it can change after the scroll below, between the two pictures.
+        await page.mouse.move(1, 1)
         await page.locator(PICTURE).focus()
         await page.keyboard.press('0')
         await page.evaluate(() => {
