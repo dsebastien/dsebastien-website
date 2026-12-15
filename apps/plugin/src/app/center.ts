@@ -163,6 +163,10 @@ import { CheckStop, CheckStopped } from './stoppable.ts'
 import type { Click, FileTree } from './fact-index.ts'
 import type { RefreshOwed } from './settings.ts'
 import type { Destination } from './destination.ts'
+import { readManifest } from '../publishing/manifest.ts'
+import { publishedPaths, StatsStopped, vaultStats } from './stats.ts'
+import type { StatsSource } from './stats.ts'
+import { statsText } from './stats-schema.ts'
 
 // The controller of the publication center (issue 39, decision R67): what the
 // view starts, one activity at a time, in the background. It holds the last
@@ -268,6 +272,15 @@ export interface CenterHost {
      */
     readonly timings?: {
         take(): readonly { readonly step: string; readonly ms: number }[]
+    }
+    /**
+     * The vault statistics (issue 58, slice A): their source in Obsidian, and
+     * the write of `stats.json` into the folder of the plugin in the vault.
+     * Without it, there are no stats.
+     */
+    readonly stats?: {
+        source(): StatsSource
+        write(text: string): Promise<void>
     }
 }
 
@@ -1604,6 +1617,16 @@ export class PublicationCenter {
     #checkOwed = false
     /** The quiet check that runs now, with its stop. */
     #quietCheck: { readonly stop: AbortController; readonly done: Promise<void> } | undefined
+    /** True when the vault statistics are owed: after a deploy, or after a background run that an action stopped (issue 58). */
+    #statsOwed = false
+    /** The computation of the vault statistics that runs now: in the background after a deploy, or for the command. */
+    #stats:
+        | {
+              readonly stop: AbortController
+              readonly done: Promise<RunResult>
+              readonly background: boolean
+          }
+        | undefined
 
     /**
      * The index of facts of the vault (issue 232, item 4b), once a check
@@ -3065,8 +3088,9 @@ export class PublicationCenter {
                 this.#deploying = undefined
                 this.#stopDeploy = undefined
             }
-            // The quiet check after the deploy (issue 232, S4).
+            // The quiet check after the deploy (issue 232, S4), then the stats (issue 58).
             this.#startOwedCheck()
+            this.#startOwedStats()
         })
         return running
     }
@@ -3115,9 +3139,102 @@ export class PublicationCenter {
                 if (this.#state.step === 'checking') {
                     this.#drop('step')
                 }
+                // The vault statistics after the deploy wait for the check (issue 58).
+                this.#startOwedStats()
             }
         })()
         this.#quietCheck = { stop, done }
+    }
+
+    /**
+     * Updates the vault statistics now (issue 58, slice A, the command
+     * "Update the stats now"): `stats.json` in the folder of the plugin. A
+     * background run of them stops and this one goes in its place; a second
+     * request joins the one that runs. It writes nothing in the center: the
+     * technical text of a failure goes to the console, and the result tells
+     * the plugin what to say.
+     */
+    async updateStats(): Promise<RunResult> {
+        const running = this.#stats
+        if (running !== undefined && !running.background) {
+            return await running.done
+        }
+        this.#stopBackgroundStats()
+        return await this.#startStats(false)
+    }
+
+    /**
+     * Starts the vault statistics that are owed after a deploy (issue 58),
+     * when nothing else runs: no activity, no deploy, no check. As the quiet
+     * check, it blocks nothing, shows nothing, and any action of the author
+     * stops it (`#run`) and goes first; it runs again after that action.
+     */
+    #startOwedStats(): void {
+        if (
+            !this.#statsOwed ||
+            this.host.stats === undefined ||
+            this.#stopped ||
+            this.#stats !== undefined ||
+            this.#quietCheck !== undefined ||
+            this.#checking !== undefined ||
+            this.#state.activity !== 'idle' ||
+            this.#busy() !== undefined ||
+            this.#pendingDeploy !== undefined
+        ) {
+            return
+        }
+        this.#statsOwed = false
+        void this.#startStats(true)
+    }
+
+    /**
+     * Stops the background run of the vault statistics at once, with no
+     * wait: it holds nothing, and a stopped run writes nothing. It is owed
+     * again.
+     */
+    #stopBackgroundStats(): void {
+        const running = this.#stats
+        if (running?.background !== true) {
+            return
+        }
+        running.stop.abort()
+        this.#stats = undefined
+        this.#statsOwed = true
+    }
+
+    /** Computes the vault statistics and writes them, all or nothing. */
+    #startStats(background: boolean): Promise<RunResult> {
+        const stats = this.host.stats
+        if (stats === undefined) {
+            return Promise.resolve({ failure: 'the plugin gives no vault statistics' })
+        }
+        const stop = new AbortController()
+        const done = (async (): Promise<RunResult> => {
+            try {
+                const device = this.host.device()
+                const published = publishedPaths(await readManifest(device.store))
+                const text = statsText(await vaultStats(stats.source(), published, stop.signal))
+                if (stop.signal.aborted) {
+                    throw new StatsStopped()
+                }
+                await stats.write(text)
+                return {}
+            } catch (error) {
+                if (error instanceof StatsStopped || stop.signal.aborted) {
+                    return {}
+                }
+                // No message in the center (rule 23): the console only.
+                const text = messageOf(error)
+                console.warn(`Vault Publish: the stats were not updated: ${text}`)
+                return { failure: text }
+            } finally {
+                if (this.#stats?.stop === stop) {
+                    this.#stats = undefined
+                }
+            }
+        })()
+        this.#stats = { stop, done, background }
+        return done
     }
 
     /** Stops the quiet check that runs, and waits for its end: nothing of it stays half done. */
@@ -3196,6 +3313,8 @@ export class PublicationCenter {
         await this.refreshTakedowns()
         // A quiet check follows the deploy, once it is over (issue 232, S4).
         this.#checkOwed = true
+        // The vault statistics too, after the check (issue 58).
+        this.#statsOwed = true
     }
 
     /**
@@ -3219,7 +3338,8 @@ export class PublicationCenter {
         work: () => Promise<void>,
         after: 'none' | 'author' | 'agent' = 'none'
     ): Promise<RunResult> {
-        // The quiet check after a deploy blocks nothing (issue 232, S4).
+        // The quiet check after a deploy blocks nothing (issue 232, S4), nor do the stats (issue 58).
+        this.#stopBackgroundStats()
         while (this.#quietCheck !== undefined) {
             await this.#stopQuietCheck()
         }
@@ -3410,8 +3530,9 @@ export class PublicationCenter {
                     this.#refreshAfter(written, seen, owedBefore)
                 )
             }
-            // A quiet check that an action stopped goes on when it ended.
+            // A quiet check that an action stopped goes on when it ended, and so do the stats.
             this.#startOwedCheck()
+            this.#startOwedStats()
         })()
         this.#current = running
         await running
@@ -3757,6 +3878,7 @@ export class PublicationCenter {
     stopRetries(): void {
         this.#stopped = true
         this.#quietCheck?.stop.abort()
+        this.#stopBackgroundStats()
         this.#retry?.()
         this.#retry = undefined
         this.#wake?.()

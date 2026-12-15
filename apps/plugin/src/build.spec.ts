@@ -381,7 +381,7 @@ describe('the built plugin', () => {
         const count = (name: string): number => calls.filter((call) => call === name).length
         expect(count('registerView')).toBe(1)
         expect(registered.get('registerView')).toEqual(['dsebastien-vault-publish-center'])
-        expect(count('addCommand')).toBe(12)
+        expect(count('addCommand')).toBe(13)
         expect(
             (registered.get('addCommand') ?? []).map((command) =>
                 isRecord(command) ? command['id'] : undefined
@@ -392,6 +392,7 @@ describe('the built plugin', () => {
             'full-check',
             'remove-open-note',
             'copy-live-address',
+            'update-stats',
             'deploy-again',
             'remove-lock',
             'show-measures',

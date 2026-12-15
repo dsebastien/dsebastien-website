@@ -5,8 +5,9 @@ import { makeMemoryStores } from '@dsebastien-website/testing'
 import type { TestStores } from '@dsebastien-website/testing'
 import { toggleRemoval, toggleRow } from '../publishing/center.ts'
 import type { Device } from '../publishing/ports.ts'
-import type { PublicationCenter } from './center.ts'
+import type { CenterHost, PublicationCenter } from './center.ts'
 import { NOTE, SECOND, NEW_BED, setUp, fakeDeploy, deployEnd, live } from './center-test-setup.ts'
+import type { StatsSource } from './stats.ts'
 
 // No check of the vault after a run (issue 232, item 4b, S4): the lists take
 // the result of the run at once, and a quiet check runs when the deploy has
@@ -89,11 +90,11 @@ async function listsOfACheck(center: PublicationCenter): Promise<unknown> {
     return center.state.queue
 }
 
-async function published(stores: TestStores) {
+async function published(stores: TestStores, more: Partial<CenterHost> = {}) {
     const seen = freshSeen()
     const fake = fakeDeploy(live)
     fake.held = true
-    const setup = await setUp(stores, true, fake.deploy, undefined, watching(seen))
+    const setup = await setUp(stores, true, fake.deploy, undefined, watching(seen), more)
     await setup.center.check()
     seen.checks = 0
     return { ...setup, seen, fake }
@@ -312,5 +313,160 @@ describe('the status bar follows the step of a run (issue 232, finding 2 of 2026
             'checking',
             undefined
         ])
+    }, 60_000)
+})
+
+/**
+ * The vault statistics of the host (issue 58): a source with the published
+ * note of the tests and one invented note, and the texts written. `hold`
+ * holds the read of the notes until the test lets it go.
+ */
+function statsHost() {
+    const written: string[] = []
+    const run = {
+        hold: undefined as Promise<void> | undefined,
+        holding: undefined as (() => void) | undefined,
+        /** The answer of the Starter Kit for its note types. */
+        types: { success: true, data: [{ id: 'beds', name: 'Beds' }] } as unknown
+    }
+    const source = (): StatsSource => ({
+        now: () => new Date(2031, 3, 1, 12),
+        entries: () =>
+            [NOTE, 'Beds/Seed.md'].map((path) => ({
+                path,
+                folder: false,
+                size: 5,
+                ctime: new Date(2031, 2, 1).getTime(),
+                mtime: new Date(2031, 2, 1).getTime()
+            })),
+        read: async () => {
+            const hold = run.hold
+            if (hold !== undefined) {
+                run.hold = undefined
+                run.holding?.()
+                await hold
+            }
+            return 'A seed.'
+        },
+        metadata: () => ({ links: [], embeds: 0, tasks: 0 }),
+        noteTypes: () => Promise.resolve(run.types),
+        noteTypeStatus: () => Promise.resolve({ success: false }),
+        recognize: () => Promise.resolve({ success: true, data: { id: 'beds' } }),
+        git: (args) => Promise.resolve(args[0] === 'rev-list' ? '3\n' : '2031-04\n'),
+        hiddenFolders: () => Promise.resolve([]),
+        hiddenExists: () => Promise.resolve(false),
+        templatesFolder: () => undefined
+    })
+    const host: NonNullable<CenterHost['stats']> = {
+        source,
+        write: (text) => {
+            written.push(text)
+            return Promise.resolve()
+        }
+    }
+    return { host, written, run }
+}
+
+/** Waits until the stats were written `count` times, at most 15 s. */
+async function statsWritten(written: readonly string[], count: number): Promise<void> {
+    const end = Date.now() + 15_000
+    while (written.length < count && Date.now() < end) {
+        await Bun.sleep(5)
+    }
+}
+
+/** The published notes in a text of the stats. */
+function publishedNotesOf(text: string | undefined): unknown {
+    const stats = JSON.parse(text ?? '{}') as { publication?: { published_notes_md?: unknown } }
+    return stats.publication?.published_notes_md
+}
+
+describe('the vault statistics after a deploy and on the command (issue 58, slice A)', () => {
+    test('they are written when the deploy has ended, from the manifest, with no line and no message in the center', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center, seen, fake } = await published(stores, { stats: stats.host })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const lines = center.state.log.length
+        expect(stats.written).toEqual([])
+
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 1)
+        await statsWritten(stats.written, 1)
+
+        expect(stats.written).toHaveLength(1)
+        expect(publishedNotesOf(stats.written[0])).toBe(1)
+        expect(center.state.error).toBeUndefined()
+        expect(
+            center.state.log
+                .slice(lines)
+                .map((line) => line.text)
+                .filter((text) => /stat/iu.test(text))
+        ).toEqual([])
+    }, 60_000)
+
+    test('a click on Publish stops them at once and goes first; the stopped run writes nothing, and they run again after the next deploy', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center, seen, fake } = await published(stores, { stats: stats.host })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        let letGo = (): void => undefined
+        stats.run.hold = new Promise<void>((resolve) => {
+            letGo = resolve
+        })
+        const holding = new Promise<void>((resolve) => {
+            stats.run.holding = resolve
+        })
+        fake.release()
+        await deployEnd(center)
+        await holding
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+
+        // The click does not wait for the read that holds the stats.
+        await center.publish()
+        letGo()
+        await quietCheckEnd(center, seen, 1)
+
+        expect(center.state.error).toBeUndefined()
+        expect(stats.written).toEqual([])
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 2)
+        await statsWritten(stats.written, 1)
+        expect(stats.written).toHaveLength(1)
+        expect(publishedNotesOf(stats.written[0])).toBe(1)
+    }, 60_000)
+
+    test('the command writes them now; without the note types of the Starter Kit it writes nothing, the console gets the technical text and the center says nothing', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center } = await setUp(stores, true, undefined, undefined, undefined, {
+            stats: stats.host
+        })
+
+        expect(await center.updateStats()).toEqual({})
+        expect(stats.written).toHaveLength(1)
+        expect(publishedNotesOf(stats.written[0])).toBe(0)
+
+        stats.run.types = { success: false }
+        const warnings: string[] = []
+        const warn = console.warn
+        console.warn = (...args: unknown[]) => {
+            warnings.push(args.map(String).join(' '))
+        }
+        try {
+            const result = await center.updateStats()
+            expect(result).toEqual({
+                failure: expect.stringMatching(/no note types/u) as unknown as string
+            })
+        } finally {
+            console.warn = warn
+        }
+        expect(stats.written).toHaveLength(1)
+        expect(warnings).toEqual([expect.stringMatching(/no note types/u) as unknown as string])
+        expect(center.state.error).toBeUndefined()
     }, 60_000)
 })

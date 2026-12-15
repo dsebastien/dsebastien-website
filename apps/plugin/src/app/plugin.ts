@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process'
 import { hostname } from 'node:os'
+import { promisify } from 'node:util'
 import {
     getAllTags,
     MarkdownView,
@@ -23,6 +25,7 @@ import { runDeploy, succeeded } from '../publishing/deploy.ts'
 import type { DeployReport } from '../publishing/deploy.ts'
 import type { VaultEntry } from '../publishing/ports.ts'
 import {
+    gitEnvironment,
     lockHolderOf,
     processRuns,
     pullContentStore,
@@ -72,8 +75,10 @@ import {
 } from './settings.ts'
 import type { DeviceSettings } from './settings.ts'
 import { serializerLists } from './serializer.ts'
-import { starterKitNoteTypes } from './starter-kit.ts'
+import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { PluginHost } from './starter-kit.ts'
+import { STATS_FILE } from './stats.ts'
+import type { StatsSource } from './stats.ts'
 import {
     confirmExclusion,
     confirmFolderRemoval,
@@ -288,6 +293,18 @@ export class VaultPublishPlugin extends Plugin {
                 return deployFiles(settings.contentStore, gitOf(settings))
             },
             record: () => deployFiles(loadSettings(this.app).contentStore),
+            // The vault statistics (issue 58): `stats.json` in the folder of
+            // the plugin, never a note of the vault and never the content store.
+            stats: {
+                source: () => this.#statsSource(),
+                write: (text) =>
+                    this.app.vault.adapter.write(
+                        normalizePath(
+                            `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${STATS_FILE}`
+                        ),
+                        text
+                    )
+            },
             now: () => new Date(),
             deviceName: hostname().replace(/\s+/gu, ' ').trim() || 'unnamed device',
             // The message that the publication started (PERF-04): its plan
@@ -711,6 +728,20 @@ export class VaultPublishPlugin extends Plugin {
                 return true
             }
         })
+        // The vault statistics now (issue 58), as after each deploy.
+        this.addCommand({
+            id: 'update-stats',
+            name: 'Update the stats now',
+            callback: () => {
+                void this.center.updateStats().then((result) => {
+                    notify(
+                        result.failure === undefined
+                            ? 'Vault Publish: the stats are up to date.'
+                            : 'Vault Publish could not update the stats. The console of Obsidian says why.'
+                    )
+                })
+            }
+        })
         this.addCommand({
             id: 'deploy-again',
             name: 'Deploy the site again, with no publication',
@@ -835,6 +866,101 @@ export class VaultPublishPlugin extends Plugin {
             })
             const timer = window.setTimeout(done, limit)
         })
+    }
+
+    /**
+     * What the vault statistics read of Obsidian (issue 58): the files of
+     * the vault, the text and the metadata of a note, the API of the
+     * Obsidian Starter Kit plugin (found again at each call), git in the
+     * folder of the vault, the hidden folders through the adapter, and the
+     * folder of the templates of Templater.
+     */
+    #statsSource(): StatsSource {
+        const { vault, metadataCache } = this.app
+        const plugins = (this.app as unknown as PluginHost).plugins.plugins
+        const fileOf = (path: string): TFile => {
+            const file = vault.getFileByPath(path)
+            if (file === null) {
+                throw new Error(`the note "${path}" is no longer in the vault`)
+            }
+            return file
+        }
+        const askStarterKit = async (name: string, ...args: unknown[]): Promise<unknown> => {
+            const plugin: unknown = plugins[STARTER_KIT_ID]
+            const api: unknown =
+                typeof plugin === 'object' && plugin !== null
+                    ? (plugin as { api?: unknown }).api
+                    : undefined
+            const call: unknown =
+                typeof api === 'object' && api !== null
+                    ? (api as Record<string, unknown>)[name]
+                    : undefined
+            if (typeof call !== 'function') {
+                throw new Error(`the Obsidian Starter Kit plugin has no ${name} in its API`)
+            }
+            return await (call as (...values: unknown[]) => unknown).apply(api, args)
+        }
+        const folder = vaultFolder(this.app)
+        const git = gitOf(loadSettings(this.app))
+        return {
+            now: () => new Date(),
+            entries: () =>
+                vault
+                    .getAllLoadedFiles()
+                    .filter((file) => file.parent !== null)
+                    .map((file) =>
+                        file instanceof TFile
+                            ? {
+                                  path: file.path,
+                                  folder: false,
+                                  size: file.stat.size,
+                                  ctime: file.stat.ctime,
+                                  mtime: file.stat.mtime
+                              }
+                            : { path: file.path, folder: true, size: 0, ctime: 0, mtime: 0 }
+                    ),
+            read: (path) => vault.cachedRead(fileOf(path)),
+            metadata: (path) => {
+                const file = vault.getFileByPath(path)
+                const cache = file === null ? null : metadataCache.getFileCache(file)
+                return cache === null
+                    ? undefined
+                    : {
+                          frontmatter: cache.frontmatter,
+                          links: (cache.links ?? []).map((link) => link.link),
+                          embeds: cache.embeds?.length ?? 0,
+                          tasks: (cache.listItems ?? []).filter((item) => item.task !== undefined)
+                              .length
+                      }
+            },
+            noteTypes: () => askStarterKit('listNoteTypes'),
+            noteTypeStatus: (id) => askStarterKit('getNoteTypeStatus', id),
+            recognize: (path) => askStarterKit('recognizeNoteType', path),
+            git: async (args) =>
+                (
+                    await runFile(git, [...args], {
+                        cwd: folder,
+                        env: gitEnvironment(),
+                        maxBuffer: 10 * 1024 * 1024,
+                        windowsHide: true
+                    })
+                ).stdout,
+            hiddenFolders: async (path) =>
+                (await vault.adapter.exists(path)) ? (await vault.adapter.list(path)).folders : [],
+            hiddenExists: (path) => vault.adapter.exists(path),
+            templatesFolder: () => {
+                const templater: unknown = plugins['templater-obsidian']
+                const settings: unknown =
+                    typeof templater === 'object' && templater !== null
+                        ? (templater as { settings?: unknown }).settings
+                        : undefined
+                const templates: unknown =
+                    typeof settings === 'object' && settings !== null
+                        ? (settings as { templates_folder?: unknown }).templates_folder
+                        : undefined
+                return typeof templates === 'string' ? templates : undefined
+            }
+        }
     }
 
     /** The size and the time of the last change of a note, from the adapter of Obsidian. */
@@ -1057,6 +1183,9 @@ export class VaultPublishPlugin extends Plugin {
         })
     }
 }
+
+/** A child process with its output, for git in the vault (the vault statistics, issue 58). */
+const runFile = promisify(execFile)
 
 /** The git program of the settings, or `git` of the path of the system. */
 function gitOf(settings: DeviceSettings): string {
