@@ -65,8 +65,19 @@ export function escapeXml(text: string): string {
 
 /** A number of a place in a chart: one decimal at most, with no `-0`. */
 function place(value: number): string {
-    const rounded = Math.round(value * 10) / 10
-    return String(rounded === 0 ? 0 : rounded)
+    const tenths = Math.round(value * 10) / 10
+    return String(tenths === 0 ? 0 : tenths)
+}
+
+/** The largest value of a series, 0 for none: a loop, as a long series overflows a spread. */
+export function largestOf(values: readonly number[]): number {
+    let largest = 0
+    for (const value of values) {
+        if (value > largest) {
+            largest = value
+        }
+    }
+    return largest
 }
 
 /**
@@ -158,7 +169,7 @@ function xLabels(points: readonly ChartPoint[], xOf: (index: number) => number):
  * cumulative notes, the notes published per month.
  */
 export function lineChart(points: readonly ChartPoint[], options: ChartOptions): string {
-    const { top, step } = niceScale(Math.max(0, ...points.map((point) => point.value)))
+    const { top, step } = niceScale(largestOf(points.map((point) => point.value)))
     const xOf = (index: number): number =>
         points.length === 1
             ? LEFT + PLOT_WIDTH / 2
@@ -189,7 +200,7 @@ export function lineChart(points: readonly ChartPoint[], options: ChartOptions):
 
 /** A bar chart of values over time, one bar per value, each with its value as its title. */
 export function barChart(points: readonly ChartPoint[], options: ChartOptions): string {
-    const { top, step } = niceScale(Math.max(0, ...points.map((point) => point.value)))
+    const { top, step } = niceScale(largestOf(points.map((point) => point.value)))
     const slot = PLOT_WIDTH / Math.max(1, points.length)
     const width = slot * 0.7
     const xOf = (index: number): number => LEFT + index * slot + slot / 2
@@ -277,4 +288,60 @@ export function heatmapSvg(
         }),
         '</svg>'
     ].join('')
+}
+
+/** A row of a bar list: its label, the parts of its meter, and its value as text. */
+export interface BarRow {
+    readonly label: string
+    readonly parts: readonly MeterPart[]
+    readonly text: string
+}
+
+/**
+ * The rows of a bar list, as the items of a list: the label, the meter and
+ * the text of each. A long text (`longText`) goes under the meter on a phone.
+ */
+export function barRowsHtml(
+    rows: readonly BarRow[],
+    options: { readonly longText?: boolean } = {}
+): string {
+    const [row, text] =
+        options.longText === true
+            ? [
+                  'grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_12rem]',
+                  'col-start-2 tabular-nums text-muted sm:col-start-auto sm:text-right'
+              ]
+            : [
+                  'grid grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]',
+                  'text-right tabular-nums text-muted'
+              ]
+    return rows
+        .map(
+            (bar) =>
+                `<li class="${row}"><span class="wrap-anywhere">${escapeXml(bar.label)}</span>${meterSvg(bar.parts)}<span class="${text}">${escapeXml(bar.text)}</span></li>`
+        )
+        .join('')
+}
+
+/** The numbers of a chart as a table: its caption, the heads of its two columns, and its points. */
+export interface DataTable {
+    readonly caption: string
+    readonly head: string
+    readonly valueHead: string
+    readonly points: readonly ChartPoint[]
+}
+
+/**
+ * The text alternative of a chart with its numbers: a folding block with a
+ * table of its points, in a region that scrolls and takes the focus.
+ */
+export function dataTableHtml(table: DataTable): string {
+    const caption = escapeXml(table.caption)
+    const rows = table.points
+        .map(
+            (point) =>
+                `<tr><td class="py-0.5 pr-4">${escapeXml(point.label)}</td><td class="py-0.5 text-right tabular-nums">${point.value.toLocaleString('en-US')}</td></tr>`
+        )
+        .join('')
+    return `<details class="mt-3 text-sm"><summary class="link-control w-fit text-muted">Data table</summary><div class="mt-2 max-h-64 overflow-y-auto" tabindex="0" role="region" aria-label="${caption}"><table class="w-full text-left"><caption class="visually-hidden">${caption}</caption><thead><tr><th scope="col" class="py-1 pr-4">${escapeXml(table.head)}</th><th scope="col" class="py-1 text-right">${escapeXml(table.valueHead)}</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
 }

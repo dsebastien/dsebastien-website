@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import {
     axisNumber,
     barChart,
+    barRowsHtml,
+    dataTableHtml,
     escapeXml,
+    largestOf,
     heatmapSvg,
     lineChart,
     meterSvg,
@@ -146,5 +149,53 @@ describe('the heat map', () => {
         expect(svg).toContain('class="fill-border"')
         expect(svg).toContain('class="fill-secondary" fill-opacity="1"')
         expect(svg).toContain('class="fill-secondary" fill-opacity="0.5"')
+    })
+})
+
+describe('the largest value of a series', () => {
+    test('is 0 for no value, and reads a long series with no spread', () => {
+        expect(largestOf([])).toBe(0)
+        expect(largestOf(Array.from({ length: 300_000 }, (_, index) => index))).toBe(299_999)
+    })
+})
+
+describe('the rows of a bar list', () => {
+    test('give each row its label, its meter and its text, escaped', () => {
+        const html = barRowsHtml([
+            { label: 'Beds & <Seeds>', parts: [{ share: 40, tone: 'magenta' }], text: '40' }
+        ])
+        expect(html.match(/<li /gu)?.length).toBe(1)
+        expect(html).toContain('>Beds &amp; &lt;Seeds&gt;</span>')
+        expect(html).toContain('<rect x="0" width="40" height="10" class="fill-secondary"/>')
+        expect(html).toContain('>40</span>')
+        expect(html).not.toContain('style=')
+    })
+
+    test('put a long text under the meter on a phone', () => {
+        const row = { label: 'Seeds', parts: [], text: '2 done, 1 active, of 3' }
+        expect(barRowsHtml([row])).not.toContain('col-start-2')
+        expect(barRowsHtml([row], { longText: true })).toContain('col-start-2')
+    })
+})
+
+describe('the data table of a chart', () => {
+    const table = dataTableHtml({
+        caption: 'Notes <made>',
+        head: 'Month',
+        valueHead: 'Notes',
+        points: [
+            { label: 'Jan 2031', value: 1200 },
+            { label: 'Feb 2031', value: 3 }
+        ]
+    })
+
+    test('folds, with a caption, its heads and one row per point', () => {
+        expect(table.startsWith('<details ')).toBe(true)
+        expect(table).toContain('>Data table</summary>')
+        expect(table).toContain('<caption class="visually-hidden">Notes &lt;made&gt;</caption>')
+        expect(table).toContain('aria-label="Notes &lt;made&gt;"')
+        expect(table).toContain('<th scope="col" class="py-1 pr-4">Month</th>')
+        expect(table.match(/<tr>/gu)?.length).toBe(3)
+        expect(table).toContain('>1,200</td>')
     })
 })
