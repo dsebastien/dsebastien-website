@@ -1622,6 +1622,10 @@ export class PublicationCenter {
     #quietCheck: { readonly stop: AbortController; readonly done: Promise<void> } | undefined
     /** True when the vault statistics are owed: after a deploy, or after a background run that an action stopped (issue 58). */
     #statsOwed = false
+    /** The command "Update the stats now" while it waits or runs: no background run starts then. */
+    #statsCommand: Promise<StatsOutcome> | undefined
+    /** The number of stops of the stats asked by an action of the author, the deploys and the unload. */
+    #statsStops = 0
     /** The end of a run of the vault statistics that was stopped: no run starts before it (its git). */
     #statsEnding: Promise<void> | undefined
     /** The computation of the vault statistics that runs now: in the background after a deploy, or for the command. */
@@ -3163,19 +3167,50 @@ export class PublicationCenter {
      * console, and the outcome tells the plugin what to say.
      */
     async updateStats(): Promise<StatsOutcome> {
-        for (;;) {
-            const running = this.#stats
-            if (running !== undefined && !running.background) {
-                return await running.done
-            }
-            this.#stopStats()
-            const ending = this.#statsEnding
-            if (ending === undefined) {
-                break
-            }
+        const asked = this.#statsCommand
+        if (asked !== undefined) {
+            return await asked
+        }
+        const command = this.#commandStats()
+        this.#statsCommand = command
+        try {
+            return await command
+        } finally {
+            this.#statsCommand = undefined
+            // The owed background run waits for the end of the command.
+            this.#startOwedStats()
+        }
+    }
+
+    /**
+     * The command of the stats: it stops a background run, waits for the
+     * end of a stopped run (its git), then runs, only when nothing stopped it
+     * meanwhile and the center is idle. No background run starts while it
+     * waits or runs (`#startOwedStats`).
+     */
+    async #commandStats(): Promise<StatsOutcome> {
+        this.#abortStats()
+        const stops = this.#statsStops
+        for (let ending = this.#statsEnding; ending !== undefined; ending = this.#statsEnding) {
             await ending
         }
-        return this.#stopped ? 'stopped' : await this.#startStats(false)
+        if (
+            this.#stopped ||
+            this.#statsStops !== stops ||
+            this.#state.activity !== 'idle' ||
+            this.#busy() !== undefined ||
+            this.#pendingDeploy !== undefined
+        ) {
+            // An action of the author goes first: the stats are owed after it.
+            this.#statsOwed = true
+            return 'stopped'
+        }
+        const outcome = await this.#startStats(false)
+        if (outcome === 'written') {
+            // The run of the command stands for the owed one.
+            this.#statsOwed = false
+        }
+        return outcome
     }
 
     /**
@@ -3192,6 +3227,7 @@ export class PublicationCenter {
             this.#stopped ||
             this.#stats !== undefined ||
             this.#statsEnding !== undefined ||
+            this.#statsCommand !== undefined ||
             this.#quietCheck !== undefined ||
             this.#checking !== undefined ||
             this.#state.activity !== 'idle' ||
@@ -3211,6 +3247,12 @@ export class PublicationCenter {
      * end of the stopped one.
      */
     #stopStats(): void {
+        this.#statsStops += 1
+        this.#abortStats()
+    }
+
+    /** Aborts the run of the stats that runs, if one runs (`#stopStats`). */
+    #abortStats(): void {
         const running = this.#stats
         if (running === undefined) {
             return

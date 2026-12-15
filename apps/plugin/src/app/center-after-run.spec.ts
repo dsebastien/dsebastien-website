@@ -17,6 +17,8 @@ import type { StatsSource } from './stats.ts'
 /** What the device did: the checks that took the lock, and the files of the stored state saved, with the phase of the test. */
 interface Seen {
     checks: number
+    /** The reads of the manifest of the copy (issue 58: one per run of the stats). */
+    manifestReads: number
     saves: { name: string; phase: string }[]
     phase: string
     /** Holds the fetch of the next check until the test lets it go. */
@@ -47,6 +49,12 @@ function watching(seen: Seen): (device: Device) => Device {
         },
         store: {
             ...device.store,
+            list: async (folder) => {
+                if (folder === 'manifest') {
+                    seen.manifestReads += 1
+                }
+                return await device.store.list(folder)
+            },
             verify: async (fetch) => {
                 const hold = seen.hold
                 if (hold !== undefined) {
@@ -61,7 +69,14 @@ function watching(seen: Seen): (device: Device) => Device {
 }
 
 function freshSeen(): Seen {
-    return { checks: 0, saves: [], phase: 'before', hold: undefined, holding: undefined }
+    return {
+        checks: 0,
+        manifestReads: 0,
+        saves: [],
+        phase: 'before',
+        hold: undefined,
+        holding: undefined
+    }
 }
 
 /** The steps that the state of the center showed, in order, with no repeat. */
@@ -327,9 +342,15 @@ function statsHost() {
         hold: undefined as Promise<void> | undefined,
         holding: undefined as (() => void) | undefined,
         /** The answer of the Starter Kit for its note types. */
-        types: { success: true, data: [{ id: 'beds', name: 'Beds' }] } as unknown
+        types: { success: true, data: [{ id: 'beds', name: 'Beds' }] } as unknown,
+        /** The sources asked: one per run that read the manifest and the configuration. */
+        sources: 0
     }
-    const source = (): StatsSource => ({
+    const source = (): StatsSource => {
+        run.sources += 1
+        return sourceOf()
+    }
+    const sourceOf = (): StatsSource => ({
         now: () => new Date(2031, 3, 1, 12),
         entries: () =>
             [NOTE, 'Beds/Seed.md'].map((path) => ({
@@ -517,6 +538,59 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
         expect(stats.written).toHaveLength(1)
     }, 60_000)
 
+    test('the command during a background run stops it and writes once, with no loop', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center, seen, fake } = await published(stores, { stats: stats.host })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const hold = holdStats(stats)
+        fake.release()
+        await deployEnd(center)
+        await hold.holding
+        seen.manifestReads = 0
+
+        const command = center.updateStats()
+        hold.letGo()
+
+        expect(await command).toBe('written')
+        expect(stats.written).toHaveLength(1)
+        expect(seen.manifestReads).toBe(1)
+        // The run of the command stands for the owed one: no second run follows.
+        await Bun.sleep(100)
+        expect(stats.written).toHaveLength(1)
+        expect(seen.manifestReads).toBe(1)
+    }, 60_000)
+
+    test('a click on Publish while the command waits for a stopped run ends the command, with no read and no write', async () => {
+        await using stores = await makeMemoryStores()
+        const stats = statsHost()
+        const { center, seen, fake } = await published(stores, { stats: stats.host })
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const hold = holdStats(stats)
+        fake.release()
+        await deployEnd(center)
+        await hold.holding
+        const sources = stats.run.sources
+
+        const command = center.updateStats()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        const publishing = center.publish()
+        hold.letGo()
+        await publishing
+
+        expect(await command).toBe('stopped')
+        expect(stats.run.sources).toBe(sources)
+        expect(stats.written).toEqual([])
+        expect(center.state.error).toBeUndefined()
+        fake.release()
+        await deployEnd(center)
+        await quietCheckEnd(center, seen, 2)
+        await statsWritten(stats.written, 1)
+        expect(stats.written).toHaveLength(1)
+    }, 60_000)
+
     test('a click on Publish and the unload stop the run of the command, with no write', async () => {
         await using stores = await makeMemoryStores()
         const stats = statsHost()
@@ -532,16 +606,20 @@ describe('the vault statistics after a deploy and on the command (issue 58, slic
         expect(await command).toBe('stopped')
         expect(stats.written).toEqual([])
 
-        const second = holdStats(stats)
+        // The unload during a run of the command: the deploy ends, the owed
+        // background run holds, the command stops it and runs, and holds.
+        const background = holdStats(stats)
+        fake.release()
+        await deployEnd(center)
+        await background.holding
         const again = center.updateStats()
+        const second = holdStats(stats)
+        background.letGo()
         await second.holding
         center.stopRetries()
         second.letGo()
 
         expect(await again).toBe('stopped')
-        // Nothing runs after the unload, also when the deploy ends.
-        fake.release()
-        await deployEnd(center)
         await Bun.sleep(100)
         expect(stats.written).toEqual([])
     }, 60_000)
