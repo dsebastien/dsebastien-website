@@ -25,8 +25,11 @@ import sharp from 'sharp'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
+/** The folder of the reference images of the UI tests, as git names it. */
+const UI_IMAGES_PATH = 'apps/site/ui/__screenshots__'
+
 /** The folder of the reference images of the UI tests. */
-export const UI_IMAGES = join(ROOT, 'apps', 'site', 'ui', '__screenshots__')
+export const UI_IMAGES = join(ROOT, ...UI_IMAGES_PATH.split('/'))
 
 /**
  * The pixels of a PNG file: its size and its RGBA bytes, 8 bits per channel.
@@ -140,19 +143,61 @@ async function sameImage(path: string, a: Buffer, b: Buffer): Promise<boolean> {
     return a.equals(b) || (path.endsWith('.png') && (await samePixels(a, b)))
 }
 
+/** The standard output of git in a repository, as bytes; it throws when git fails. */
+async function gitBytes(root: string, args: string[]): Promise<Buffer> {
+    const child = Bun.spawn(['git', ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
+    const [bytes, error] = await Promise.all([
+        new Response(child.stdout).arrayBuffer(),
+        new Response(child.stderr).text()
+    ])
+    if ((await child.exited) !== 0) {
+        throw new Error(`git ${args.join(' ')} failed: ${error.trim()}`)
+    }
+    return Buffer.from(bytes)
+}
+
+/**
+ * Writes the reference images of a commit into the empty folder `into`, as
+ * `mergedParts()` reads its base, and gives their number. The commit must be
+ * in the clone of `root`.
+ */
+export async function imagesOfCommit(root: string, commit: string, into: string): Promise<number> {
+    const listing = await gitBytes(root, [
+        'ls-tree',
+        '-r',
+        '-z',
+        '--name-only',
+        commit,
+        '--',
+        UI_IMAGES_PATH
+    ])
+    const paths = listing
+        .toString('utf8')
+        .split('\0')
+        .filter((path) => path !== '')
+    for (const path of paths) {
+        const file = join(into, ...path.slice(UI_IMAGES_PATH.length + 1).split('/'))
+        await mkdir(dirname(file), { recursive: true })
+        await writeFile(file, await gitBytes(root, ['cat-file', 'blob', `${commit}:${path}`]))
+    }
+    return paths.length
+}
+
 /**
  * Merges the reference images of the parts of a run of the job `ui` (R160)
  * into the empty folder `into`, and gives the number and the size of its files. Each part that
  * failed keeps the whole folder of its checkout, with the new images of its
  * own tests that failed. An image that every part holds the same is taken as
  * it is. Where the parts differ, the image that a part drew is the one that
- * differs from the image of the tree (`tree`, the images checked out); two
+ * differs from the image of the base (`base`, the images of the commit that
+ * the run tested, from `imagesOfCommit()`: not the tree, which may already
+ * hold accepted images); two
  * parts that drew two other images of one file stop the merge. A file that no
  * part has is left out, as the copy of the one artifact did before R160.
  */
 export async function mergedParts(
     parts: readonly string[],
-    tree: string,
+    base: string,
     into: string
 ): Promise<{ count: number; bytes: number }> {
     const paths = new Set((await Promise.all(parts.map(filesOf))).flat())
@@ -173,7 +218,7 @@ export async function mergedParts(
         }
         let drawn = versions
         if (versions.length > 1) {
-            const old = await readIfThere(join(tree, ...path.split('/')))
+            const old = await readIfThere(join(base, ...path.split('/')))
             drawn = []
             for (const version of versions) {
                 if (old === undefined || !(await sameImage(path, version, old))) drawn.push(version)

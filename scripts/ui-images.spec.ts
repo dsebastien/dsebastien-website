@@ -5,6 +5,7 @@ import { join, relative, sep } from 'node:path'
 import sharp from 'sharp'
 import { SCRIPT } from './ui-container.ts'
 import {
+    imagesOfCommit,
     mergedParts,
     pixelsOf,
     samePixels,
@@ -205,6 +206,81 @@ describe('the reference images of the parts of a run', () => {
         return folder
     }
 
+    /** Runs git in a folder; it throws when git fails. */
+    function git(folder: string, ...args: string[]): string {
+        const result = Bun.spawnSync(
+            [
+                'git',
+                '-c',
+                'user.name=Test',
+                '-c',
+                'user.email=test@example.invalid',
+                '-c',
+                'commit.gpgsign=false',
+                ...args
+            ],
+            { cwd: folder, stdout: 'pipe', stderr: 'pipe' }
+        )
+        if (result.exitCode !== 0)
+            throw new Error(`git ${args.join(' ')}: ${result.stderr.toString()}`)
+        return result.stdout.toString().trim()
+    }
+
+    // The tree may already hold accepted images (a second accept, or a run of
+    // another commit): the images of the commit that the run tested are the base.
+    test('take the base from the commit of the run, so a second merge gives the same result', async () => {
+        const [plain, first, second] = [await drawn(1), await drawn(2), await drawn(3)]
+        const images = 'apps/site/ui/__screenshots__'
+        const repository = await folderOf({
+            [`${images}/a/one.png`]: plain,
+            [`${images}/b/two.png`]: plain,
+            'README.md': 'not an image'
+        })
+        git(repository, 'init', '-q')
+        git(repository, 'add', '-A')
+        git(repository, 'commit', '-q', '-m', 'images')
+        const commit = git(repository, 'rev-parse', 'HEAD')
+        const parts = [
+            await folderOf({ 'a/one.png': first, 'b/two.png': plain }),
+            await folderOf({ 'a/one.png': plain, 'b/two.png': second })
+        ]
+        const results: Map<string, Buffer>[] = []
+        for (let round = 0; round < 2; round += 1) {
+            const base = await emptyFolder()
+            expect(await imagesOfCommit(repository, commit, base)).toBe(2)
+            const into = await emptyFolder()
+            await mergedParts(parts, base, into)
+            const merged = await filesOf(into)
+            results.push(merged)
+            // The accept writes the merged images into the tree.
+            for (const [path, content] of merged) {
+                await writeFile(join(repository, ...images.split('/'), ...path.split('/')), content)
+            }
+        }
+        const [once, twice] = results
+        const sorted = (files: Map<string, Buffer> | undefined): [string, Buffer][] =>
+            [...(files?.entries() ?? [])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        expect(once?.get('a/one.png')?.equals(first)).toBe(true)
+        expect(once?.get('b/two.png')?.equals(second)).toBe(true)
+        expect(sorted(twice)).toEqual(sorted(once))
+    })
+
+    test('refuse a commit that is not in the clone', async () => {
+        const repository = await folderOf({ 'README.md': 'nothing' })
+        git(repository, 'init', '-q')
+        git(repository, 'add', '-A')
+        git(repository, 'commit', '-q', '-m', 'start')
+        const refusal: unknown = await imagesOfCommit(
+            repository,
+            '0123456789abcdef0123456789abcdef01234567',
+            await emptyFolder()
+        ).then(
+            () => undefined,
+            (error: unknown) => error
+        )
+        expect(String(refusal)).toContain('0123456')
+    })
+
     test('take the one part as it is, also the run of one artifact before R160', async () => {
         const [old, nearly] = [await drawn(1), await drawn(2)]
         const tree = await folderOf({ 'chromium-phone/home.png': old })
@@ -282,6 +358,11 @@ describe('the reference images of the parts of a run', () => {
             await folderOf({ 'a/one.png': second })
         ]
         const into = await emptyFolder()
-        expect(mergedParts(parts, tree, into)).rejects.toThrow('a/one.png')
+        const refusal: unknown = await mergedParts(parts, tree, into).then(
+            () => undefined,
+            (error: unknown) => error
+        )
+        expect(refusal).toBeInstanceOf(Error)
+        expect(String(refusal)).toContain('a/one.png')
     })
 })
