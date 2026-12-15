@@ -2643,14 +2643,27 @@ export class PublicationCenterView extends ItemView {
             text: label,
             attr: { 'data-focus': 'publish' }
         })
+        // The last known lists of the stored state are never published (R121):
+        // Publish waits for the end of the check of this load (issue 259).
+        const lastKnown = state.listsAsOf !== undefined
         publish.disabled =
             busy ||
+            lastKnown ||
             counted === undefined ||
             label === 'Nothing to publish' ||
             (state.queue?.behind ?? 0) > 0
         publish.addEventListener('click', () => {
             void center.publish(performance.now())
         })
+        if (lastKnown) {
+            this.#footer.createDiv({
+                cls: 'vault-publish-waits',
+                text:
+                    state.activity === 'checking'
+                        ? 'Publish waits for the end of the check.'
+                        : 'Publish waits for a check of the notes.'
+            })
+        }
         // Where the click publishes, before the click (issue 154).
         const { destination } = state
         if (destination !== undefined) {

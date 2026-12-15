@@ -410,11 +410,14 @@ class FakeCenter {
         this.#listeners.add(listener)
         return () => this.#listeners.delete(listener)
     }
-    plan(): undefined {
-        return undefined
+    /** The plan and the label of the Publish button: nothing to publish by default. */
+    counted: unknown = undefined
+    labelText = 'Nothing to publish'
+    plan(): unknown {
+        return this.counted
     }
     label(): string {
-        return 'Nothing to publish'
+        return this.labelText
     }
     rowsInProgress(): { removing: Set<string>; publishing: Set<string>; failed: Set<string> } {
         return { removing: new Set(), publishing: new Set(), failed: new Set() }
@@ -674,6 +677,57 @@ describe('the Dry run button leaves the center (issue 232, item 4b)', () => {
         expect(texts).toContain('Nothing to publish')
         expect(texts.filter((text) => /dry run/iu.test(text))).toEqual([])
         expect(document.querySelector('[data-focus="dry run"]')).toBeNull()
+    })
+})
+
+describe('Publish and the last known lists (issue 259)', () => {
+    /** A view with notes to publish and the last known lists of the stored state. */
+    async function lastKnown(activity: CenterState['activity']): Promise<FakeCenter> {
+        const { center } = await openView({
+            activity,
+            listsAsOf: new Date(2031, 3, 1, 15, 5),
+            checkedAt: new Date(2031, 3, 1, 15, 5)
+        })
+        center.counted = { guardedAttachments: [], edits: [] }
+        center.labelText = 'Publish 3 notes'
+        center.set({})
+        await nextFrame()
+        return center
+    }
+
+    function publishButton(): HTMLButtonElement {
+        const found = document.querySelector('button[data-focus="publish"]')
+        if (!(found instanceof window.HTMLButtonElement)) {
+            throw new Error('no Publish button')
+        }
+        return found
+    }
+
+    test('while the lists are the last known ones, Publish waits, and the footer says why', async () => {
+        await lastKnown('idle')
+        expect(publishButton().textContent).toBe('Publish 3 notes')
+        expect(publishButton().disabled).toBe(true)
+        expect(one('.vault-publish-waits').textContent).toBe(
+            'Publish waits for a check of the notes.'
+        )
+    })
+
+    test('while the check of the last known lists runs, the footer says that Publish waits for its end', async () => {
+        await lastKnown('checking')
+        expect(publishButton().disabled).toBe(true)
+        expect(one('.vault-publish-waits').textContent).toBe(
+            'Publish waits for the end of the check.'
+        )
+    })
+
+    test('when the check ends, Publish follows its other rules again, with no reload', async () => {
+        const center = await lastKnown('checking')
+        const { listsAsOf: _known, ...rest } = center.state
+        center.state = { ...rest, activity: 'idle' }
+        center.set({})
+        await nextFrame()
+        expect(publishButton().disabled).toBe(false)
+        expect(document.querySelector('.vault-publish-waits')).toBeNull()
     })
 })
 
