@@ -289,19 +289,64 @@ async function readConfiguration(
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates (GATE-38).
     for (const folder of configuration.denyList) {
-        if (!(await device.vault.hasFolder(folder))) {
-            // The rename journals can say where the folder went (PUB-91).
-            const moved = movedFolder(folder, journals.all)
-            const proposal =
-                moved !== undefined && (await device.vault.hasFolder(moved))
-                    ? `. The rename journal says that it was renamed to "${moved}": put "${moved}" in the deny list`
-                    : ''
-            throw new Error(
-                `the deny list names "${folder}", which is not a folder of the vault. No publication is possible until the deny list is corrected${proposal}`
-            )
+        if (await device.vault.hasFolder(folder)) {
+            continue
         }
+        // The rename journals can say where the folder went (PUB-91).
+        const moved = movedFolder(folder, journals.all)
+        const proposal =
+            moved !== undefined && (await device.vault.hasFolder(moved))
+                ? `. The rename journal says that it was renamed to "${moved}": put "${moved}" in the deny list`
+                : ''
+        if (proposal === '' && !(await hasNearEntry(device.vault, folder))) {
+            // A folder that left the vault, with no move and no near name: the
+            // entry excludes nothing now, and it guards the path again when a
+            // folder comes back there. The run goes on, and the console alone
+            // says it (rule 23, issue 266).
+            console.warn(
+                `Vault Publish: the deny list names "${folder}", which is not a folder of the vault: it guards nothing until a folder comes back there`
+            )
+            continue
+        }
+        throw new Error(
+            `the deny list names "${folder}", which is not a folder of the vault. No publication is possible until the deny list is corrected${proposal}`
+        )
     }
     return { configuration, hash: contentHash(text) }
+}
+
+/**
+ * True when the vault has a near name of a deny list entry that names no
+ * folder (GATE-38, issue 266): a file at its path, or a folder or a file at
+ * its path in another letter case, another Unicode form, or with spaces or
+ * dots at the end of a part, which Windows drops. The entry would leave its
+ * notes open. Each part is compared in its near form with the listings.
+ */
+async function hasNearEntry(vault: Device['vault'], path: string): Promise<boolean> {
+    const parts = path.split('/')
+    let parents = ['']
+    for (const [index, part] of parts.entries()) {
+        const near = nearForm(part)
+        const last = index === parts.length - 1
+        const found: string[] = []
+        for (const parent of parents) {
+            for (const entry of await vault.list(parent)) {
+                if ((last || entry.kind === 'folder') && nearForm(entry.name) === near) {
+                    found.push(parent === '' ? entry.name : `${parent}/${entry.name}`)
+                }
+            }
+        }
+        if (found.length === 0) {
+            return false
+        }
+        parents = found
+    }
+    return true
+}
+
+/** The near form of a name: its folded form, without the spaces and the dots at its end. */
+function nearForm(name: string): string {
+    return foldedForm(name.replace(/[. ]+$/u, ''))
 }
 
 /**

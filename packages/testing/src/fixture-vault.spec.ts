@@ -44,8 +44,8 @@ describe('configuration of the fixture vault', () => {
         expect((await readDenyList()).length).toBeGreaterThan(0)
     })
 
-    // A deny list entry that matches no folder stops every publication
-    // (GATE-38 of the spec), so the fixture must never be in that state.
+    // A deny list entry that matches no folder guards nothing (issue 266),
+    // so the fixture must never be in that state.
     test('names only folders of the fixture vault in its deny list', async () => {
         for (const entry of await readDenyList()) {
             expect(await isFolder(join(FIXTURE_VAULT, entry)), entry).toBe(true)

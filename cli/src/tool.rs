@@ -21,8 +21,8 @@ use crate::configuration::{
     CONFIGURATION_FILE, Configuration, TAG_FORM, is_topic_tag, is_vault_path, parse_configuration,
 };
 use crate::device::{
-    AttachmentStorage, ContentStore, Fetch, Lock, PUSH_NOT_KNOWN, Recovery, Vault, crash_point,
-    overwrite_point, steal_point,
+    AttachmentStorage, ContentStore, Entry, Fetch, Lock, PUSH_NOT_KNOWN, Recovery, Vault,
+    crash_point, overwrite_point, steal_point,
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
@@ -140,22 +140,70 @@ fn read_configuration(
     // folder, or another letter case, would make its notes candidates
     // (GATE-38).
     for folder in &configuration.deny_list {
-        if !device.vault.has_folder(folder) {
-            // The rename journals can say where the folder went (PUB-91).
-            let proposal = moved_folder(folder, &journals.all)
-                .filter(|moved| device.vault.has_folder(moved))
-                .map_or_else(String::new, |moved| {
-                    format!(
-                        ". The rename journal says that it was renamed to \"{moved}\": put \"{moved}\" in the deny list"
-                    )
-                });
-            return Err(format!(
-                "the deny list names \"{folder}\", which is not a folder of the vault. No publication is possible until the deny list is corrected{proposal}"
-            ));
+        if device.vault.has_folder(folder) {
+            continue;
         }
+        // The rename journals can say where the folder went (PUB-91).
+        let proposal = moved_folder(folder, &journals.all)
+            .filter(|moved| device.vault.has_folder(moved))
+            .map_or_else(String::new, |moved| {
+                format!(
+                    ". The rename journal says that it was renamed to \"{moved}\": put \"{moved}\" in the deny list"
+                )
+            });
+        if proposal.is_empty() && !has_near_entry(&device.vault, folder)? {
+            // A folder that left the vault, with no move and no near name: the
+            // entry excludes nothing now, and it guards the path again when a
+            // folder comes back there. The run goes on, and stderr alone says
+            // it (rule 23, issue 266).
+            eprintln!(
+                "warning: the deny list names \"{folder}\", which is not a folder of the vault: it guards nothing until a folder comes back there"
+            );
+            continue;
+        }
+        return Err(format!(
+            "the deny list names \"{folder}\", which is not a folder of the vault. No publication is possible until the deny list is corrected{proposal}"
+        ));
     }
     let hash = content_hash(&text);
     Ok((configuration, hash))
+}
+
+/// True when the vault has a near name of a deny list entry that names no
+/// folder (GATE-38, issue 266): a file at its path, or a folder or a file at
+/// its path in another letter case, another Unicode form, or with spaces or
+/// dots at the end of a part, which Windows drops. The entry would leave its
+/// notes open. Each part is compared in its near form with the listings.
+fn has_near_entry(vault: &Vault, path: &str) -> Result<bool, String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut parents = vec![String::new()];
+    for (index, part) in parts.iter().enumerate() {
+        let near = near_form(part);
+        let last = index + 1 == parts.len();
+        let mut found = Vec::new();
+        for parent in &parents {
+            for (name, kind) in vault.list(parent)? {
+                if (last || kind == Entry::Folder) && near_form(&name) == near {
+                    found.push(if parent.is_empty() {
+                        name
+                    } else {
+                        format!("{parent}/{name}")
+                    });
+                }
+            }
+        }
+        if found.is_empty() {
+            return Ok(false);
+        }
+        parents = found;
+    }
+    Ok(true)
+}
+
+/// The near form of a name: its folded form, without the spaces and the dots
+/// at its end.
+fn near_form(name: &str) -> String {
+    folded_form(name.trim_end_matches(['.', ' ']))
 }
 
 /// The hash of the manifest: each file with the hash of its text.

@@ -141,12 +141,13 @@ describe('status of the fixture vault', () => {
         expect(await rejectionOf(status(setup.device))).toContain('10 Garden/Broken.md')
     })
 
-    test('stops when the deny list names no folder of the vault', async () => {
+    test('goes on when a folder of the deny list left the vault (issue 266)', async () => {
         await using stores = await makeMemoryStores()
         const setup = await setUp(stores)
+        const before = await status(setup.device)
         await rm(join(setup.vault, '90 Locked Shed'), { recursive: true })
 
-        expect(await rejectionOf(status(setup.device))).toContain('90 Locked Shed')
+        expect(await status(setup.device)).toEqual(before)
     })
 
     // A vault of 20,000 notes takes minutes to read: a missing Starter Kit

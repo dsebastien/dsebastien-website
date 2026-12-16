@@ -6650,14 +6650,14 @@
                 },
                 {
                     "do": "store",
-                    "why": "another device names a folder that the vault does not have",
+                    "why": "another device names a folder of the vault in another letter case",
                     "files": {
-                        "configuration.json": "{\"denyList\":[\"Gone\",\"Locked\"]}"
+                        "configuration.json": "{\"denyList\":[\"locked\",\"Locked\"]}"
                     }
                 },
                 {
                     "do": "plan",
-                    "why": "a deny list entry that names no folder stops every plan (GATE-38)",
+                    "why": "a deny list entry with a folder of its name in another letter case stops every plan (GATE-38)",
                     "selection": {
                         "hold": [],
                         "include": [],
@@ -8088,6 +8088,195 @@
                         "manifest/301e0e52e3087183.json": null,
                         "renames.json": "{\n  \"00000000000000aa.jsonl\": {\n    \"hash\": \"sha256:63d4e6d89d09f099da4b1793c7435f3da63bcb612e8356b565d1d3559f6ad676\",\n    \"lines\": 3\n  }\n}\n"
                     }
+                }
+            ]
+        },
+        {
+            "name": "a deny list entry whose folder left the vault stops no run, and a folder of its name in another form stops every run (issue 266)",
+            "denyList": ["Private"],
+            "vault": {
+                "Private/Secret.md": "Secret\n",
+                "Note.md": "Note\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "the first publication",
+                    "time": "2031-06-01T08:00:00Z",
+                    "selection": {
+                        "include": ["Note.md"]
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Note.md"],
+                        "published": ["Note.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes the folder of the deny list, with no line of a rename journal",
+                    "paths": ["Private"]
+                },
+                {
+                    "do": "status",
+                    "why": "the entry names no folder, no journal moved it and no folder has its name in another form: the run goes on",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Note.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan goes on too",
+                    "selection": {
+                        "include": []
+                    },
+                    "plan": {
+                        "forcedRemove": [],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "and so does a publication",
+                    "time": "2031-06-02T08:00:00Z",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "the entry stays on the deny list",
+                    "guards": {
+                        "denyList": ["Private"],
+                        "edits": [],
+                        "homeTopics": [],
+                        "ignoredPaths": [],
+                        "noindexFolders": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a folder of the name of the entry comes back in another letter case",
+                    "files": {
+                        "private/Other.md": "Other\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "its notes would be candidates: every run stops (GATE-38)",
+                    "refused": true,
+                    "says": "the deny list names \"Private\", which is not a folder of the vault"
+                },
+                {
+                    "do": "plan",
+                    "why": "no plan either",
+                    "refused": true,
+                    "selection": {
+                        "include": []
+                    },
+                    "says": "is not a folder of the vault"
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes that folder",
+                    "paths": ["private"]
+                },
+                {
+                    "do": "write",
+                    "why": "a folder of the name of the entry comes back, with exactly that name",
+                    "files": {
+                        "Private/Back.md": "Back\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the entry guards it again: its note is no candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Note.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the deny list names a folder in the composed Unicode form",
+                    "files": {
+                        "configuration.json": "{\"denyList\":[\"Caf\u00e9\",\"Private\"]}"
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "the vault has that folder in the decomposed form only",
+                    "files": {
+                        "Cafe\u0301/Note.md": "Note\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "another Unicode form stops every run too (GATE-38)",
+                    "refused": true,
+                    "says": "which is not a folder of the vault"
                 }
             ]
         },

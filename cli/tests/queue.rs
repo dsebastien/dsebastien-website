@@ -1046,13 +1046,15 @@ fn the_status_stops_when_a_note_cannot_be_read_and_names_it() {
 }
 
 #[test]
-fn the_status_stops_when_the_deny_list_names_no_folder_of_the_vault() {
+fn the_status_goes_on_when_a_folder_of_the_deny_list_left_the_vault() {
     let setup = Setup::fixture();
+    let before = setup.status();
     fs::remove_dir_all(setup.vault.join("90 Locked Shed")).expect("the folder can be removed");
 
     let output = setup.run("status", &[]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(0), "{}", errors_of(&output));
+    assert_eq!(json_of(&output), before);
     assert!(errors_of(&output).contains("90 Locked Shed"));
 }
 

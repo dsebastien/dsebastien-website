@@ -630,16 +630,17 @@ fn a_new_event_makes_a_stored_plan_stale() {
 #[test]
 fn guards_and_an_edit_work_when_a_deny_list_entry_names_no_folder() {
     let setup = set_up();
+    // Another letter case: a near name of the entry stops the run (issue 266).
     fs::rename(
         setup.vault.join("90 Locked Shed"),
-        setup.vault.join("90 Locked Barn"),
+        setup.vault.join("90 Locked shed"),
     )
     .expect("the folder can be renamed");
     assert_refused(&setup.run("status", &[]), "not a folder of the vault");
 
     let guards = setup.run("guards", &[]);
     let allow = setup.edit("allow", "90 Locked Shed");
-    let deny = setup.edit("deny", "90 Locked Barn");
+    let deny = setup.edit("deny", "90 Locked shed");
 
     assert!(guards.status.success(), "{}", errors_of(&guards));
     assert_eq!(

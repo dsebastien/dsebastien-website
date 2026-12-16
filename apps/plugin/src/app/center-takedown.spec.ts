@@ -146,8 +146,9 @@ describe('the publication center', () => {
         await center.check()
         center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
         await center.publish()
-        // A deny list entry that names no folder stops every check (GATE-38).
-        await writeFile(join(copy, 'configuration.json'), '{"denyList": ["No such folder"]}\n')
+        // A deny list entry with a folder of its name in another letter case
+        // stops every check (GATE-38).
+        await writeFile(join(copy, 'configuration.json'), '{"denyList": ["10 garden"]}\n')
         await git('-C', copy, 'commit', '--quiet', '--all', '--message', 'A wrong deny list')
         await sealHead(copy)
         await git('-C', copy, 'push', '--quiet', 'origin', 'HEAD:main')

@@ -461,7 +461,13 @@ export async function scanDenied(
     // valid Unicode: a file moved there is still under the guard. Obsidian
     // does not show them, so they are no candidates of a link.
     const names = new Set<string>()
-    const folders = configuration.denyList.map((folder) => ({ folder, hidden: false }))
+    const folders: { folder: string; hidden: boolean }[] = []
+    for (const folder of configuration.denyList) {
+        // An entry whose folder left the vault lists nothing (issue 266).
+        if (await vault.hasFolder(folder)) {
+            folders.push({ folder, hidden: false })
+        }
+    }
     for (let next = folders.pop(); next !== undefined; next = folders.pop()) {
         // The names only: a name that Windows changes is no entry of the
         // vault, but a file moved below it is still under the guard (issue 79).

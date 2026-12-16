@@ -339,7 +339,43 @@ describe('the settings of the content store in the publication center (R114)', (
         })
     }, 120_000)
 
-    test('a check that a deny list entry with no folder stops still shows the settings, and the author corrects it', async () => {
+    test('a check that a near name of a deny list entry stops still shows the settings, and the author corrects it', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, copy } = await setUp(stores)
+        const configuration = join(copy, 'configuration.json')
+        const { denyList } = JSON.parse(await readFile(configuration, 'utf8')) as {
+            denyList: string[]
+        }
+        // Another letter case of a folder of the vault (GATE-38, issue 266).
+        await writeFile(configuration, JSON.stringify({ denyList: [...denyList, '10 garden'] }))
+        await git(
+            '-C',
+            copy,
+            'commit',
+            '--quiet',
+            '--all',
+            '--message',
+            'A change of another device'
+        )
+        await sealHead(copy)
+        await git('-C', copy, 'push', '--quiet', 'origin', 'HEAD:main')
+
+        await center.check()
+
+        expect(center.state.error).toContain('10 garden')
+        expect(center.state.settings?.denyList).toEqual([...denyList, '10 garden'])
+        const review = await center.reviewSetting({ action: 'allow', path: '10 garden' })
+        if (review === undefined) throw new Error(center.state.error)
+        await center.changeSetting(review)
+        // With no lists before the change, the quiet check makes them (issue 232, S4).
+        await quietCheckDone(center)
+
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.settings?.denyList).toEqual(denyList)
+        expect(center.state.queue).toBeDefined()
+    }, 120_000)
+
+    test('a deny list entry whose folder left the vault stops no check, and the center says nothing (issue 266)', async () => {
         await using stores = await makeMemoryStores()
         const { center, copy } = await setUp(stores)
         const configuration = join(copy, 'configuration.json')
@@ -361,17 +397,10 @@ describe('the settings of the content store in the publication center (R114)', (
 
         await center.check()
 
-        expect(center.state.error).toContain('Gone')
-        expect(center.state.settings?.denyList).toEqual([...denyList, 'Gone'])
-        const review = await center.reviewSetting({ action: 'allow', path: 'Gone' })
-        if (review === undefined) throw new Error(center.state.error)
-        await center.changeSetting(review)
-        // With no lists before the change, the quiet check makes them (issue 232, S4).
-        await quietCheckDone(center)
-
         expect(center.state.error).toBeUndefined()
-        expect(center.state.settings?.denyList).toEqual(denyList)
         expect(center.state.queue).toBeDefined()
+        expect(center.state.settings?.denyList).toEqual([...denyList, 'Gone'])
+        expect(center.state.log.some((line) => line.text.includes('Gone'))).toBe(false)
     }, 120_000)
 })
 

@@ -181,17 +181,17 @@ describe('an edit of the guards', () => {
         expect((await guards(device)).edits).toEqual([])
     }, 60_000)
 
-    test('a deny list entry that names no folder stops a plan, but not guards and not an edit (PUB-91)', async () => {
+    test('a deny list entry with a folder of its name in another letter case stops a plan, but not guards and not an edit (PUB-91)', async () => {
         await using stores = await makeMemoryStores()
-        const { device } = await setUp(stores, '{"denyList": ["Locked", "Gone"]}')
+        const { device } = await setUp(stores, '{"denyList": ["Locked", "locked"]}')
 
-        expect(await rejectionOf(status(device))).toContain('"Gone", which is not a folder')
-        expect((await guards(device)).denyList).toEqual(['Locked', 'Gone'])
-        const allow = await edit(device, { action: 'allow', path: 'Gone' }, AGENT)
+        expect(await rejectionOf(status(device))).toContain('"locked", which is not a folder')
+        expect((await guards(device)).denyList).toEqual(['Locked', 'locked'])
+        const allow = await edit(device, { action: 'allow', path: 'locked' }, AGENT)
         expect(allow.state).toBe('proposed')
         const deny = await edit(device, { action: 'deny', path: 'Private' }, AGENT)
         expect(deny.state).toBe('applied')
-        expect((await guards(device)).denyList).toEqual(['Locked', 'Gone', 'Private'])
+        expect((await guards(device)).denyList).toEqual(['Locked', 'locked', 'Private'])
     }, 60_000)
 
     test('an edits.json that is not valid stops status, plan, guards and an edit, and names the file', async () => {

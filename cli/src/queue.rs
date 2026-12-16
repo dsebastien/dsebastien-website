@@ -385,9 +385,11 @@ fn scan_denied(
 ) -> Result<(Vec<String>, BTreeSet<String>), String> {
     let mut files = Vec::new();
     let mut names = BTreeSet::new();
+    // An entry whose folder left the vault lists nothing (issue 266).
     let mut folders: Vec<(String, bool)> = configuration
         .deny_list
         .iter()
+        .filter(|folder| vault.has_folder(folder))
         .map(|folder| (folder.clone(), false))
         .collect();
     while let Some((folder, hidden)) = folders.pop() {

@@ -76,7 +76,7 @@ await cp(values.corpus ? corpus : FIXTURE_VAULT, vault, { recursive: true, error
 const copy = await makeContentStoreCopy(stores)
 if (values.corpus) {
     // The corpus has no folder of the deny list of the fixture vault, and a
-    // deny list entry that names no folder stops every run (GATE-38).
+    // deny list entry that names no folder guards nothing (issue 266).
     await writeFile(join(copy, 'configuration.json'), '{\n    "denyList": []\n}\n')
     await git(copy, 'commit', '--quiet', '--all', '--message', 'An empty deny list for the corpus')
     await sealHead(copy)
