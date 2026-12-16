@@ -265,13 +265,14 @@ export interface CenterHost {
     /**
      * The Markdown files of the vault whose change on disk Obsidian missed
      * (issue 260): the size or the time that Obsidian holds differs from the
-     * disk. `reread` makes Obsidian read one again, as its file watcher does.
+     * disk; with `keep`, only the files that it keeps get a stat. `reread`
+     * makes Obsidian read one again, as its file watcher does.
      * A check reads them again before it asks the note types, and a click on
      * Publish the published notes among them before its plan (issue 246).
      * Without it, nothing is read again.
      */
     readonly missedChanges?: {
-        list(): Promise<readonly string[]>
+        list(keep?: (path: string) => boolean): Promise<readonly string[]>
         reread(path: string): Promise<void>
     }
     /** True while the publication center is open. Without it, it counts as open. */
@@ -373,7 +374,7 @@ function durationText(ms: number): string {
 export async function rereadMissed(
     missed: CenterHost['missedChanges'],
     stop: Pick<CheckStop, 'check'> | undefined,
-    keep: (path: string) => boolean = () => true
+    keep?: (path: string) => boolean
 ): Promise<readonly string[]> {
     stop?.check()
     if (missed === undefined) {
@@ -382,7 +383,9 @@ export async function rereadMissed(
     const what = 'that changed on disk with no event'
     let paths: readonly string[]
     try {
-        paths = (await missed.list()).filter(keep)
+        // Only the kept files get a stat; the filter holds for a list that ignores it too.
+        const listed = await (keep === undefined ? missed.list() : missed.list(keep))
+        paths = keep === undefined ? listed : listed.filter(keep)
     } catch (error) {
         console.warn(
             `Vault Publish: the notes ${what} of Obsidian could not be listed: ${messageOf(error)}`

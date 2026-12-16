@@ -239,7 +239,7 @@ export class VaultPublishPlugin extends Plugin {
             // The notes whose change on disk Obsidian missed, and their
             // re-read before a check (issue 260).
             missedChanges: {
-                list: () => Promise.resolve().then(() => this.#missedChanges()),
+                list: (keep) => Promise.resolve().then(() => this.#missedChanges(keep)),
                 // Just before the call: a file gone from the disk is never reconciled.
                 reread: (path) =>
                     rereadFromDisk(path, {
@@ -1011,12 +1011,16 @@ export class VaultPublishPlugin extends Plugin {
      * from the disk (issue 260): a change that Obsidian missed, such as an
      * edit outside Obsidian that a sync wrote. The time differs by more than
      * `MISSED_TIME`. A file missing on disk, or that cannot be read, is
-     * skipped: nothing is deleted.
+     * skipped: nothing is deleted. With `keep`, only the files that it keeps
+     * get a stat (issue 246: the published notes at a click).
      */
-    #missedChanges(): string[] {
+    #missedChanges(keep?: (path: string) => boolean): string[] {
         const folder = vaultFolder(this.app)
         const missed: string[] = []
         for (const file of this.app.vault.getMarkdownFiles()) {
+            if (keep !== undefined && !keep(file.path)) {
+                continue
+            }
             let disk: Stats | undefined
             try {
                 disk = statSync(join(folder, file.path), { throwIfNoEntry: false })

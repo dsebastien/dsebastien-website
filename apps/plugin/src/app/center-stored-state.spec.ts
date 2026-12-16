@@ -1018,10 +1018,19 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         await using stores = await makeMemoryStores()
         // The notes whose size or time in Obsidian differs from the disk (issue 260).
         const missed: string[] = []
+        // The files that the list of a click compares: the filter comes first.
+        const compared: string[] = []
         const reread: string[] = []
         const { vault, copy, center, beforePush, clear } = await withSecondPublished(stores, {
             missedChanges: {
-                list: () => Promise.resolve([...missed]),
+                list: (keep) => {
+                    if (keep === undefined) {
+                        return Promise.resolve([...missed])
+                    }
+                    const kept = missed.filter(keep)
+                    compared.push(...kept)
+                    return Promise.resolve(kept)
+                },
                 reread: (path) => {
                     reread.push(path)
                     return Promise.resolve()
@@ -1042,13 +1051,37 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(center.state.error).toBeUndefined()
         expect(report?.kind === 'publication' ? report.report.forcedRemoved : []).toEqual([SECOND])
         expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
-        // Only the published note that differs is read again, once, before the plan.
+        // Only the published notes are compared, and the one that differs is
+        // read again, once, before the plan.
+        expect(compared).toEqual([SECOND])
         expect(reread).toEqual([SECOND])
         expect([...new Set(beforePush.reads)].sort()).toEqual([RAIN, SECOND].sort())
         // Nothing in the center about it (rule 23).
         expect(center.state.log.slice(lines).map((line) => line.text)).not.toContainEqual(
             expect.stringMatching(/no event/u)
         )
+    }, 120_000)
+
+    test('a published note under a new guard leaves at the click also when Obsidian cannot read it again (rule 4, issue 246)', async () => {
+        await using stores = await makeMemoryStores()
+        const missed: string[] = []
+        const { vault, copy, center } = await withSecondPublished(stores, {
+            missedChanges: {
+                list: () => Promise.resolve([...missed]),
+                reread: () => Promise.reject(new Error('the call is missing'))
+            }
+        })
+        // Obsidian drops the event of the edit, and its re-read fails.
+        await writeFile(join(vault, SECOND), await withIgnore(vault, SECOND))
+        missed.push(SECOND)
+        center.choose((queue, choices) => toggleRow(queue, choices, RAIN))
+
+        await center.publish()
+
+        const { report } = center.state
+        expect(center.state.error).toBeUndefined()
+        expect(report?.kind === 'publication' ? report.report.forcedRemoved : []).toEqual([SECOND])
+        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
     }, 120_000)
 
     test('a record that is not the note any more reads that note only, and the plan follows its bytes', async () => {
