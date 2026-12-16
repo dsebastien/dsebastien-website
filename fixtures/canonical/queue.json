@@ -8281,6 +8281,66 @@
             ]
         },
         {
+            "name": "a folder of the deny list that a journal moved stops no run once the deny list also holds its new path (issue 266)",
+            "denyList": ["Private"],
+            "vault": {
+                "Private/Secret.md": "Secret\n",
+                "Note.md": "Note\n"
+            },
+            "steps": [
+                {
+                    "do": "write",
+                    "why": "Obsidian renames the folder of the deny list",
+                    "files": {
+                        "Hidden/Secret.md": "Secret\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Private\",\"kind\":\"folder\",\"time\":\"2031-06-02T08:00:00Z\",\"to\":\"Hidden\"}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the old folder is gone",
+                    "paths": ["Private"]
+                },
+                {
+                    "do": "status",
+                    "why": "the new path is on no list: every run stops, and the journal proposes it (PUB-91)",
+                    "refused": true,
+                    "says": "put \"Hidden\" in the deny list"
+                },
+                {
+                    "do": "store",
+                    "why": "the new path joins the deny list, and the old entry stays",
+                    "files": {
+                        "configuration.json": "{\"denyList\":[\"Private\",\"Hidden\"]}"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the old entry names a folder that moved under a guard: the run goes on, and the note of the folder is no candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": ["Note.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                }
+            ]
+        },
+        {
             "name": "a publication with a move that stops halfway is put back, and the next one applies the move (issue 37)",
             "denyList": [],
             "vault": {

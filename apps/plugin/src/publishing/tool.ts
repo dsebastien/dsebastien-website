@@ -292,10 +292,15 @@ async function readConfiguration(
         if (await device.vault.hasFolder(folder)) {
             continue
         }
-        // The rename journals can say where the folder went (PUB-91).
+        // The rename journals can say where the folder went (PUB-91). A folder
+        // that moved under the deny list is guarded there (issue 266).
         const moved = movedFolder(folder, journals.all)
         const proposal =
-            moved !== undefined && (await device.vault.hasFolder(moved))
+            moved !== undefined &&
+            (await device.vault.hasFolder(moved)) &&
+            !configuration.denyList.some(
+                (entry) => moved === entry || moved.startsWith(`${entry}/`)
+            )
                 ? `. The rename journal says that it was renamed to "${moved}": put "${moved}" in the deny list`
                 : ''
         if (proposal === '' && !(await hasNearEntry(device.vault, folder))) {

@@ -143,9 +143,18 @@ fn read_configuration(
         if device.vault.has_folder(folder) {
             continue;
         }
-        // The rename journals can say where the folder went (PUB-91).
+        // The rename journals can say where the folder went (PUB-91). A folder
+        // that moved under the deny list is guarded there (issue 266).
         let proposal = moved_folder(folder, &journals.all)
-            .filter(|moved| device.vault.has_folder(moved))
+            .filter(|moved| {
+                device.vault.has_folder(moved)
+                    && !configuration.deny_list.iter().any(|entry| {
+                        moved == entry
+                            || moved
+                                .strip_prefix(entry.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+            })
             .map_or_else(String::new, |moved| {
                 format!(
                     ". The rename journal says that it was renamed to \"{moved}\": put \"{moved}\" in the deny list"
