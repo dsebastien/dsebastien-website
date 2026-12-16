@@ -504,11 +504,18 @@ fn set_main_site(file: &Path, answers: &Value) {
         .expect("the answers of the main site can be written");
 }
 
-/// The command stopped with an error and wrote nothing to its output.
+/// The command stopped with an error and wrote nothing to its output. The
+/// error can come after warning lines (a folder of the deny list that a
+/// rename journal moved, R173).
 fn assert_refused(output: &Output, label: &str) {
     assert_eq!(output.status.code(), Some(1), "{label}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{label}");
-    assert!(errors_of(output).starts_with("error: "), "{label}");
+    let errors = errors_of(output);
+    let error = errors
+        .split_inclusive('\n')
+        .skip_while(|line| line.starts_with("warning: "))
+        .collect::<String>();
+    assert!(error.starts_with("error: "), "{label}: {errors}");
 }
 
 /// The command stopped, and its message has what the step says.
