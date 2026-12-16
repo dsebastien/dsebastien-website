@@ -6650,9 +6650,9 @@
                 },
                 {
                     "do": "store",
-                    "why": "another device names a folder of the vault in another letter case",
+                    "why": "another device names the folder of the deny list in another letter case only",
                     "files": {
-                        "configuration.json": "{\"denyList\":[\"locked\",\"Locked\"]}"
+                        "configuration.json": "{\"denyList\":[\"locked\"]}"
                     }
                 },
                 {
