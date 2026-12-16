@@ -65,6 +65,16 @@ html.folders-open {
     @apply h-11 px-3 sm:not-any-pointer-coarse:h-9;
 }
 
+/* The button that reveals the current page (issue 261): a square with its target icon. */
+.folders-reveal {
+    @apply inline-flex size-11 shrink-0 items-center justify-center p-0;
+    @apply sm:not-any-pointer-coarse:size-9;
+}
+
+.folders-reveal svg {
+    @apply size-5;
+}
+
 .folders-pin[aria-pressed='true'] {
     @apply bg-well text-primary;
 }

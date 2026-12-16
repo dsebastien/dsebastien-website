@@ -14,6 +14,11 @@ import { PHONE_QUERY, PIN_KEY, PIN_OFF, PIN_ON, WIDE_QUERY } from './pin.ts'
 // focus goes to the close button, not to the filter. Never a swipe from the
 // edge.
 //
+// Its header has a button with a target icon that reveals the note of the
+// current page again (issue 261), at every width: `folder-view.ts` opens the
+// folders of its path, scrolls the tree to it and moves the focus to it. A page
+// that is not in the tree has no such button.
+//
 // On a wide screen the drawer has a Pin button: a pinned drawer stands beside the text on every
 // page, as a non-modal dialog. It is pinned by default (issue 255): an unpin keeps `PIN_OFF` on the
 // device, and a pin keeps `PIN_ON`. The page keeps its place from the first paint (`pin.ts`, the
@@ -29,6 +34,8 @@ export const FOLDERS_LIST = '/-/folders/data.json'
 
 /** The path of the folders page (`FOLDERS_PATH` of the resolver). */
 const FOLDERS_PAGE = '/-/folders'
+
+const SVG = 'http://www.w3.org/2000/svg'
 
 /** What the drawer reads of the media query of the wide screens. */
 export interface DrawerWide {
@@ -57,6 +64,24 @@ function element<K extends keyof HTMLElementTagNameMap>(
     return made
 }
 
+/** The target icon of the button that reveals the current page: three rings, in the text color. */
+function targetIcon(document: Document): SVGSVGElement {
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '2')
+    svg.setAttribute('aria-hidden', 'true')
+    for (const r of ['10', '6', '2']) {
+        const ring = document.createElementNS(SVG, 'circle')
+        ring.setAttribute('cx', '12')
+        ring.setAttribute('cy', '12')
+        ring.setAttribute('r', r)
+        svg.append(ring)
+    }
+    return svg
+}
+
 /** Makes the drawer of a page. Nothing shows until its first opening, or its showing when pinned. */
 export function createDrawer(document: Document, options: DrawerOptions = {}): DrawerHandle {
     const view = document.defaultView
@@ -77,11 +102,24 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         }
     }
 
+    const source = document.querySelector<HTMLElement>('[data-folders-link]')
+    const note = source?.dataset['foldersNote']
+    /** The place of the current page; a page that is not in the tree has none. */
+    const here: FolderTreeHere | undefined =
+        note === undefined ? undefined : { folder: source?.dataset['foldersFolder'] ?? '', note }
+
     const dialog = element(document, 'dialog', 'folders-drawer')
     dialog.setAttribute('aria-label', 'Folders')
     const panel = element(document, 'div', 'folders-panel')
     const bar = element(document, 'div', 'folders-bar')
     const title = element(document, 'h2', 'folders-title', 'Folders')
+    const reveal = element(document, 'button', 'button-quiet folders-reveal')
+    reveal.type = 'button'
+    reveal.setAttribute('data-folders-reveal', '')
+    reveal.setAttribute('aria-label', 'Reveal the current page')
+    reveal.title = 'Reveal the current page'
+    reveal.hidden = here === undefined
+    reveal.append(targetIcon(document))
     const pin = element(document, 'button', 'button-quiet folders-pin', 'Pin')
     pin.type = 'button'
     pin.setAttribute('aria-pressed', 'false')
@@ -92,7 +130,7 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     close.type = 'button'
     close.setAttribute('data-folders-close', '')
     close.setAttribute('aria-label', 'Close the folders')
-    bar.append(title, pin, close)
+    bar.append(title, reveal, pin, close)
     const body = element(document, 'div', 'folders-body')
     const ready = element(document, 'div', 'folders-ready')
     const label = element(document, 'label', 'sr-only', 'Filter the folders')
@@ -167,13 +205,9 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
         if (mounted) return
         mounted = true
         if (!dialog.isConnected) document.body.append(dialog)
-        const link = control()
-        const note = link?.dataset['foldersNote']
-        const here: FolderTreeHere | undefined =
-            note === undefined ? undefined : { folder: link?.dataset['foldersFolder'] ?? '', note }
         void mountFolderTree(
             document,
-            { tree, ready, filter, status },
+            { tree, ready, filter, status, reveal },
             {
                 listPath: FOLDERS_LIST,
                 ...(options.load === undefined ? {} : { load: options.load }),

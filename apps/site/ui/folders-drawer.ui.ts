@@ -259,6 +259,65 @@ test.describe('the drawer of the folders on a phone', () => {
     })
 })
 
+test.describe('the button that reveals the current page (issue 261)', () => {
+    /** Opens the drawer from the header: the menu button on a phone, the Folders button elsewhere. */
+    async function openDrawer(page: Page): Promise<void> {
+        const phone = test.info().project.name.endsWith('-phone')
+        const control = phone ? 'header [data-folders-menu]' : 'header [data-folders-link]'
+        await page.locator(control).click()
+        await expect(page.locator(DRAWER)).toHaveAttribute('open', '')
+    }
+
+    test('opens the path again, keeps the folders that the reader opened, and clears a filter that hides the note', async ({
+        page
+    }) => {
+        await openPage(page, 'short', 'dark')
+        await openDrawer(page)
+        const drawer = page.locator(DRAWER)
+        const reveal = drawer.getByRole('button', { name: 'Reveal the current page' })
+        await expect(reveal).toBeVisible()
+        await expect(reveal).toHaveAttribute('title', 'Reveal the current page')
+        const current = drawer.locator('[aria-current="page"]')
+        await expect(current).toBeVisible()
+        // The reader opens another folder and closes the folder of the note.
+        const other = drawer.locator('li[aria-expanded="false"]').first()
+        const name = (await other.locator(':scope > .folder-row .folder-name').textContent()) ?? ''
+        const opened = drawer.locator('li[role="treeitem"]').filter({
+            has: page.locator(':scope > .folder-row .folder-name', { hasText: name })
+        })
+        await opened.locator(':scope > .folder-row').click()
+        await expect(opened).toHaveAttribute('aria-expanded', 'true')
+        await drawer
+            .locator('li[aria-expanded="true"]')
+            .first()
+            .locator(':scope > .folder-row')
+            .click()
+        await expect(current).toBeHidden()
+        await reveal.click()
+        await expect(current).toBeFocused()
+        await expect(current).toBeInViewport()
+        await expect(opened).toHaveAttribute('aria-expanded', 'true')
+        // A filter that hides the note: the keyboard reveals it, and the filter is cleared.
+        const filter = drawer.getByRole('searchbox', { name: 'Filter the folders' })
+        await filter.fill(name)
+        await expect(drawer.locator('[role="status"]')).toContainText('in the folders that match')
+        await expect(current).toHaveCount(0)
+        await reveal.focus()
+        await page.keyboard.press('Enter')
+        await expect(filter).toHaveValue('')
+        await expect(current).toBeFocused()
+        await expect(current).toBeInViewport()
+    })
+
+    test('is hidden on a page that is not in the tree', async ({ page }) => {
+        await openPage(page, 'home', 'dark')
+        await openDrawer(page)
+        const drawer = page.locator(DRAWER)
+        await expect(drawer.locator('li[role="treeitem"]').first()).toBeVisible()
+        await expect(drawer.locator('[data-folders-reveal]')).toBeHidden()
+    })
+})
+
 test.describe('a page that loads nothing of the drawer before it opens', () => {
     test('loads no folder list and no drawer code before the first opening', async ({ page }) => {
         const requests: string[] = []
@@ -437,5 +496,31 @@ test.describe('the pinned drawer on a wide screen', () => {
         await expect(drawer).toHaveAttribute('open', '')
         await expect(drawer).not.toHaveAttribute('data-pinned')
         await expect(drawer.getByRole('button', { name: 'Pin' })).toBeHidden()
+    })
+
+    test('reveals the current page in the pinned drawer: only the tree scrolls, the page stays (issue 261)', async ({
+        page
+    }) => {
+        await page.setViewportSize({ width: 1800, height: 900 })
+        await openPage(page, 'long', 'dark')
+        const drawer = page.locator(DRAWER)
+        await expect(drawer).toHaveAttribute('data-pinned', '')
+        const current = drawer.locator('[aria-current="page"]')
+        await expect(current).toBeVisible()
+        await drawer
+            .locator('li[aria-expanded="true"]')
+            .first()
+            .locator(':scope > .folder-row')
+            .click()
+        await expect(current).toBeHidden()
+        await page.evaluate(() => {
+            window.scrollTo(0, 600)
+        })
+        const before = await page.evaluate(() => window.scrollY)
+        expect(before).toBeGreaterThan(0)
+        await drawer.getByRole('button', { name: 'Reveal the current page' }).click()
+        await expect(current).toBeFocused()
+        await expect(current).toBeInViewport()
+        expect(await page.evaluate(() => window.scrollY)).toBe(before)
     })
 })

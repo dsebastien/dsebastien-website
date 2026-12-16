@@ -17,7 +17,7 @@ import { treeKey, type TreeRow } from './tree-keys.ts'
 // reader opens it. A folder shows its first notes and a row that shows them
 // all, so a folder with thousands of notes stays fast. The drawer gives the
 // place of the current page: the folders of its path open, and its note is
-// marked.
+// marked, and a button can reveal that note again (issue 261).
 // The tree follows the tree pattern of WAI-ARIA: `tree`, `treeitem` and
 // `group`, `aria-expanded` on a folder, one row in the tab order, and the
 // keys of `tree-keys.ts`. A note is a plain link.
@@ -50,6 +50,12 @@ export interface FolderTreeParts {
     readonly ready?: HTMLElement
     readonly filter: HTMLInputElement
     readonly status?: HTMLElement
+    /**
+     * The button that reveals the note of the current page again: it opens the folders of its
+     * path, clears a filter that hides it, scrolls the tree (never the page) to it, and moves the
+     * focus to it. The folders that the reader opened stay open.
+     */
+    readonly reveal?: HTMLElement
 }
 
 /** The place of the current page: the vault folder of its note, and its canonical path. */
@@ -83,7 +89,7 @@ export async function mountFolderTree(
     parts: FolderTreeParts,
     options: FolderTreeOptions
 ): Promise<boolean> {
-    const { tree, ready, filter, status } = parts
+    const { tree, ready, filter, status, reveal } = parts
     const { listPath, here } = options
     const load = options.load ?? ((path: string) => fetch(path))
     const say = (text: string): void => {
@@ -107,6 +113,8 @@ export async function mountFolderTree(
         node.folders.forEach(remember)
     }
     remember(top)
+    /** The folder whose rows the tree shows: the top, or the tree of a filter. */
+    let shownRoot: FolderNode | undefined
     const folders = new WeakMap<Element, FolderNode>()
     const mores = new WeakMap<Element, Shown>()
 
@@ -126,6 +134,14 @@ export async function mountFolderTree(
             loading.catch(() => loads.delete(node.file))
         }
         return loading
+    }
+
+    /** Scrolls the box of the tree, never the page, so that this row is in its middle. */
+    const scrollTreeTo = (row: HTMLElement): void => {
+        const box = tree.parentElement
+        if (box === null) return
+        const offset = row.getBoundingClientRect().top - box.getBoundingClientRect().top
+        box.scrollTop += offset - (box.clientHeight - row.offsetHeight) / 2
     }
 
     const chevron = (): SVGSVGElement => {
@@ -220,7 +236,8 @@ export async function mountFolderTree(
                         ...noteItems(shown, 0, shown.first),
                         ...(notes.length > shown.first ? [moreItem(shown)] : [])
                     )
-                    list.querySelector('.folder-current')?.scrollIntoView({ block: 'center' })
+                    const current = list.querySelector<HTMLElement>('.folder-current')
+                    if (current !== null) scrollTreeTo(current)
                 },
                 (error: unknown) => {
                     waiting.textContent =
@@ -302,6 +319,7 @@ export async function mountFolderTree(
      * that a filter loads no notes.
      */
     const show = (shown: FolderNode, open: boolean): void => {
+        shownRoot = shown
         tree.replaceChildren()
         let rows = fill(tree, shown)
         if (open) {
@@ -320,24 +338,30 @@ export async function mountFolderTree(
     }
 
     /**
-     * Opens the folders of the path of the current page, as far as the list
-     * has them: their notes load, and the current note is marked.
+     * Opens the folders of the path of the current page in the tree that
+     * shows, as far as it has them: their notes load, and the current note is
+     * marked. Folders that are open stay open.
+     *
+     * @returns the folder of the note when its notes show, else `undefined`
+     *   (a filter hides them, or the list does not have the whole path)
      */
-    const openHere = (): void => {
-        if (here === undefined) return
+    const openHere = (): FolderNode | undefined => {
+        if (here === undefined || shownRoot === undefined) return undefined
         let list: Element = tree
-        let node = top
+        let node = shownRoot
         for (const name of here.folder.split('/')) {
             if (name === '') break
             const next = node.folders.find((inside) => inside.name === name)
             const item = [...list.children].find((row) => folders.get(row) === next)
-            if (next === undefined || item === undefined) break
+            if (next === undefined || item === undefined) return undefined
             expand(item)
             const group = item.querySelector(':scope > [role="group"]')
-            if (group === null) break
+            if (group === null) return undefined
             list = group
             node = next
         }
+        // A folder of a filter shows no notes of its own: only a folder of the list does.
+        return listed.has(node) ? node : undefined
     }
 
     tree.addEventListener('click', (event) => {
@@ -393,9 +417,12 @@ export async function mountFolderTree(
 
     let timer: ReturnType<typeof setTimeout> | undefined
     const apply = (): void => {
+        clearTimeout(timer)
+        timer = undefined
         const query = filter.value
         const kept = filteredTree(top, query)
         if (kept === undefined) {
+            shownRoot = undefined
             tree.replaceChildren()
             tree.hidden = true
             say('No folder and no note match.')
@@ -411,6 +438,30 @@ export async function mountFolderTree(
         clearTimeout(timer)
         timer = setTimeout(apply, FILTER_DELAY)
     })
+
+    /** Reveals the note of the current page (`reveal` of the parts). */
+    const revealHere = (): void => {
+        // A filter that the reader typed and that has not run yet runs first.
+        if (timer !== undefined) apply()
+        let folder = openHere()
+        if (folder === undefined && filter.value !== '') {
+            filter.value = ''
+            apply()
+            folder = openHere()
+        }
+        if (folder === undefined) return
+        notesOfFolder(folder).then(
+            () => {
+                const current = tree.querySelector<HTMLElement>('.folder-current')
+                if (current === null) return
+                scrollTreeTo(current)
+                enter(current)
+                current.focus({ preventScroll: true })
+            },
+            () => undefined
+        )
+    }
+    reveal?.addEventListener('click', revealHere)
 
     show(top, false)
     openHere()

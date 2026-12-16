@@ -258,6 +258,105 @@ describe('the drawer of the folders as an overlay (issue 211, slice 2)', () => {
     })
 })
 
+describe('the button that reveals the current page (issue 261)', () => {
+    function revealButton(): HTMLButtonElement {
+        const found = dialog().querySelector<HTMLButtonElement>('[data-folders-reveal]')
+        if (found === null) throw new Error('no reveal button')
+        return found
+    }
+
+    function row(name: string): HTMLElement {
+        const found = [...dialog().querySelectorAll<HTMLElement>('.folder-row')].find(
+            (one) => one.querySelector('.folder-name')?.textContent === name
+        )
+        if (found === undefined) throw new Error(`no folder ${name}`)
+        return found
+    }
+
+    function expanded(name: string): string | null | undefined {
+        return row(name).parentElement?.getAttribute('aria-expanded')
+    }
+
+    async function filterBy(query: string): Promise<HTMLInputElement> {
+        const field = dialog().querySelector<HTMLInputElement>('input[type="search"]')
+        if (field === null) throw new Error('no filter')
+        field.value = query
+        field.dispatchEvent(new window.Event('input') as unknown as Event)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await settle()
+        return field
+    }
+
+    test('sits beside the Pin button, with a name, a title and a target icon hidden from assistive technology', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        const button = revealButton()
+        expect(button.hidden).toBe(false)
+        expect(button.type).toBe('button')
+        expect(button.getAttribute('aria-label')).toBe('Reveal the current page')
+        expect(button.title).toBe('Reveal the current page')
+        expect(button.textContent).toBe('')
+        expect(button.nextElementSibling).toBe(pinButton())
+        const icon = button.querySelector('svg')
+        expect(icon?.getAttribute('aria-hidden')).toBe('true')
+        expect(icon?.getAttribute('stroke')).toBe('currentColor')
+    })
+
+    test('is hidden on a page that is not in the tree', async () => {
+        control().removeAttribute('data-folders-folder')
+        control().removeAttribute('data-folders-note')
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        expect(revealButton().hidden).toBe(true)
+    })
+
+    test('opens the path of the current page again, keeps the folders that the reader opened, and moves the focus to its note', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        row('10 Garden').click()
+        row('2 Kitchen').click()
+        await settle()
+        expect(expanded('10 Garden')).toBe('false')
+        revealButton().click()
+        await settle()
+        expect(expanded('10 Garden')).toBe('true')
+        expect(expanded('Beds')).toBe('true')
+        expect(expanded('2 Kitchen')).toBe('true')
+        const current = dialog().querySelector<HTMLElement>('[aria-current="page"]')
+        expect(current?.getAttribute('href')).toBe(canonicalPath(BED_9))
+        expect(current?.closest('[role="group"][hidden]')).toBeNull()
+        expect(document.activeElement).toBe(current)
+        expect(current?.tabIndex).toBe(0)
+        expect(dialog().querySelectorAll('[role="tree"] [tabindex="0"]')).toHaveLength(1)
+    })
+
+    test('clears a filter that hides the note of the current page, and keeps one that shows it', async () => {
+        const { drawer } = made()
+        drawer.open(control())
+        await settle()
+        const field = await filterBy('kitchen')
+        expect(dialog().querySelector('[aria-current="page"]')).toBeNull()
+        revealButton().click()
+        await settle()
+        expect(field.value).toBe('')
+        const current = dialog().querySelector<HTMLElement>('[aria-current="page"]')
+        expect(current?.getAttribute('href')).toBe(canonicalPath(BED_9))
+        expect(document.activeElement).toBe(current)
+        await filterBy('beds')
+        revealButton().click()
+        await settle()
+        expect(field.value).toBe('beds')
+        const kept = dialog().querySelector<HTMLElement>('[aria-current="page"]')
+        expect(kept?.getAttribute('href')).toBe(canonicalPath(BED_9))
+        expect(document.activeElement).toBe(kept)
+        expect(dialog().querySelectorAll('.folder-name')[0]?.textContent).toBe('10 Garden')
+        expect(dialog().querySelector('[role="status"]')?.textContent).toContain('match')
+    })
+})
+
 describe('the drawer when things go wrong (issue 211, slice 2)', () => {
     test('has a navigation landmark whose name is not the title of the drawer or of its tree', async () => {
         const { drawer } = made()
