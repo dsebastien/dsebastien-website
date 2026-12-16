@@ -35,6 +35,7 @@ import {
     openProposals,
     configurationChanged,
     logAfterPublication,
+    publicationLog,
     parseEdits,
     withConfiguration,
     withEvent
@@ -270,12 +271,17 @@ function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : 'it failed'
 }
 
-/** Reads the configuration and checks it against the vault. */
+/**
+ * Reads the configuration and checks it against the vault. `configuration`
+ * is the configuration of the run: its deny list follows the moves of the
+ * rename journals (PUB-91, R173), with the new path of a moved folder at its
+ * end. `file` is the configuration as the file holds it.
+ */
 async function readConfiguration(
     device: Device,
     journals: JournalState,
     settings?: (settings: StoreSettings) => void
-): Promise<{ configuration: Configuration; hash: string }> {
+): Promise<{ configuration: Configuration; file: Configuration; hash: string }> {
     const text = await configurationText(device)
     const configuration = parseConfiguration(text)
     // The settings of the view come before the check of GATE-38, so a deny
@@ -288,6 +294,7 @@ async function readConfiguration(
     })
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates (GATE-38).
+    const denyList = [...configuration.denyList]
     for (const folder of configuration.denyList) {
         if (await device.vault.hasFolder(folder)) {
             continue
@@ -302,7 +309,18 @@ async function readConfiguration(
             : found
         let proposal = ''
         if (moved !== undefined && (await device.vault.hasFolder(moved))) {
-            proposal = `. The rename journal says that it was renamed to "${moved}": put "${moved}" in the deny list`
+            // The run follows the move: the new path is denied, at the end of
+            // the list, and the next publication writes it (R173). The old
+            // entry stays, and a near name of it still stops the run.
+            if (!denyList.includes(moved)) {
+                denyList.push(moved)
+            }
+            if (!(await hasNearEntry(device.vault, folder))) {
+                console.warn(
+                    `Vault Publish: the deny list names "${folder}", which the rename journal moved to "${moved}": "${moved}" is denied, and the next publication puts it on the deny list`
+                )
+                continue
+            }
         } else if (moved !== undefined && (await hasNearEntry(device.vault, moved))) {
             // The moved folder is gone too, but a near name of it would make
             // its notes candidates (issue 266).
@@ -322,7 +340,11 @@ async function readConfiguration(
             `the deny list names "${folder}", which is not a folder of the vault. No publication is possible until the deny list is corrected${proposal}`
         )
     }
-    return { configuration, hash: contentHash(text) }
+    return {
+        configuration: { ...configuration, denyList },
+        file: configuration,
+        hash: contentHash(text)
+    }
 }
 
 /**
@@ -477,7 +499,11 @@ async function readState(
     }
     const renames = await device.store.read(RENAMES_FILE)
     const journals = await readJournals(device.renames, parseMarkers(renames))
-    const { configuration, hash } = await readConfiguration(device, journals, options.settings)
+    const { configuration, file, hash } = await readConfiguration(
+        device,
+        journals,
+        options.settings
+    )
     // A log that is not valid stops every run (R69).
     const edits = parseEdits(await device.store.read(EDITS_FILE))
     // So does a list of withdrawn keys that is not valid (issue 120).
@@ -513,8 +539,9 @@ async function readState(
     )
     // The ignored paths after the moves of the rename journals: a canvas that
     // was moved stays excluded, and the menus read its new path (issue 225).
+    // The deny list as the file holds it: an edit reads that list.
     options.settings?.({
-        denyList: configuration.denyList,
+        denyList: file.denyList,
         noindexFolders: configuration.noindexFolders,
         ignoredPaths: scan.ignoredPaths,
         homeTopics: configuration.homeTopics
@@ -2751,11 +2778,12 @@ function storePathsOf(
     scan: Scan,
     time: string,
     configurationHash: string,
-    configurationMoved: boolean
+    moved: MovedConfiguration | undefined
 ): string[] {
     const paths = new Set<string>()
-    // The rename journals moved an entry of the ignored paths (R129).
-    if (configurationMoved) {
+    // The rename journals moved an entry of the ignored paths (R129), or a
+    // folder of the deny list (R173).
+    if (moved !== undefined) {
         paths.add(CONFIGURATION_FILE)
     }
     // The entry of a move of a journal is at its new path in the scan, and
@@ -2782,30 +2810,57 @@ function storePathsOf(
     if (scan.journals.read) {
         paths.add(RENAMES_FILE)
     }
-    // The publication marks the events of the plan as shown (R69), and keeps
-    // the hash of the configuration (issue 108).
+    // The publication marks the events of the plan as shown (R69), keeps
+    // the hash of the configuration (issue 108), and logs the folders that
+    // the journals added to the deny list (R173).
     if (
+        (moved?.denied.length ?? 0) > 0 ||
         logAfterPublication(scan.edits, plan.edits.length, configurationHash, paths.size > 0) !==
-        undefined
+            undefined
     ) {
         paths.add(EDITS_FILE)
     }
     return sortByCodePoint([...paths])
 }
 
+/** The configuration that a publication writes after the moves of the rename journals. */
+interface MovedConfiguration {
+    /** The text of `configuration.json`. */
+    readonly text: string
+    /** The folders that the moves added at the end of the deny list, each with an applied `deny` (R173). */
+    readonly denied: readonly string[]
+}
+
 /**
  * The configuration that a publication writes when the new lines of the
  * rename journals moved an entry of the ignored paths (section "The ignored
- * paths and the rename journal", R129): the list after the moves, every
- * other key kept. `undefined` when the list did not move.
+ * paths and the rename journal", R129), or when the journals moved a folder
+ * of the deny list (PUB-91, R173): the lists after the moves, every other
+ * key kept. `undefined` when no list moved.
  */
-async function movedConfiguration(device: Device, scan: Scan): Promise<string | undefined> {
+async function movedConfiguration(
+    device: Device,
+    scan: Scan
+): Promise<MovedConfiguration | undefined> {
     const before = scan.configuration.ignoredPaths
     const after = scan.ignoredPaths
-    if (after.length === before.length && after.every((path, index) => path === before[index])) {
+    const ignoredMoved =
+        after.length !== before.length || after.some((path, index) => path !== before[index])
+    const file = await configurationText(device)
+    // The deny list of the run is the list of the file with the new paths at its end.
+    const listed = new Set(parseConfiguration(file).denyList)
+    const denied = scan.configuration.denyList.filter((folder) => !listed.has(folder))
+    if (!ignoredMoved && denied.length === 0) {
         return undefined
     }
-    return configurationWith(await configurationText(device), 'ignoredPaths', after)
+    const ignored = ignoredMoved ? configurationWith(file, 'ignoredPaths', after) : file
+    return {
+        text:
+            denied.length > 0
+                ? configurationWith(ignored, 'denyList', scan.configuration.denyList)
+                : ignored,
+        denied
+    }
 }
 
 /** What the writes of a plan did. */
@@ -2852,8 +2907,8 @@ async function writeAll(
         readonly originals: ReadonlyMap<string, CheckResult>
         /** The stored canvases that the run rewrites. */
         readonly rewrites: readonly CanvasRewrite[]
-        /** The configuration with the ignored paths after the moves, when they moved (R129). */
-        readonly configuration: string | undefined
+        /** The configuration with the lists after the moves, when they moved (R129, R173). */
+        readonly configuration: MovedConfiguration | undefined
         /** The text of the vault statistics to seal, or `undefined` (issue 58). */
         readonly stats: string | undefined
     }
@@ -3118,11 +3173,12 @@ async function writeAll(
             written.push(RENAMES_FILE)
         }
     }
-    // The ignored paths that the journals moved, in the same commit (R129):
-    // a rename never takes a canvas out of its guard.
+    // The ignored paths and the folders of the deny list that the journals
+    // moved, in the same commit (R129, R173): a rename never takes a canvas
+    // or a folder out of its guard.
     if (
         run.configuration !== undefined &&
-        (await journal.apply({ path: CONFIGURATION_FILE, text: run.configuration }))
+        (await journal.apply({ path: CONFIGURATION_FILE, text: run.configuration.text }))
     ) {
         written.push(CONFIGURATION_FILE)
     }
@@ -3130,13 +3186,23 @@ async function writeAll(
     // commit, so the next plan shows only the newer ones (R69), and the hash
     // of the configuration is kept, so the next plan shows a change by hand
     // (issue 108).
-    const log = logAfterPublication(
+    const log = publicationLog(
         scan.edits,
         lists.edits.length,
         run.configuration === undefined
             ? computed.configurationHash
-            : contentHash(run.configuration),
-        written.length > 0
+            : contentHash(run.configuration.text),
+        written.length > 0,
+        (run.configuration?.denied ?? []).map((path) =>
+            makeEvent({
+                action: 'deny',
+                device: run.device,
+                face: run.face,
+                path,
+                state: 'applied',
+                time: run.time
+            })
+        )
     )
     if (log !== undefined) {
         if (await journal.apply({ path: EDITS_FILE, text: editsText(log) })) {
@@ -3821,8 +3887,10 @@ async function applyCurrent(
             current.plan,
             scan,
             run.time,
-            configuration === undefined ? current.configurationHash : contentHash(configuration),
-            configuration !== undefined
+            configuration === undefined
+                ? current.configurationHash
+                : contentHash(configuration.text),
+            configuration
         ),
         ...rewrites.flatMap((rewrite) => [
             contentFileOf(rewrite.path),

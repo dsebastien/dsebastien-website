@@ -7892,7 +7892,7 @@
             ]
         },
         {
-            "name": "a rename of a folder of the deny list stops every run until the deny list holds it, and a move into it is a forced removal (issue 37)",
+            "name": "a rename of a folder of the deny list: the runs follow the move, the next publication puts the new path on the deny list, and a move into it is a forced removal (issue 37, issue 266)",
             "denyList": ["Private"],
             "vault": {
                 "Private/Secret.md": "Secret\n",
@@ -7937,18 +7937,45 @@
                 },
                 {
                     "do": "status",
-                    "why": "the deny list names no folder: every run stops, and the journal proposes the new path (PUB-91)",
-                    "refused": true,
-                    "says": "The rename journal says that it was renamed to \"Hidden\": put \"Hidden\" in the deny list"
+                    "why": "the run follows the move of the journal (PUB-91, R173): the new path is denied, no run stops, and no note of that folder is a candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 2
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Note.md", "Public.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
                 },
                 {
                     "do": "plan",
-                    "why": "no plan either, so no note of that folder shows as a candidate",
-                    "refused": true,
+                    "why": "a plan goes on too, and the note of that folder is never in it",
                     "selection": {
-                        "include": []
+                        "include": ["Hidden/Secret.md"]
                     },
-                    "says": "put \"Hidden\" in the deny list"
+                    "refused": true,
+                    "says": "\"Hidden/Secret.md\" is in a folder of the deny list"
+                },
+                {
+                    "do": "expect",
+                    "why": "a status and a plan write nothing: the deny list of the file and the log are as the first publication left them",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\"denyList\":[\"Private\"]}",
+                        "edits.json": "{\n  \"configuration\": \"sha256:1efb8917f09bc1ac7688a3742b899c4869103fe1226d543bac56aeef5e2c629e\",\n  \"edits\": [],\n  \"published\": 0\n}\n"
+                    }
                 },
                 {
                     "do": "delete",
@@ -7981,10 +8008,35 @@
                     }
                 },
                 {
-                    "do": "store",
-                    "why": "the author puts the new path in the deny list",
-                    "files": {
-                        "configuration.json": "{\"denyList\": [\"Hidden\"]}"
+                    "do": "publish",
+                    "why": "the next publication puts the new path on the deny list by itself (R173)",
+                    "time": "2031-06-02T09:00:00Z",
+                    "face": "command-line",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the new path is at the end of the deny list, the old entry stays, and the log has an applied deny of the run, which no plan showed yet",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Private\",\n    \"Hidden\"\n  ]\n}\n",
+                        "edits.json": "{\n  \"configuration\": \"sha256:16679e9b245b321ac46645d7d8fd40073a38625bb9b46c79eb94d53f095afae4\",\n  \"edits\": [\n    {\n      \"action\": \"deny\",\n      \"device\": \"garden-shed\",\n      \"face\": \"command-line\",\n      \"id\": \"f8ece6323afcab92\",\n      \"path\": \"Hidden\",\n      \"state\": \"applied\",\n      \"time\": \"2031-06-02T09:00:00Z\"\n    }\n  ],\n  \"published\": 0\n}\n"
                     }
                 },
                 {
@@ -8057,8 +8109,7 @@
                 },
                 {
                     "do": "plan",
-                    "why": "the note under the guard is a forced removal",
-                    "configurationChanged": true,
+                    "why": "the note under the guard is a forced removal, and the plan shows the deny of the publication, with no change by hand",
                     "selection": {
                         "include": []
                     },
@@ -8073,7 +8124,17 @@
                                 "to": "Elsewhere/Public.md"
                             }
                         ],
-                        "edits": [],
+                        "edits": [
+                            {
+                                "action": "deny",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "f8ece6323afcab92",
+                                "path": "Hidden",
+                                "state": "applied",
+                                "time": "2031-06-02T09:00:00Z"
+                            }
+                        ],
                         "guardedAttachments": []
                     }
                 },
@@ -8107,7 +8168,7 @@
                 },
                 {
                     "do": "expect",
-                    "why": "the note under the guard left the manifest, and the other one moved",
+                    "why": "the note under the guard left the manifest, the other one moved, and the plan showed the deny",
                     "vault": {
                         "Hidden/Kept.md": "---\npublic_note: true\n---\nNote\n"
                     },
@@ -8116,6 +8177,7 @@
                         "notes/Elsewhere/Public.md": "Public\n",
                         "manifest/dc0c006dca986618.json": "{\n  \"aliases\": [],\n  \"attachments\": [],\n  \"cleanedHash\": \"sha256:576a52f586a5704580bdeb7bfcd4600081089e2ba8cfb673250f5a8926b32257\",\n  \"cleaningVersion\": 5,\n  \"fingerprints\": {\n    \"hashes\": [\n      \"sha256:576a52f586a5704580bdeb7bfcd4600081089e2ba8cfb673250f5a8926b32257\"\n    ],\n    \"ignoredProperties\": [\n      \"created\",\n      \"updated\"\n    ]\n  },\n  \"firstPublished\": \"2031-06-01T08:00:00Z\",\n  \"formerPaths\": [\n    {\n      \"path\": \"Public.md\",\n      \"time\": \"2031-06-03T09:00:00Z\"\n    }\n  ],\n  \"id\": \"dc0c006dca986618\",\n  \"lastPublished\": \"2031-06-01T08:00:00Z\",\n  \"links\": [],\n  \"path\": \"Elsewhere/Public.md\",\n  \"sourceHash\": \"sha256:576a52f586a5704580bdeb7bfcd4600081089e2ba8cfb673250f5a8926b32257\",\n  \"state\": \"published\"\n}\n",
                         "manifest/301e0e52e3087183.json": null,
+                        "edits.json": "{\n  \"configuration\": \"sha256:16679e9b245b321ac46645d7d8fd40073a38625bb9b46c79eb94d53f095afae4\",\n  \"edits\": [\n    {\n      \"action\": \"deny\",\n      \"device\": \"garden-shed\",\n      \"face\": \"command-line\",\n      \"id\": \"f8ece6323afcab92\",\n      \"path\": \"Hidden\",\n      \"state\": \"applied\",\n      \"time\": \"2031-06-02T09:00:00Z\"\n    }\n  ],\n  \"published\": 1\n}\n",
                         "renames.json": "{\n  \"00000000000000aa.jsonl\": {\n    \"hash\": \"sha256:63d4e6d89d09f099da4b1793c7435f3da63bcb612e8356b565d1d3559f6ad676\",\n    \"lines\": 3\n  }\n}\n"
                     }
                 }
@@ -8311,7 +8373,7 @@
             ]
         },
         {
-            "name": "a folder of the deny list that a journal moved stops no run once the deny list also holds its new path (issue 266)",
+            "name": "a folder of the deny list that a journal moved stops no run, before and after the deny list holds its new path, and a near name of the old entry stops every run (issue 266)",
             "denyList": ["Private"],
             "vault": {
                 "Private/Secret.md": "Secret\n",
@@ -8333,9 +8395,45 @@
                 },
                 {
                     "do": "status",
-                    "why": "the new path is on no list: every run stops, and the journal proposes it (PUB-91)",
+                    "why": "the run follows the move of the journal (PUB-91, R173): the note of the folder is no candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": ["Note.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a folder of the name of the old entry comes back in another letter case",
+                    "files": {
+                        "private/Other.md": "Other\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "its notes would be candidates: every run stops, also when the journal moved the folder (GATE-38)",
                     "refused": true,
-                    "says": "put \"Hidden\" in the deny list"
+                    "says": "the deny list names \"Private\", which is not a folder of the vault"
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes that folder",
+                    "paths": ["private"]
                 },
                 {
                     "do": "store",

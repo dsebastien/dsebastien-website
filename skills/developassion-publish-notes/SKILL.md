@@ -13,7 +13,7 @@ metadata:
     effects: external
     tier: primitive
     created: 2026-11-23T14:00
-    updated: 2026-12-14T12:00
+    updated: 2026-12-16T12:00
 ---
 
 # Publish Notes
@@ -57,7 +57,7 @@ The tools take the arguments of the commands: `plan` takes `include`, `hold`, `r
 - `allow` and `unignore` always give a proposal. Call them only when the author asked for that exact edit, and tell the author that it waits for a confirmation in the publication center. A confirmed `unignore` makes the note a candidate: it is published only when the author names it in `include`.
 - `noindex` (a folder) applies at once: the notes of the folder stay published, and the next deploy marks them `noindex`. `index` over MCP is always a proposal, which the author confirms in the publication center. The command `index` of the command line program applies at once whatever runs it: the proposal rule binds the MCP face only, so never use the command to get around a proposal. Call either only when the author asked for that exact edit. Neither publishes a note.
 - `topic` (a tag) adds a tag at the end of the topics of the home page, `untopic` removes it, and `raise` moves it one place up (to move a tag down, raise the next one). They apply at once, publish nothing and take nothing away: the next deploy shows the new topics. The author usually sets them in the Settings tab of the publication center; call them only when the author asked for that exact change.
-- A private folder that the author renamed stops every publication. Propose the fix: `deny` with the new path, then `allow` with the old path, which the author confirms.
+- A private folder that the author renamed in Obsidian stays private: the runs deny its new path, and the next publication puts it on the deny list with an applied `deny`; the old entry stays. A folder renamed outside Obsidian, whose name differs from an entry only in letter case or Unicode form, stops every publication. Propose the fix: `deny` with the new path, then `allow` with the old path, which the author confirms.
 
 ## Unpublish and takedown
 
@@ -73,7 +73,7 @@ The tools take the arguments of the commands: `plan` takes `include`, `hold`, `r
 | A guard excludes a note, or a path is in no list                                                                      | Report it and stop. Never move the guard (rule 3)                                                                                                                                                            |
 | `a publication runs on this device, or one stopped halfway`                                                           | A run can still go: wait and run `status` again, three times at most (rule 5). A lock that stays: `unlock` only as rule 6 says                                                                               |
 | `a publication stopped halfway on this device`                                                                        | Run `plan`: it puts the copy back. Then show the new plan (rule 2)                                                                                                                                           |
-| A deny list entry names no folder of the vault                                                                        | Report it: the author renamed a private folder, and every run stops. Offer the fix of the section Guards                                                                                                     |
+| A deny list entry names no folder of the vault                                                                        | Report it: a private folder has a near name of an entry, and every run stops. Offer the fix of the section Guards                                                                                            |
 | `cannot be published: Obsidian reads its path as`, `has the same path in Obsidian`, or `Windows cannot hold its path` | Report it and stop. The author gives the file another name; never rename a note yourself. The warning of a move `whose path Obsidian reads as` or `a path that Windows cannot hold` stops nothing: report it |
 | An edit has the state `proposed`                                                                                      | Tell the author that it waits for a confirmation in the publication center                                                                                                                                   |
 | The settings miss a folder                                                                                            | Ask the author to set it in the settings of Vault Publish on this device                                                                                                                                     |

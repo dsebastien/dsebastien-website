@@ -129,13 +129,16 @@ fn configuration_text(device: &Device) -> Result<String, String> {
 }
 
 /// Reads the configuration and checks it against the vault. It gives the
-/// configuration and the hash of its text, or `none`.
+/// configuration of the run and the hash of its text. The deny list of the
+/// run follows the moves of the rename journals (PUB-91, R173), with the new
+/// path of a moved folder at its end.
 fn read_configuration(
     device: &Device,
     journals: &JournalState,
 ) -> Result<(Configuration, String), String> {
     let text = configuration_text(device)?;
-    let configuration = parse_configuration(Some(&text))?;
+    let mut configuration = parse_configuration(Some(&text))?;
+    let mut deny_list = configuration.deny_list.clone();
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates
     // (GATE-38).
@@ -154,9 +157,22 @@ fn read_configuration(
             })
         });
         let proposal = match moved {
-            Some(moved) if device.vault.has_folder(&moved) => format!(
-                ". The rename journal says that it was renamed to \"{moved}\": put \"{moved}\" in the deny list"
-            ),
+            Some(moved) if device.vault.has_folder(&moved) => {
+                // The run follows the move: the new path is denied, at the
+                // end of the list, and the next publication writes it
+                // (R173). The old entry stays, and a near name of it still
+                // stops the run.
+                if !has_near_entry(&device.vault, folder)? {
+                    eprintln!(
+                        "warning: the deny list names \"{folder}\", which the rename journal moved to \"{moved}\": \"{moved}\" is denied, and the next publication puts it on the deny list"
+                    );
+                    if !deny_list.contains(&moved) {
+                        deny_list.push(moved);
+                    }
+                    continue;
+                }
+                String::new()
+            }
             // The moved folder is gone too, but a near name of it would make
             // its notes candidates (issue 266).
             Some(moved) if has_near_entry(&device.vault, &moved)? => format!(
@@ -179,6 +195,7 @@ fn read_configuration(
         ));
     }
     let hash = content_hash(&text);
+    configuration.deny_list = deny_list;
     Ok((configuration, hash))
 }
 
@@ -1858,30 +1875,77 @@ fn correct_after_push(
 struct RunFacts<'a> {
     originals: &'a BTreeMap<String, CheckResult>,
     rewrites: &'a [CanvasRewrite],
-    /// The configuration with the ignored paths after the moves, when they
-    /// moved (R129).
-    configuration: Option<&'a str>,
+    /// The configuration with the lists after the moves, when they moved
+    /// (R129, R173).
+    configuration: Option<&'a MovedConfiguration>,
+}
+
+/// The configuration that a publication writes after the moves of the rename
+/// journals.
+struct MovedConfiguration {
+    /// The text of `configuration.json`.
+    text: String,
+    /// The applied `deny` of each folder that the moves added at the end of
+    /// the deny list (R173), as the run writes them.
+    denied: Vec<Event>,
 }
 
 /// The configuration that a publication writes when the new lines of the
 /// rename journals moved an entry of the ignored paths (section "The ignored
-/// paths and the rename journal", R129): the list after the moves, every
-/// other key kept. `None` when the list did not move.
-fn moved_configuration(device: &Device, scan: &Scan) -> Result<Option<String>, String> {
-    if scan.ignored_paths.after == scan.configuration.ignored_paths {
+/// paths and the rename journal", R129), or when the journals moved a folder
+/// of the deny list (PUB-91, R173): the lists after the moves, every other
+/// key kept. `None` when no list moved.
+fn moved_configuration(
+    device: &Device,
+    scan: &Scan,
+    run: &Run,
+) -> Result<Option<MovedConfiguration>, String> {
+    let ignored_moved = scan.ignored_paths.after != scan.configuration.ignored_paths;
+    let text = configuration_text(device)?;
+    // The deny list of the run is the list of the file with the new paths at
+    // its end.
+    let listed = parse_configuration(Some(&text))?.deny_list;
+    let denied: Vec<String> = scan
+        .configuration
+        .deny_list
+        .iter()
+        .filter(|folder| !listed.contains(folder))
+        .cloned()
+        .collect();
+    if !ignored_moved && denied.is_empty() {
         return Ok(None);
     }
-    let text = configuration_text(device)?;
     // TypeScript cannot tell 1.0 from 1 (rule 8 of the edits of the guards).
     refuse_inexact_numbers(&text)?;
     let mut value = parse_json(&text).map_err(|_| format!("{CONFIGURATION_FILE} is not JSON"))?;
     let Some(object) = value.as_object_mut() else {
         return Err(format!("{CONFIGURATION_FILE} is not an object"));
     };
-    object.insert("ignoredPaths".to_owned(), json!(scan.ignored_paths.after));
-    canonical(&value).map(Some).map_err(|error| {
+    if ignored_moved {
+        object.insert("ignoredPaths".to_owned(), json!(scan.ignored_paths.after));
+    }
+    if !denied.is_empty() {
+        object.insert("denyList".to_owned(), json!(scan.configuration.deny_list));
+    }
+    let text = canonical(&value).map_err(|error| {
         format!("{CONFIGURATION_FILE} cannot be written in the canonical form: {error}")
-    })
+    })?;
+    let denied = denied
+        .iter()
+        .map(|path| {
+            Event::new(EventFacts {
+                action: "deny",
+                path,
+                state: "applied",
+                removes: Vec::new(),
+                affects: Vec::new(),
+                time: run.time,
+                device: run.device,
+                face: run.face,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some(MovedConfiguration { text, denied }))
 }
 
 /// Writes the stored canvases that showed a note or a file that the run takes
@@ -1910,8 +1974,8 @@ fn apply_rewrites(
 }
 
 /// The paths of the journal, the stored canvases to rewrite, and the
-/// configuration with the moved ignored paths (R129).
-type JournalPaths = (Vec<String>, Vec<CanvasRewrite>, Option<String>);
+/// configuration with the moved lists (R129, R173).
+type JournalPaths = (Vec<String>, Vec<CanvasRewrite>, Option<MovedConfiguration>);
 
 /// The paths of the content store that the journal of a publication names:
 /// the paths of its plan, and `withdrawn.json` when the plan has one, or
@@ -1920,15 +1984,16 @@ type JournalPaths = (Vec<String>, Vec<CanvasRewrite>, Option<String>);
 fn journal_paths(device: &Device, current: &Computed, run: &Run) -> Result<JournalPaths, String> {
     let rewrites = publication_rewrites(device, current)?;
     // Before the first write: a number of rule 8 stops it (R129).
-    let configuration = moved_configuration(device, &current.scan)?;
+    let configuration = moved_configuration(device, &current.scan, run)?;
     let mut paths = store_paths_of(
         &current.plan,
         &current.scan,
         run.time,
-        &configuration
-            .as_deref()
-            .map_or_else(|| current.configuration_hash.clone(), content_hash),
-        configuration.is_some(),
+        &configuration.as_ref().map_or_else(
+            || current.configuration_hash.clone(),
+            |moved| content_hash(&moved.text),
+        ),
+        configuration.as_ref(),
     );
     // The stored canvases that show a note or a file that the run takes away
     // (section "The stored canvases after a removal").
@@ -2215,11 +2280,12 @@ fn store_paths_of(
     scan: &Scan,
     time: &str,
     configuration_hash: &str,
-    configuration_moved: bool,
+    moved: Option<&MovedConfiguration>,
 ) -> Vec<String> {
     let mut paths = BTreeSet::new();
-    // The rename journals moved an entry of the ignored paths (R129).
-    if configuration_moved {
+    // The rename journals moved an entry of the ignored paths (R129), or a
+    // folder of the deny list (R173).
+    if moved.is_some() {
         paths.insert(CONFIGURATION_FILE.to_owned());
     }
     // The entry of a pairing is still at its old path in the scan.
@@ -2262,12 +2328,14 @@ fn store_paths_of(
     if scan.journals.read {
         paths.insert(RENAMES_FILE.to_owned());
     }
-    // The publication marks the events of the plan as shown (R69), and keeps
-    // the hash of the configuration (issue 108).
-    if scan
-        .edits
-        .after_publication(plan.edits().len(), configuration_hash, !paths.is_empty())
-        .is_some()
+    // The publication marks the events of the plan as shown (R69), keeps
+    // the hash of the configuration (issue 108), and logs the folders that
+    // the journals added to the deny list (R173).
+    if moved.is_some_and(|moved| !moved.denied.is_empty())
+        || scan
+            .edits
+            .after_publication(plan.edits().len(), configuration_hash, !paths.is_empty())
+            .is_some()
     {
         paths.insert(EDITS_FILE.to_owned());
     }
@@ -2653,28 +2721,33 @@ fn write_markers(
             changed.push(file.path);
         }
     }
-    // The ignored paths that the journals moved, in the same commit (R129):
-    // a rename never takes a canvas out of its guard.
+    // The ignored paths and the folders of the deny list that the journals
+    // moved, in the same commit (R129, R173): a rename never takes a canvas
+    // or a folder out of its guard.
     let configuration_hash = match facts.configuration {
-        Some(text) => {
+        Some(moved) => {
             let file = StoreFile {
                 path: CONFIGURATION_FILE.to_owned(),
-                text: Some(text.to_owned()),
+                text: Some(moved.text.clone()),
             };
             if journal.apply(&file)? {
                 changed.push(file.path);
             }
-            content_hash(text)
+            content_hash(&moved.text)
         }
         None => computed.configuration_hash.clone(),
     };
     // A log with no hash of the configuration yet gets one only with a
     // commit that the publication makes anyway (issue 108).
     let commits = commits || !changed.is_empty();
-    if let Some(log) =
-        scan.edits
-            .after_publication(plan.edits().len(), &configuration_hash, commits)
-    {
+    if let Some(log) = scan.edits.after_publication_with(
+        plan.edits().len(),
+        &configuration_hash,
+        commits,
+        facts
+            .configuration
+            .map_or(&[][..], |moved| moved.denied.as_slice()),
+    ) {
         let file = StoreFile {
             path: EDITS_FILE.to_owned(),
             text: Some(log.text()?),
@@ -3091,7 +3164,7 @@ fn apply_current(
     let facts = RunFacts {
         originals: &originals,
         rewrites: &rewrites,
-        configuration: configuration.as_deref(),
+        configuration: configuration.as_ref(),
     };
     let head = device.store.head();
     own_lock()?;

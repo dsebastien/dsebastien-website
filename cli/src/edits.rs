@@ -221,6 +221,30 @@ impl EditLog {
         Some(log)
     }
 
+    /// The log that a publication writes: the log of `after_publication`,
+    /// with the events of the run at its end (R173): an applied `deny` of
+    /// each folder that the rename journals moved out of the deny list. No
+    /// plan showed them, so the next plan shows them.
+    pub fn after_publication_with(
+        &self,
+        shown: usize,
+        hash: &str,
+        commits: bool,
+        events: &[Event],
+    ) -> Option<Self> {
+        let after = self.after_publication(shown, hash, commits);
+        if events.is_empty() {
+            return after;
+        }
+        let mut log = after.unwrap_or_else(|| {
+            let mut log = self.shown(shown);
+            log.configuration = Some(hash.to_owned());
+            log
+        });
+        log.edits.extend(events.iter().cloned());
+        Some(log)
+    }
+
     /// The log after an edit of the tool that writes the configuration
     /// (issue 108): the hash follows the edit when the file was the one of
     /// the last publication, so the plan shows the event and not a change by

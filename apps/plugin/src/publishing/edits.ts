@@ -443,6 +443,31 @@ export function logAfterPublication(
 }
 
 /**
+ * The log that a publication writes: the log of `logAfterPublication`, with
+ * the events of the run at its end (R173): an applied `deny` of each folder
+ * that the rename journals moved out of the deny list. No plan showed them,
+ * so the next plan shows them.
+ */
+export function publicationLog(
+    log: EditsLog,
+    shown: number,
+    hash: string,
+    commits: boolean,
+    events: readonly EditEvent[]
+): EditsLog | undefined {
+    const after = logAfterPublication(log, shown, hash, commits)
+    if (events.length === 0) {
+        return after
+    }
+    const base = after ?? {
+        configuration: hash,
+        edits: log.edits,
+        published: log.published + shown
+    }
+    return { ...base, edits: [...base.edits, ...events] }
+}
+
+/**
  * The hash of the configuration after an edit of the tool that writes it
  * (issue 108): it follows the edit when the file was the one of the last
  * publication, so the plan shows the event and not a change by hand; else it
