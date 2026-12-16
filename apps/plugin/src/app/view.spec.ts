@@ -485,8 +485,9 @@ class FakeCenter {
     knowSettings(): Promise<void> {
         return Promise.resolve()
     }
-    /** The published notes that the next review reports. */
+    /** The published notes that the next review reports, and the attachments that leave with them. */
     published: readonly string[] = []
+    attachments: readonly string[] = []
     reviewExclusion(
         action: ExclusionAction,
         paths: readonly string[]
@@ -494,17 +495,9 @@ class FakeCenter {
         this.excluded.push({ action, paths })
         return Promise.resolve({
             action,
+            paths,
             published: this.published,
-            reviews: paths.map((path) => ({
-                action,
-                path,
-                removes: this.published.filter((one) => one === path),
-                affects: [],
-                opens: [],
-                candidates: 0,
-                inside: [],
-                linkingCandidates: []
-            }))
+            attachments: this.attachments
         })
     }
     applyExclusion(review: ExclusionReview): Promise<void> {
@@ -1978,7 +1971,7 @@ describe('never publish a note or a canvas (issue 225)', () => {
             { action: 'ignore', paths: ['Boards/One.canvas'] }
         ])
         expect(openedModal).toBeUndefined()
-        expect(center.applied.map((one) => one.reviews[0]?.path)).toEqual([
+        expect(center.applied.map((one) => one.paths[0])).toEqual([
             'Garden/Alpha.md',
             'Boards/One.canvas'
         ])
@@ -2042,6 +2035,42 @@ describe('never publish a note or a canvas (issue 225)', () => {
         buttonOf('Never publish 11 notes')?.click()
         await done
         expect(center.applied).toHaveLength(1)
+    })
+
+    test('the review of a published note names the attachments that leave the site with it (issue 270)', async () => {
+        const center = new FakeCenter({ queue: queueOf({}) })
+        center.published = ['Barn/Hay.md']
+        center.attachments = ['Attachments/hay.png', 'Attachments/barn.pdf']
+
+        const done = confirmExclusion(
+            {} as never,
+            center as unknown as PublicationCenter,
+            'ignore',
+            ['Barn/Hay.md']
+        )
+        await settled()
+
+        expect(openedModal?.title).toBe('Never publish 1 note?')
+        const text = openedModal?.contentEl.textContent ?? ''
+        expect(text).toContain('Barn/Hay.md')
+        expect(text).toContain('2 files that only it uses leave the site with it')
+        expect(text).toContain('Attachments/hay.png')
+        expect(text).toContain('Attachments/barn.pdf')
+        buttonOf('Never publish 1 note')?.click()
+        await done
+        expect(center.applied).toHaveLength(1)
+    })
+
+    test('"Publish again" removes the property at once, with no dialog, also for a published note (issue 270)', async () => {
+        const center = new FakeCenter({ queue: queueOf({}) })
+        center.published = ['Garden/Gone.md']
+
+        await confirmExclusion({} as never, center as unknown as PublicationCenter, 'unignore', [
+            'Garden/Gone.md'
+        ])
+
+        expect(openedModal).toBeUndefined()
+        expect(center.applied.map((one) => one.paths)).toEqual([['Garden/Gone.md']])
     })
 
     test('an excluded note shows the lock, and its menu publishes it again', async () => {

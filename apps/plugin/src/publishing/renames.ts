@@ -427,7 +427,7 @@ export function formerPathsAfter(
  * The path after the lines, in their order: a line `folder` moves a path
  * below its `from`, and every other line moves a path that is its `from`.
  */
-function movedPath(path: string, lines: readonly JournalLine[]): string {
+export function movedPath(path: string, lines: readonly JournalLine[]): string {
     let moved = path
     for (const line of lines) {
         if (line.kind === 'folder') {

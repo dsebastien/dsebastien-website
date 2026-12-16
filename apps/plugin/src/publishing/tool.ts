@@ -94,7 +94,15 @@ import type {
 } from './ports.ts'
 import { computeQueue, movedEntry, noteFactsAt, noteTypesOf, shownQueue } from './queue.ts'
 import type { GuardedEntry, Move, ProgressListener, PublicationQueue, Scan } from './queue.ts'
-import { foldMoves, movedFolder, parseMarkers, readJournals, RENAMES_FILE } from './renames.ts'
+import {
+    foldMoves,
+    ignoredPathsAfterMoves,
+    movedFolder,
+    movedPath,
+    parseMarkers,
+    readJournals,
+    RENAMES_FILE
+} from './renames.ts'
 import {
     checkSeal,
     configurationWithHash,
@@ -4804,7 +4812,7 @@ async function checkEdit(
         checked = {
             removes: [],
             affects: [],
-            note: await checkNoteEdit(device, context, action, path)
+            note: await checkNoteEdit(device, context.configuration, action, path)
         }
     }
     refuseOpenProposal(context, action, path, open)
@@ -4883,7 +4891,7 @@ async function ignoredAfterMoves(device: Device, context: EditContext): Promise<
 /** Checks an edit of the ignore property of a note. The result is the text of the note and its text after the write. */
 async function checkNoteEdit(
     device: Device,
-    context: EditContext,
+    configuration: Configuration,
     action: 'ignore' | 'unignore',
     path: string
 ): Promise<{ before: string; after: string }> {
@@ -4892,7 +4900,7 @@ async function checkNoteEdit(
             `"${path}" is not a note or a canvas: its name does not end in .md or in .canvas`
         )
     }
-    if (guardOfPath(path, context.configuration) !== undefined) {
+    if (guardOfPath(path, configuration) !== undefined) {
         throw new Error(
             `"${path}" is in a folder of the deny list: the tool never reads or writes a file there`
         )
@@ -5705,11 +5713,6 @@ export async function changeStoreSetting(
  */
 export type ExclusionAction = 'ignore' | 'unignore'
 
-/** The review of the exclusion of one path, as the dialog shows it (issue 225). */
-export type PathExclusionReview = Omit<StoreSettingReview, 'action'> & {
-    readonly action: ExclusionAction
-}
-
 function checkExclusion(request: EditRequest): asserts request is EditRequest & {
     readonly action: ExclusionAction
 } {
@@ -5720,173 +5723,259 @@ function checkExclusion(request: EditRequest): asserts request is EditRequest & 
     }
 }
 
-/** What the exclusion of a path opens: only an `unignore` of a canvas does (rule 12). */
-async function exclusionOpens(
-    device: Device,
-    context: EditContext,
-    request: EditRequest
-): Promise<Pick<ProposalReview, 'opens' | 'candidates' | 'inside' | 'linkingCandidates'>> {
-    if (request.action === 'unignore' && isCanvasFile(request.path)) {
-        return await settingOpens(device, context, request)
-    }
-    return { opens: [], candidates: 0, inside: [], linkingCandidates: [] }
+/**
+ * What the manifest says of the notes and canvases that the author excludes
+ * from the menus of the publication center, or lets be published again
+ * (issue 270, R174).
+ */
+// A type alias, not an interface: the canonical form takes any object of data.
+export type ExclusionFacts = {
+    /** The paths with a published entry, sorted: they leave the site at the next publication (rule 4). */
+    readonly published: readonly string[]
+    /**
+     * The attachments that only these published entries use, sorted: they
+     * leave the site with them at the next publication (R88).
+     */
+    readonly attachments: readonly string[]
+    /** The published ones whose file has the published text now (R108), sorted. */
+    readonly publishedText: readonly string[]
 }
 
 /**
- * What the exclusion of a note or a canvas would do now, for the dialog
- * (issue 225): the published entries that would leave the content store at
- * the next publication (rule 4). It reads no network, takes no lock and
- * writes nothing, as `reviewStoreSetting` does.
+ * The manifest of the copy, as a scan reads it: from the stored state when
+ * the check of the copy found it clean at the commit of the stored manifest
+ * (R121), else from its files.
  */
-export async function reviewExclusion(
+async function manifestOfCopy(
+    device: Device,
+    verified: Verified
+): Promise<Map<string, ManifestEntry>> {
+    const { origin } = verified
+    const state = origin === undefined ? undefined : await StoredState.open(device)
+    const { entries } = await manifestOf(
+        device,
+        verified.head,
+        verified.manifestBlobs,
+        state === undefined || origin === undefined ? undefined : { state, origin }
+    )
+    return entries
+}
+
+/** True when the note or the canvas at this path has the text of its published entry (R108). */
+async function hasPublishedText(
+    device: Device,
+    path: string,
+    entry: ManifestEntry,
+    fingerprintIgnored: readonly string[]
+): Promise<boolean> {
+    if (isCanvasFile(path)) {
+        const bytes = await device.vault.readBytes(path)
+        if (bytes === undefined) {
+            return false
+        }
+        // The fingerprint of a canvas is its source hash: it has no properties (issue 163).
+        const hash = bytesHash(bytes)
+        return hash === entry.sourceHash || isPublishedFingerprint(entry, hash, fingerprintIgnored)
+    }
+    const text = await device.vault.read(path)
+    if (text === undefined) {
+        return false
+    }
+    const facts = noteFactsOf(text, fingerprintIgnored)
+    return (
+        facts.sourceHash === entry.sourceHash ||
+        isPublishedFingerprint(entry, facts.fingerprint, fingerprintIgnored)
+    )
+}
+
+/**
+ * What the exclusion of these notes and canvases takes from the site, for
+ * the confirmation of the publication center (issue 270, R174): the ones
+ * with a published entry, and the attachments that no other published entry
+ * uses. With `texts`, also the published ones whose file has the published
+ * text now, for the lists after "Publish again". It reads the manifest and
+ * each of these files once: no scan of the vault, no lock, no write.
+ */
+export async function exclusionFacts(
     given: Device,
-    request: EditRequest,
-    options: EditOptions = {}
-): Promise<PathExclusionReview> {
-    checkExclusion(request)
+    paths: readonly string[],
+    texts = false
+): Promise<ExclusionFacts> {
     const device = forRun(given)
-    await refuseWhenLocked(device)
-    if ((await readJournal(device))?.step === 'write') {
+    const verified = await device.store.verify('none')
+    const manifest = await manifestOfCopy(device, verified)
+    const asked = new Set(paths)
+    const published = sortByCodePoint(
+        [...asked].filter((path) => manifest.get(path)?.state === 'published')
+    )
+    // The files that a published entry outside the batch uses stay on the site.
+    const kept = new Set<string>()
+    for (const [path, entry] of manifest) {
+        if (entry.state === 'published' && !asked.has(path)) {
+            for (const attachment of entry.attachments) {
+                kept.add(attachment.hash)
+            }
+        }
+    }
+    const attachments = new Set<string>()
+    const publishedText: string[] = []
+    const fingerprintIgnored = texts
+        ? parseConfiguration(await configurationText(device)).fingerprintIgnoredProperties
+        : []
+    for (const path of published) {
+        const entry = manifest.get(path)
+        if (entry === undefined) {
+            continue
+        }
+        for (const attachment of entry.attachments) {
+            if (!kept.has(attachment.hash)) {
+                attachments.add(attachment.path)
+            }
+        }
+        if (texts && (await hasPublishedText(device, path, entry, fingerprintIgnored))) {
+            publishedText.push(path)
+        }
+    }
+    return {
+        published,
+        attachments: sortByCodePoint([...attachments]),
+        publishedText: sortByCodePoint(publishedText)
+    }
+}
+
+/**
+ * The author excludes one note from the menus of the publication center, or
+ * lets it be published again (issue 270, R174): the property
+ * `publish_ignore` is written into the note, or taken out of it, through the
+ * vault (in the plugin, through Obsidian), with the checks of the edit of a
+ * note (rule 3), and nothing else: no lock, no event in the log of the
+ * edits, no commit. The guard reads the property at each run (rule 4). An
+ * agent and the command line keep the logged edit (`edit`).
+ */
+export async function writeExclusionProperty(
+    given: Device,
+    action: ExclusionAction,
+    path: string
+): Promise<void> {
+    checkExclusion({ action, path })
+    if (!isVaultPath(path)) {
         throw new Error(
-            'a run stopped halfway on this device. The review of a change writes nothing, so it does not put the copy back: the next plan, publish, takedown or edit puts it back'
+            `"${path}" is not a vault path: write it as "Folder/Note.md", relative to the root of the vault`
         )
     }
-    const verified = await device.store.verify('none')
-    const context = await editContext(device, scansOf(verified, options))
-    const checked = await checkEdit(device, context, request.action, request.path, true)
-    const opened = await exclusionOpens(device, context, request)
-    return {
-        action: request.action,
-        path: request.path,
-        removes: checked.removes,
-        affects: checked.affects,
-        ...opened
-    }
+    const device = forRun(given)
+    const configuration = parseConfiguration(await configurationText(device))
+    const note = await checkNoteEdit(device, configuration, action, path)
+    await writeIgnore(device, path, note)
 }
 
 /**
- * The author excludes notes and canvases, or lets them be published again,
- * in one batch (issue 225), with the reviews that the dialog showed. One
- * lock, one commit of the content store with every event, one push. A note
- * gets or loses its property `publish_ignore` through the vault (an
- * `ignore` writes the notes first, a stricter guard is safe, rule 6; an
- * `unignore` removes the properties after the commit, rule 7); a canvas
- * goes on or off the ignored paths in the same commit. Every path is
- * checked again, and when what it takes away is not what its review showed,
- * nothing is applied. A push never publishes or deploys: the forced removals
- * wait for the next publication (rules 4 and 19). The result is the events,
- * in the order of the log.
+ * The author excludes canvases from the menus of the publication center, or
+ * lets them be published again (issue 270, R174): the ignored paths of the
+ * configuration, in one sealed commit and one push with their events, as
+ * R129 wants, but with no scan of the vault. The list is read after the
+ * moves of the journals, from the files at the paths that they name; the
+ * removal of a canvas comes from its manifest entry; a canvas whose text is
+ * not its published text keeps its update held (rule 12). A push never
+ * publishes or deploys (rules 4 and 19). The result is the events, in the
+ * order of the log.
  */
-export async function changeExclusions(
+export async function changeCanvasExclusions(
     given: Device,
-    reviews: readonly PathExclusionReview[],
-    run: Run,
-    options: EditOptions = {}
+    requests: readonly { readonly action: ExclusionAction; readonly path: string }[],
+    run: Run
 ): Promise<readonly EditEvent[]> {
     const device = forRun(given)
     checkRun(run)
     checkAuthor(run)
     return await withLock(device, editHolder(run), async (ownLock) => {
         const { owed, verified } = await prepareEdit(device, ownLock)
-        const context = await editContext(device, scansOf(verified, options))
+        const context = await editContext(device)
+        const { configuration } = context
+        const journals = await readJournals(
+            device.renames,
+            parseMarkers(await device.store.read(RENAMES_FILE))
+        )
+        // The files at the paths that the list names, before and after the moves.
+        const named = new Set(
+            configuration.ignoredPaths.flatMap((path) => [path, movedPath(path, journals.lines)])
+        )
+        const present = new Set<string>()
+        for (const path of named) {
+            if (!isOutsideVault(path) && (await device.vault.size(path)) !== undefined) {
+                present.add(path)
+            }
+        }
+        let ignored = ignoredPathsAfterMoves(configuration.ignoredPaths, journals.lines, (path) =>
+            present.has(path)
+        )
+        const manifest = await manifestOfCopy(device, verified)
         const events: EditEvent[] = []
-        const notes: { path: string; note: { before: string; after: string } }[] = []
-        for (const review of reviews) {
-            const request = { action: review.action, path: review.path }
-            checkExclusion(request)
-            const checked = await checkEdit(device, context, request.action, request.path, true)
-            const { candidates, inside } = await exclusionOpens(device, context, request)
-            const unignore = request.action === 'unignore' && isCanvasFile(request.path)
-            if (
-                !sameList(review.removes, checked.removes) ||
-                !sameList(review.affects, checked.affects) ||
-                (unignore && (review.candidates !== candidates || !sameList(review.inside, inside)))
-            ) {
-                throw new Error(
-                    `what the change does changed since the dialog showed it (now: ${listText(checked.removes)} leave), so nothing is applied: open the dialog again`
-                )
+        const held: ManifestEntry[] = []
+        for (const { action, path } of requests) {
+            checkExclusion({ action, path })
+            if (!isCanvasFile(path) || !isVaultPath(path)) {
+                throw new Error(`"${path}" is not a canvas: its name does not end in .canvas`)
             }
-            const fields = {
-                action: request.action,
-                device: run.device,
-                face: run.face,
-                path: request.path,
-                time: run.time
+            if (action === 'ignore') {
+                if (guardOfPath(path, configuration) !== undefined) {
+                    throw new Error(
+                        `"${path}" is in a folder of the deny list, which guards it already`
+                    )
+                }
+                if (isOutsideVault(path) || (await device.vault.size(path)) === undefined) {
+                    throw new Error(
+                        `there is no canvas at "${path}" in the vault, with exactly that path (letter case and Unicode form)`
+                    )
+                }
+                if (ignored.includes(path)) {
+                    throw new Error(`"${path}" is already on the ignored paths`)
+                }
+                refuseInexactNumbers(context.configurationText)
+            } else if (!ignored.includes(path)) {
+                throw new Error(`"${path}" is not an entry of the ignored paths`)
             }
-            const alone =
-                !isAlwaysProposed(request.action, run.face) &&
-                checked.removes.length === 0 &&
-                checked.affects.length === 0
-            if (alone) {
+            refuseOpenProposal(context, action, path, true)
+            const entry = manifest.get(path)
+            // A canvas under a guard leaves the content store with its entry (rule 4, R64).
+            const removes = action === 'ignore' && entry !== undefined ? [path] : []
+            const fields = { action, device: run.device, face: run.face, path, time: run.time }
+            if (!isAlwaysProposed(action, run.face) && removes.length === 0) {
                 events.push(makeEvent({ ...fields, state: 'applied' }))
             } else {
-                const lists = { removes: checked.removes, affects: checked.affects }
+                const lists = { removes, affects: [] }
                 const proposal = makeEvent({ ...fields, ...lists, state: 'proposed' })
                 events.push(
                     proposal,
                     makeEvent({ ...fields, ...lists, proposal: proposal.id, state: 'confirmed' })
                 )
             }
-            if (checked.note !== undefined) {
-                notes.push({ path: request.path, note: checked.note })
-            }
-        }
-        // The ignored paths of the canvases, after every path of the batch.
-        let ignoredPaths = reviews.some((one) => isCanvasFile(one.path))
-            ? await ignoredAfterMoves(device, context)
-            : context.configuration.ignoredPaths
-        for (const review of reviews) {
-            if (isCanvasFile(review.path)) {
-                ignoredPaths =
-                    review.action === 'ignore'
-                        ? [...ignoredPaths, review.path]
-                        : ignoredPaths.filter((one) => one !== review.path)
-            }
-        }
-        const configuration = reviews.some((one) => isCanvasFile(one.path))
-            ? configurationWith(context.configurationText, 'ignoredPaths', ignoredPaths)
-            : undefined
-        const held: ManifestEntry[] = []
-        for (const event of events) {
-            const entry = await heldByUnignore(device, context, event)
-            if (entry !== undefined) {
+            ignored =
+                action === 'ignore' ? [...ignored, path] : ignored.filter((one) => one !== path)
+            if (
+                action === 'unignore' &&
+                entry?.state === 'published' &&
+                !(await hasPublishedText(
+                    device,
+                    path,
+                    entry,
+                    configuration.fingerprintIgnoredProperties
+                ))
+            ) {
                 held.push(entry)
-            }
-        }
-        const ignoring = reviews.length > 0 && reviews.every((one) => one.action === 'ignore')
-        if (ignoring) {
-            for (const { path, note } of notes) {
-                // The note is written only while the lock is the lock of this run.
-                await ownLock()
-                await writeIgnore(device, path, note)
             }
         }
         await commitEvent(
             device,
             context,
             events,
-            configuration,
+            configurationWith(context.configurationText, 'ignoredPaths', ignored),
             run,
             owed,
             ownLock,
-            ignoring && notes.length > 0
-                ? `The ${IGNORE_PROPERTY} property stays in the notes (a stricter guard is safe), but the log of the edits has no event for them`
-                : 'Nothing is applied',
+            'Nothing is applied',
             held
         )
-        if (!ignoring) {
-            for (const { path, note } of notes) {
-                try {
-                    await ownLock()
-                    await writeIgnore(device, path, note)
-                } catch (error) {
-                    throw new Error(
-                        `the confirmation is in the log of the edits, but the ${IGNORE_PROPERTY} property could not be removed from "${path}", so the guard stays closed: remove the property by hand (${messageOf(error)})`,
-                        { cause: error }
-                    )
-                }
-            }
-        }
         return events
     })
 }

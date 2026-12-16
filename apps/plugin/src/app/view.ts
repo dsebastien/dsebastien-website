@@ -3043,10 +3043,11 @@ export class PublicationCenterView extends ItemView {
  * The author excludes notes and canvases, or lets them be published again
  * (issue 225): from the file explorer, a tab, the row of a list, the command
  * of the open note and the dialog of the excluded ones. One review of the
- * whole batch; when published notes leave the site at the next publication,
- * one confirmation lists them, and Cancel changes nothing. The notes that are
- * not published get no dialog. The review of a batch that failed opens no
- * dialog, and the error of the center says why.
+ * whole batch, with no scan (issue 270, R174); when published notes leave the
+ * site at the next publication, one confirmation lists them and the files
+ * that leave with them, and Cancel changes nothing. The notes that are not
+ * published get no dialog, and "Publish again" never does. The review of a
+ * batch that failed opens no dialog, and the error of the center says why.
  */
 export async function confirmExclusion(
     app: App,
@@ -3055,10 +3056,10 @@ export async function confirmExclusion(
     paths: readonly string[]
 ): Promise<void> {
     const review = await center.reviewExclusion(action, paths)
-    if (review === undefined || review.reviews.length === 0) {
+    if (review === undefined || review.paths.length === 0) {
         return
     }
-    if (review.published.length === 0) {
+    if (action === 'unignore' || review.published.length === 0) {
         await center.applyExclusion(review)
         return
     }
@@ -3090,7 +3091,7 @@ class ExclusionModal extends Modal {
     override onOpen(): void {
         const { contentEl, review } = this
         const { published } = review
-        const paths = review.reviews.map((one) => one.path)
+        const { paths, attachments } = review
         const count = paths.length.toLocaleString()
         const things = `${count} ${exclusionKind(paths)}`
         this.setTitle(`Never publish ${things}?`)
@@ -3108,6 +3109,28 @@ class ExclusionModal extends Modal {
                 cls: 'vault-publish-more-paths',
                 text: `and ${(published.length - FIRST_PATHS).toLocaleString()} more`
             })
+        }
+        // The files that only they use leave with them (R88, issue 270).
+        if (attachments.length > 0) {
+            const files =
+                attachments.length === 1 ? '1 file' : `${attachments.length.toLocaleString()} files`
+            const users = published.length === 1 ? 'it uses' : 'they use'
+            const leave = attachments.length === 1 ? 'leaves' : 'leave'
+            contentEl.createEl('p', {
+                text: `${files} that only ${users} ${leave} the site with ${published.length === 1 ? 'it' : 'them'}:`
+            })
+            const fileList = contentEl.createDiv({
+                cls: 'vault-publish-moves vault-publish-dialog-list'
+            })
+            for (const path of attachments.slice(0, FIRST_PATHS)) {
+                fileList.createDiv({ cls: 'vault-publish-name', text: path, attr: { dir: 'auto' } })
+            }
+            if (attachments.length > FIRST_PATHS) {
+                contentEl.createDiv({
+                    cls: 'vault-publish-more-paths',
+                    text: `and ${(attachments.length - FIRST_PATHS).toLocaleString()} more`
+                })
+            }
         }
         const buttons = contentEl.createDiv({ cls: 'modal-button-container' })
         buttons.createEl('button', { text: 'Cancel' }).addEventListener('click', () => {

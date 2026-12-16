@@ -17,6 +17,7 @@ import {
     withheldCardsText
 } from '../publishing/center.ts'
 import type { Row } from '../publishing/center.ts'
+import type { Device } from '../publishing/ports.ts'
 import { edit as editOf, plan as planOf, publish as publishOf } from '../publishing/tool.ts'
 import { fileNoteTypes } from '../publishing/node/device.ts'
 import { PublicationCenter } from './center.ts'
@@ -49,8 +50,12 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
     const board = (nodes: Record<string, unknown>[]): string => JSON.stringify({ nodes, edges: [] })
 
     /** Three published canvases: one that is edited, one that is a technical update, one that moves. */
-    async function withCanvases(stores: TestStores, moved: boolean): Promise<Setup> {
-        const setup = await setUp(stores)
+    async function withCanvases(
+        stores: TestStores,
+        moved: boolean,
+        wrap?: Parameters<typeof setUp>[4]
+    ): Promise<Setup> {
+        const setup = await setUp(stores, true, undefined, undefined, wrap)
         await mkdir(join(setup.vault, 'Boards'), { recursive: true })
         await writeFile(
             join(setup.vault, BOARD),
@@ -124,8 +129,11 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         )
 
     /** The published canvases, and a new canvas, a canvas in a folder of the deny list. */
-    async function withNewCanvas(stores: TestStores): Promise<Setup> {
-        const setup = await withCanvases(stores, false)
+    async function withNewCanvas(
+        stores: TestStores,
+        wrap?: Parameters<typeof setUp>[4]
+    ): Promise<Setup> {
+        const setup = await withCanvases(stores, false, wrap)
         await writeFile(
             join(setup.vault, NEW_BOARD),
             board([
@@ -313,9 +321,36 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
 
     test('a canvas is excluded and published again like a note: the ignored paths, no file of the vault', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, center } = await withNewCanvas(stores)
+        // The listings of the vault (a scan) and the pushes (issue 270).
+        const counts = { lists: 0, pushes: 0 }
+        const { vault, copy, center } = await withNewCanvas(stores, (device) => {
+            const vaultOf = (one: Device['vault']): Device['vault'] => ({
+                ...one,
+                list: async (folder) => {
+                    counts.lists += 1
+                    return await one.list(folder)
+                },
+                forRun: () => vaultOf(one.forRun())
+            })
+            return {
+                ...device,
+                vault: vaultOf(device.vault),
+                store: {
+                    ...device.store,
+                    commitAndPush: async (...args) => {
+                        counts.pushes += 1
+                        await device.store.commitAndPush(...args)
+                    }
+                }
+            }
+        })
         await center.check()
         const before = await readFile(join(vault, NEW_BOARD), 'utf8')
+        const checks = (): number =>
+            center.state.log.filter((line) => line.text.startsWith('Check started')).length
+        const checked = checks()
+        counts.lists = 0
+        counts.pushes = 0
 
         const never = await center.reviewExclusion('ignore', [NEW_BOARD])
         if (never === undefined) throw new Error(center.state.error)
@@ -323,6 +358,10 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         await center.applyExclusion(never)
 
         expect(center.state.error).toBeUndefined()
+        // The commit of the configuration stays (R129), with no scan and no check (issue 270).
+        expect(counts).toEqual({ lists: 0, pushes: 1 })
+        expect(checks()).toBe(checked)
+        expect(await git('-C', copy, 'log', '-1', '--format=%B')).toContain('Edit: ignore')
         expect(center.state.settings?.ignoredPaths).toEqual([NEW_BOARD])
         expect(center.isExcluded(NEW_BOARD)).toBe(true)
         expect(center.state.queue?.new).not.toContain(NEW_BOARD)
@@ -335,6 +374,8 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         expect(center.state.error).toBeUndefined()
         expect(center.state.settings?.ignoredPaths).toEqual([])
         expect(center.isExcluded(NEW_BOARD)).toBe(false)
+        expect(counts).toEqual({ lists: 0, pushes: 2 })
+        expect(checks()).toBe(checked)
         // Listed again, and not ticked (rule 2).
         expect(center.state.queue?.new).toContain(NEW_BOARD)
         expect(center.state.choices.include).not.toContain(NEW_BOARD)
@@ -368,7 +409,7 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         // "Publish this canvas again" works on the new path, before a publication wrote the list.
         const again = await center.reviewExclusion('unignore', [moved])
         if (again === undefined) throw new Error(center.state.error)
-        expect(again.reviews.map((one) => one.path)).toEqual([moved])
+        expect(again.paths).toEqual([moved])
         await center.applyExclusion(again)
         expect(center.state.error).toBeUndefined()
         expect(center.state.settings?.ignoredPaths).toEqual([])
@@ -384,6 +425,26 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         const review = await center.reviewExclusion('ignore', [BOARD])
 
         expect(review?.published).toEqual([BOARD])
+        if (review === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(review)
+        expect(center.state.error).toBeUndefined()
+        // It waits in the removals of the next publication, as a note does (issue 270).
+        expect(center.state.queue?.toRemove).toContain(BOARD)
+        expect(center.state.queue?.changed).not.toContain(BOARD)
+        expect(center.isExcluded(BOARD)).toBe(true)
+
+        // Published again before the publication: its edited text keeps its update held (rule 12).
+        const again = await center.reviewExclusion('unignore', [BOARD])
+        if (again === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(again)
+        expect(center.state.error).toBeUndefined()
+        expect(center.state.queue?.toRemove).not.toContain(BOARD)
+        expect(center.state.queue?.changed).toContain(BOARD)
+        expect(center.state.queue?.movedEdited).toContain(BOARD)
+        // The next check lists it the same way.
+        await center.check()
+        expect(center.state.queue?.changed).toContain(BOARD)
+        expect(center.state.queue?.movedEdited).toContain(BOARD)
     }, 180_000)
 
     test('an unignore of a canvas is refused without its confirmation, and applied with it', async () => {

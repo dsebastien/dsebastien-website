@@ -1,3 +1,4 @@
+import { isCanvasFile } from '../publishing/canvas.ts'
 import { sortByCodePoint } from '../publishing/order.ts'
 import type { PublicationQueue } from '../publishing/queue.ts'
 import type { PublicationReport, TakedownReport } from '../publishing/tool.ts'
@@ -184,4 +185,67 @@ export function queueAfterRefresh(
         }
     }
     return withLists(queue, lists, { behind: queue.behind })
+}
+
+/** One path of an exclusion from the menus of the center (issue 270). */
+// A type alias: the lists are data.
+export type ExclusionChange = {
+    readonly path: string
+    readonly action: 'ignore' | 'unignore'
+    /** For an `unignore` of a published note or canvas: its file has the published text. */
+    readonly publishedText: boolean
+}
+
+/**
+ * The queue after an exclusion from the menus (issue 270, R174), with no
+ * check: the rows of its paths only, as the next check lists them. An
+ * `ignore` takes the note out of its list; a published one waits in the
+ * removals of the next publication (rule 4), an unpublished entry under the
+ * guard too (R64). An `unignore` puts a note that is not published back with
+ * the candidates, and a published one back with the changed or the unchanged
+ * notes; a canvas whose text changed keeps its update held (rule 12 of the
+ * edits of the guards).
+ */
+export function queueAfterExclusion(
+    queue: PublicationQueue,
+    changes: readonly ExclusionChange[]
+): PublicationQueue {
+    const lists = setsOf(queue)
+    const gone = new Set<string>()
+    for (const { path, action, publishedText } of changes) {
+        if (action === 'ignore') {
+            const published = lists.changed.has(path) || lists.unchanged.has(path)
+            const unpublished = lists.unpublished.has(path)
+            forget(lists, path)
+            gone.add(path)
+            if (published) {
+                lists.toRemove.add(path)
+            }
+            if (unpublished) {
+                lists.unpublished.add(path)
+                lists.unpublishedUnderGuard.add(path)
+            }
+            continue
+        }
+        if (lists.toRemove.has(path)) {
+            lists.toRemove.delete(path)
+            lists.missing.delete(path)
+            if (publishedText) {
+                lists.unchanged.add(path)
+            } else {
+                lists.changed.add(path)
+                if (isCanvasFile(path)) {
+                    lists.movedEdited.add(path)
+                }
+            }
+        } else {
+            lists.unpublishedUnderGuard.delete(path)
+            lists.new.add(path)
+        }
+    }
+    return withLists(queue, lists, {
+        behind: queue.behind,
+        pairings: queue.pairings.filter(({ to }) => !gone.has(to)),
+        tooLarge: queue.tooLarge.filter(({ path }) => !gone.has(path))
+    })
 }
