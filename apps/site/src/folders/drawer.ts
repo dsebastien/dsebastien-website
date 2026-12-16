@@ -119,6 +119,8 @@ export function createDrawer(document: Document, options: DrawerOptions = {}): D
     reveal.setAttribute('aria-label', 'Reveal the current page')
     reveal.title = 'Reveal the current page'
     reveal.hidden = here === undefined
+    // Enabled when the tree is drawn (`mountFolderTree`): a click before that would do nothing.
+    reveal.disabled = true
     reveal.append(targetIcon(document))
     const pin = element(document, 'button', 'button-quiet folders-pin', 'Pin')
     pin.type = 'button'
