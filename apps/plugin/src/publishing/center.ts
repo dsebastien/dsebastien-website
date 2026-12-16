@@ -805,8 +805,14 @@ export function pairByHand(choices: Choices, from: string, to: string): Choices 
 /**
  * What a tick of a note means in a queue (issue 268), for `include` and for
  * `unpublish`: a tick of its own (R67, R108, PUB-95), a tick of a candidate,
- * or a mark for the unpublish. A note in no such list has no kind.
+ * the default tick of a changed note, or a mark for the unpublish. A note in
+ * no such list has no kind.
  */
+export interface TickKinds {
+    readonly include?: string
+    readonly unpublish?: string
+}
+
 function tickKindsOf(queue: QueueLists): {
     include: Map<string, string>
     unpublish: Map<string, string>
@@ -825,12 +831,30 @@ function tickKindsOf(queue: QueueLists): {
         include: kinds([
             [queue.olderThanPublished, 'older'],
             [queue.movedEdited, 'movedEdited'],
-            [queue.new, 'candidate']
+            [queue.new, 'candidate'],
+            [queue.changed, 'changed']
         ]),
         unpublish: kinds([
             [queue.missing, 'missing'],
             [[...queue.changed, ...queue.unchanged], 'published']
         ])
+    }
+}
+
+/**
+ * The kinds of the ticks of a note in a queue (issue 268): a rename keeps
+ * the kinds of the path that the author ticked, for `reconcile`.
+ */
+export function tickKindOf(queue: QueueLists | undefined, path: string): TickKinds {
+    if (queue === undefined) {
+        return {}
+    }
+    const kinds = tickKindsOf(queue)
+    const include = kinds.include.get(path)
+    const unpublish = kinds.unpublish.get(path)
+    return {
+        ...(include === undefined ? {} : { include }),
+        ...(unpublish === undefined ? {} : { unpublish })
     }
 }
 
@@ -841,20 +865,33 @@ function tickKindsOf(queue: QueueLists): {
  * the same tick: a tick of its own (a moved note whose text changed, a note
  * older than the published version, a note missing from this vault) stays
  * only on a row of the same kind, and no other tick becomes one; a mark for
- * the unpublish may become the tick of a missing note. A path that `before`
- * does not list, such as the new path of a rename (issue 223), keeps the
- * rule of every other change.
+ * the unpublish may become the tick of a missing note. A tick that a rename
+ * moved (`moved`, by its new path) has the kinds of the path that the author
+ * ticked: a changed note that its plan updated may become a moved note whose
+ * text changed (issue 223). A path with no kind keeps the rule of every
+ * other change.
  */
-export function reconcile(queue: QueueLists, choices: Choices, before?: QueueLists): Choices {
+export function reconcile(
+    queue: QueueLists,
+    choices: Choices,
+    before?: QueueLists,
+    moved?: ReadonlyMap<string, TickKinds>
+): Choices {
     const candidates = includableOf(queue)
     const edited = new Set(editedOf(queue))
     const published = publishedOf(queue)
     const then = before === undefined ? undefined : tickKindsOf(before)
     const now = tickKindsOf(queue)
     const follows = (list: 'include' | 'unpublish', path: string): boolean => {
-        const was = then?.[list].get(path)
+        const kinds = moved?.get(path)
+        const was = kinds === undefined ? then?.[list].get(path) : kinds[list]
         const is = now[list].get(path)
-        return was === undefined || was === is || (was === 'published' && is === 'missing')
+        return (
+            was === undefined ||
+            was === is ||
+            (was === 'published' && is === 'missing') ||
+            (kinds !== undefined && was === 'changed' && is === 'movedEdited')
+        )
     }
     return {
         include: choices.include.filter((path) => candidates.has(path) && follows('include', path)),
@@ -872,22 +909,32 @@ export function reconcile(queue: QueueLists, choices: Choices, before?: QueueLis
 /**
  * The notes whose tick `reconcile` forgot, sorted by path (issue 268), for
  * the one line of the console (rule 23): a tick, a mark, a removal or a
- * pairing that the choices `after` no longer hold. A ticked candidate that
- * became a changed note keeps its tick: the changed notes go by default.
+ * pairing that the choices `after` no longer hold, and an untick of a note
+ * that became a technical update, which goes with its one line (PUB-24). A
+ * ticked candidate that became a changed note keeps its tick (the changed
+ * notes go by default), and so does one that another device published with
+ * the same text.
  */
 export function forgottenTicks(queue: QueueLists, ticks: Choices, after: Choices): string[] {
     const held = new Set(after.hold)
     const own = new Set([...queue.movedEdited, ...queue.olderThanPublished])
-    const technical = new Set(after.holdTechnical ? queue.technicalUpdates : [])
-    const byDefault = new Set(
-        queue.changed.filter((path) => !held.has(path) && !own.has(path) && !technical.has(path))
-    )
+    const technical = new Set(queue.technicalUpdates)
+    const heldTechnical = after.holdTechnical ? technical : new Set<string>()
+    const byDefault = new Set([
+        ...queue.changed.filter(
+            (path) => !held.has(path) && !own.has(path) && !heldTechnical.has(path)
+        ),
+        ...queue.unchanged
+    ])
     const include = new Set(after.include)
     const unpublish = new Set(after.unpublish)
     const takeDown = new Set(after.takeDown ?? [])
     const pairs = new Set(after.pair.map((one) => JSON.stringify([one.from, one.to])))
     const forgotten = [
         ...ticks.include.filter((path) => !include.has(path) && !byDefault.has(path)),
+        ...ticks.hold.filter(
+            (path) => !held.has(path) && technical.has(path) && !after.holdTechnical
+        ),
         ...ticks.unpublish.filter((path) => !unpublish.has(path)),
         ...(ticks.takeDown ?? []).filter((path) => !takeDown.has(path)),
         ...ticks.pair
@@ -895,6 +942,16 @@ export function forgottenTicks(queue: QueueLists, ticks: Choices, after: Choices
             .flatMap((one) => [one.from, one.to])
     ]
     return sortByCodePoint([...new Set(forgotten)])
+}
+
+/** The most paths that the console line of the forgotten ticks names (issue 268). */
+const FORGOTTEN_PATHS = 20
+
+/** The console line of the forgotten ticks (rule 23, issue 268): the first paths, then "+N". */
+export function forgottenTicksLine(paths: readonly string[]): string {
+    const shown = paths.slice(0, FORGOTTEN_PATHS).join(', ')
+    const more = paths.length > FORGOTTEN_PATHS ? ` +${String(paths.length - FORGOTTEN_PATHS)}` : ''
+    return `Vault Publish: the check forgot the ticks of ${String(paths.length)} notes that their lists no longer take (gone, under a guard, or another kind of row): ${shown}${more}`
 }
 
 /**

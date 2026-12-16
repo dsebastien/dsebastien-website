@@ -22,6 +22,7 @@ import {
     describePlan,
     followsUp,
     forgottenTicks,
+    forgottenTicksLine,
     isEmptyPlan,
     NO_CHANGED_TICKS,
     NO_CHOICES,
@@ -36,14 +37,16 @@ import {
     REMOVAL_FAILED,
     selectionOf,
     skippedReasons,
-    stateOfNote
+    stateOfNote,
+    tickKindOf
 } from '../publishing/center.ts'
 import type {
     ChangedTicks,
     Choices,
     NoteChanges,
     NoteState,
-    RowsInProgress
+    RowsInProgress,
+    TickKinds
 } from '../publishing/center.ts'
 import { SelectionError } from '../publishing/plan.ts'
 import type { NormalSelection, PublicationPlan } from '../publishing/plan.ts'
@@ -1462,6 +1465,8 @@ interface MovedTicks {
     readonly unpublish: boolean
     /** The published notes that a confirmed pairing names with this note. */
     readonly pairedWith: readonly string[]
+    /** What the ticks meant at the path that the author ticked (issue 268, R172). */
+    readonly kinds: TickKinds
 }
 
 /**
@@ -1959,7 +1964,8 @@ export class PublicationCenter {
             publish: before?.publish === true || choices.include.includes(from) || updated,
             hold: before?.hold === true || choices.hold.includes(from),
             unpublish: before?.unpublish === true || choices.unpublish.includes(from),
-            pairedWith: [...(before?.pairedWith ?? []), ...pairs.map((one) => one.from)]
+            pairedWith: [...(before?.pairedWith ?? []), ...pairs.map((one) => one.from)],
+            kinds: before?.kinds ?? tickKindOf(this.#state.queue, from)
         }
         if (!ticks.publish && !ticks.hold && !ticks.unpublish && ticks.pairedWith.length === 0) {
             return
@@ -4251,7 +4257,7 @@ export class PublicationCenter {
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
             // The choices that the author made on the last known lists too.
-            choices: withBlocked(this.#ticksAfterCheck(queue, ticks), blocked)
+            choices: withBlocked(this.#ticksAfterCheck(queue, ticks, arrived), blocked)
         })
         if (this.#state.listsAsOf !== undefined) {
             const { listsAsOf: _known, ...rest } = this.#state
@@ -4274,13 +4280,16 @@ export class PublicationCenter {
      * takes it, and a tick that no longer makes sense is forgotten with no
      * message in the center, and one line in the console (rule 23).
      */
-    #ticksAfterCheck(queue: PublicationQueue, ticks: Choices): Choices {
-        const after = reconcile(queue, ticks, this.#state.queue)
+    #ticksAfterCheck(
+        queue: PublicationQueue,
+        ticks: Choices,
+        moved: ReadonlyMap<string, MovedTicks> = new Map()
+    ): Choices {
+        const kinds = new Map([...moved].map(([path, one]) => [path, one.kinds]))
+        const after = reconcile(queue, ticks, this.#state.queue, kinds)
         const forgotten = forgottenTicks(queue, ticks, after)
         if (forgotten.length > 0) {
-            console.warn(
-                `Vault Publish: the check forgot the ticks of ${String(forgotten.length)} notes that their lists no longer take (gone, under a guard, or another kind of row): ${forgotten.join(', ')}`
-            )
+            console.warn(forgottenTicksLine(forgotten))
         }
         return after
     }

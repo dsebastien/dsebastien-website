@@ -5,6 +5,7 @@ import {
     describePlan,
     filterRows,
     forgottenTicks,
+    forgottenTicksLine,
     NO_CHOICES,
     pairByHand,
     planOfChoices,
@@ -16,6 +17,7 @@ import {
     selectionOf,
     stateOfNote,
     summaryOf,
+    tickKindOf,
     toggleRow,
     toggleTechnical,
     togglePairing,
@@ -934,6 +936,76 @@ describe('the ticks at the end of a check (issue 268)', () => {
             movedEdited: ['Garden/Renamed.md']
         })
         expect(reconcile(checked, ticks, SHOWN)).toEqual(ticks)
+    })
+
+    test('a tick that a rename moved keeps the kind of the path that the author ticked', () => {
+        // A ticked new note renamed onto the path of a missing note, which the check lists as older.
+        const ticks: Choices = { ...NO_CHOICES, include: ['Garden/Gone.md'] }
+        const older = queueOf({
+            changed: ['Garden/Gone.md'],
+            olderThanPublished: ['Garden/Gone.md']
+        })
+        const fromNew = new Map([['Garden/Gone.md', tickKindOf(SHOWN, 'Drafts/Idea.md')]])
+        expect(reconcile(older, ticks, SHOWN, fromNew).include).toEqual([])
+        expect(forgottenTicks(older, ticks, reconcile(older, ticks, SHOWN, fromNew))).toEqual([
+            'Garden/Gone.md'
+        ])
+        // A changed note that its plan updated gets the tick of its own of the move (issue 223).
+        const moved = queueOf({ changed: ['Garden/Gone.md'], movedEdited: ['Garden/Gone.md'] })
+        const fromChanged = new Map([['Garden/Gone.md', tickKindOf(SHOWN, 'Garden/Edited.md')]])
+        expect(reconcile(moved, ticks, SHOWN, fromChanged).include).toEqual(['Garden/Gone.md'])
+        expect(reconcile(older, ticks, SHOWN, fromChanged).include).toEqual([])
+    })
+
+    test('an untick of a note that became a technical update is forgotten, unless its line is held', () => {
+        const ticks = toggleRow(SHOWN, NO_CHOICES, 'Garden/Other.md')
+        const checked = queueOf({
+            changed: ['Garden/Other.md'],
+            technicalUpdates: ['Garden/Other.md']
+        })
+        const after = reconcile(checked, ticks, SHOWN)
+        expect(after.hold).toEqual([])
+        expect(forgottenTicks(checked, ticks, after)).toEqual(['Garden/Other.md'])
+        const held = reconcile(checked, toggleTechnical(ticks), SHOWN)
+        expect(forgottenTicks(checked, toggleTechnical(ticks), held)).toEqual([])
+    })
+
+    test('a removal ticked on a row to remove stays when its note comes under a guard', () => {
+        const ticks = toggleRemoval(SHOWN, NO_CHOICES, 'Garden/Gone.md')
+        // A folder of the deny list covers the missing note: a forced removal now.
+        const checked = queueOf({ toRemove: ['Garden/Gone.md'] })
+        const after = reconcile(checked, ticks, SHOWN)
+        expect(after.takeDown).toEqual(['Garden/Gone.md'])
+        expect(forgottenTicks(checked, ticks, after)).toEqual([])
+        expect(rowsOf(checked, after).toRemove).toEqual([
+            {
+                path: 'Garden/Gone.md',
+                group: 'forced',
+                checkable: true,
+                ticked: true,
+                locked: true,
+                removal: true
+            }
+        ])
+    })
+
+    test('a ticked new note that another device published with the same text is not forgotten', () => {
+        const ticks = toggleRow(SHOWN, NO_CHOICES, 'Drafts/Idea.md')
+        const checked = queueOf({ unchanged: ['Drafts/Idea.md'] })
+        expect(forgottenTicks(checked, ticks, reconcile(checked, ticks, SHOWN))).toEqual([])
+    })
+
+    test('the console line names the first 20 notes, then the count of the others', () => {
+        const paths = Array.from(
+            { length: 25 },
+            (_, index) => `Drafts/Note ${String(index + 10)}.md`
+        )
+        const line = forgottenTicksLine(paths)
+        expect(line).toContain('25 notes')
+        expect(line).toContain('Drafts/Note 29.md')
+        expect(line).not.toContain('Drafts/Note 30.md')
+        expect(line.endsWith('Drafts/Note 29.md +5')).toBe(true)
+        expect(forgottenTicksLine(paths.slice(0, 2))).toMatch(/Note 11\.md$/u)
     })
 })
 
