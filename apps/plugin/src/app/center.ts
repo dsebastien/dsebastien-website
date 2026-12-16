@@ -21,6 +21,7 @@ import {
     changedTicks,
     describePlan,
     followsUp,
+    forgottenTicks,
     isEmptyPlan,
     NO_CHANGED_TICKS,
     NO_CHOICES,
@@ -4250,7 +4251,7 @@ export class PublicationCenter {
             obsidianNames: obsidianNamesOf(changedByObsidian, twins),
             checkedAt: this.host.now(),
             // The choices that the author made on the last known lists too.
-            choices: withBlocked(reconcile(queue, ticks), blocked)
+            choices: withBlocked(this.#ticksAfterCheck(queue, ticks), blocked)
         })
         if (this.#state.listsAsOf !== undefined) {
             const { listsAsOf: _known, ...rest } = this.#state
@@ -4265,6 +4266,23 @@ export class PublicationCenter {
         this.#log(
             `Check done: ${String(counts.new)} new, ${String(counts.changed)} changed, ${String(counts.toRemove)} to remove, ${String(counts.unchanged)} unchanged${reached ? '' : ' (no network: the last fetch)'}`
         )
+    }
+
+    /**
+     * The ticks of the author made before and during a check, on the lists
+     * of the check (issue 268, R172): each one stays on its note while a list
+     * takes it, and a tick that no longer makes sense is forgotten with no
+     * message in the center, and one line in the console (rule 23).
+     */
+    #ticksAfterCheck(queue: PublicationQueue, ticks: Choices): Choices {
+        const after = reconcile(queue, ticks, this.#state.queue)
+        const forgotten = forgottenTicks(queue, ticks, after)
+        if (forgotten.length > 0) {
+            console.warn(
+                `Vault Publish: the check forgot the ticks of ${String(forgotten.length)} notes that their lists no longer take (gone, under a guard, or another kind of row): ${forgotten.join(', ')}`
+            )
+        }
+        return after
     }
 
     /**
@@ -5346,7 +5364,7 @@ export class PublicationCenter {
             configurationFolders: status.configurationFolders,
             openHashes: status.openHashes,
             obsidianNames: obsidianNamesOf(status.changedByObsidian, status.twins),
-            choices: withBlocked(reconcile(queue, this.#state.choices), blocked)
+            choices: withBlocked(this.#ticksAfterCheck(queue, this.#state.choices), blocked)
         })
         // The index takes what the change read: the notes of a folder that came back.
         click.learn()

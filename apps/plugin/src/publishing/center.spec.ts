@@ -4,6 +4,7 @@ import {
     bulkText,
     describePlan,
     filterRows,
+    forgottenTicks,
     NO_CHOICES,
     pairByHand,
     planOfChoices,
@@ -833,6 +834,106 @@ describe('a note that is older than the published version (R108)', () => {
         })
         expect(state.label).not.toMatch(/fingerprint|plan|check|source/u)
         expect(SKIP_REASONS.older).not.toMatch(/fingerprint|plan|check|source/u)
+    })
+})
+
+// The ticks made before and during a check, on the lists that the view shows,
+// meet the lists of the check when it ends (issue 268, R172).
+describe('the ticks at the end of a check (issue 268)', () => {
+    const SHOWN = queueOf({
+        new: ['Drafts/Idea.md', 'Drafts/Later.md', 'Drafts/Guarded.md', 'Drafts/Moved.md'],
+        changed: ['Garden/Edited.md', 'Garden/Other.md', 'Garden/Lagging.md', 'Garden/Place.md'],
+        movedEdited: ['Garden/Place.md'],
+        olderThanPublished: ['Garden/Lagging.md'],
+        toRemove: ['Garden/Gone.md'],
+        missing: ['Garden/Gone.md'],
+        unchanged: ['Garden/Stable.md']
+    })
+
+    test('a tick stays on its note in a list, and follows it to a list with the same tick', () => {
+        let ticks = setTicks(SHOWN, NO_CHOICES, ['Drafts/Idea.md', 'Drafts/Later.md'], true)
+        ticks = toggleRow(SHOWN, ticks, 'Garden/Other.md')
+        ticks = markUnpublish(SHOWN, ticks, 'Garden/Stable.md')
+        ticks = toggleRow(SHOWN, ticks, 'Garden/Place.md')
+        // Another device published a new note, and the marked note changed.
+        const checked = queueOf({
+            new: ['Drafts/Idea.md'],
+            changed: ['Drafts/Later.md', 'Garden/Other.md', 'Garden/Stable.md', 'Garden/Place.md'],
+            movedEdited: ['Garden/Place.md']
+        })
+        const after = reconcile(checked, ticks, SHOWN)
+        const rows = rowsOf(checked, after)
+        const ticked = (list: readonly Row[]): [string, boolean][] =>
+            list.map((one) => [one.path, one.ticked])
+        expect(ticked(rows.new)).toEqual([['Drafts/Idea.md', true]])
+        expect(ticked(rows.changed)).toEqual([
+            ['Drafts/Later.md', true],
+            ['Garden/Other.md', false],
+            ['Garden/Place.md', true]
+        ])
+        expect(ticked(rows.toRemove)).toEqual([['Garden/Stable.md', true]])
+        expect(forgottenTicks(checked, ticks, after)).toEqual([])
+    })
+
+    test('a tick whose note left the lists, is gone or came under a guard is forgotten', () => {
+        let ticks = setTicks(SHOWN, NO_CHOICES, ['Drafts/Idea.md', 'Drafts/Guarded.md'], true)
+        ticks = toggleRow(SHOWN, ticks, 'Garden/Gone.md')
+        ticks = markUnpublish(SHOWN, ticks, 'Garden/Edited.md')
+        // The idea is deleted, a guard covers two notes, and the missing note left the store.
+        const checked = queueOf({
+            changed: ['Garden/Other.md'],
+            toRemove: ['Garden/Edited.md'],
+            unchanged: ['Garden/Stable.md']
+        })
+        const after = reconcile(checked, ticks, SHOWN)
+        expect(after).toEqual(NO_CHOICES)
+        expect(forgottenTicks(checked, ticks, after)).toEqual([
+            'Drafts/Guarded.md',
+            'Drafts/Idea.md',
+            'Garden/Edited.md',
+            'Garden/Gone.md'
+        ])
+    })
+
+    test('a tick of its own stays only on a row that still needs the same one', () => {
+        let ticks = toggleRow(SHOWN, NO_CHOICES, 'Garden/Place.md')
+        ticks = toggleRow(SHOWN, ticks, 'Garden/Lagging.md')
+        ticks = toggleRow(SHOWN, ticks, 'Drafts/Moved.md')
+        ticks = toggleRow(SHOWN, ticks, 'Drafts/Idea.md')
+        ticks = toggleRow(SHOWN, ticks, 'Garden/Gone.md')
+        ticks = markUnpublish(SHOWN, ticks, 'Garden/Stable.md')
+        // Two published notes became new, a new note became a moved note whose
+        // text changed, the missing note came back, and the marked note left the vault.
+        const checked = queueOf({
+            new: ['Drafts/Idea.md', 'Garden/Place.md', 'Garden/Lagging.md'],
+            changed: ['Drafts/Moved.md', 'Garden/Gone.md'],
+            movedEdited: ['Drafts/Moved.md'],
+            toRemove: ['Garden/Stable.md'],
+            missing: ['Garden/Stable.md']
+        })
+        const after = reconcile(checked, ticks, SHOWN)
+        expect(after).toEqual({
+            ...NO_CHOICES,
+            include: ['Drafts/Idea.md'],
+            unpublish: ['Garden/Stable.md']
+        })
+        expect(forgottenTicks(checked, ticks, after)).toEqual([
+            'Drafts/Moved.md',
+            'Garden/Gone.md',
+            'Garden/Lagging.md',
+            'Garden/Place.md'
+        ])
+        // The rule of a list without the lists before is the one of every other change.
+        expect(reconcile(checked, ticks).include).toContain('Garden/Place.md')
+    })
+
+    test('a tick that a rename moved to a path of no earlier list keeps the rule of the rename', () => {
+        const ticks: Choices = { ...NO_CHOICES, include: ['Garden/Renamed.md'] }
+        const checked = queueOf({
+            changed: ['Garden/Renamed.md'],
+            movedEdited: ['Garden/Renamed.md']
+        })
+        expect(reconcile(checked, ticks, SHOWN)).toEqual(ticks)
     })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { appendFile, readdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
     ageVault,
@@ -270,6 +270,50 @@ ${await readFile(join(vault, NOTE), 'utf8')}`
         expect(after.state.queue).toEqual(lists)
         expect(after.state.listsAsOf).toBeUndefined()
         expect(after.state.choices.include).toContain(NOTE)
+    }, 120_000)
+
+    test('the ticks made before and during a check stay on their notes; a tick on a gone or guarded note is forgotten, with one console line (issue 268)', async () => {
+        await using stores = await makeMemoryStores()
+        const { center, vault, copy } = await setUp(stores)
+        await center.check()
+        // After the check, one note gets the ignore property and another one is deleted.
+        const text = await readFile(join(vault, SECOND), 'utf8')
+        await writeFile(join(vault, SECOND), text.replace('---\n', '---\npublish_ignore: true\n'))
+        await rm(join(vault, RAIN))
+
+        const after = restarted(stores, vault, copy)
+        let ticked = false
+        after.subscribe(() => {
+            if (after.state.queue !== undefined && !ticked) {
+                ticked = true
+                // The ticks on the last known lists, before the check reads a note.
+                for (const path of [NOTE, SECOND, RAIN]) {
+                    after.choose((known, choices) => toggleRow(known, choices, path))
+                }
+            }
+        })
+        const lines: string[] = []
+        const { warn } = console
+        console.warn = (...args: unknown[]) => {
+            lines.push(args.map(String).join(' '))
+        }
+        try {
+            await after.check()
+        } finally {
+            console.warn = warn
+        }
+
+        expect(ticked).toBe(true)
+        expect(after.state.listsAsOf).toBeUndefined()
+        expect(after.state.choices.include).toEqual([NOTE])
+        expect(after.plan()?.publish).toEqual([NOTE])
+        const forgotten = lines.filter((line) => line.includes('forgot'))
+        expect(forgotten).toHaveLength(1)
+        expect(forgotten[0]).toContain(SECOND)
+        expect(forgotten[0]).toContain(RAIN)
+        // Nothing in the center: no error, and the log of the check only.
+        expect(after.state.error).toBeUndefined()
+        expect(after.state.log.map((line) => line.text).join('\n')).not.toMatch(/tick|forg/u)
     }, 120_000)
 
     test('a publication never runs from the last known lists', async () => {

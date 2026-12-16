@@ -802,20 +802,99 @@ export function pairByHand(choices: Choices, from: string, to: string): Choices 
     )
 }
 
-/** The choices after a new check: a choice about a note that left its list is dropped. */
-export function reconcile(queue: QueueLists, choices: Choices): Choices {
+/**
+ * What a tick of a note means in a queue (issue 268), for `include` and for
+ * `unpublish`: a tick of its own (R67, R108, PUB-95), a tick of a candidate,
+ * or a mark for the unpublish. A note in no such list has no kind.
+ */
+function tickKindsOf(queue: QueueLists): {
+    include: Map<string, string>
+    unpublish: Map<string, string>
+} {
+    const kinds = (lists: [readonly string[], string][]): Map<string, string> => {
+        const found = new Map<string, string>()
+        for (const [paths, kind] of lists) {
+            for (const path of paths) {
+                if (!found.has(path)) found.set(path, kind)
+            }
+        }
+        return found
+    }
+    return {
+        // A moved note that is also older is listed with the older notes.
+        include: kinds([
+            [queue.olderThanPublished, 'older'],
+            [queue.movedEdited, 'movedEdited'],
+            [queue.new, 'candidate']
+        ]),
+        unpublish: kinds([
+            [queue.missing, 'missing'],
+            [[...queue.changed, ...queue.unchanged], 'published']
+        ])
+    }
+}
+
+/**
+ * The choices after a new check: a choice about a note that left its list is
+ * dropped. With the lists on which the author ticked (`before`, issue 268,
+ * R172), a tick follows its note to another list only when that list takes
+ * the same tick: a tick of its own (a moved note whose text changed, a note
+ * older than the published version, a note missing from this vault) stays
+ * only on a row of the same kind, and no other tick becomes one; a mark for
+ * the unpublish may become the tick of a missing note. A path that `before`
+ * does not list, such as the new path of a rename (issue 223), keeps the
+ * rule of every other change.
+ */
+export function reconcile(queue: QueueLists, choices: Choices, before?: QueueLists): Choices {
     const candidates = includableOf(queue)
     const edited = new Set(editedOf(queue))
     const published = publishedOf(queue)
+    const then = before === undefined ? undefined : tickKindsOf(before)
+    const now = tickKindsOf(queue)
+    const follows = (list: 'include' | 'unpublish', path: string): boolean => {
+        const was = then?.[list].get(path)
+        const is = now[list].get(path)
+        return was === undefined || was === is || (was === 'published' && is === 'missing')
+    }
     return {
-        include: choices.include.filter((path) => candidates.has(path)),
+        include: choices.include.filter((path) => candidates.has(path) && follows('include', path)),
         hold: choices.hold.filter((path) => edited.has(path)),
         holdTechnical: choices.holdTechnical,
-        unpublish: choices.unpublish.filter((path) => published.has(path)),
+        unpublish: choices.unpublish.filter(
+            (path) => published.has(path) && follows('unpublish', path)
+        ),
         pair: pairsOf(queue, choices),
         ...(choices.takeDown === undefined ? {} : { takeDown: removalsOf(queue, choices) }),
         ...(choices.blocked === undefined ? {} : { blocked: choices.blocked })
     }
+}
+
+/**
+ * The notes whose tick `reconcile` forgot, sorted by path (issue 268), for
+ * the one line of the console (rule 23): a tick, a mark, a removal or a
+ * pairing that the choices `after` no longer hold. A ticked candidate that
+ * became a changed note keeps its tick: the changed notes go by default.
+ */
+export function forgottenTicks(queue: QueueLists, ticks: Choices, after: Choices): string[] {
+    const held = new Set(after.hold)
+    const own = new Set([...queue.movedEdited, ...queue.olderThanPublished])
+    const technical = new Set(after.holdTechnical ? queue.technicalUpdates : [])
+    const byDefault = new Set(
+        queue.changed.filter((path) => !held.has(path) && !own.has(path) && !technical.has(path))
+    )
+    const include = new Set(after.include)
+    const unpublish = new Set(after.unpublish)
+    const takeDown = new Set(after.takeDown ?? [])
+    const pairs = new Set(after.pair.map((one) => JSON.stringify([one.from, one.to])))
+    const forgotten = [
+        ...ticks.include.filter((path) => !include.has(path) && !byDefault.has(path)),
+        ...ticks.unpublish.filter((path) => !unpublish.has(path)),
+        ...(ticks.takeDown ?? []).filter((path) => !takeDown.has(path)),
+        ...ticks.pair
+            .filter((one) => !pairs.has(JSON.stringify([one.from, one.to])))
+            .flatMap((one) => [one.from, one.to])
+    ]
+    return sortByCodePoint([...new Set(forgotten)])
 }
 
 /**
