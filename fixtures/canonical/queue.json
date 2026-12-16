@@ -7951,6 +7951,36 @@
                     "says": "put \"Hidden\" in the deny list"
                 },
                 {
+                    "do": "delete",
+                    "why": "the new folder is renamed outside Obsidian, in another letter case",
+                    "paths": ["Hidden"]
+                },
+                {
+                    "do": "write",
+                    "why": "no journal holds that rename",
+                    "files": {
+                        "hidden/Secret.md": "Secret\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the moved path is gone, but a near name of it would make its notes candidates: every run stops (issue 266)",
+                    "refused": true,
+                    "says": "which is not a folder of the vault"
+                },
+                {
+                    "do": "delete",
+                    "why": "the folder gets its name again",
+                    "paths": ["hidden"]
+                },
+                {
+                    "do": "write",
+                    "why": "at the path that the journal holds",
+                    "files": {
+                        "Hidden/Secret.md": "Secret\n"
+                    }
+                },
+                {
                     "do": "store",
                     "why": "the author puts the new path in the deny list",
                     "files": {

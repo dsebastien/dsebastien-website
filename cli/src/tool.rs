@@ -145,21 +145,25 @@ fn read_configuration(
         }
         // The rename journals can say where the folder went (PUB-91). A folder
         // that moved under the deny list is guarded there (issue 266).
-        let proposal = moved_folder(folder, &journals.all)
-            .filter(|moved| {
-                device.vault.has_folder(moved)
-                    && !configuration.deny_list.iter().any(|entry| {
-                        moved == entry
-                            || moved
-                                .strip_prefix(entry.as_str())
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    })
+        let moved = moved_folder(folder, &journals.all).filter(|moved| {
+            !configuration.deny_list.iter().any(|entry| {
+                moved == entry
+                    || moved
+                        .strip_prefix(entry.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
             })
-            .map_or_else(String::new, |moved| {
-                format!(
-                    ". The rename journal says that it was renamed to \"{moved}\": put \"{moved}\" in the deny list"
-                )
-            });
+        });
+        let proposal = match moved {
+            Some(moved) if device.vault.has_folder(&moved) => format!(
+                ". The rename journal says that it was renamed to \"{moved}\": put \"{moved}\" in the deny list"
+            ),
+            // The moved folder is gone too, but a near name of it would make
+            // its notes candidates (issue 266).
+            Some(moved) if has_near_entry(&device.vault, &moved)? => format!(
+                ". The rename journal says that it was renamed to \"{moved}\", and the vault has a near name of that path"
+            ),
+            _ => String::new(),
+        };
         if proposal.is_empty() && !has_near_entry(&device.vault, folder)? {
             // A folder that left the vault, with no move and no near name: the
             // entry excludes nothing now, and it guards the path again when a
