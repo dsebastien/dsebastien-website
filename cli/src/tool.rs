@@ -184,11 +184,17 @@ fn read_configuration(
         if proposal.is_empty() && !near_of(folder)? {
             // A folder that left the vault, with no move and no near name: the
             // entry excludes nothing now, and it guards the path again when a
-            // folder comes back there. The run goes on, and stderr alone says
-            // it (rule 23, issue 266).
-            eprintln!(
-                "warning: the deny list names \"{folder}\", which is not a folder of the vault: it guards nothing until a folder comes back there"
-            );
+            // folder comes back there. A near name that a folder of the deny
+            // list covers is guarded by that folder. The run goes on, and
+            // stderr alone says it (rule 23, issue 266).
+            match near_entries(&device.vault, folder)?.first() {
+                None => eprintln!(
+                    "warning: the deny list names \"{folder}\", which is not a folder of the vault: it guards nothing until a folder comes back there"
+                ),
+                Some(covered) => eprintln!(
+                    "warning: the deny list names \"{folder}\", which is not a folder of the vault: its near name \"{covered}\" is in a folder of the deny list, which guards it"
+                ),
+            }
             continue;
         }
         return Err(format!(

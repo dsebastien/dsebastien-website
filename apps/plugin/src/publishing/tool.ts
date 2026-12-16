@@ -332,10 +332,14 @@ async function readConfiguration(
         if (proposal === '' && (await nearOf(folder)).length === 0) {
             // A folder that left the vault, with no move and no near name: the
             // entry excludes nothing now, and it guards the path again when a
-            // folder comes back there. The run goes on, and the console alone
-            // says it (rule 23, issue 266).
+            // folder comes back there. A near name that a folder of the deny
+            // list covers is guarded by that folder. The run goes on, and the
+            // console alone says it (rule 23, issue 266).
+            const [covered] = await nearEntries(device.vault, folder)
             console.warn(
-                `Vault Publish: the deny list names "${folder}", which is not a folder of the vault: it guards nothing until a folder comes back there`
+                covered === undefined
+                    ? `Vault Publish: the deny list names "${folder}", which is not a folder of the vault: it guards nothing until a folder comes back there`
+                    : `Vault Publish: the deny list names "${folder}", which is not a folder of the vault: its near name "${covered}" is in a folder of the deny list, which guards it`
             )
             continue
         }
