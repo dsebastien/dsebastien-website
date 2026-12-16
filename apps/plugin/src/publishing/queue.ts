@@ -77,7 +77,8 @@ export type QueueLists = {
     }
     /**
      * The notes of `toRemove` whose file this device does not have and that no
-     * guard excludes: missing from this vault. Never selected by default (PUB-95).
+     * guard excludes: missing from this vault. Never selected by default (PUB-95);
+     * a tick in To remove selects it (R169).
      */
     readonly missing: readonly string[]
     /**

@@ -23,7 +23,8 @@ import type { WithheldCards } from './tool.ts'
 /**
  * What the author ticked and unticked. The defaults (PUB-19) need no entry:
  * a changed note is published unless it is held, a candidate and a note that
- * is missing from this vault are not, and a pairing is not confirmed.
+ * is missing from this vault are not (a tick in To remove selects it, also
+ * from a folder tick or Select shown, R169), and a pairing is not confirmed.
  */
 export interface Choices {
     /**
