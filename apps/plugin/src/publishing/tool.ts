@@ -107,7 +107,7 @@ import type { ConfigurationFolders, StoreDifference } from './seal.ts'
 import { parseWithdrawn, WITHDRAWN_FILE, withdrawnKeys, withdrawnText } from './withdrawn.ts'
 import { lastLists, noteFactsOf, statusOfLists, StoredState } from './stored-state.ts'
 import type { CheckRecords, NoteFacts } from './stored-state.ts'
-import type { JournalState } from './renames.ts'
+import type { JournalLine, JournalState } from './renames.ts'
 import { FACES, isCanonicalTime, isOneLine } from './run.ts'
 import type { Face } from './run.ts'
 
@@ -292,41 +292,44 @@ async function readConfiguration(
         ignoredPaths: configuration.ignoredPaths,
         homeTopics: configuration.homeTopics
     })
+    // A folder of the deny list that the new lines of the journals moved is
+    // denied at its new path, at the end of the list, and the next
+    // publication writes it (PUB-91, R173). The old entry stays.
+    const followed = await followedFolders(device.vault, configuration.denyList, journals.lines)
+    const denyList = [...configuration.denyList, ...followed]
+    // A near name that a folder of the deny list of the run covers is
+    // guarded: a folder renamed in another letter case is followed, not a
+    // near name (R173).
+    const guarding = await guardingDenyList(device.vault, configuration.denyList, followed)
+    const nearOf = async (path: string): Promise<string[]> =>
+        (await nearEntries(device.vault, path)).filter((near) => !isCoveredBy(near, guarding))
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates (GATE-38).
-    const denyList = [...configuration.denyList]
     for (const folder of configuration.denyList) {
         if (await device.vault.hasFolder(folder)) {
             continue
         }
         // The rename journals can say where the folder went (PUB-91). A folder
         // that moved under the deny list is guarded there (issue 266).
-        const found = movedFolder(folder, journals.all)
-        const moved = configuration.denyList.some(
-            (entry) => found === entry || found?.startsWith(`${entry}/`) === true
-        )
-            ? undefined
-            : found
+        const found = movedFolder(folder, journals.lines)
+        const moved =
+            found === undefined || isCoveredBy(found, configuration.denyList) ? undefined : found
         let proposal = ''
-        if (moved !== undefined && (await device.vault.hasFolder(moved))) {
-            // The run follows the move: the new path is denied, at the end of
-            // the list, and the next publication writes it (R173). The old
-            // entry stays, and a near name of it still stops the run.
-            if (!denyList.includes(moved)) {
-                denyList.push(moved)
-            }
-            if (!(await hasNearEntry(device.vault, folder))) {
+        if (moved !== undefined && followed.includes(moved)) {
+            // The run follows the move. A near name of the old entry still
+            // stops it.
+            if ((await nearOf(folder)).length === 0) {
                 console.warn(
                     `Vault Publish: the deny list names "${folder}", which the rename journal moved to "${moved}": "${moved}" is denied, and the next publication puts it on the deny list`
                 )
                 continue
             }
-        } else if (moved !== undefined && (await hasNearEntry(device.vault, moved))) {
+        } else if (moved !== undefined && (await nearOf(moved)).length > 0) {
             // The moved folder is gone too, but a near name of it would make
             // its notes candidates (issue 266).
             proposal = `. The rename journal says that it was renamed to "${moved}", and the vault has a near name of that path`
         }
-        if (proposal === '' && !(await hasNearEntry(device.vault, folder))) {
+        if (proposal === '' && (await nearOf(folder)).length === 0) {
             // A folder that left the vault, with no move and no near name: the
             // entry excludes nothing now, and it guards the path again when a
             // folder comes back there. The run goes on, and the console alone
@@ -347,14 +350,67 @@ async function readConfiguration(
     }
 }
 
+/** True when the path is an entry of the list, or below one. */
+function isCoveredBy(path: string, list: readonly string[]): boolean {
+    return list.some((entry) => path === entry || path.startsWith(`${entry}/`))
+}
+
 /**
- * True when the vault has a near name of a deny list entry that names no
- * folder (GATE-38, issue 266): a file at its path, or a folder or a file at
- * its path in another letter case, another Unicode form, or with spaces or
- * dots at the end of a part, which Windows drops. The entry would leave its
- * notes open. Each part is compared in its near form with the listings.
+ * The new paths of the folders of a deny list that the new lines of the
+ * rename journals moved (PUB-91, R173), whether or not a folder has the old
+ * name now: each one time, in the order of the entries, when the vault has a
+ * folder there and no entry of the list covers it (the entry, or a folder
+ * above it). The lines that a publication read move nothing: an older move
+ * never names a folder for a later entry.
  */
-async function hasNearEntry(vault: Device['vault'], path: string): Promise<boolean> {
+async function followedFolders(
+    vault: Device['vault'],
+    denyList: readonly string[],
+    lines: readonly JournalLine[]
+): Promise<string[]> {
+    const followed: string[] = []
+    for (const folder of denyList) {
+        const moved = movedFolder(folder, lines)
+        if (
+            moved !== undefined &&
+            !isCoveredBy(moved, denyList) &&
+            !followed.includes(moved) &&
+            (await vault.hasFolder(moved))
+        ) {
+            followed.push(moved)
+        }
+    }
+    return followed
+}
+
+/**
+ * The folders that guard in a run: the entries of the deny list that name a
+ * folder of the vault, then the new paths of the folders that the journals
+ * moved (R173). An edit of the guards scans with it, so its review sees the
+ * guards of a run.
+ */
+async function guardingDenyList(
+    vault: Device['vault'],
+    denyList: readonly string[],
+    followed: readonly string[]
+): Promise<string[]> {
+    const present: string[] = []
+    for (const folder of denyList) {
+        if (await vault.hasFolder(folder)) {
+            present.push(folder)
+        }
+    }
+    return [...present, ...followed]
+}
+
+/**
+ * The near names of a deny list entry that names no folder (GATE-38, issue
+ * 266): a file at its path, or a folder or a file at its path in another
+ * letter case, another Unicode form, or with spaces or dots at the end of a
+ * part, which Windows drops. Such a name would leave its notes open. Each
+ * part is compared in its near form with the listings.
+ */
+async function nearEntries(vault: Device['vault'], path: string): Promise<string[]> {
     const parts = path.split('/')
     let parents = ['']
     for (const [index, part] of parts.entries()) {
@@ -369,11 +425,11 @@ async function hasNearEntry(vault: Device['vault'], path: string): Promise<boole
             }
         }
         if (found.length === 0) {
-            return false
+            return []
         }
         parents = found
     }
-    return true
+    return parents
 }
 
 /** The near form of a name: its folded form, without the spaces and the dots at its end. */
@@ -4063,6 +4119,12 @@ async function applyCurrent(
 export type GuardsReport = {
     /** The deny list of the configuration, in its order. */
     readonly denyList: readonly string[]
+    /**
+     * The new paths of the folders of the deny list that the new lines of the
+     * rename journals moved: every run denies them, and the next publication
+     * puts them on the deny list (R173). No key when there is none.
+     */
+    readonly deniedAfterMoves?: readonly string[]
     /** The events since the last publication, as the plan shows them. */
     readonly edits: readonly EditEvent[]
     /** The home topics of the configuration, in their order (R153). */
@@ -4089,8 +4151,14 @@ export async function guards(given: Device): Promise<GuardsReport> {
     await device.store.verify('none')
     const configuration = parseConfiguration(await configurationText(device))
     const log = parseEdits(await device.store.read(EDITS_FILE))
+    const journals = await readJournals(
+        device.renames,
+        parseMarkers(await device.store.read(RENAMES_FILE))
+    )
+    const followed = await followedFolders(device.vault, configuration.denyList, journals.lines)
     return {
         denyList: configuration.denyList,
+        ...(followed.length === 0 ? {} : { deniedAfterMoves: followed }),
         edits: eventsSince(log),
         homeTopics: configuration.homeTopics,
         ignoredPaths: configuration.ignoredPaths,
@@ -4318,6 +4386,12 @@ async function scansOfOneRead(
     ) => Promise<Scan>
     /** The facts of a note of the vault: from the file records, else from a read (issue 220). */
     readonly facts: (path: string) => Promise<NoteFacts | undefined>
+    /**
+     * The deny list that guards in a run with this list of the file: its
+     * folders of the vault and the new paths of the folders that the new
+     * lines of the journals moved (R173).
+     */
+    readonly guarding: (denyList: readonly string[]) => Promise<string[]>
 }> {
     const vault = oneRead(device.vault)
     // The file records of the last check of this copy, read only (R121, issue
@@ -4447,7 +4521,13 @@ async function scansOfOneRead(
         }
         return noteFactsOf(text, fingerprintIgnored)
     }
-    return { vault, scan, facts }
+    const guarding = async (denyList: readonly string[]): Promise<string[]> =>
+        await guardingDenyList(
+            vault,
+            denyList,
+            await followedFolders(vault, denyList, journals.lines)
+        )
+    return { vault, scan, facts, guarding }
 }
 
 /**
@@ -4496,23 +4576,30 @@ async function editLists(
     device: Device,
     context: EditContext,
     applied: {
-        readonly denyList: readonly string[]
+        /** The folder of a `deny`. */
+        readonly deny?: string
         readonly note?: NoteForm
         /** For an `ignore` of a canvas: the list `ignoredPaths` with the canvas (R129). */
         readonly ignoredPaths?: readonly string[]
     }
 ): Promise<{ removes: string[]; affects: string[] }> {
     // The notes of the entries that a new folder of the deny list covers are read (issue 220).
-    const covered = applied.denyList.find((one) => !context.configuration.denyList.includes(one))
-    const { scan } = await scansOfOneRead(
+    const covered = applied.deny
+    const { scan, guarding } = await scansOfOneRead(
         device,
         context.log,
         context.configuration,
         context.scans,
         covered
     )
-    const before = await scan(context.configuration.denyList)
-    const after = await scan(applied.denyList, applied.note, applied.ignoredPaths)
+    // The guards of a run, with the folders that the journals moved (R173).
+    const denyList = await guarding(context.configuration.denyList)
+    const before = await scan(denyList)
+    const after = await scan(
+        covered === undefined || denyList.includes(covered) ? denyList : [...denyList, covered],
+        applied.note,
+        applied.ignoredPaths
+    )
     // An ignore guards a note or a canvas, not a file.
     return await takenAway(
         before,
@@ -4536,14 +4623,24 @@ async function allowOpens(
     inside: string[]
     linkingCandidates: string[]
 }> {
-    const { scan, facts } = await scansOfOneRead(
+    const { scan, facts, guarding } = await scansOfOneRead(
         device,
         context.log,
         context.configuration,
         context.scans
     )
-    const before = await scan(context.configuration.denyList)
-    const after = await scan(context.configuration.denyList.filter((one) => one !== folder))
+    // The guards of a run before and after the allow: the folder that the
+    // journals moved from the entry is no longer denied after it (R173), so
+    // its notes count as notes that the allow opens.
+    const guardsBefore = await guarding(context.configuration.denyList)
+    const guardsAfter = await guarding(
+        context.configuration.denyList.filter((one) => one !== folder)
+    )
+    // The folders that the allow opens: the folder, and the new paths that
+    // the runs deny for it.
+    const opened = [folder, ...guardsBefore.filter((one) => !guardsAfter.includes(one))]
+    const before = await scan(guardsBefore)
+    const after = await scan(guardsAfter)
     const forced = forcedRemovals(after)
     const candidates = new Set(before.queue.new)
     /**
@@ -4557,7 +4654,7 @@ async function allowOpens(
             return false
         }
         const { files } = linksOfPaths(found.linkPaths, path, after.index, after.guarded)
-        return files.some((file) => file.path.startsWith(`${folder}/`))
+        return files.some((file) => isCoveredBy(file.path, opened))
     }
     const opens: string[] = []
     for (const [path, entry] of after.manifest) {
@@ -4580,14 +4677,14 @@ async function allowOpens(
     // The published entries inside the folder (a deny that the author
     // confirmed and that no publication applied yet): they stay published.
     const inside = [...before.manifest]
-        .filter(([path, entry]) => entry.state === 'published' && path.startsWith(`${folder}/`))
+        .filter(([path, entry]) => entry.state === 'published' && isCoveredBy(path, opened))
         .map(([path]) => path)
     return {
         opens: sortByCodePoint(opens),
         inside: sortByCodePoint(inside),
         linkingCandidates: sortByCodePoint(linkingCandidates),
         candidates: after.queue.new.filter(
-            (path) => path.startsWith(`${folder}/`) && !candidates.has(path)
+            (path) => isCoveredBy(path, opened) && !candidates.has(path)
         ).length
     }
 }
@@ -4708,17 +4805,15 @@ async function checkEdit(
     }
     refuseOpenProposal(context, action, path, open)
     if (action === 'deny') {
-        return await editLists(device, context, { denyList: [...denyList, path] })
+        return await editLists(device, context, { deny: path })
     }
     if (action === 'ignore' && isCanvasFile(path)) {
         return await editLists(device, context, {
-            denyList,
             ignoredPaths: [...context.configuration.ignoredPaths, path]
         })
     }
     if (action === 'ignore' && checked.note !== undefined) {
         const { removes } = await editLists(device, context, {
-            denyList,
             note: { path, text: checked.note.after }
         })
         return { ...checked, removes }
@@ -4750,8 +4845,13 @@ async function checkCanvasEdit(
     if (guardOfPath(path, context.configuration) !== undefined) {
         throw new Error(`"${path}" is in a folder of the deny list, which guards it already`)
     }
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
-    const now = await scan(context.configuration.denyList)
+    const { scan, guarding } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration,
+        context.scans
+    )
+    const now = await scan(await guarding(context.configuration.denyList))
     if (!now.notes.has(path)) {
         throw new Error(
             `there is no canvas at "${path}" in the vault, with exactly that path (letter case and Unicode form)`
@@ -4767,8 +4867,13 @@ async function checkCanvasEdit(
 
 /** The ignored paths after the moves of the rename journals (issue 225). */
 async function ignoredAfterMoves(device: Device, context: EditContext): Promise<readonly string[]> {
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
-    return (await scan(context.configuration.denyList)).ignoredPaths
+    const { scan, guarding } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration,
+        context.scans
+    )
+    return (await scan(await guarding(context.configuration.denyList))).ignoredPaths
 }
 
 /** Checks an edit of the ignore property of a note. The result is the text of the note and its text after the write. */
@@ -5171,9 +5276,14 @@ async function heldByUnignore(
     if (entry?.state !== 'published') {
         return undefined
     }
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
+    const { scan, guarding } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration,
+        context.scans
+    )
     const after = await scan(
-        context.configuration.denyList,
+        await guarding(context.configuration.denyList),
         undefined,
         (context.ignoredNow ?? context.configuration.ignoredPaths).filter((one) => one !== path)
     )
@@ -5439,9 +5549,14 @@ async function unignoreOpens(
     context: EditContext,
     path: string
 ): Promise<{ candidates: number; inside: string[] }> {
-    const { scan } = await scansOfOneRead(device, context.log, context.configuration, context.scans)
+    const { scan, guarding } = await scansOfOneRead(
+        device,
+        context.log,
+        context.configuration,
+        context.scans
+    )
     const after = await scan(
-        context.configuration.denyList,
+        await guarding(context.configuration.denyList),
         undefined,
         (context.ignoredNow ?? context.configuration.ignoredPaths).filter((one) => one !== path)
     )

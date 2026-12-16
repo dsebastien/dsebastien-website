@@ -183,9 +183,24 @@ describe('an edit of the guards', () => {
 
     test('a deny list entry with a folder of its name in another letter case stops a plan, but not guards and not an edit (PUB-91)', async () => {
         await using stores = await makeMemoryStores()
-        const { device } = await setUp(stores, '{"denyList": ["Locked", "locked"]}')
+        const { device } = await setUp(stores, '{"denyList": ["Private", "locked"]}')
 
         expect(await rejectionOf(status(device))).toContain('"locked", which is not a folder')
+        expect((await guards(device)).denyList).toEqual(['Private', 'locked'])
+        const allow = await edit(device, { action: 'allow', path: 'locked' }, AGENT)
+        expect(allow.state).toBe('proposed')
+    }, 60_000)
+
+    test('a near name of a deny list entry that another entry guards stops no run: a folder renamed in another letter case can keep both entries (R173)', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores, '{"denyList": ["Locked", "locked"]}')
+
+        expect((await status(device)).new).toEqual([
+            'Mixed/Shown.md',
+            'Notes/Draft.md',
+            'Notes/Public.md',
+            'Private/Diary.md'
+        ])
         expect((await guards(device)).denyList).toEqual(['Locked', 'locked'])
         const allow = await edit(device, { action: 'allow', path: 'locked' }, AGENT)
         expect(allow.state).toBe('proposed')
@@ -889,6 +904,21 @@ describe('the settings of the content store, from the publication center (R114)'
 
         expect(events.map((event) => event.state)).toEqual(['proposed', 'confirmed'])
         expect((await guards(device)).denyList).toEqual([])
+    }, 60_000)
+
+    test('an allow of an entry whose folder a rename journal moved counts the notes of the new path, which the runs deny until then, and the guards name that path (R173)', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, device } = await setUp(stores)
+        await rm(join(vault, 'Locked'), { recursive: true })
+        await writeFiles(vault, {
+            'Hidden/Secret.md': 'Secret\n',
+            [JOURNAL]: `${JSON.stringify({ from: 'Locked', kind: 'folder', time: '2031-06-01T08:30:00Z', to: 'Hidden' })}\n`
+        })
+
+        const { denyList, deniedAfterMoves } = await guards(device)
+        expect([denyList, deniedAfterMoves]).toEqual([['Locked'], ['Hidden']])
+        const review = await reviewStoreSetting(device, { action: 'allow', path: 'Locked' })
+        expect(review).toMatchObject({ opens: [], candidates: 1, inside: [] })
     }, 60_000)
 
     test('the review of an allow makes as many sets of records with 5 or 25 candidate notes: one per scan and one for the facts, never one per note (issue 250)', async () => {

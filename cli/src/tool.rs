@@ -51,8 +51,8 @@ use crate::queue::{
     GuardChange, Move, Scan, compute_guard_queues, compute_queue, moved_entry, shown_queue,
 };
 use crate::renames::{
-    JournalState, RENAMES_FILE, RenameJournals, fold_moves, moved_folder, parse_markers,
-    read_journals,
+    JournalLine, JournalState, RENAMES_FILE, RenameJournals, fold_moves, moved_folder,
+    parse_markers, read_journals,
 };
 use crate::seal::{
     SealCheck, SealSource, TreeFile, check_seal, configuration_with_hash, difference_text,
@@ -130,15 +130,27 @@ fn configuration_text(device: &Device) -> Result<String, String> {
 
 /// Reads the configuration and checks it against the vault. It gives the
 /// configuration of the run and the hash of its text. The deny list of the
-/// run follows the moves of the rename journals (PUB-91, R173), with the new
-/// path of a moved folder at its end.
+/// run follows the moves of the new lines of the rename journals (PUB-91,
+/// R173), with the new path of a moved folder at its end.
 fn read_configuration(
     device: &Device,
     journals: &JournalState,
 ) -> Result<(Configuration, String), String> {
     let text = configuration_text(device)?;
     let mut configuration = parse_configuration(Some(&text))?;
-    let mut deny_list = configuration.deny_list.clone();
+    // A folder of the deny list that the new lines of the journals moved is
+    // denied at its new path, at the end of the list, and the next
+    // publication writes it (PUB-91, R173). The old entry stays.
+    let followed = followed_folders(&device.vault, &configuration.deny_list, &journals.lines);
+    // A near name that a folder of the deny list of the run covers is
+    // guarded: a folder renamed in another letter case is followed, not a
+    // near name (R173).
+    let guarding = guarding_deny_list(&device.vault, &configuration.deny_list, &followed);
+    let near_of = |path: &str| -> Result<bool, String> {
+        Ok(near_entries(&device.vault, path)?
+            .iter()
+            .any(|near| !is_covered_by(near, &guarding)))
+    };
     // A deny list entry that names no folder would exclude nothing: a renamed
     // folder, or another letter case, would make its notes candidates
     // (GATE-38).
@@ -148,39 +160,28 @@ fn read_configuration(
         }
         // The rename journals can say where the folder went (PUB-91). A folder
         // that moved under the deny list is guarded there (issue 266).
-        let moved = moved_folder(folder, &journals.all).filter(|moved| {
-            !configuration.deny_list.iter().any(|entry| {
-                moved == entry
-                    || moved
-                        .strip_prefix(entry.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-        });
+        let moved = moved_folder(folder, &journals.lines)
+            .filter(|moved| !is_covered_by(moved, &configuration.deny_list));
         let proposal = match moved {
-            Some(moved) if device.vault.has_folder(&moved) => {
-                // The run follows the move: the new path is denied, at the
-                // end of the list, and the next publication writes it
-                // (R173). The old entry stays, and a near name of it still
-                // stops the run.
-                if !has_near_entry(&device.vault, folder)? {
+            Some(moved) if followed.contains(&moved) => {
+                // The run follows the move. A near name of the old entry
+                // still stops it.
+                if !near_of(folder)? {
                     eprintln!(
                         "warning: the deny list names \"{folder}\", which the rename journal moved to \"{moved}\": \"{moved}\" is denied, and the next publication puts it on the deny list"
                     );
-                    if !deny_list.contains(&moved) {
-                        deny_list.push(moved);
-                    }
                     continue;
                 }
                 String::new()
             }
             // The moved folder is gone too, but a near name of it would make
             // its notes candidates (issue 266).
-            Some(moved) if has_near_entry(&device.vault, &moved)? => format!(
+            Some(moved) if near_of(&moved)? => format!(
                 ". The rename journal says that it was renamed to \"{moved}\", and the vault has a near name of that path"
             ),
             _ => String::new(),
         };
-        if proposal.is_empty() && !has_near_entry(&device.vault, folder)? {
+        if proposal.is_empty() && !near_of(folder)? {
             // A folder that left the vault, with no move and no near name: the
             // entry excludes nothing now, and it guards the path again when a
             // folder comes back there. The run goes on, and stderr alone says
@@ -195,16 +196,59 @@ fn read_configuration(
         ));
     }
     let hash = content_hash(&text);
-    configuration.deny_list = deny_list;
+    configuration.deny_list.extend(followed);
     Ok((configuration, hash))
 }
 
-/// True when the vault has a near name of a deny list entry that names no
-/// folder (GATE-38, issue 266): a file at its path, or a folder or a file at
-/// its path in another letter case, another Unicode form, or with spaces or
-/// dots at the end of a part, which Windows drops. The entry would leave its
-/// notes open. Each part is compared in its near form with the listings.
-fn has_near_entry(vault: &Vault, path: &str) -> Result<bool, String> {
+/// True when the path is an entry of the list, or below one.
+fn is_covered_by(path: &str, list: &[String]) -> bool {
+    list.iter().any(|entry| {
+        path == entry
+            || path
+                .strip_prefix(entry.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// The new paths of the folders of a deny list that the new lines of the
+/// rename journals moved (PUB-91, R173), whether or not a folder has the old
+/// name now: each one time, in the order of the entries, when the vault has a
+/// folder there and no entry of the list covers it (the entry, or a folder
+/// above it). The lines that a publication read move nothing: an older move
+/// never names a folder for a later entry.
+fn followed_folders(vault: &Vault, deny_list: &[String], lines: &[JournalLine]) -> Vec<String> {
+    let mut followed: Vec<String> = Vec::new();
+    for folder in deny_list {
+        if let Some(moved) = moved_folder(folder, lines)
+            && !is_covered_by(&moved, deny_list)
+            && !followed.contains(&moved)
+            && vault.has_folder(&moved)
+        {
+            followed.push(moved);
+        }
+    }
+    followed
+}
+
+/// The folders that guard in a run: the entries of the deny list that name a
+/// folder of the vault, then the new paths of the folders that the journals
+/// moved (R173). An edit of the guards scans with it, so its review sees the
+/// guards of a run.
+fn guarding_deny_list(vault: &Vault, deny_list: &[String], followed: &[String]) -> Vec<String> {
+    deny_list
+        .iter()
+        .filter(|folder| vault.has_folder(folder))
+        .chain(followed)
+        .cloned()
+        .collect()
+}
+
+/// The near names of a deny list entry that names no folder (GATE-38, issue
+/// 266): a file at its path, or a folder or a file at its path in another
+/// letter case, another Unicode form, or with spaces or dots at the end of a
+/// part, which Windows drops. Such a name would leave its notes open. Each
+/// part is compared in its near form with the listings.
+fn near_entries(vault: &Vault, path: &str) -> Result<Vec<String>, String> {
     let parts: Vec<&str> = path.split('/').collect();
     let mut parents = vec![String::new()];
     for (index, part) in parts.iter().enumerate() {
@@ -223,11 +267,11 @@ fn has_near_entry(vault: &Vault, path: &str) -> Result<bool, String> {
             }
         }
         if found.is_empty() {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         parents = found;
     }
-    Ok(true)
+    Ok(parents)
 }
 
 /// The near form of a name: its folded form, without the spaces and the dots
@@ -4045,14 +4089,23 @@ pub fn guards(device: &Device) -> Result<String, String> {
     device.store.verify(Fetch::None)?;
     let (configuration, _, _) = read_raw_configuration(device)?;
     let log = read_edits(device)?;
-    canonical(&json!({
+    let renames = device.store.read(RENAMES_FILE)?;
+    let journals = read_journals(&device.renames, &parse_markers(renames.as_deref())?)?;
+    let mut report = json!({
         "denyList": configuration.deny_list,
         "edits": events_of(log.since())?,
         "homeTopics": configuration.home_topics,
         "ignoredPaths": configuration.ignored_paths,
         "noindexFolders": configuration.noindex_folders,
         "proposals": events_of(&log.open_proposals())?,
-    }))
+    });
+    // The new paths that the runs deny until a publication writes them
+    // (R173). No key when there is none.
+    let followed = followed_folders(&device.vault, &configuration.deny_list, &journals.lines);
+    if !followed.is_empty() {
+        report["deniedAfterMoves"] = json!(followed);
+    }
+    canonical(&report)
 }
 
 /// True when a part of the path is a name that is not part of the vault:
@@ -4437,14 +4490,9 @@ fn taken_away(
             });
         }
     };
-    // A deny list entry that names no folder lists no file.
-    let deny_list = context
-        .configuration
-        .deny_list
-        .iter()
-        .filter(|folder| device.vault.has_folder(folder))
-        .cloned()
-        .collect();
+    // A deny list entry that names no folder lists no file. The folders that
+    // the journals moved are denied, as in a run (R173).
+    let deny_list = edit_deny_list(device, &context.configuration.deny_list)?;
     let (now, after) = guard_queues(
         device,
         &Configuration {
@@ -4457,6 +4505,15 @@ fn taken_away(
         change,
     )?;
     Ok(between(device, &after, &now, action == "deny"))
+}
+
+/// The deny list of the scans of an edit of the guards: the folders that guard
+/// in a run (R173).
+fn edit_deny_list(device: &Device, deny_list: &[String]) -> Result<Vec<String>, String> {
+    let renames = device.store.read(RENAMES_FILE)?;
+    let journals = read_journals(&device.renames, &parse_markers(renames.as_deref())?)?;
+    let followed = followed_folders(&device.vault, deny_list, &journals.lines);
+    Ok(guarding_deny_list(&device.vault, deny_list, &followed))
 }
 
 /// The two queues of a change of the guards, from one read of the vault, of
@@ -4714,13 +4771,7 @@ fn check_canvas(
             "\"{path}\" is in a folder of the deny list, which guards it already"
         ));
     }
-    let deny_list = context
-        .configuration
-        .deny_list
-        .iter()
-        .filter(|folder| device.vault.has_folder(folder))
-        .cloned()
-        .collect();
+    let deny_list = edit_deny_list(device, &context.configuration.deny_list)?;
     let (now, _) = guard_queues(
         device,
         &Configuration {

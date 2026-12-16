@@ -164,7 +164,7 @@
         {
             "name": "guards",
             "title": "Read the guards",
-            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the ignored paths of canvases (ignoredPaths), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
+            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the new paths of the folders of the deny list that a rename journal moved, which every run denies and the next publication puts on the deny list (deniedAfterMoves, only when there is one), the ignored paths of canvases (ignoredPaths), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},

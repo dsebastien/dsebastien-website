@@ -742,7 +742,11 @@ pub fn compute_guard_queues(
     let read = read_vault(vault, entries, &journals, configuration)?;
     let edited = read.changed(change, listed, &journals.lines);
     let mut changed = configuration.clone();
-    if let GuardChange::Deny(folder) = change {
+    // The folder of a deny that the runs already deny after a move (R173)
+    // is on the list one time.
+    if let GuardChange::Deny(folder) = change
+        && !changed.deny_list.iter().any(|one| one == folder)
+    {
         changed.deny_list.push(folder.to_owned());
     }
     let base = queue_of(

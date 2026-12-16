@@ -49,8 +49,6 @@ export interface RenameWarning {
 export interface JournalState {
     /** The new valid lines of every journal, in the order of the moves. */
     readonly lines: readonly JournalLine[]
-    /** Every valid line of every journal, in the same order: for the folder of a deny list entry. */
-    readonly all: readonly JournalLine[]
     /** The read marker after a publication that reads these lines. */
     readonly markers: Markers
     /** True when the publication changes the read marker. */
@@ -223,7 +221,6 @@ export async function readJournals(
     const warnings: RenameWarning[] = []
     const next: Record<string, Marker> = { ...markers }
     const fresh: { name: string; lines: JournalLine[] }[] = []
-    const every: { name: string; lines: JournalLine[] }[] = []
     let read = false
     let hashes = ''
     for (const name of names) {
@@ -260,12 +257,10 @@ export async function readJournals(
                 first = marker.lines
             }
         }
-        const valid: JournalLine[] = []
         const added: JournalLine[] = []
         for (const [index, bytesOfLine] of lines.entries()) {
             const line = readLine(bytesOfLine)
             if (line !== undefined) {
-                valid.push(line)
                 if (index >= first) {
                     added.push(line)
                 }
@@ -276,7 +271,6 @@ export async function readJournals(
                 })
             }
         }
-        every.push({ name, lines: valid })
         fresh.push({ name, lines: added })
         const after: Marker = { hash: whole, lines: lines.length }
         if (!keep && (marker?.hash !== after.hash || marker.lines !== after.lines)) {
@@ -288,7 +282,6 @@ export async function readJournals(
     }
     return {
         lines: merged(fresh),
-        all: merged(every),
         markers: next,
         read,
         hash: contentHash(hashes),
@@ -488,9 +481,9 @@ export function ignoredPathsAfterMoves(
 }
 
 /**
- * The new path that the journals give to a folder of the deny list that is
- * not in the vault (PUB-91): every valid line, in the order of the moves,
- * moves that folder or a folder above it. `undefined` when no line moves it.
+ * The new path that the lines give to a folder of the deny list (PUB-91,
+ * R173): each line, in the order of the moves, moves that folder or a folder
+ * above it. `undefined` when no line moves it.
  */
 export function movedFolder(folder: string, lines: readonly JournalLine[]): string | undefined {
     let path = folder

@@ -79,9 +79,6 @@ pub struct RenameWarning {
 pub struct JournalState {
     /// The new valid lines of every journal, in the order of the moves.
     pub lines: Vec<JournalLine>,
-    /// Every valid line of every journal, in the same order: for the folder of
-    /// a deny list entry.
-    pub all: Vec<JournalLine>,
     /// The read marker after a publication that reads these lines.
     pub markers: BTreeMap<String, Marker>,
     /// True when the publication changes the read marker.
@@ -366,7 +363,6 @@ pub fn read_journals(
     let mut warnings = Vec::new();
     let mut next = markers.clone();
     let mut fresh: Vec<Vec<JournalLine>> = Vec::new();
-    let mut every: Vec<Vec<JournalLine>> = Vec::new();
     let mut read = false;
     let mut hashes = String::new();
     for name in names {
@@ -402,15 +398,13 @@ pub fn read_journals(
                 first = counted;
             }
         }
-        let mut valid = Vec::new();
         let mut added = Vec::new();
         for (index, bytes_of_line) in lines.iter().enumerate() {
             match read_line(bytes_of_line) {
                 Some(line) => {
                     if index >= first {
-                        added.push(line.clone());
+                        added.push(line);
                     }
-                    valid.push(line);
                 }
                 None if index >= first => warnings.push(RenameWarning {
                     path: name.clone(),
@@ -422,7 +416,6 @@ pub fn read_journals(
                 None => {}
             }
         }
-        every.push(valid);
         fresh.push(added);
         let after = Marker {
             hash: whole,
@@ -435,7 +428,6 @@ pub fn read_journals(
     }
     Ok(JournalState {
         lines: merged(&fresh),
-        all: merged(&every),
         markers: next,
         read,
         hash: content_hash(&hashes),
@@ -638,9 +630,9 @@ pub fn ignored_paths_after_moves(
     after
 }
 
-/// The new path that the journals give to a folder of the deny list that is
-/// not in the vault (PUB-91): every valid line, in the order of the moves,
-/// moves that folder or a folder above it. `None` when no line moves it.
+/// The new path that the lines give to a folder of the deny list (PUB-91,
+/// R173): each line, in the order of the moves, moves that folder or a
+/// folder above it. `None` when no line moves it.
 pub fn moved_folder(folder: &str, lines: &[JournalLine]) -> Option<String> {
     let mut path = folder.to_owned();
     for line in lines.iter().filter(|line| line.folder) {

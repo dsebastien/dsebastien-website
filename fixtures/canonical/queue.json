@@ -8436,6 +8436,55 @@
                     "paths": ["private"]
                 },
                 {
+                    "do": "write",
+                    "why": "a new folder gets the old name: the journal still moved the first one",
+                    "files": {
+                        "Private/New.md": "New\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the run follows the move also when a folder has the old name (R173): the notes of both folders are no candidates",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": ["Note.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "the guards name the new path that the runs deny",
+                    "guards": {
+                        "denyList": ["Private"],
+                        "deniedAfterMoves": ["Hidden"],
+                        "edits": [],
+                        "homeTopics": [],
+                        "ignoredPaths": [],
+                        "noindexFolders": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes the new folder",
+                    "paths": ["Private"]
+                },
+                {
                     "do": "store",
                     "why": "the new path joins the deny list, and the old entry stays",
                     "files": {
@@ -8445,6 +8494,229 @@
                 {
                     "do": "status",
                     "why": "the old entry names a folder that moved under a guard: the run goes on, and the note of the folder is no candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": ["Note.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                }
+            ]
+        },
+        {
+            "name": "a line of a rename journal that a publication read moves no later entry of the deny list (issue 266, R173)",
+            "denyList": [],
+            "vault": {
+                "Projects/Plan.md": "Plan\n",
+                "Note.md": "Note\n"
+            },
+            "steps": [
+                {
+                    "do": "write",
+                    "why": "Obsidian renames a folder that no guard covers",
+                    "files": {
+                        "Archive/Plan.md": "Plan\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Projects\",\"kind\":\"folder\",\"time\":\"2031-06-02T08:00:00Z\",\"to\":\"Archive\"}\n"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the old folder is gone",
+                    "paths": ["Projects"]
+                },
+                {
+                    "do": "publish",
+                    "why": "a publication reads the line",
+                    "time": "2031-06-02T09:00:00Z",
+                    "selection": {
+                        "include": ["Note.md"]
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Note.md"],
+                        "published": ["Note.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a new folder gets the old name",
+                    "files": {
+                        "Projects/Secret.md": "Secret\n"
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author puts it on the deny list",
+                    "files": {
+                        "configuration.json": "{\"denyList\":[\"Projects\"]}"
+                    }
+                },
+                {
+                    "do": "delete",
+                    "why": "the author deletes that folder",
+                    "paths": ["Projects"]
+                },
+                {
+                    "do": "status",
+                    "why": "the entry names a folder that left the vault, and the line that the publication read moves it nowhere: the other folder stays open",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": ["Archive/Plan.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Note.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "a publication adds nothing to the deny list",
+                    "time": "2031-06-03T09:00:00Z",
+                    "face": "command-line",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the deny list is as the author wrote it, and the log has no deny",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\"denyList\":[\"Projects\"]}",
+                        "edits.json": "{\n  \"configuration\": \"sha256:6c756adcca235ed67a11d13c62404e00605337d16cc611eefcc3e8d66e06a8f0\",\n  \"edits\": [],\n  \"published\": 0\n}\n"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "a folder of the deny list renamed in another letter case is followed, not a near name, and both entries stay (issue 266, R173)",
+            "denyList": ["Private"],
+            "vault": {
+                "Private/Secret.md": "Secret\n",
+                "Note.md": "Note\n"
+            },
+            "steps": [
+                {
+                    "do": "delete",
+                    "why": "Obsidian renames the folder in another letter case",
+                    "paths": ["Private"]
+                },
+                {
+                    "do": "write",
+                    "why": "the new folder, and the line of the journal",
+                    "files": {
+                        "private/Secret.md": "Secret\n",
+                        ".obsidian/plugins/dsebastien-vault-publish/renames/00000000000000aa.jsonl": "{\"from\":\"Private\",\"kind\":\"folder\",\"time\":\"2031-06-02T08:00:00Z\",\"to\":\"private\"}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the new folder is the followed path, not a near name of the old entry: the run goes on, and its note is no candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": ["Note.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "the next publication puts the new path on the deny list",
+                    "time": "2031-06-02T09:00:00Z",
+                    "face": "command-line",
+                    "selection": {
+                        "include": []
+                    },
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "both entries are on the list, and the log has the deny",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Private\",\n    \"private\"\n  ]\n}\n",
+                        "edits.json": "{\n  \"configuration\": \"sha256:8179b908cb8703c73deaf518ae4dbd8d90b9f6d9b5cf79ea82e5f0b738f86caf\",\n  \"edits\": [\n    {\n      \"action\": \"deny\",\n      \"device\": \"garden-shed\",\n      \"face\": \"command-line\",\n      \"id\": \"8522838eddb32898\",\n      \"path\": \"private\",\n      \"state\": \"applied\",\n      \"time\": \"2031-06-02T09:00:00Z\"\n    }\n  ],\n  \"published\": 0\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the near name of the old entry is an entry of the deny list now: the run goes on",
                     "queue": {
                         "changed": [],
                         "counts": {
