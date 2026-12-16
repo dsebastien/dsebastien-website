@@ -419,7 +419,19 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
 
     test('a published canvas that is excluded shows in the review of the published ones', async () => {
         await using stores = await makeMemoryStores()
-        const { center } = await withCanvases(stores, true)
+        // The listings of the vault: a check lists it (issue 270).
+        const counts = { lists: 0 }
+        const { center } = await withCanvases(stores, true, (device) => {
+            const vaultOf = (one: Device['vault']): Device['vault'] => ({
+                ...one,
+                list: async (folder) => {
+                    counts.lists += 1
+                    return await one.list(folder)
+                },
+                forRun: () => vaultOf(one.forRun())
+            })
+            return { ...device, vault: vaultOf(device.vault) }
+        })
         await center.check()
 
         const review = await center.reviewExclusion('ignore', [BOARD])
@@ -445,6 +457,15 @@ describe('the canvases in the publication center (issues 163 and 164)', () => {
         await center.check()
         expect(center.state.queue?.changed).toContain(BOARD)
         expect(center.state.queue?.movedEdited).toContain(BOARD)
+
+        // The commit of a canvas changed the copy: a takedown checks it again first.
+        const never = await center.reviewExclusion('ignore', [BOARD])
+        if (never === undefined) throw new Error(center.state.error)
+        await center.applyExclusion(never)
+        counts.lists = 0
+        await center.takedown([OTHER])
+        expect(center.state.error).toBeUndefined()
+        expect(counts.lists).toBeGreaterThan(0)
     }, 180_000)
 
     test('an unignore of a canvas is refused without its confirmation, and applied with it', async () => {

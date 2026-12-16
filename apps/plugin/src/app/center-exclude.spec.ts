@@ -6,7 +6,9 @@ import { EDITS_FILE } from '../publishing/edits.ts'
 import type { Device } from '../publishing/ports.ts'
 import { rowsOf, toggleRow } from '../publishing/center.ts'
 import { ignoredByProperties } from '../publishing/guards.ts'
+import type { PublicationQueue } from '../publishing/queue.ts'
 import { EXCLUSION_NOT_CHECKED, EXCLUSION_NOT_DONE, exclusionTitle } from './center.ts'
+import { queueAfterExclusion } from './lists-after-run.ts'
 import { git, NOTE, PLAN, RAIN, renameNote, SECOND, setUp } from './center-test-setup.ts'
 
 // Never publish a single note or canvas (issue 225): the menus and the rows of the center set or
@@ -427,6 +429,85 @@ describe('the exclusion of notes in the center, more (issue 225)', () => {
         expect(ignoredByProperties({ publish_ignore: 'false' })).toBe(false)
         expect(ignoredByProperties({ title: 'A' })).toBe(false)
         expect(ignoredByProperties(undefined)).toBe(false)
+    })
+})
+
+describe('the rows after an exclusion from the menus (issue 270)', () => {
+    const queueOf = (lists: Partial<PublicationQueue>): PublicationQueue => {
+        const queue = {
+            behind: 2,
+            changed: [],
+            missing: [],
+            movedEdited: [],
+            olderThanPublished: [],
+            new: [],
+            pairings: [],
+            proposals: [],
+            renamed: [],
+            technicalUpdates: [],
+            tooLarge: [],
+            toRemove: [],
+            unchanged: [],
+            unpublished: [],
+            unpublishedUnderGuard: [],
+            ...lists
+        }
+        return { ...queue, counts: { changed: 0, new: 0, toRemove: 0, unchanged: 0 } }
+    }
+    const ignore = (path: string) => ({ path, action: 'ignore' as const, publishedText: false })
+
+    test('the target of a pending move leaves the moves: its entry waits in the removals', () => {
+        const queue = queueOf({
+            changed: ['B.md'],
+            renamed: [
+                { from: 'A.md', to: 'B.md' },
+                { from: 'C.md', to: 'D.md' }
+            ],
+            unchanged: ['D.md']
+        })
+
+        const next = queueAfterExclusion(queue, [ignore('B.md')])
+
+        expect(next.renamed).toEqual([{ from: 'C.md', to: 'D.md' }])
+        expect(next.toRemove).toEqual(['A.md'])
+        expect(next.changed).toEqual([])
+        expect(next.counts).toEqual({ changed: 0, new: 0, toRemove: 1, unchanged: 1 })
+        expect(next.behind).toBe(2)
+    })
+
+    test('a candidate of a pairing leaves the pairing, and comes back with no pairing when published again', () => {
+        const queue = queueOf({
+            new: ['B.md', 'E.md'],
+            missing: ['A.md'],
+            toRemove: ['A.md'],
+            pairings: [
+                { from: 'A.md', to: 'B.md' },
+                { from: 'F.md', to: 'E.md' }
+            ]
+        })
+
+        const next = queueAfterExclusion(queue, [ignore('B.md')])
+        expect(next.pairings).toEqual([{ from: 'F.md', to: 'E.md' }])
+        expect(next.new).toEqual(['E.md'])
+        expect(next.toRemove).toEqual(['A.md'])
+        expect(next.missing).toEqual(['A.md'])
+
+        const again = queueAfterExclusion(next, [
+            { path: 'B.md', action: 'unignore', publishedText: false }
+        ])
+        // The next check pairs it again: the lists show it as a candidate meanwhile.
+        expect(again.new).toEqual(['B.md', 'E.md'])
+        expect(again.pairings).toEqual([{ from: 'F.md', to: 'E.md' }])
+        expect(again.toRemove).toEqual(['A.md'])
+    })
+
+    test('a path that is only in the removals or missing keeps its row', () => {
+        const queue = queueOf({ toRemove: ['A.md', 'G.md'], missing: ['G.md'] })
+
+        const next = queueAfterExclusion(queue, [ignore('A.md'), ignore('G.md')])
+
+        expect(next.toRemove).toEqual(['A.md', 'G.md'])
+        expect(next.missing).toEqual(['G.md'])
     })
 })
 

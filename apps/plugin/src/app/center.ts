@@ -5595,6 +5595,8 @@ export class PublicationCenter {
                 }
                 const canvases = review.paths.filter((one) => isCanvasFile(one))
                 if (canvases.length > 0) {
+                    // The commit changes the copy: a takedown checks it again first.
+                    this.#fresh = false
                     const run = {
                         time: canonicalTime(this.host.now()),
                         device: this.host.deviceName,

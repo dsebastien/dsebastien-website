@@ -187,6 +187,16 @@ export function queueAfterRefresh(
     return withLists(queue, lists, { behind: queue.behind })
 }
 
+/** The lists that hold a note of the vault by its own text: an exclusion takes it out of them. */
+const ROWS_OF_A_NOTE = [
+    'changed',
+    'movedEdited',
+    'olderThanPublished',
+    'new',
+    'technicalUpdates',
+    'unchanged'
+] as const
+
 /** One path of an exclusion from the menus of the center (issue 270). */
 // A type alias: the lists are data.
 export type ExclusionChange = {
@@ -199,9 +209,11 @@ export type ExclusionChange = {
 /**
  * The queue after an exclusion from the menus (issue 270, R174), with no
  * check: the rows of its paths only, as the next check lists them. An
- * `ignore` takes the note out of its list; a published one waits in the
- * removals of the next publication (rule 4), an unpublished entry under the
- * guard too (R64). An `unignore` puts a note that is not published back with
+ * `ignore` takes the note out of its list, its pairing and the moves of the
+ * journals to its path; a published one waits in the removals of the next
+ * publication (rule 4), at the old path of a pending move, and an
+ * unpublished entry under the guard too (R64). A row that is only in the
+ * removals stays. An `unignore` puts a note that is not published back with
  * the candidates, and a published one back with the changed or the unchanged
  * notes; a canvas whose text changed keeps its update held (rule 12 of the
  * edits of the guards).
@@ -212,17 +224,23 @@ export function queueAfterExclusion(
 ): PublicationQueue {
     const lists = setsOf(queue)
     const gone = new Set<string>()
+    let { renamed } = queue
     for (const { path, action, publishedText } of changes) {
         if (action === 'ignore') {
             const published = lists.changed.has(path) || lists.unchanged.has(path)
-            const unpublished = lists.unpublished.has(path)
-            forget(lists, path)
-            gone.add(path)
-            if (published) {
-                lists.toRemove.add(path)
+            // The rows of the vault note leave; a row of the removals stays.
+            for (const name of ROWS_OF_A_NOTE) {
+                lists[name].delete(path)
             }
-            if (unpublished) {
-                lists.unpublished.add(path)
+            gone.add(path)
+            // A move to this path waits no more: its entry leaves at its old path.
+            const move = renamed.find(({ to }) => to === path)
+            renamed = renamed.filter(({ from, to }) => from !== path && to !== path)
+            if (published) {
+                lists.toRemove.add(move?.from ?? path)
+                lists.missing.delete(move?.from ?? path)
+            }
+            if (lists.unpublished.has(path)) {
                 lists.unpublishedUnderGuard.add(path)
             }
             continue
@@ -245,6 +263,7 @@ export function queueAfterExclusion(
     }
     return withLists(queue, lists, {
         behind: queue.behind,
+        renamed,
         pairings: queue.pairings.filter(({ to }) => !gone.has(to)),
         tooLarge: queue.tooLarge.filter(({ path }) => !gone.has(path))
     })
