@@ -378,9 +378,10 @@ describe('the choices on the fixture vault', () => {
 })
 
 describe('the ticks of the shown rows', () => {
-    test('never tick a note that is missing from this vault, and untick it (PUB-95, R132)', () => {
+    test('tick and untick a note that is missing from this vault, in To remove (R169)', () => {
+        expect(selectionOf(QUEUE, NO_CHOICES).remove).toEqual([])
         const ticked = setTicks(QUEUE, NO_CHOICES, ['Garden/Gone.md'], true)
-        expect(selectionOf(QUEUE, ticked).remove).toEqual([])
+        expect(selectionOf(QUEUE, ticked).remove).toEqual(['Garden/Gone.md'])
         const one = toggleRow(QUEUE, NO_CHOICES, 'Garden/Gone.md')
         expect(selectionOf(QUEUE, one).remove).toEqual(['Garden/Gone.md'])
         // To untick is always safe: nothing stays selected but a locked row.
@@ -572,7 +573,7 @@ describe('the note beside the ticks of the shown rows (issue 154, R132)', () => 
         const rows = rowsOf(QUEUE, NO_CHOICES)
         expect(bulkText(bulkScope(rows.new, rows.new))).toBeUndefined()
         expect(bulkText(bulkScope(rows.toRemove, rows.toRemove))).toBe(
-            'Select shown leaves 1 note that needs a tick of its own. Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
+            'Unselect shown leaves 2 notes that are locked (a forced removal or a pairing).'
         )
         const gone = rowsOf(QUEUE, toggleRow(QUEUE, NO_CHOICES, 'Garden/Gone.md')).toRemove
         expect(bulkText(bulkScope(gone, gone))).toBe(

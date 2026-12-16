@@ -609,10 +609,10 @@ export function toggleRow(queue: QueueLists, choices: Choices, path: string): Ch
  * included, and holds the technical updates (their one line, PUB-24) when one
  * of them is shown; "select shown" ticks that line only when every technical update of
  * the list is shown, so it never selects a note that a filter hides. "Select
- * shown" never ticks a note that is missing from this vault (PUB-95), a moved
- * note whose text is not the published text (R67) or a note that is older
- * than the published version (R108): each one is a choice of its own. A
- * locked row never changes.
+ * shown" never ticks a moved note whose text is not the published text (R67)
+ * or a note that is older than the published version (R108): each one is a
+ * choice of its own. In "To remove", the list of the removals, it ticks a
+ * note that is missing from this vault (R169). A locked row never changes.
  */
 export function setTicks(
     queue: QueueLists,
@@ -644,8 +644,10 @@ export function setTicks(
         } else if (found.group === 'movedEdited' && !ticked) {
             // To untick is always safe.
             include.delete(path)
-        } else if (found.group === 'missing' && !ticked) {
-            unpublish.delete(path)
+        } else if (found.group === 'missing') {
+            // In To remove, the list of removals, a tick is the choice of the author (R169).
+            if (ticked) unpublish.add(path)
+            else unpublish.delete(path)
         }
     }
     const shown = new Set(paths)
@@ -665,7 +667,7 @@ export function setTicks(
 
 /** The shown rows that one of the two select buttons leaves, by reason. */
 export interface BulkLeft {
-    /** The rows that need a tick of their own: a moved note whose text changed, a note missing from this vault, a note older than the published version. */
+    /** The rows that need a tick of their own: a moved note whose text changed, a note older than the published version. */
     readonly own: number
     /** The technical updates: "select shown" leaves them when the filter hides one (R132). */
     readonly technical: number
@@ -683,8 +685,12 @@ export interface BulkScope {
     readonly technicalHidden: number
 }
 
+/**
+ * A row that a tick of its own only can change (R67, R108). A note missing
+ * from this vault shows in To remove only, where a bulk tick takes it (R169).
+ */
 function needsOwnTick(one: Row): boolean {
-    return one.group === 'movedEdited' || one.group === 'missing' || one.group === 'older'
+    return one.group === 'movedEdited' || one.group === 'older'
 }
 
 /**

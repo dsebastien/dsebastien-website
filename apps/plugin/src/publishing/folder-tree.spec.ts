@@ -197,7 +197,14 @@ describe('the tick of a folder (issue 235, R132)', () => {
             ])
         ).toBe(false)
         // Nothing ticked and nothing that a tick can change: a tick, so the line says why.
-        expect(folderTickOf([rowOf('F/a.md', 'missing')])).toBe(true)
+        expect(folderTickOf([rowOf('F/a.md', 'older')])).toBe(true)
+        // In To remove, a tick changes a note missing from this vault (R169).
+        expect(
+            folderTickOf([
+                rowOf('F/a.md', 'forced', { ticked: true, locked: true }),
+                rowOf('F/b.md', 'missing')
+            ])
+        ).toBe(true)
     })
 
     test('a tick leaves the notes that need a tick of their own, the technical updates and the locked rows', () => {
@@ -207,7 +214,9 @@ describe('the tick of a folder (issue 235, R132)', () => {
             rowOf('F/c.md', 'older'),
             rowOf('F/d.md', 'technical', { ticked: false, locked: true }),
             rowOf('F/e.md', 'changed', { locked: true, problem: 'The properties cannot be read.' }),
-            rowOf('F/f.md', 'forced', { ticked: true, locked: true })
+            rowOf('F/f.md', 'forced', { ticked: true, locked: true }),
+            // In To remove, a tick takes a note missing from this vault (R169).
+            rowOf('F/g.md', 'missing')
         ]
         expect(folderTickLeft(rows, true)).toEqual({ own: 2, technical: 1, locked: 1 })
         expect(folderTickLeft(rows, false)).toEqual({ own: 0, technical: 0, locked: 1 })

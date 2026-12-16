@@ -224,9 +224,12 @@ export function rowsOfFolder(tree: FolderTree, path: string): Row[] {
     return rows
 }
 
-/** A row that a tick of its own only can change (R67, PUB-95, R108). */
+/**
+ * A row that a tick of its own only can change (R67, R108). The tick of a
+ * folder in To remove takes a note missing from this vault (R169).
+ */
 function needsOwnTick(row: Row): boolean {
-    return row.group === 'movedEdited' || row.group === 'missing' || row.group === 'older'
+    return row.group === 'movedEdited' || row.group === 'older'
 }
 
 /** A row whose box a tick of a folder ticks: no lock, no technical update, no tick of its own. */
@@ -247,7 +250,7 @@ export function folderTickOf(rows: readonly Row[]): boolean {
 
 /** The rows of a folder that its tick or untick leaves, by reason (R132). */
 export interface FolderTickLeft {
-    /** The notes that need a tick of their own: a moved note whose text changed, a note missing from this vault, a note older than the published version. */
+    /** The notes that need a tick of their own: a moved note whose text changed, a note older than the published version. */
     readonly own: number
     /** The technical updates: they follow their one line (PUB-24). */
     readonly technical: number

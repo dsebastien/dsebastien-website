@@ -1404,6 +1404,27 @@ describe('the tree of folders of the lists (issue 235)', () => {
         )
     })
 
+    test('in To remove, the tick of a folder and Select shown tick the notes missing from this vault (issue 267)', async () => {
+        const gone = ['Attic/Gone.md', 'Attic/Lost.md', 'Cellar/Away.md']
+        const { center } = await openView({ queue: queueOf({ toRemove: gone, missing: gone }) })
+        listTab('To remove').click()
+        // Nothing is ticked before the author acts (rule 19).
+        expect(center.state.choices.unpublish).toEqual([])
+        folderRow('Attic').querySelector<HTMLElement>('input')?.click()
+        await nextFrame()
+        expect([...center.state.choices.unpublish].sort()).toEqual([
+            'Attic/Gone.md',
+            'Attic/Lost.md'
+        ])
+        expect(one('.vault-publish-summary').textContent).not.toContain('tick of')
+        Array.from(document.querySelectorAll<HTMLElement>('.vault-publish-summary button'))
+            .find((button) => button.textContent === 'Select shown')
+            ?.click()
+        await nextFrame()
+        expect([...center.state.choices.unpublish].sort()).toEqual([...gone].sort())
+        expect(one('.vault-publish-summary').textContent).not.toContain('tick of')
+    })
+
     test('the menu of a folder of published notes removes the whole folder, after a confirmation; nothing leaves before Publish', async () => {
         const { center } = await openView({ queue: TREE_QUEUE })
         listTab('Unchanged').click()
