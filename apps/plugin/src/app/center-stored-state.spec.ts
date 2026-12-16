@@ -767,9 +767,10 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
 
     /** A center with SECOND published, and its file record in the index once the check after the run aged. */
     async function withSecondPublished(
-        stores: TestStores
+        stores: TestStores,
+        more: Partial<CenterHost> = {}
     ): Promise<Setup & Seen & { readonly clear: () => void }> {
-        const setup = await counted(stores)
+        const setup = await counted(stores, more)
         await setup.center.check()
         setup.center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
         await setup.center.publish()
@@ -1013,28 +1014,41 @@ describe('the index of facts in the publication center (issue 232, item 4b)', ()
         expect(beforePush.reads).toEqual([NOTE])
     }, 60_000)
 
-    test('a note that gets the ignore property with no event stays on the site at the click, and leaves at the publication after the next check (rule 4, decision of 2026-12-11)', async () => {
+    test('a published note that gets the ignore property with no event leaves the site at the click: the click reads again the published notes that changed on disk (rule 4, issue 246)', async () => {
         await using stores = await makeMemoryStores()
-        const { vault, copy, center } = await withSecondPublished(stores)
-        // Obsidian drops the event of the edit.
+        // The notes whose size or time in Obsidian differs from the disk (issue 260).
+        const missed: string[] = []
+        const reread: string[] = []
+        const { vault, copy, center, beforePush, clear } = await withSecondPublished(stores, {
+            missedChanges: {
+                list: () => Promise.resolve([...missed]),
+                reread: (path) => {
+                    reread.push(path)
+                    return Promise.resolve()
+                }
+            }
+        })
+        // Obsidian drops the event of the edit: what it holds differs from the disk.
         await writeFile(join(vault, SECOND), await withIgnore(vault, SECOND))
+        // A candidate whose size or time differs is not read again at the click.
+        missed.push(NEW_BED, SECOND)
+        const lines = center.state.log.length
         center.choose((queue, choices) => toggleRow(queue, choices, RAIN))
+        clear()
 
         await center.publish()
 
-        const first = center.state.report
-        expect(first?.kind === 'publication' ? first.report.forcedRemoved : []).toEqual([])
-        expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(true)
-
-        // The next check reads the note (with a deploy, the quiet check when
-        // it ended, issue 232, S4): the next publication removes it.
-        await center.check()
-        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
-        await center.publish()
-
-        const second = center.state.report
-        expect(second?.kind === 'publication' ? second.report.forcedRemoved : []).toEqual([SECOND])
+        const { report } = center.state
+        expect(center.state.error).toBeUndefined()
+        expect(report?.kind === 'publication' ? report.report.forcedRemoved : []).toEqual([SECOND])
         expect(await Bun.file(join(copy, 'notes', SECOND)).exists()).toBe(false)
+        // Only the published note that differs is read again, once, before the plan.
+        expect(reread).toEqual([SECOND])
+        expect([...new Set(beforePush.reads)].sort()).toEqual([RAIN, SECOND].sort())
+        // Nothing in the center about it (rule 23).
+        expect(center.state.log.slice(lines).map((line) => line.text)).not.toContainEqual(
+            expect.stringMatching(/no event/u)
+        )
     }, 120_000)
 
     test('a record that is not the note any more reads that note only, and the plan follows its bytes', async () => {

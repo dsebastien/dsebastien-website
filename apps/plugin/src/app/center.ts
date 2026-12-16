@@ -266,8 +266,9 @@ export interface CenterHost {
      * The Markdown files of the vault whose change on disk Obsidian missed
      * (issue 260): the size or the time that Obsidian holds differs from the
      * disk. `reread` makes Obsidian read one again, as its file watcher does.
-     * A check reads them again before it asks the note types. Without it,
-     * nothing is read again.
+     * A check reads them again before it asks the note types, and a click on
+     * Publish the published notes among them before its plan (issue 246).
+     * Without it, nothing is read again.
      */
     readonly missedChanges?: {
         list(): Promise<readonly string[]>
@@ -365,24 +366,28 @@ function durationText(ms: number): string {
  * center (rule 23): a console line gives the count. A list or a re-read that
  * fails leaves the check as before. A stop of the quiet check, before the
  * list or between two notes, stops it: the action of the author goes first.
+ * With `keep`, only the notes that it keeps are read again: a click on
+ * Publish keeps the published notes (issue 246). It gives the notes that it
+ * tried to read again.
  */
 export async function rereadMissed(
     missed: CenterHost['missedChanges'],
-    stop: Pick<CheckStop, 'check'> | undefined
-): Promise<void> {
+    stop: Pick<CheckStop, 'check'> | undefined,
+    keep: (path: string) => boolean = () => true
+): Promise<readonly string[]> {
     stop?.check()
     if (missed === undefined) {
-        return
+        return []
     }
     const what = 'that changed on disk with no event'
     let paths: readonly string[]
     try {
-        paths = await missed.list()
+        paths = (await missed.list()).filter(keep)
     } catch (error) {
         console.warn(
             `Vault Publish: the notes ${what} of Obsidian could not be listed: ${messageOf(error)}`
         )
-        return
+        return []
     }
     let read = 0
     const failures: string[] = []
@@ -405,6 +410,7 @@ export async function rereadMissed(
             `Vault Publish: Obsidian could not read again ${notes(failures.length)}: ${failures[0] ?? ''}`
         )
     }
+    return paths
 }
 
 /** The wait before the background retry of a check that found the note types not ready (issue 219). */
@@ -5863,6 +5869,14 @@ export class PublicationCenter {
         if (index === undefined) {
             return undefined
         }
+        // A published note whose change on disk Obsidian missed (issue 246):
+        // Obsidian reads it again, and the click takes its guards from its
+        // text, so a dropped event never hides a guard (rule 4).
+        const lists = this.#state.queue
+        const published = new Set([...(lists?.changed ?? []), ...(lists?.unchanged ?? [])])
+        const missed = await rereadMissed(this.host.missedChanges, undefined, (path) =>
+            published.has(path)
+        )
         await this.#indexEvents
         const { queue, edits, guardedEntries, openHashes } = this.#state
         const fresh =
@@ -5876,7 +5890,7 @@ export class PublicationCenter {
                       openHashes ?? new Map(),
                       moved.keys()
                   )
-        return index.click(this.#device(), this.host.files, fresh)
+        return index.click(this.#device(), this.host.files, [...fresh, ...missed])
     }
 
     /**

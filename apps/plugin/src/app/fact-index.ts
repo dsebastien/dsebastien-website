@@ -34,9 +34,10 @@ import { sameList } from '../publishing/tool.ts'
 // rename, a delete). The device keeps it with the copy of the content store
 // (`.git/vault-publish/check-index.json`), never in the vault. It is outside
 // the parity rule, as the stored state of a check: the click on Publish reads
-// only the ticked notes (R140), and takes the facts of every other note from
-// it (decision of the author of 2026-12-11: an event that Obsidian drops
-// delays a guard until the next check, business rule 4).
+// the ticked notes (R140), and takes the facts of every other note from it
+// (decision of the author of 2026-12-11), but for a published note whose
+// size or time in Obsidian differs from the disk, which it reads too: an
+// event that Obsidian drops never hides a guard (issue 246, business rule 4).
 
 /** The form of the file of the index. Another form, or another build of the plugin, is dropped. */
 const INDEX_FORM = 3
@@ -560,8 +561,9 @@ export class FactIndex {
 
     /**
      * What a click on Publish takes from the index (issue 232, item 4b). The
-     * notes of `fresh` (the ticked notes) are always read: their facts come
-     * from their text at the click (R140), never from the index. Every other
+     * notes of `fresh` (the ticked notes, and the published notes whose change
+     * Obsidian missed, issue 246) are always read: their facts come from their
+     * text at the click (R140), never from the index. Every other
      * note with facts in the index is taken from it, with no stat (decision
      * of the author of 2026-12-11): the events of Obsidian keep it. A canvas
      * is read only when it is ticked, or when the file tree says that it
