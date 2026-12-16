@@ -462,7 +462,7 @@ export async function mountFolderTree(
         )
     }
     reveal?.addEventListener('click', revealHere)
-    if (reveal) reveal.disabled = false
+    reveal?.removeAttribute('disabled')
 
     show(top, false)
     openHere()
