@@ -700,6 +700,123 @@ async function writeConfiguration(copy: string, text: string): Promise<void> {
     await git(copy, 'push', '--quiet', 'origin', 'HEAD:main')
 }
 
+// R176: the edits of the excluded note types. Both implementations add a
+// name at the end, refuse the same ones, make an untype a proposal, keep the
+// other keys through the edit, and write the same events and the same
+// configuration.json and edits.json.
+describe.concurrent('parity of the edits of the excluded note types (R176)', () => {
+    const TYPE_EDITS: readonly {
+        action: EditAction
+        path: string
+        time: string
+        refused?: string
+    }[] = [
+        { action: 'type', path: 'permanent-notes', time: '2031-04-02T08:00:00Z' },
+        { action: 'type', path: 'movies', time: '2031-04-02T08:01:00Z' },
+        {
+            action: 'type',
+            path: 'movies',
+            time: '2031-04-02T08:02:00Z',
+            refused: 'is already in the excluded note types'
+        },
+        {
+            action: 'type',
+            path: 'Permanent notes',
+            time: '2031-04-02T08:03:00Z',
+            refused: 'is not a note type name'
+        },
+        {
+            action: 'untype',
+            path: 'books',
+            time: '2031-04-02T08:04:00Z',
+            refused: 'is not an entry of the excluded note types'
+        },
+        { action: 'untype', path: 'movies', time: '2031-04-02T08:05:00Z' },
+        {
+            action: 'untype',
+            path: 'movies',
+            time: '2031-04-02T08:06:00Z',
+            refused: 'there is already an open proposal to untype'
+        }
+    ]
+
+    test('both write the same events, files, queue, plan and guards', async () => {
+        const outcome = async (toolOf: (vault: string, copy: string) => Tool): Promise<Outcome> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = toolOf(vault, copy)
+            await tool.publish([PUBLISHED, WRITING], '2031-04-01T08:00:00Z')
+            await writeConfiguration(
+                copy,
+                `{"noindexFolders": ["40 Writing"], "denyList": ["80 Templates", "90 Locked Shed"]}`
+            )
+            const events: string[] = []
+            for (const { action, path, time, refused } of TYPE_EDITS) {
+                events.push(await tool.edit(action, path, time, refused))
+            }
+            const text = (path: string): Promise<string> => readFile(path, 'utf8')
+            return {
+                events,
+                guards: await tool.guards(),
+                status: await tool.status(),
+                plan: await tool.plan(),
+                files: {
+                    'configuration.json': await text(join(copy, 'configuration.json')),
+                    'edits.json': await text(join(copy, 'edits.json'))
+                }
+            }
+        }
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
+
+        expect(fromRust).toEqual(fromTypeScript)
+        const states = fromTypeScript.events.map((event) =>
+            event.startsWith('refused: ')
+                ? event
+                : (JSON.parse(event) as { edit: { state: string } }).edit.state
+        )
+        expect(states).toEqual([
+            'applied',
+            'applied',
+            'refused: is already in the excluded note types',
+            'refused: is not a note type name',
+            'refused: is not an entry of the excluded note types',
+            'proposed',
+            'refused: there is already an open proposal to untype'
+        ])
+        // An untype is a proposal: the file keeps both types.
+        expect(fromTypeScript.files['configuration.json']).toBe(
+            toCanonicalJson({
+                denyList: ['80 Templates', '90 Locked Shed'],
+                excludedNoteTypes: ['permanent-notes', 'movies'],
+                noindexFolders: ['40 Writing']
+            })
+        )
+        // The two published notes have the types of the fixture vault (maps of
+        // content): none is excluded, so nothing is taken away. Their links
+        // to the notes of the excluded types lose their targets, so both are
+        // technical updates (rule 2 of the queue).
+        const planned = JSON.parse(fromTypeScript.plan) as {
+            edits: { action: string; path: string }[]
+            forcedRemove: unknown[]
+            update: unknown[]
+        }
+        expect(planned.edits.map((one) => `${one.action} ${one.path}`)).toEqual([
+            'type permanent-notes',
+            'type movies',
+            'untype movies'
+        ])
+        expect(planned.forcedRemove).toEqual([])
+        expect(planned.update).toEqual([PUBLISHED, WRITING])
+        expect(JSON.parse(fromTypeScript.guards)).toMatchObject({
+            excludedNoteTypes: ['permanent-notes', 'movies']
+        })
+    }, 300_000)
+})
+
 // R103: the list `noindexFolders` is for the site build. Both implementations
 // accept it, keep it when they write the configuration, and refuse a wrong
 // list with the same message.

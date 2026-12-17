@@ -164,7 +164,7 @@
         {
             "name": "guards",
             "title": "Read the guards",
-            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the new paths of the folders of the deny list that a rename journal moved, which every run denies and the next publication puts on the deny list (deniedAfterMoves, only when there is one), the ignored paths of canvases (ignoredPaths), the name patterns (namePatterns), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
+            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the new paths of the folders of the deny list that a rename journal moved, which every run denies and the next publication puts on the deny list (deniedAfterMoves, only when there is one), the ignored paths of canvases (ignoredPaths), the name patterns (namePatterns), the excluded note types (excludedNoteTypes), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -405,6 +405,50 @@
                     "path": {
                         "type": "string",
                         "description": "The name pattern, exactly as the name patterns hold it."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "type",
+            "title": "Never publish a note type",
+            "description": "Adds a note type at the end of the excluded note types of the content store (excludedNoteTypes of configuration.json), as the type command of the command line program does: a note of that type is never published, as a note in a folder of the deny list is. The type of a note is the type that the Obsidian Starter Kit gives it now, so a note that changes its type comes under the guard, or leaves it, at the next check. It applies at once only when the next publication would take no manifest entry away (the published and unpublished notes of that type, as the Starter Kit gives it now). Else it is stored as a proposal, with the entries that would leave the content store (removes), and only the author can confirm it, in Obsidian. A type that the Starter Kit does not know guards nothing, and the tool does not refuse it. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied or proposed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The canonical name of the note type, as the Starter Kit writes it: for example permanent-notes."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "untype",
+            "title": "Publish a note type again",
+            "description": "Proposes to remove a note type from the excluded note types, as the untype command of the command line program does. It never applies at once: it is stored as a proposal, logged in the content store and pushed, and only the author can confirm it, in Obsidian. It gives the event (edit), whose state is proposed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The canonical name of the note type, exactly as the excluded note types name it."
                     }
                 },
                 "required": ["path"],

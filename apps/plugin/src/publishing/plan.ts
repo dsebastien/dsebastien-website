@@ -82,7 +82,8 @@ export type NormalSelection = {
 /**
  * Why a path of a selection cannot become a plan, for a face that leaves the
  * path out by itself (issue 223): a guard (`denyList`, `ignoreProperty`,
- * `ignoredPath`), a published note that a guard takes away (`underGuard`), a
+ * `ignoredPath`), a note of a note type that is never published (`noteType`,
+ * R176), a published note that a guard takes away (`underGuard`), a
  * path that is no note of the vault (`notInVault`), a name of a file that the
  * site or Obsidian cannot take, whose message says what to do (`name`), or
  * another reason.
@@ -92,6 +93,7 @@ export type SelectionRefusal =
     | 'namePattern'
     | 'ignoreProperty'
     | 'ignoredPath'
+    | 'noteType'
     | 'underGuard'
     | 'notInVault'
     | 'name'
@@ -197,6 +199,9 @@ function reasonOutOfQueue(path: string, scan: Scan): [string, SelectionRefusal] 
     }
     if (guard !== undefined) {
         return ['is in a folder of the deny list', 'denyList']
+    }
+    if (scan.excludedByType.has(path)) {
+        return ['is of a note type that is never published', 'noteType']
     }
     if (scan.ignored.has(path)) {
         // A canvas has no properties: its guard is the list of ignored paths (R129).

@@ -543,6 +543,8 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     raise: 'editing',
     pattern: 'editing',
     unpattern: 'editing',
+    type: 'editing',
+    untype: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
 }
@@ -750,13 +752,14 @@ function plainFailure(error: unknown, sentence: string, what: string): unknown {
     return new Error(sentence, { cause: error })
 }
 
-/** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164), the home topics (R153) and the name patterns (R175). */
+/** The settings of the content store that the view shows (R114), with the ignored paths of the canvases (issue 164), the home topics (R153) the name patterns (R175) and the excluded note types (R176). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
     readonly ignoredPaths: readonly string[]
     readonly homeTopics: readonly string[]
     readonly namePatterns: readonly string[]
+    readonly excludedNoteTypes: readonly string[]
 }
 
 /**
@@ -1399,6 +1402,8 @@ function refusalText(path: string, error: SelectionError): string {
             return `"${path}" was not published: it now has the property ${IGNORE_PROPERTY}.`
         case 'ignoredPath':
             return `"${path}" was not published: it is now on the list of files that are never published.`
+        case 'noteType':
+            return `"${path}" was not published: its note type is now never published.`
         case 'underGuard':
             return underGuardText(path)
         case 'notInVault':
@@ -4346,10 +4351,23 @@ export class PublicationCenter {
      */
     async #readSettings(device: Device): Promise<void> {
         try {
-            const { denyList, noindexFolders, ignoredPaths, homeTopics, namePatterns } =
-                await guards(device)
+            const {
+                denyList,
+                noindexFolders,
+                ignoredPaths,
+                homeTopics,
+                namePatterns,
+                excludedNoteTypes
+            } = await guards(device)
             this.#set({
-                settings: { denyList, noindexFolders, ignoredPaths, homeTopics, namePatterns }
+                settings: {
+                    denyList,
+                    noindexFolders,
+                    ignoredPaths,
+                    homeTopics,
+                    namePatterns,
+                    excludedNoteTypes
+                }
             })
         } catch {
             // The error of the check names the cause.
@@ -5205,7 +5223,9 @@ export class PublicationCenter {
             case 'untopic':
             case 'raise':
             case 'pattern':
-            case 'unpattern': {
+            case 'unpattern':
+            case 'type':
+            case 'untype': {
                 this.#log(`Agent edit started: ${call.tool} "${call.path}"`)
                 this.#fresh = false
                 const event = await edit(device, { action: call.tool, path: call.path }, run)

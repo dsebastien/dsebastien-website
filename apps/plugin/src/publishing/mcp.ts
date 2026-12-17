@@ -40,6 +40,8 @@ export const TOOL_NAMES = [
     'raise',
     'pattern',
     'unpattern',
+    'type',
+    'untype',
     'unlock',
     'confirm_store_state',
     'deploy'
@@ -203,6 +205,8 @@ const ARGUMENTS: Record<ToolName, readonly string[]> = {
     raise: ['path'],
     pattern: ['path'],
     unpattern: ['path'],
+    type: ['path'],
+    untype: ['path'],
     unlock: [],
     confirm_store_state: ['head'],
     deploy: ['last', 'takedown']
@@ -270,6 +274,9 @@ function pathTextOf(tool: EditAction): string {
         case 'untopic':
         case 'raise':
             return 'the tag, without "#"'
+        case 'type':
+        case 'untype':
+            return 'the canonical name of the note type'
         case 'deny':
         case 'allow':
         case 'noindex':
@@ -336,7 +343,9 @@ export function toolCallOf(name: string, args: unknown): ToolCall {
         case 'untopic':
         case 'raise':
         case 'pattern':
-        case 'unpattern': {
+        case 'unpattern':
+        case 'type':
+        case 'untype': {
             const path = given['path']
             if (typeof path !== 'string') {
                 throw new ArgumentError(`${name} needs the argument "path": ${pathTextOf(name)}`)
@@ -407,6 +416,8 @@ function pathsOfCall(call: ToolCall): readonly string[] {
         case 'raise':
         case 'pattern':
         case 'unpattern':
+        case 'type':
+        case 'untype':
             return [call.path]
         default:
             return []

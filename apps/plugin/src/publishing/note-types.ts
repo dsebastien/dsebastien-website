@@ -37,6 +37,11 @@ export const REFUSED = 'the Obsidian Starter Kit gave an answer that the tool ca
 /** A canonical name of a note type: a small letter, then small letters, digits, `-` and `_`, 64 characters at most. */
 const CANONICAL_NAME = /^[a-z][a-z0-9_-]{0,63}$/
 
+/** True when the text is a canonical name of a note type. */
+export function isCanonicalName(name: string): boolean {
+    return CANONICAL_NAME.test(name)
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

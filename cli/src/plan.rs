@@ -203,6 +203,9 @@ fn reason_out_of_queue(path: &str, scan: &Scan) -> String {
         Some(_) => return "has a name that a name pattern of the configuration matches".to_owned(),
         None => {}
     }
+    if scan.excluded_by_type.contains(path) {
+        return "is of a note type that is never published".to_owned();
+    }
     if scan.ignored.contains(path) {
         // A canvas has no properties: its guard is the list of ignored paths
         // (R129).

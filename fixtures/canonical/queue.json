@@ -5508,6 +5508,527 @@
             ]
         },
         {
+            "name": "the note types that the configuration excludes (R176)",
+            "denyList": ["Locked"],
+            "noteTypes": {
+                "noteTypes": [
+                    {
+                        "name": "herbs",
+                        "displayName": "Herbs",
+                        "prefix": "",
+                        "suffix": "",
+                        "prefixOptional": false,
+                        "suffixOptional": false
+                    },
+                    {
+                        "name": "recipes",
+                        "displayName": "Recipes",
+                        "prefix": "",
+                        "suffix": " (Recipe)",
+                        "prefixOptional": false,
+                        "suffixOptional": true
+                    }
+                ],
+                "notes": {
+                    "Basil.md": "herbs",
+                    "Sage.md": "herbs",
+                    "Tomato (Recipe).md": "recipes",
+                    "Mint (Recipe).md": "recipes"
+                }
+            },
+            "vault": {
+                "Basil.md": "Basil\n",
+                "Sage.md": "Sage\n",
+                "Tomato (Recipe).md": "Tomato\n",
+                "Mint (Recipe).md": "Mint\n",
+                "Welcome.md": "Welcome\n",
+                "Folder/Ignored.md": "---\npublish_ignore: true\n---\nNever\n",
+                "Locked/Secret.md": "A note in a folder of the deny list\n"
+            },
+            "steps": [
+                {
+                    "do": "status",
+                    "why": "with no excluded type, every note is a candidate",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 5,
+                            "toRemove": 0,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": [
+                            "Basil.md",
+                            "Mint (Recipe).md",
+                            "Sage.md",
+                            "Tomato (Recipe).md",
+                            "Welcome.md"
+                        ],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "asked",
+                    "why": "with no excluded type, only the published notes are asked for: here none",
+                    "questions": [[]]
+                },
+                {
+                    "do": "publish",
+                    "why": "the first publication of three notes",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Basil.md", "Tomato (Recipe).md", "Welcome.md"],
+                        "remove": []
+                    },
+                    "time": "2031-06-01T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Basil.md", "Tomato (Recipe).md", "Welcome.md"],
+                        "published": ["Basil.md", "Tomato (Recipe).md", "Welcome.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "asked",
+                    "why": "not checked here"
+                },
+                {
+                    "do": "status",
+                    "why": "with no excluded type, the published notes are asked for only",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 2,
+                            "toRemove": 0,
+                            "unchanged": 3
+                        },
+                        "missing": [],
+                        "new": ["Mint (Recipe).md", "Sage.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Basil.md", "Tomato (Recipe).md", "Welcome.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "asked",
+                    "why": "one question, with the three published notes",
+                    "questions": [["Basil.md", "Tomato (Recipe).md", "Welcome.md"]]
+                },
+                {
+                    "do": "store",
+                    "why": "the author excludes a type that has a published note, and a type that the Starter Kit does not know",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"excludedNoteTypes\": [\n    \"herbs\",\n    \"vanished\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the new note of the excluded type is no candidate, the published one waits for its removal, a note with no type and a note of another type stay as they are, and the type that the Starter Kit does not know stops nothing",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 1,
+                            "unchanged": 2
+                        },
+                        "missing": [],
+                        "new": ["Mint (Recipe).md"],
+                        "technicalUpdates": [],
+                        "toRemove": ["Basil.md"],
+                        "unchanged": ["Tomato (Recipe).md", "Welcome.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "asked",
+                    "why": "one question for every note that no guard excludes, published or new, in the order of the canonical form",
+                    "questions": [
+                        [
+                            "Basil.md",
+                            "Mint (Recipe).md",
+                            "Sage.md",
+                            "Tomato (Recipe).md",
+                            "Welcome.md"
+                        ]
+                    ]
+                },
+                {
+                    "do": "plan",
+                    "why": "a note of an excluded type cannot be included",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Sage.md"],
+                        "remove": []
+                    },
+                    "refused": true,
+                    "says": "is of a note type that is never published"
+                },
+                {
+                    "do": "plan",
+                    "why": "the plan takes the published note of the excluded type, whatever is selected",
+                    "configurationChanged": true,
+                    "selection": {
+                        "hold": [],
+                        "include": [],
+                        "remove": []
+                    },
+                    "plan": {
+                        "forcedRemove": ["Basil.md"],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "its forced removal",
+                    "selection": {
+                        "hold": [],
+                        "include": [],
+                        "remove": [],
+                        "accept": ["Basil.md"]
+                    },
+                    "time": "2031-06-02T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": ["Basil.md"],
+                        "propertyRemoved": ["Basil.md"],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "noteTypes",
+                    "why": "the author changes the type of a note",
+                    "noteTypes": {
+                        "noteTypes": [
+                            {
+                                "name": "herbs",
+                                "displayName": "Herbs",
+                                "prefix": "",
+                                "suffix": "",
+                                "prefixOptional": false,
+                                "suffixOptional": false
+                            },
+                            {
+                                "name": "recipes",
+                                "displayName": "Recipes",
+                                "prefix": "",
+                                "suffix": " (Recipe)",
+                                "prefixOptional": false,
+                                "suffixOptional": true
+                            }
+                        ],
+                        "notes": {
+                            "Basil.md": "herbs",
+                            "Sage.md": "herbs",
+                            "Tomato (Recipe).md": "recipes",
+                            "Mint (Recipe).md": "herbs",
+                            "Welcome.md": "recipes"
+                        }
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the type that a note has now decides, at this check: the note that became an herb is no candidate any more, the one that became a recipe has a technical update, as every published note whose type changed",
+                    "queue": {
+                        "changed": ["Welcome.md"],
+                        "counts": {
+                            "changed": 1,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": ["Welcome.md"],
+                        "toRemove": [],
+                        "unchanged": ["Tomato (Recipe).md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author takes the type off the list",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"excludedNoteTypes\": [\n    \"vanished\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the notes of the type that is no longer excluded are candidates again, and the removed note too",
+                    "queue": {
+                        "changed": ["Welcome.md"],
+                        "counts": {
+                            "changed": 1,
+                            "new": 3,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": ["Basil.md", "Mint (Recipe).md", "Sage.md"],
+                        "technicalUpdates": ["Welcome.md"],
+                        "toRemove": [],
+                        "unchanged": ["Tomato (Recipe).md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "an agent adds a type: it applies at once, with no list of entries that leave, because an edit never asks the Starter Kit",
+                    "action": "type",
+                    "path": "herbs",
+                    "time": "2031-06-03T08:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "type",
+                        "device": "garden-shed",
+                        "face": "mcp-server",
+                        "id": "5539af0fbdd14da7",
+                        "path": "herbs",
+                        "state": "applied",
+                        "time": "2031-06-03T08:00:00Z"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the notes of the type that came back on the list are under the guard again",
+                    "queue": {
+                        "changed": ["Welcome.md"],
+                        "counts": {
+                            "changed": 1,
+                            "new": 0,
+                            "toRemove": 0,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": ["Welcome.md"],
+                        "toRemove": [],
+                        "unchanged": ["Tomato (Recipe).md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a type that is already on the list stops the edit",
+                    "action": "type",
+                    "path": "herbs",
+                    "time": "2031-06-03T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "\"herbs\" is already in the excluded note types"
+                },
+                {
+                    "do": "edit",
+                    "why": "the display name of a type is no name of a type",
+                    "action": "type",
+                    "path": "Permanent notes",
+                    "time": "2031-06-03T09:01:00Z",
+                    "face": "command-line",
+                    "refused": true,
+                    "says": "is not a note type name"
+                },
+                {
+                    "do": "edit",
+                    "why": "an untype is a proposal from every face: nothing leaves the list before the author confirms it",
+                    "action": "untype",
+                    "path": "vanished",
+                    "time": "2031-06-03T10:00:00Z",
+                    "face": "command-line",
+                    "event": {
+                        "action": "untype",
+                        "device": "garden-shed",
+                        "face": "command-line",
+                        "id": "d522c466861dcfe6",
+                        "path": "vanished",
+                        "state": "proposed",
+                        "time": "2031-06-03T10:00:00Z"
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "the guards give the list, in its order, and the open proposal",
+                    "guards": {
+                        "denyList": ["Locked"],
+                        "edits": [
+                            {
+                                "action": "type",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "5539af0fbdd14da7",
+                                "path": "herbs",
+                                "state": "applied",
+                                "time": "2031-06-03T08:00:00Z"
+                            },
+                            {
+                                "action": "untype",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "d522c466861dcfe6",
+                                "path": "vanished",
+                                "state": "proposed",
+                                "time": "2031-06-03T10:00:00Z"
+                            }
+                        ],
+                        "excludedNoteTypes": ["vanished", "herbs"],
+                        "homeTopics": [],
+                        "ignoredPaths": [],
+                        "noindexFolders": [],
+                        "proposals": [
+                            {
+                                "action": "untype",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "d522c466861dcfe6",
+                                "path": "vanished",
+                                "state": "proposed",
+                                "time": "2031-06-03T10:00:00Z"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "do": "unpublish",
+                    "why": "the author unpublishes a note of the type that the next edit excludes",
+                    "paths": ["Tomato (Recipe).md"],
+                    "time": "2031-06-04T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": ["Tomato (Recipe).md"],
+                        "propertySet": [],
+                        "published": [],
+                        "removed": ["Tomato (Recipe).md"],
+                        "skipped": ["Welcome.md"],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a type that has a published note and an unpublished note is added from the command line",
+                    "action": "type",
+                    "path": "recipes",
+                    "time": "2031-06-05T08:00:00Z",
+                    "face": "command-line",
+                    "event": {
+                        "action": "type",
+                        "device": "garden-shed",
+                        "face": "command-line",
+                        "id": "2bd9ee8f497db902",
+                        "path": "recipes",
+                        "state": "applied",
+                        "time": "2031-06-05T08:00:00Z"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the published note waits for its removal, and the unpublished one too: its entry leaves with the next publication, as under the deny list (R64)",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 0,
+                            "toRemove": 1,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": [],
+                        "technicalUpdates": [],
+                        "toRemove": ["Welcome.md"],
+                        "unchanged": [],
+                        "unpublished": ["Tomato (Recipe).md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": ["Tomato (Recipe).md"],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": [
+                            {
+                                "action": "untype",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "d522c466861dcfe6",
+                                "path": "vanished",
+                                "state": "proposed",
+                                "time": "2031-06-03T10:00:00Z"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "do": "noteTypes",
+                    "why": "the Starter Kit is missing",
+                    "noteTypes": null
+                },
+                {
+                    "do": "status",
+                    "why": "with an excluded type on the list, a missing Starter Kit stops the run as it does for the published notes",
+                    "refused": true,
+                    "says": "the Obsidian Starter Kit cannot give the note types"
+                }
+            ]
+        },
+        {
             "name": "a plan whose note types changed is refused at its publication (issue 96)",
             "denyList": [],
             "noteTypes": {
@@ -8286,6 +8807,7 @@
                     "guards": {
                         "denyList": ["Private"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -8474,6 +8996,7 @@
                         "denyList": ["Private"],
                         "deniedAfterMoves": ["Hidden"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -11702,6 +12225,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -12171,6 +12695,7 @@
                                 "id": "956359ea1ea6f305"
                             }
                         ],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -12293,6 +12818,7 @@
                     "guards": {
                         "denyList": ["Locked", "Private", "Mixed"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -12359,6 +12885,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -12525,6 +13052,7 @@
                                 "id": "452e1a09da04854a"
                             }
                         ],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -17224,6 +17752,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": ["boards/shed.canvas"],
                         "namePatterns": [],
@@ -17478,6 +18007,7 @@
                     "guards": {
                         "denyList": [],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [
                             "Plans/Shed.canvas",

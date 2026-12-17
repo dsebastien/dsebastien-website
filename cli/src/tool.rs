@@ -18,8 +18,8 @@ use crate::canvas::{
 };
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
 use crate::configuration::{
-    CONFIGURATION_FILE, Configuration, PATTERN_FORM, TAG_FORM, is_topic_tag, is_vault_path,
-    parse_configuration,
+    CONFIGURATION_FILE, Configuration, NOTE_TYPE_FORM, PATTERN_FORM, TAG_FORM, is_topic_tag,
+    is_vault_path, parse_configuration,
 };
 use crate::device::{
     AttachmentStorage, ContentStore, Entry, Fetch, Lock, PUSH_NOT_KNOWN, Recovery, Vault,
@@ -27,7 +27,7 @@ use crate::device::{
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
-    is_noindex_edit, is_pattern_edit, is_topic_edit, parse_edits,
+    is_noindex_edit, is_pattern_edit, is_topic_edit, is_type_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
@@ -43,7 +43,9 @@ use crate::manifest::{
     is_published_fingerprint, manifest_file, note_id, read_manifest,
 };
 use crate::names::folded_form;
-use crate::note_types::{NoteType, StarterKit, note_type_of_entry, note_types_of};
+use crate::note_types::{
+    NoteType, StarterKit, is_canonical_name, note_type_of_entry, note_types_of,
+};
 use crate::order::sort_by_code_point;
 use crate::originals::{CheckResult, CheckedNote, MainSite, Original};
 use crate::plan::{
@@ -4105,6 +4107,7 @@ pub fn guards(device: &Device) -> Result<String, String> {
     let mut report = json!({
         "denyList": configuration.deny_list,
         "edits": events_of(log.since())?,
+        "excludedNoteTypes": configuration.excluded_note_types,
         "homeTopics": configuration.home_topics,
         "ignoredPaths": configuration.ignored_paths,
         "namePatterns": configuration.name_patterns,
@@ -4146,7 +4149,7 @@ pub fn edit(device: &Device, action: &str, path: &str, run: &Run) -> Result<Stri
     check_run(run)?;
     if !ACTIONS.contains(&action) {
         return Err(format!(
-            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern and unpattern"
+            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type and untype"
         ));
     }
     let holder = json!({
@@ -4230,6 +4233,7 @@ fn edit_locked(
             || is_noindex_edit(action)
             || is_topic_edit(action)
             || is_pattern_edit(action)
+            || is_type_edit(action)
             || canvas)
     {
         // A list keeps its order: a folder goes at its end, and an index
@@ -4251,6 +4255,10 @@ fn edit_locked(
             // A file without the key gets it (rule 8, R175).
             let patterns = context.configuration.name_patterns.clone();
             append_to_list(&mut value, "namePatterns", patterns, path);
+        } else if action == "type" {
+            // A file without the key gets it (rule 8, R176).
+            let types = context.configuration.excluded_note_types.clone();
+            append_to_list(&mut value, "excludedNoteTypes", types, path);
         } else if is_topic_edit(action) {
             // A file without the key gets it (rule 8, R153).
             if let Some(object) = value.as_object_mut() {
@@ -4495,8 +4503,8 @@ fn write_ignore(device: &Device, path: &str, note: &NoteEdit) -> Result<(), Stri
 /// an attachment that the edit puts under the guard (rule 8 of "A
 /// publication"): the next publication would delete that file. A deny list
 /// entry that names no folder lists no file, so it is left out of the read.
-/// The entries do not depend on the note types: the Starter Kit is not
-/// asked.
+/// The entries do not depend on the note types, but for a `type` (R176): the
+/// Starter Kit is asked for the types of the notes then, and only then.
 struct TakenAway {
     removes: Vec<String>,
     affects: Vec<String>,
@@ -4512,6 +4520,7 @@ fn taken_away(
         "deny" => GuardChange::Deny(path),
         "ignore" => GuardChange::Ignore(path),
         "pattern" => GuardChange::Pattern(path),
+        "type" => GuardChange::Type(path),
         _ => {
             return Ok(TakenAway {
                 removes: Vec::new(),
@@ -4531,6 +4540,8 @@ fn taken_away(
             ignored_paths: context.configuration.ignored_paths.clone(),
             // The guard of the names (R175): a pattern changes it.
             name_patterns: context.configuration.name_patterns.clone(),
+            // The guard of the types (R176): a type changes it.
+            excluded_note_types: context.configuration.excluded_note_types.clone(),
             ..Configuration::default()
         },
         change,
@@ -4556,12 +4567,20 @@ fn guard_queues(
 ) -> Result<(Scan, Scan), String> {
     let renames = device.store.read(RENAMES_FILE)?;
     let journals = read_journals(&device.renames, &parse_markers(renames.as_deref())?)?;
+    // Only a change of the excluded note types asks the Starter Kit (R176).
+    let none = StarterKit::none();
+    let kit = if matches!(change, GuardChange::Type(_)) {
+        &device.note_types
+    } else {
+        &none
+    };
     compute_guard_queues(
         &device.vault,
         &read_manifest(&device.store)?,
         journals,
         configuration,
         change,
+        kit,
     )
 }
 
@@ -4683,6 +4702,13 @@ fn check_edit(
         // only opens (R175).
         return Ok((taken_away(device, context, action, path)?, None));
     }
+    if is_type_edit(action) {
+        check_type(context, action, path)?;
+        refuse_open_proposal(context, action, path)?;
+        // A type takes the published notes of that type away, as the Starter
+        // Kit gives it now; its removal only opens (R176).
+        return Ok((taken_away(device, context, action, path)?, None));
+    }
     if !is_vault_path(path) {
         return Err(format!(
             "\"{path}\" is not a vault path: write it as \"Folder/Sub folder\" or \"Folder/Note.md\", relative to the root of the vault"
@@ -4764,6 +4790,31 @@ fn check_topic(context: &EditContext, action: &str, tag: &str) -> Result<(), Str
         return Err(format!("\"{tag}\" is not an entry of the home topics"));
     } else if action == "raise" && topics.first().is_some_and(|first| first == tag) {
         return Err(format!("\"{tag}\" is already the first of the home topics"));
+    }
+    refuse_inexact_numbers(&context.text)
+}
+
+/// Checks an edit of the excluded note types (R176): the path is a canonical
+/// name of a note type; a `type` names a type that the list does not hold; an
+/// `untype` names an entry of the list. A type that the Starter Kit does not
+/// know is no refusal: it guards nothing, and stays on the list until it is
+/// removed. The configuration must be written again with the same bytes in
+/// both implementations (rule 8).
+fn check_type(context: &EditContext, action: &str, name: &str) -> Result<(), String> {
+    let types = &context.configuration.excluded_note_types;
+    if !is_canonical_name(name) {
+        return Err(format!(
+            "\"{name}\" is not a note type name. {NOTE_TYPE_FORM}"
+        ));
+    }
+    if action == "type" {
+        if types.iter().any(|one| one == name) {
+            return Err(format!("\"{name}\" is already in the excluded note types"));
+        }
+    } else if !types.iter().any(|one| one == name) {
+        return Err(format!(
+            "\"{name}\" is not an entry of the excluded note types"
+        ));
     }
     refuse_inexact_numbers(&context.text)
 }

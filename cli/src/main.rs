@@ -149,7 +149,8 @@ struct EditArguments {
     /// The folder (deny, allow, noindex, index) or the vault path of the
     /// note or of the canvas (ignore, unignore), exactly as the vault names
     /// it; for topic, untopic and raise, the tag, without "#"; for pattern and
-    /// unpattern, the name pattern, such as "Draft *".
+    /// unpattern, the name pattern, such as "Draft *"; for type and untype, the
+    /// canonical name of the note type.
     #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     path: String,
 
@@ -513,11 +514,35 @@ enum Command {
         edit: EditArguments,
     },
 
+    /// Adds a note type to the excluded note types of the configuration
+    /// (R176): a note of that type is never published, as a note of a folder
+    /// of the deny list is. The path is the canonical name of the type, such
+    /// as `permanent-notes`. It applies at once when it takes no manifest
+    /// entry away (the program asks the Starter Kit for the types of the
+    /// notes); else it is a proposal, with the entries that would leave the
+    /// content store (`removes`), which only the author confirms, in the view
+    /// of the plugin. The edit is logged in `edits.json` of the content store,
+    /// in one commit that is pushed. It writes the event (`edit`).
+    Type {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Proposes to remove a note type from the excluded note types of the
+    /// configuration (R176). It never applies at once: only the author
+    /// confirms it, in the view of the plugin. The proposal is logged in
+    /// `edits.json` of the content store, in one commit that is pushed. It
+    /// writes the event (`edit`).
+    Untype {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
     /// Serves the MCP server of the tool over the standard input and output,
     /// one message of JSON per line, until the input ends (TOOL-03). Its tools
     /// are the commands of this program, with the same output: status, plan,
     /// publish, unpublish, takedown, guards, deny, allow, ignore, unignore,
-    /// noindex, index, topic, untopic, raise, pattern, unpattern, deploy,
+    /// noindex, index, topic, untopic, raise, pattern, unpattern, type, untype, deploy,
     /// confirm-state (as `confirm_store_state`) and unlock. The places of this
     /// device are
     /// given here, one time. A run takes the time of the clock and the name
@@ -1442,6 +1467,8 @@ fn run(command: Command) -> Result<Ran, String> {
         Command::Raise { edit } => run_edit("raise", edit).map(Ran::from),
         Command::Pattern { edit } => run_edit("pattern", edit).map(Ran::from),
         Command::Unpattern { edit } => run_edit("unpattern", edit).map(Ran::from),
+        Command::Type { edit } => run_edit("type", edit).map(Ran::from),
+        Command::Untype { edit } => run_edit("untype", edit).map(Ran::from),
         Command::Mcp {
             places,
             attachment_storage,

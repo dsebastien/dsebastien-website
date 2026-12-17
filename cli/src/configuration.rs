@@ -9,6 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::glob::is_name_pattern;
 use crate::json::parse_json;
 use crate::names::folded_form;
+use crate::note_types::is_canonical_name;
 
 /// The path of the configuration in the content store.
 pub const CONFIGURATION_FILE: &str = "configuration.json";
@@ -37,6 +38,11 @@ pub struct Configuration {
     /// without its folder and its `.md` (`.canvas`). A file whose name one of
     /// them matches is never published. No key: an empty list.
     pub name_patterns: Vec<String>,
+    /// The note types that are never published (R176): canonical names of
+    /// the Starter Kit, each one time, in the order of the file. A note of
+    /// such a type is under a guard, as a note of the deny list is. No key:
+    /// an empty list, and no question about the types of the new notes.
+    pub excluded_note_types: Vec<String>,
 }
 
 /// The properties that the fingerprint of a note leaves out when the
@@ -56,6 +62,7 @@ impl Default for Configuration {
             ignored_paths: Vec::new(),
             home_topics: Vec::new(),
             name_patterns: Vec::new(),
+            excluded_note_types: Vec::new(),
         }
     }
 }
@@ -123,6 +130,12 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         Some(list) => name_patterns_of(list)?,
         None => Vec::new(),
     };
+    // An optional list (R176), read to fail closed: a wrong one stops every
+    // run.
+    let excluded_note_types = match object.and_then(|object| object.get("excludedNoteTypes")) {
+        Some(list) => note_type_names_of(list)?,
+        None => Vec::new(),
+    };
     Ok(Configuration {
         deny_list,
         noindex_folders,
@@ -130,12 +143,14 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         ignored_paths,
         home_topics,
         name_patterns,
+        excluded_note_types,
     })
 }
 
 /// The keys that the tool reads (rule 8 of the configuration).
-const KNOWN_KEYS: [&str; 6] = [
+const KNOWN_KEYS: [&str; 7] = [
     "denyList",
+    "excludedNoteTypes",
     "fingerprintIgnoredProperties",
     "homeTopics",
     "ignoredPaths",
@@ -218,6 +233,38 @@ fn name_patterns_of(list: &Value) -> Result<Vec<String>, String> {
         }
     }
     Ok(patterns)
+}
+
+/// How to write the name of a note type.
+pub const NOTE_TYPE_FORM: &str =
+    "Write a name as the Starter Kit writes it, such as \"permanent-notes\"";
+
+/// The names of the list `excludedNoteTypes`, in their order, or an error
+/// (rule 11 of the configuration): each entry must be a canonical name of a
+/// note type, and the list names one type one time. A type that the Starter
+/// Kit no longer knows is no error: it guards nothing.
+fn note_type_names_of(list: &Value) -> Result<Vec<String>, String> {
+    let not_a_list = || {
+        format!("{CONFIGURATION_FILE}: the excluded note types must be a list of note type names")
+    };
+    let mut names = Vec::new();
+    for entry in list.as_array().ok_or_else(not_a_list)? {
+        names.push(entry.as_str().ok_or_else(not_a_list)?.to_owned());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for name in &names {
+        if !is_canonical_name(name) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the excluded note types entry \"{name}\" is not a note type name. {NOTE_TYPE_FORM}"
+            ));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the excluded note types name \"{name}\" two times"
+            ));
+        }
+    }
+    Ok(names)
 }
 
 /// `Err` on a key at the top of the file that the tool does not know (rule 8
@@ -380,6 +427,22 @@ mod tests {
                             .collect()
                     });
             assert_eq!(configuration.name_patterns, patterns, "{}", case["name"]);
+            // No key: an empty list, and no question about the new notes
+            // (R176).
+            let excluded: Vec<String> =
+                case["excludedNoteTypes"]
+                    .as_array()
+                    .map_or_else(Vec::new, |names| {
+                        names
+                            .iter()
+                            .map(|name| name.as_str().expect("a note type name").to_owned())
+                            .collect()
+                    });
+            assert_eq!(
+                configuration.excluded_note_types, excluded,
+                "{}",
+                case["name"]
+            );
         }
     }
 }

@@ -42,7 +42,7 @@ const REFUSED: &str = "the Obsidian Starter Kit gave an answer that the tool can
 
 /// True when the text is a canonical name of a note type: a small letter,
 /// then small letters, digits, `-` and `_`, 64 characters at most.
-fn is_canonical_name(name: &str) -> bool {
+pub fn is_canonical_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|first| first.is_ascii_lowercase())
         && name.len() <= 64

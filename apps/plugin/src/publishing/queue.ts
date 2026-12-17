@@ -179,6 +179,12 @@ export interface Scan {
     readonly notes: ReadonlyMap<string, ScannedNote>
     /** The notes of the scan that the ignore property excludes, and the canvases on the ignored paths (R129). */
     readonly ignored: ReadonlySet<string>
+    /**
+     * The notes of the scan that the list of excluded note types of the
+     * configuration excludes (R176): a part of `ignored`. Empty when the list
+     * is empty.
+     */
+    readonly excludedByType: ReadonlySet<string>
     /** The files of the scan and of the folders of the deny list, by their names: what a link is resolved against. */
     readonly index: LinkIndex
     /** The files that a guard excludes: a link to one of them gives no item. */
@@ -706,6 +712,32 @@ export async function computeQueue(input: {
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
     const twins = obsidianTwins([...notes.keys(), ...scanned.others, ...denied])
+    // The note types that the configuration excludes (R176). The guard is the
+    // type of the note now: with a list that is not empty, the type of every
+    // note that no other guard excludes is asked in one question, before the
+    // moves, and the notes of an excluded type join the ignored notes. Never
+    // a note with a twin (R72), and a canvas has no type. With an empty list
+    // nothing is asked here.
+    const excludedTypes = new Set(input.configuration.excludedNoteTypes)
+    const excludedByType = new Set<string>()
+    let typedNotes: Map<string, NoteType> | undefined
+    if (excludedTypes.size > 0) {
+        progress({ step: 'asking the note types' })
+        typedNotes = await noteTypesWithRecords(
+            input.noteTypes,
+            [...notes.keys()].filter(
+                (path) => !ignored.has(path) && !twins.has(path) && !isCanvasFile(path)
+            ),
+            (path) => notes.get(path)?.textHash,
+            records
+        )
+        for (const [path, noteType] of typedNotes) {
+            if (excludedTypes.has(noteType.name)) {
+                ignored.add(path)
+                excludedByType.add(path)
+            }
+        }
+    }
     const moves = await applyMoves(input.manifest, folded, {
         underGuard: (path) =>
             guardOfPath(path, input.configuration) !== undefined || ignored.has(path),
@@ -730,19 +762,24 @@ export async function computeQueue(input: {
     // The type that each published note has now, in one question: never for
     // a note under a guard, and never for a note with a twin, because
     // Obsidian can answer for the twin (R72).
-    progress({ step: 'asking the note types' })
-    const noteTypes = await noteTypesWithRecords(
-        input.noteTypes,
-        [...notes.keys()].filter(
-            (path) =>
-                manifest.get(path)?.state === 'published' &&
-                !ignored.has(path) &&
-                !twins.has(path) &&
-                !isCanvasFile(path)
-        ),
-        (path) => notes.get(path)?.textHash,
-        records
-    )
+    // With a list of excluded types, the question was asked above, for every note.
+    const publishedNotQuestioned = (path: string): boolean =>
+        manifest.get(path)?.state === 'published' &&
+        !ignored.has(path) &&
+        !twins.has(path) &&
+        !isCanvasFile(path)
+    if (typedNotes === undefined) {
+        progress({ step: 'asking the note types' })
+    }
+    const noteTypes =
+        typedNotes === undefined
+            ? await noteTypesWithRecords(
+                  input.noteTypes,
+                  [...notes.keys()].filter(publishedNotQuestioned),
+                  (path) => notes.get(path)?.textHash,
+                  records
+              )
+            : new Map([...typedNotes].filter(([path]) => publishedNotQuestioned(path)))
     // A note has the published text when it has its source, or when it
     // differs from it only in the properties that the fingerprint leaves out:
     // a plugin that rewrites a date makes no change (R108, issue 230).
@@ -1089,6 +1126,7 @@ export async function computeQueue(input: {
         queue,
         notes,
         ignored,
+        excludedByType,
         index,
         guarded,
         denied,

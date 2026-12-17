@@ -19,6 +19,7 @@ interface Cases {
         ignoredPaths?: string[]
         homeTopics?: string[]
         namePatterns?: string[]
+        excludedNoteTypes?: string[]
         error?: string
         kind?: string
     }[]
@@ -56,8 +57,20 @@ describe('the configuration of the content store', () => {
             // No key: an empty list, and the home page keeps its automatic topics (R153).
             homeTopics: entry.homeTopics ?? [],
             // No key: an empty list (R175).
-            namePatterns: entry.namePatterns ?? []
+            namePatterns: entry.namePatterns ?? [],
+            // No key: an empty list, and no question about the new notes (R176).
+            excludedNoteTypes: entry.excludedNoteTypes ?? []
         })
+    })
+
+    test('the shared file has valid and refused texts of the excluded note types (R176)', () => {
+        expect(
+            cases.cases.filter((entry) => (entry.excludedNoteTypes ?? []).length > 0).length
+        ).toBe(1)
+        expect(
+            cases.cases.filter((entry) => entry.error?.includes('excluded note types') === true)
+                .length
+        ).toBeGreaterThan(8)
     })
 
     test('the shared file has valid and refused texts of the home topics (R153)', () => {

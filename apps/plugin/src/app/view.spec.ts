@@ -1051,7 +1051,8 @@ const SETTINGS = {
     noindexFolders: ['Garden/Seeds'],
     ignoredPaths: ['Garden/Plan.canvas'],
     homeTopics: [],
-    namePatterns: []
+    namePatterns: [],
+    excludedNoteTypes: []
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -1101,7 +1102,8 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 noindexFolders: [],
                 ignoredPaths: [],
                 homeTopics: [],
-                namePatterns: []
+                namePatterns: [],
+                excludedNoteTypes: []
             }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
@@ -2326,7 +2328,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 noindexFolders: [],
                 ignoredPaths: ['Boards/One.canvas'],
                 homeTopics: [],
-                namePatterns: []
+                namePatterns: [],
+                excludedNoteTypes: []
             }
         })
 
@@ -2373,7 +2376,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 noindexFolders: [],
                 ignoredPaths: [],
                 homeTopics: [],
-                namePatterns: []
+                namePatterns: [],
+                excludedNoteTypes: []
             }
         })
 

@@ -1133,6 +1133,7 @@ describe('the decisions of the author', () => {
         expect(await guards(device)).toEqual({
             denyList: ['Locked'],
             edits: [proposal, rejected],
+            excludedNoteTypes: [],
             homeTopics: [],
             ignoredPaths: [],
             namePatterns: [],

@@ -218,7 +218,9 @@ const ACTION_TEXT: Record<EditAction, string> = {
     untopic: 'Stop showing the tag as a topic of the home page',
     raise: 'Move the topic of the home page one place up',
     pattern: 'Never publish the notes with this name pattern',
-    unpattern: 'Publish the notes with this name pattern again'
+    unpattern: 'Publish the notes with this name pattern again',
+    type: 'Never publish the note type',
+    untype: 'Publish the note type again'
 }
 
 /** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */

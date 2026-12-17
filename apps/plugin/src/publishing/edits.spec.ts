@@ -8,6 +8,7 @@ import {
     isNoindexEdit,
     isPatternEdit,
     isTopicEdit,
+    isTypeEdit,
     logAfterPublication,
     makeEvent,
     NO_EDITS,
@@ -231,7 +232,7 @@ describe('the strict read of edits.json', () => {
         [
             'an action that does not exist',
             textOf({ edits: [{ ...DENY, action: 'delete' }], published: 0 }),
-            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern or unpattern'
+            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type or untype'
         ],
         [
             'a face that does not exist',
@@ -390,6 +391,30 @@ describe('the strict read of edits.json', () => {
             'has a list "removes", which an edit of the home topics never has'
         ],
         [
+            'a type whose path is not the name of a note type (R176)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'type', path: 'Permanent notes' })],
+                published: 0
+            }),
+            'has a path that is not the name of a note type'
+        ],
+        [
+            'an untype whose path is a folder (R176)',
+            textOf({
+                edits: [makeEvent({ ...ALLOW, action: 'untype', path: 'Locked/Sub' })],
+                published: 0
+            }),
+            'has a path that is not the name of a note type'
+        ],
+        [
+            'an untype that applied, which is always a proposal (R176)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'untype', path: 'movies', face: 'plugin' })],
+                published: 0
+            }),
+            'is an untype that applied, but such an edit is always a proposal'
+        ],
+        [
             'a list affects on a noindex (R114)',
             textOf({
                 edits: [
@@ -532,6 +557,45 @@ describe('the edits of the name patterns (R175)', () => {
         for (const face of ['mcp-server', 'command-line', 'plugin'] as const) {
             expect(isAlwaysProposed('unpattern', face)).toBe(true)
         }
+    })
+})
+
+describe('the edits of the excluded note types (R176)', () => {
+    const at = { device: 'garden-shed', time: '2031-06-01T12:00:00Z' } as const
+    test('a type applies from every face or is a proposal with its entries, and an untype is always a proposal', () => {
+        const events = [
+            makeEvent({
+                ...at,
+                action: 'type',
+                path: 'permanent-notes',
+                face: 'mcp-server',
+                state: 'applied'
+            }),
+            makeEvent({
+                ...at,
+                action: 'type',
+                path: 'x_1-b',
+                face: 'plugin',
+                state: 'proposed',
+                removes: ['Notes/One.md']
+            }),
+            makeEvent({
+                ...at,
+                action: 'untype',
+                path: 'movies',
+                face: 'mcp-server',
+                state: 'proposed'
+            })
+        ]
+        const log: EditsLog = { edits: events, published: 0 }
+        expect(parseEdits(editsText(log))).toEqual(log)
+        for (const face of ['mcp-server', 'command-line', 'plugin'] as const) {
+            expect(isAlwaysProposed('type', face)).toBe(false)
+            expect(isAlwaysProposed('untype', face)).toBe(true)
+        }
+        expect(isTypeEdit('type')).toBe(true)
+        expect(isTypeEdit('untype')).toBe(true)
+        expect(isTypeEdit('topic')).toBe(false)
     })
 })
 

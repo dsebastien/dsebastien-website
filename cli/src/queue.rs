@@ -191,6 +191,10 @@ pub struct Scan {
     /// The notes of the scan that the ignore property excludes, and the
     /// canvases on the ignored paths (R129).
     pub ignored: BTreeSet<String>,
+    /// The notes of the scan that the list of excluded note types of the
+    /// configuration excludes (R176): a part of `ignored`. Empty when the
+    /// list is empty.
+    pub excluded_by_type: BTreeSet<String>,
     /// The list `ignoredPaths` after the moves of the new lines of the
     /// journals (R129).
     pub ignored_paths: IgnoredPaths,
@@ -439,6 +443,89 @@ fn published_question(
         .collect()
 }
 
+/// The guard of the note types that the configuration excludes (R176). The
+/// guard is the type of the note now: with a list that is not empty, the type
+/// of every note that no other guard excludes is asked in one question,
+/// before the moves, and the notes of an excluded type join `ignored`. Never a
+/// note with a twin (R72), and a canvas has no type. With an empty list
+/// nothing is asked.
+struct TypeGuard {
+    /// The types that the question gave. `None` when nothing was asked.
+    typed: Option<BTreeMap<String, NoteType>>,
+    /// The notes that the list excludes.
+    excluded: BTreeSet<String>,
+}
+
+impl TypeGuard {
+    /// Asks the Starter Kit and adds the excluded notes to `ignored`.
+    ///
+    /// # Errors
+    ///
+    /// The Starter Kit cannot give the note types.
+    fn of(
+        kit: &StarterKit,
+        configuration: &Configuration,
+        notes: &BTreeMap<String, ScannedNote>,
+        twins: &BTreeMap<String, String>,
+        ignored: &mut BTreeSet<String>,
+    ) -> Result<Self, String> {
+        let mut excluded = BTreeSet::new();
+        if configuration.excluded_note_types.is_empty() {
+            return Ok(Self {
+                typed: None,
+                excluded,
+            });
+        }
+        let question: Vec<String> = notes
+            .keys()
+            .filter(|path| {
+                !ignored.contains(*path) && !twins.contains_key(*path) && !is_canvas_file(path)
+            })
+            .cloned()
+            .collect();
+        let types = note_types_of(kit, &question)?;
+        for (path, note_type) in &types {
+            if configuration.excluded_note_types.contains(&note_type.name) {
+                ignored.insert(path.clone());
+                excluded.insert(path.clone());
+            }
+        }
+        Ok(Self {
+            typed: Some(types),
+            excluded,
+        })
+    }
+
+    /// The type that each published note has now, in one question to the
+    /// Starter Kit; with a list of excluded types, the question was asked
+    /// already, for every note.
+    ///
+    /// # Errors
+    ///
+    /// The Starter Kit cannot give the note types.
+    fn published(
+        &self,
+        kit: &StarterKit,
+        notes: &BTreeMap<String, ScannedNote>,
+        manifest: &BTreeMap<String, ManifestEntry>,
+        ignored: &BTreeSet<String>,
+        twins: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, NoteType>, String> {
+        let question = published_question(notes, manifest, ignored, twins);
+        let Some(types) = &self.typed else {
+            return note_types_of(kit, &question);
+        };
+        Ok(question
+            .iter()
+            .filter_map(|path| {
+                types
+                    .get(path)
+                    .map(|note_type| (path.clone(), note_type.clone()))
+            })
+            .collect())
+    }
+}
+
 /// What the guards of a scan exclude: the deny list, the notes with the
 /// ignore property, and the names of the files in the folders of the deny list.
 struct Guards<'a> {
@@ -659,6 +746,9 @@ pub enum GuardChange<'a> {
     Ignore(&'a str),
     /// The name pattern goes on the list of the name patterns (R175).
     Pattern(&'a str),
+    /// The note type goes on the list of the excluded note types (R176): the
+    /// Starter Kit is asked for the types of the notes, in both queues.
+    Type(&'a str),
 }
 
 impl VaultRead {
@@ -690,6 +780,8 @@ impl VaultRead {
                     read.ignored.insert(path.to_owned());
                 }
             }
+            // The notes are the same: the guard reads their types (R176).
+            GuardChange::Type(_) => {}
             GuardChange::Pattern(pattern) => {
                 // Every note and canvas of the scan whose name the pattern
                 // matches is read as excluded. No note is read again.
@@ -736,8 +828,9 @@ impl VaultRead {
 /// manifest: with these guards, and with the guards changed (rule 2 of "The
 /// edits of the guards"). A write during the run cannot make the two
 /// see other states. The second one reads the facts of the attachments that
-/// the first one read. The Starter Kit is not asked: what a change of the
-/// guards takes away does not depend on the note types.
+/// the first one read. The Starter Kit is asked only for a change of the
+/// excluded note types (R176): what the other changes take away does not
+/// depend on the note types.
 ///
 /// # Errors
 ///
@@ -748,8 +841,8 @@ pub fn compute_guard_queues(
     journals: JournalState,
     configuration: &Configuration,
     change: GuardChange,
+    kit: &StarterKit,
 ) -> Result<(Scan, Scan), String> {
-    let kit = StarterKit::none();
     // The names of the new folder of a deny, hidden ones included, are
     // listed before the first read (issue 108, point 3).
     let listed = match change {
@@ -760,7 +853,7 @@ pub fn compute_guard_queues(
                 ..Configuration::default()
             },
         )?),
-        GuardChange::Ignore(_) | GuardChange::Pattern(_) => None,
+        GuardChange::Ignore(_) | GuardChange::Pattern(_) | GuardChange::Type(_) => None,
     };
     let read = read_vault(vault, entries, &journals, configuration)?;
     let edited = read.changed(change, listed, &journals.lines);
@@ -775,17 +868,20 @@ pub fn compute_guard_queues(
     if let GuardChange::Pattern(pattern) = change {
         changed.name_patterns.push(pattern.to_owned());
     }
+    if let GuardChange::Type(name) = change {
+        changed.excluded_note_types.push(name.to_owned());
+    }
     let base = queue_of(
         vault,
         entries,
         journals.clone(),
         configuration.clone(),
-        &kit,
+        kit,
         read,
         FileReader::default(),
     )?;
     let files = base.files.clone();
-    let after = queue_of(vault, entries, journals, changed, &kit, edited, files)?;
+    let after = queue_of(vault, entries, journals, changed, kit, edited, files)?;
     Ok((base, after))
 }
 
@@ -1006,6 +1102,8 @@ impl<'a> Targeting<'a> {
 }
 
 /// Computes the queue from one read of the vault.
+// The steps of one scan follow each other over the same data.
+#[allow(clippy::too_many_lines)]
 fn queue_of(
     vault: &Vault,
     entries: &BTreeMap<String, ManifestEntry>,
@@ -1017,7 +1115,7 @@ fn queue_of(
 ) -> Result<Scan, String> {
     let VaultRead {
         notes,
-        ignored,
+        mut ignored,
         link_paths,
         canvases,
         others,
@@ -1028,13 +1126,12 @@ fn queue_of(
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
     let twins = obsidian_twins(notes.keys().chain(others.iter()).chain(denied.iter()));
+    let type_guard = TypeGuard::of(kit, &configuration, &notes, &twins, &mut ignored)?;
     let moves = moves_of(entries, &journals, &configuration, &notes, &ignored, &twins);
     let mut manifest = moves.manifest;
     let index = LinkIndex::new(notes.keys().chain(others.iter()).chain(denied.iter()));
     let guarded = guarded_of(&ignored, &denied, &others, &twins);
-    // The type that each published note has now, in one question.
-    let question = published_question(&notes, &manifest, &ignored, &twins);
-    let note_types = note_types_of(kit, &question)?;
+    let note_types = type_guard.published(kit, &notes, &manifest, &ignored, &twins)?;
     // True when the cleaning step gives another result for a published note:
     // it has another version, or a target was made, moved or removed, or a
     // file was added, changed, moved or removed, or a guard now excludes one.
@@ -1119,6 +1216,7 @@ fn queue_of(
         queue,
         notes,
         ignored,
+        excluded_by_type: type_guard.excluded,
         index,
         guarded,
         files,

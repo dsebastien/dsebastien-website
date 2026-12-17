@@ -648,6 +648,7 @@ fn guards_and_an_edit_work_when_a_deny_list_entry_names_no_folder() {
         json!({
             "denyList": ["80 Templates", "90 Locked Shed"],
             "edits": [],
+            "excludedNoteTypes": [],
             "homeTopics": [],
             "ignoredPaths": [],
             "namePatterns": [],
@@ -673,7 +674,7 @@ fn guards_read_no_network_and_write_nothing() {
     assert!(output.status.success(), "{}", errors_of(&output));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\"\n  ],\n  \"edits\": [],\n  \"homeTopics\": [],\n  \"ignoredPaths\": [],\n  \"namePatterns\": [],\n  \"noindexFolders\": [],\n  \"proposals\": []\n}\n"
+        "{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\"\n  ],\n  \"edits\": [],\n  \"excludedNoteTypes\": [],\n  \"homeTopics\": [],\n  \"ignoredPaths\": [],\n  \"namePatterns\": [],\n  \"noindexFolders\": [],\n  \"proposals\": []\n}\n"
     );
     assert_eq!(setup.state(), before);
     assert!(!setup.local_file("lock").exists());
@@ -1039,6 +1040,74 @@ fn the_noindex_folders_change_at_once_from_the_command_line() {
         );
         assert_eq!(setup.state(), before);
     }
+}
+
+/// R176: the excluded note types change from the command line. A `type`
+/// applies at once, from every face, and writes the list in the file, with the
+/// other keys kept; an `untype` is always a proposal, which changes no file but
+/// the log; a name that is not a canonical name, a type that is already there
+/// and a type that is not there stop the edit before any write. The Starter
+/// Kit is never asked.
+#[test]
+fn the_excluded_note_types_change_from_the_command_line() {
+    let setup = set_up();
+    setup.commit_file(
+        "configuration.json",
+        "{\"denyList\": [\"80 Templates\", \"90 Locked Shed\"], \"fingerprintIgnoredProperties\": [\"updated\"]}\n",
+    );
+
+    let added = setup.edit("type", "permanent-notes");
+    assert!(added.status.success(), "{}", errors_of(&added));
+    assert_eq!(json_of(&added)["edit"]["state"], "applied");
+    assert_eq!(json_of(&added)["edit"]["action"], "type");
+    assert_eq!(
+        read(&setup.copy.join("configuration.json")),
+        "{
+  \"denyList\": [
+    \"80 Templates\",
+    \"90 Locked Shed\"
+  ],
+  \"excludedNoteTypes\": [
+    \"permanent-notes\"
+  ],
+  \"fingerprintIgnoredProperties\": [
+    \"updated\"
+  ]
+}
+"
+    );
+    // A type that the Starter Kit does not know is no refusal: it guards nothing.
+    let second = setup.edit("type", "movies");
+    assert!(second.status.success(), "{}", errors_of(&second));
+    assert_refused(
+        &setup.edit("type", "movies"),
+        "is already in the excluded note types",
+    );
+    assert_refused(
+        &setup.edit("type", "Permanent notes"),
+        "is not a note type name",
+    );
+    assert_refused(
+        &setup.edit("untype", "books"),
+        "is not an entry of the excluded note types",
+    );
+
+    let before = read(&setup.copy.join("configuration.json"));
+    let proposed = setup.edit("untype", "movies");
+    assert!(proposed.status.success(), "{}", errors_of(&proposed));
+    assert_eq!(json_of(&proposed)["edit"]["state"], "proposed");
+    assert_eq!(read(&setup.copy.join("configuration.json")), before);
+    assert_refused(
+        &setup.edit("untype", "movies"),
+        "there is already an open proposal to untype",
+    );
+
+    let guards = json_of(&setup.run("guards", &[]));
+    assert_eq!(
+        guards["excludedNoteTypes"],
+        json!(["permanent-notes", "movies"])
+    );
+    assert_eq!(guards["proposals"].as_array().map(Vec::len), Some(1));
 }
 
 /// R117: after a change of the configuration by hand, the plan names the

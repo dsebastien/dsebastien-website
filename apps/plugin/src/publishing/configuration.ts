@@ -4,6 +4,7 @@
 import { parseJson } from './json.ts'
 import { isNamePattern } from './glob.ts'
 import { foldedForm } from './names.ts'
+import { isCanonicalName } from './note-types.ts'
 import { sortByCodePoint } from './order.ts'
 
 /** The path of the configuration in the content store. */
@@ -52,6 +53,13 @@ export interface Configuration {
      * them matches is never published. No key: an empty list.
      */
     readonly namePatterns: readonly string[]
+    /**
+     * The note types that are never published (R176): canonical names of the
+     * Starter Kit, each one time, in the order of the file. A note of such a
+     * type is under a guard, as a note of the deny list is. No key: an empty
+     * list, and no question about the types of the new notes.
+     */
+    readonly excludedNoteTypes: readonly string[]
 }
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
@@ -75,7 +83,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
             fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES,
             ignoredPaths: [],
             homeTopics: [],
-            namePatterns: []
+            namePatterns: [],
+            excludedNoteTypes: []
         }
     }
     let value: unknown
@@ -101,19 +110,24 @@ export function parseConfiguration(text: string | undefined): Configuration {
     const homeTopics = 'homeTopics' in object ? homeTopicsOf(object['homeTopics']) : []
     // An optional list (R175), read to fail closed: a wrong one stops every run.
     const namePatterns = 'namePatterns' in object ? namePatternsOf(object['namePatterns']) : []
+    // An optional list (R176), read to fail closed: a wrong one stops every run.
+    const excludedNoteTypes =
+        'excludedNoteTypes' in object ? noteTypeNamesOf(object['excludedNoteTypes']) : []
     return {
         denyList,
         noindexFolders,
         fingerprintIgnoredProperties,
         ignoredPaths,
         homeTopics,
-        namePatterns
+        namePatterns,
+        excludedNoteTypes
     }
 }
 
 /** The keys that the tool reads (rule 8 of the configuration). */
 const KNOWN_KEYS = [
     'denyList',
+    'excludedNoteTypes',
     'fingerprintIgnoredProperties',
     'homeTopics',
     'ignoredPaths',
@@ -171,6 +185,43 @@ function homeTopicsOf(list: unknown): readonly string[] {
             )
         }
         seen.add(folded)
+    }
+    return list
+}
+
+/** How to write the name of a note type. */
+export const NOTE_TYPE_FORM = 'Write a name as the Starter Kit writes it, such as "permanent-notes"'
+
+/**
+ * The names of the list `excludedNoteTypes`, in their order, or an error
+ * (rule 11 of the configuration): each entry must be a canonical name of a
+ * note type, and the list names one type one time. A type that the Starter
+ * Kit no longer knows is no error: it guards nothing.
+ */
+function noteTypeNamesOf(list: unknown): readonly string[] {
+    if (
+        !Array.isArray(list) ||
+        !list.every((name: unknown): name is string => typeof name === 'string')
+    ) {
+        throw new ConfigurationError(
+            `${CONFIGURATION_FILE}: the excluded note types must be a list of note type names`
+        )
+    }
+    const seen = new Set<string>()
+    for (const name of list) {
+        if (!isCanonicalName(name)) {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: the excluded note types entry "${name}" is not a note type name. ${NOTE_TYPE_FORM}`,
+                `${CONFIGURATION_FILE}: an entry of the excluded note types is not a note type name`
+            )
+        }
+        if (seen.has(name)) {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: the excluded note types name "${name}" two times`,
+                `${CONFIGURATION_FILE}: the excluded note types name an entry two times`
+            )
+        }
+        seen.add(name)
     }
     return list
 }

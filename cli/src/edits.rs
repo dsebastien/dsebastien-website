@@ -15,6 +15,7 @@ use crate::glob::is_name_pattern;
 use crate::hash::sha256_hex;
 use crate::json::parse_json;
 use crate::manifest::whole_number;
+use crate::note_types::is_canonical_name;
 use crate::tool::{FACES, is_canonical_time, is_one_line};
 
 /// The path of the log in the content store.
@@ -25,8 +26,9 @@ pub const EDITS_FILE: &str = "edits.json";
 /// noindex folders (R114): they change the signals of the next deploy only.
 /// `topic`, `untopic` and `raise` edit the home topics (R153): they change the
 /// home page of the next deploy only. `pattern` and `unpattern` edit the name
-/// patterns (R175): guards, as the deny list is.
-pub const ACTIONS: [&str; 11] = [
+/// patterns (R175): guards, as the deny list is. `type` and `untype` edit the
+/// excluded note types (R176): guards too.
+pub const ACTIONS: [&str; 13] = [
     "deny",
     "allow",
     "ignore",
@@ -38,6 +40,8 @@ pub const ACTIONS: [&str; 11] = [
     "raise",
     "pattern",
     "unpattern",
+    "type",
+    "untype",
 ];
 
 /// The states of an event.
@@ -49,12 +53,13 @@ const EVENT_KEYS: [&str; 10] = [
 ];
 
 /// True when the action is always a proposal from this face: an `allow`, an
-/// `unpattern` (R175) and an `unignore` from every face (R69, decision 1),
-/// and an `index` of an agent, the face `mcp-server` (R114, decision 2).
+/// `unpattern` (R175), an `untype` (R176) and an `unignore` from every face (R69,
+/// decision 1), and an `index` of an agent, the face `mcp-server` (R114, decision 2).
 pub fn is_always_proposed(action: &str, face: &str) -> bool {
     action == "allow"
         || action == "unignore"
         || action == "unpattern"
+        || action == "untype"
         || (action == "index" && face == "mcp-server")
 }
 
@@ -75,6 +80,13 @@ pub fn is_noindex_edit(action: &str) -> bool {
 /// moves it one place up.
 pub fn is_topic_edit(action: &str) -> bool {
     action == "topic" || action == "untopic" || action == "raise"
+}
+
+/// True when the action edits the list `excludedNoteTypes` of the
+/// configuration (R176): `type` adds a note type at its end, `untype`
+/// removes it.
+pub fn is_type_edit(action: &str) -> bool {
+    action == "type" || action == "untype"
 }
 
 /// True when the action names a note, not a folder.
@@ -396,6 +408,9 @@ fn path_refusal(action: &str, path: &str) -> Option<&'static str> {
         // An edit of the name patterns names a pattern (R175).
         (!is_name_pattern(path))
             .then_some("has a path that is not a name pattern: it is empty or has a \"/\"")
+    } else if is_type_edit(action) {
+        // An edit of the excluded note types names a note type (R176).
+        (!is_canonical_name(path)).then_some("has a path that is not the name of a note type")
     } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
         // An ignore and an unignore guard a note, or a canvas by the list of
         // ignored paths (R129).
@@ -428,7 +443,7 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let id = required("id")?;
     if !ACTIONS.contains(&action) {
         return Err(wrong(&format!(
-            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern or unpattern"
+            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type or untype"
         )));
     }
     if !STATES.contains(&state) {

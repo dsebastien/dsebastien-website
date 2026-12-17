@@ -1283,6 +1283,61 @@
             }
         },
         {
+            "name": "type a note type (R176)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 116,
+                "method": "tools/call",
+                "params": { "name": "type", "arguments": { "path": "permanent-notes" } }
+            },
+            "call": { "tool": "type", "path": "permanent-notes" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 116,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "untype a note type (R176)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 117,
+                "method": "tools/call",
+                "params": { "name": "untype", "arguments": { "path": "permanent-notes" } }
+            },
+            "call": { "tool": "untype", "path": "permanent-notes" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 117,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "type with no path (R176)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 118,
+                "method": "tools/call",
+                "params": { "name": "type", "arguments": {} }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 118,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "type needs the argument \"path\": the canonical name of the note type"
+                        }
+                    ],
+                    "isError": true
+                }
+            }
+        },
+        {
             "name": "deny with no path",
             "request": {
                 "jsonrpc": "2.0",
