@@ -682,6 +682,12 @@ export async function computeQueue(input: {
             ignored.add(path)
         }
     }
+    // A name pattern guards a canvas too (R175): the notes took it above.
+    for (const path of canvasPaths) {
+        if (guardOfPath(path, input.configuration) !== undefined) {
+            ignored.add(path)
+        }
+    }
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
     const twins = obsidianTwins([...notes.keys(), ...scanned.others, ...denied])

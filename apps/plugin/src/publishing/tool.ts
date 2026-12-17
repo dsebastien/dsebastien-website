@@ -20,6 +20,7 @@ import {
     isTopicTag,
     isVaultPath,
     parseConfiguration,
+    PATTERN_FORM,
     TAG_FORM
 } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
@@ -30,6 +31,7 @@ import {
     eventsSince,
     isAlwaysProposed,
     isNoteEdit,
+    isPatternEdit,
     isTopicEdit,
     makeEvent,
     openProposals,
@@ -41,6 +43,7 @@ import {
     withEvent
 } from './edits.ts'
 import type { EditAction, EditEvent, EditsLog } from './edits.ts'
+import { isNamePattern } from './glob.ts'
 import {
     aliasesOf,
     hasFlowProperties,
@@ -298,7 +301,8 @@ async function readConfiguration(
         denyList: configuration.denyList,
         noindexFolders: configuration.noindexFolders,
         ignoredPaths: configuration.ignoredPaths,
-        homeTopics: configuration.homeTopics
+        homeTopics: configuration.homeTopics,
+        namePatterns: configuration.namePatterns
     })
     // A folder of the deny list that the new lines of the journals moved is
     // denied at its new path, at the end of the list, and the next
@@ -465,12 +469,13 @@ function refuseUnnamedIgnoredPaths(scan: Scan): Scan {
     return scan
 }
 
-/** The settings of the content store that the view shows (R114): the deny list, the noindex folders, the ignored paths (issue 164) and the home topics (R153). */
+/** The settings of the content store that the view shows (R114): the deny list, the noindex folders, the ignored paths (issue 164), the home topics (R153) and the name patterns (R175). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
     readonly ignoredPaths: readonly string[]
     readonly homeTopics: readonly string[]
+    readonly namePatterns: readonly string[]
 }
 
 /** What a read of the state gives along the way. */
@@ -612,7 +617,8 @@ async function readState(
         denyList: file.denyList,
         noindexFolders: configuration.noindexFolders,
         ignoredPaths: scan.ignoredPaths,
-        homeTopics: configuration.homeTopics
+        homeTopics: configuration.homeTopics,
+        namePatterns: configuration.namePatterns
     })
     return {
         scan,
@@ -3786,7 +3792,8 @@ async function removeState(
     }
     for (const path of paths) {
         // A canvas has no state property: the tool never writes into one (R129).
-        if (guardOfPath(path, configuration) !== undefined || isCanvasFile(path)) {
+        // The tool never writes a file of the deny list; a name pattern (R175) guards like the ignore property.
+        if (guardOfPath(path, configuration) === 'deny-list' || isCanvasFile(path)) {
             continue
         }
         try {
@@ -4141,6 +4148,8 @@ export type GuardsReport = {
     readonly edits: readonly EditEvent[]
     /** The home topics of the configuration, in their order (R153). */
     readonly homeTopics: readonly string[]
+    /** The name patterns of the configuration, in their order (R175). */
+    readonly namePatterns: readonly string[]
     /** The ignored paths of the configuration, in their order, as the file has them (R129). */
     readonly ignoredPaths: readonly string[]
     /** The noindex folders of the configuration, in their order (R103, R114). */
@@ -4174,6 +4183,7 @@ export async function guards(given: Device): Promise<GuardsReport> {
         edits: eventsSince(log),
         homeTopics: configuration.homeTopics,
         ignoredPaths: configuration.ignoredPaths,
+        namePatterns: configuration.namePatterns,
         noindexFolders: configuration.noindexFolders,
         proposals: openProposals(log)
     }
@@ -4283,7 +4293,7 @@ function isOutsideVault(path: string): boolean {
 function checkAction(action: string): void {
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
         throw new Error(
-            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic and raise`
+            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern and unpattern`
         )
     }
 }
@@ -4394,7 +4404,8 @@ async function scansOfOneRead(
     readonly scan: (
         denyList: readonly string[],
         note?: NoteForm,
-        ignoredPaths?: readonly string[]
+        ignoredPaths?: readonly string[],
+        namePatterns?: readonly string[]
     ) => Promise<Scan>
     /** The facts of a note of the vault: from the file records, else from a read (issue 220). */
     readonly facts: (path: string) => Promise<NoteFacts | undefined>
@@ -4462,7 +4473,8 @@ async function scansOfOneRead(
     const scan = async (
         denyList: readonly string[],
         note?: NoteForm,
-        ignoredPaths: readonly string[] = configuration.ignoredPaths
+        ignoredPaths: readonly string[] = configuration.ignoredPaths,
+        namePatterns: readonly string[] = configuration.namePatterns
     ): Promise<Scan> => {
         const present: string[] = []
         for (const folder of denyList) {
@@ -4492,6 +4504,8 @@ async function scansOfOneRead(
                 noindexFolders: [],
                 // Nor the home topics (R153).
                 homeTopics: [],
+                // The guard of the names (R175): an edit of the patterns changes it.
+                namePatterns,
                 // The list of the configuration: the queue reads it (R108).
                 fingerprintIgnoredProperties: configuration.fingerprintIgnoredProperties,
                 // The guard of a canvas (R129). An entry that names no canvas
@@ -4593,6 +4607,8 @@ async function editLists(
         readonly note?: NoteForm
         /** For an `ignore` of a canvas: the list `ignoredPaths` with the canvas (R129). */
         readonly ignoredPaths?: readonly string[]
+        /** For a `pattern`: the list `namePatterns` with the pattern (R175). */
+        readonly namePatterns?: readonly string[]
     }
 ): Promise<{ removes: string[]; affects: string[] }> {
     // The notes of the entries that a new folder of the deny list covers are read (issue 220).
@@ -4610,13 +4626,16 @@ async function editLists(
     const after = await scan(
         covered === undefined || denyList.includes(covered) ? denyList : [...denyList, covered],
         applied.note,
-        applied.ignoredPaths
+        applied.ignoredPaths,
+        applied.namePatterns
     )
-    // An ignore guards a note or a canvas, not a file.
+    // An ignore and a pattern guard a note or a canvas, not a file.
     return await takenAway(
         before,
         after,
-        applied.note === undefined && applied.ignoredPaths === undefined
+        applied.note === undefined &&
+            applied.ignoredPaths === undefined &&
+            applied.namePatterns === undefined
     )
 }
 
@@ -4768,6 +4787,16 @@ async function checkEdit(
         refuseOpenProposal(context, action, path, open)
         return { removes: [], affects: [] }
     }
+    if (isPatternEdit(action)) {
+        checkPatternEdit(context, action, path)
+        refuseOpenProposal(context, action, path, open)
+        // A pattern takes the notes whose name it matches away; its removal only opens (R175).
+        return action === 'pattern'
+            ? await editLists(device, context, {
+                  namePatterns: [...context.configuration.namePatterns, path]
+              })
+            : { removes: [], affects: [] }
+    }
     if (!isVaultPath(path)) {
         throw new Error(
             `"${path}" is not a vault path: write it as "Folder/Sub folder" or "Folder/Note.md", relative to the root of the vault`
@@ -4854,8 +4883,13 @@ async function checkCanvasEdit(
         context.ignoredNow = now
         return
     }
-    if (guardOfPath(path, context.configuration) !== undefined) {
-        throw new Error(`"${path}" is in a folder of the deny list, which guards it already`)
+    const guard = guardOfPath(path, context.configuration)
+    if (guard !== undefined) {
+        throw new Error(
+            guard === 'name-pattern'
+                ? `"${path}" has a name that a name pattern matches, which guards it already`
+                : `"${path}" is in a folder of the deny list, which guards it already`
+        )
     }
     const { scan, guarding } = await scansOfOneRead(
         device,
@@ -4900,9 +4934,12 @@ async function checkNoteEdit(
             `"${path}" is not a note or a canvas: its name does not end in .md or in .canvas`
         )
     }
-    if (guardOfPath(path, configuration) !== undefined) {
+    const guard = guardOfPath(path, configuration)
+    if (guard !== undefined) {
         throw new Error(
-            `"${path}" is in a folder of the deny list: the tool never reads or writes a file there`
+            guard === 'name-pattern'
+                ? `"${path}" has a name that a name pattern matches: the tool never reads or writes that file`
+                : `"${path}" is in a folder of the deny list: the tool never reads or writes a file there`
         )
     }
     const text = isOutsideVault(path) ? undefined : await device.vault.read(path)
@@ -4983,10 +5020,35 @@ function checkTopicEdit(context: EditContext, action: EditAction, tag: string): 
     refuseInexactNumbers(context.configurationText)
 }
 
+/**
+ * Checks an edit of the name patterns (R175): a `pattern` names a text that is
+ * not empty and has no `/`, and that the list does not hold (in the composed
+ * Unicode form); an `unpattern` names an entry of the list, as it is written.
+ * The configuration must be written again with the same bytes in both
+ * implementations (rule 8).
+ */
+function checkPatternEdit(context: EditContext, action: EditAction, pattern: string): void {
+    const { namePatterns } = context.configuration
+    if (!isNamePattern(pattern)) {
+        throw new Error(
+            `"${pattern}" is not a name pattern: a pattern is not empty and has no "/", because it reads the name of a note or of a canvas alone, with no folder. ${PATTERN_FORM}`
+        )
+    }
+    if (action === 'pattern') {
+        const composed = pattern.normalize('NFC')
+        if (namePatterns.some((one) => one.normalize('NFC') === composed)) {
+            throw new Error(`"${pattern}" is already in the name patterns`)
+        }
+    } else if (!namePatterns.includes(pattern)) {
+        throw new Error(`"${pattern}" is not an entry of the name patterns`)
+    }
+    refuseInexactNumbers(context.configurationText)
+}
+
 /** The configuration with another list of folders, in the canonical form, with every other key of the file kept. */
 function configurationWith(
     text: string,
-    key: 'denyList' | 'noindexFolders' | 'ignoredPaths' | 'homeTopics',
+    key: 'denyList' | 'noindexFolders' | 'ignoredPaths' | 'homeTopics' | 'namePatterns',
     folders: readonly string[]
 ): string {
     // Also for an allow: TypeScript cannot tell 1.0 from 1 (rule 8).
@@ -5187,6 +5249,17 @@ function configurationAfter(context: EditContext, event: EditEvent): string | un
                 context.configurationText,
                 'noindexFolders',
                 without(noindexFolders)
+            )
+        case 'pattern':
+            return configurationWith(context.configurationText, 'namePatterns', [
+                ...context.configuration.namePatterns,
+                event.path
+            ])
+        case 'unpattern':
+            return configurationWith(
+                context.configurationText,
+                'namePatterns',
+                without(context.configuration.namePatterns)
             )
         case 'topic':
         case 'untopic':
@@ -5519,7 +5592,9 @@ export const STORE_SETTING_ACTIONS = [
     'unignore',
     'topic',
     'untopic',
-    'raise'
+    'raise',
+    'pattern',
+    'unpattern'
 ] as const
 export type StoreSettingAction = (typeof STORE_SETTING_ACTIONS)[number]
 
@@ -5539,7 +5614,7 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
 } {
     if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
         throw new Error(
-            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore) and the home topics (topic, untopic, raise)`
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise) and the name patterns (pattern, unpattern)`
         )
     }
     // The ignore property of a note is an edit of the note, not a setting.
@@ -5918,9 +5993,12 @@ export async function changeCanvasExclusions(
                 throw new Error(`"${path}" is not a canvas: its name does not end in .canvas`)
             }
             if (action === 'ignore') {
-                if (guardOfPath(path, configuration) !== undefined) {
+                const guard = guardOfPath(path, configuration)
+                if (guard !== undefined) {
                     throw new Error(
-                        `"${path}" is in a folder of the deny list, which guards it already`
+                        guard === 'name-pattern'
+                            ? `"${path}" has a name that a name pattern matches, which guards it already`
+                            : `"${path}" is in a folder of the deny list, which guards it already`
                     )
                 }
                 if (isOutsideVault(path) || (await device.vault.size(path)) === undefined) {

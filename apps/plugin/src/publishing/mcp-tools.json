@@ -164,7 +164,7 @@
         {
             "name": "guards",
             "title": "Read the guards",
-            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the new paths of the folders of the deny list that a rename journal moved, which every run denies and the next publication puts on the deny list (deniedAfterMoves, only when there is one), the ignored paths of canvases (ignoredPaths), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
+            "description": "Gives the guards, as the guards command of the command line program does: the deny list of folders (denyList), the new paths of the folders of the deny list that a rename journal moved, which every run denies and the next publication puts on the deny list (deniedAfterMoves, only when there is one), the ignored paths of canvases (ignoredPaths), the name patterns (namePatterns), the noindex folders (noindexFolders), the open proposals that wait for the author (proposals), and the edits of the guards since the last publication (edits). It also works when a deny list entry names no folder, or an ignored path names no canvas, which stops every publication. It changes nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -361,6 +361,50 @@
                     "path": {
                         "type": "string",
                         "description": "The tag, as the vault writes it, without #: for example garden/compost."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "pattern",
+            "title": "Never publish the notes with a name pattern",
+            "description": "Adds a name pattern to the name patterns of the content store (namePatterns of configuration.json), as the pattern command of the command line program does: no note and no canvas whose name the pattern matches can be published. A pattern is a glob on the name of the file without its folder and without .md (.canvas for a canvas): * stands for any characters, ? for one character, and every other character for itself, in its exact letter case (both the pattern and the name go to the composed Unicode form first). A pattern is not empty and has no /. It applies at once only when the next publication would take no manifest entry away (a published or an unpublished note or canvas). Else it is stored as a proposal, with the entries that would leave the content store (removes), and only the author can confirm it, in Obsidian. The edit is logged in the content store and pushed. It gives the event (edit), whose state is applied or proposed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The name pattern, such as Draft * or Day ??."
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            }
+        },
+        {
+            "name": "unpattern",
+            "title": "Publish the notes with a name pattern again",
+            "description": "Proposes to remove a name pattern from the name patterns of the content store, as the unpattern command of the command line program does. It never applies at once: it is stored as a proposal, logged in the content store and pushed, and only the author can confirm it, in Obsidian. It gives the event (edit), whose state is proposed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The name pattern, exactly as the name patterns hold it."
                     }
                 },
                 "required": ["path"],

@@ -38,6 +38,8 @@ export const TOOL_NAMES = [
     'topic',
     'untopic',
     'raise',
+    'pattern',
+    'unpattern',
     'unlock',
     'confirm_store_state',
     'deploy'
@@ -199,6 +201,8 @@ const ARGUMENTS: Record<ToolName, readonly string[]> = {
     topic: ['path'],
     untopic: ['path'],
     raise: ['path'],
+    pattern: ['path'],
+    unpattern: ['path'],
     unlock: [],
     confirm_store_state: ['head'],
     deploy: ['last', 'takedown']
@@ -271,6 +275,9 @@ function pathTextOf(tool: EditAction): string {
         case 'noindex':
         case 'index':
             return 'the vault path of the folder'
+        case 'pattern':
+        case 'unpattern':
+            return 'the name pattern, such as "Draft *"'
     }
 }
 
@@ -327,7 +334,9 @@ export function toolCallOf(name: string, args: unknown): ToolCall {
         case 'index':
         case 'topic':
         case 'untopic':
-        case 'raise': {
+        case 'raise':
+        case 'pattern':
+        case 'unpattern': {
             const path = given['path']
             if (typeof path !== 'string') {
                 throw new ArgumentError(`${name} needs the argument "path": ${pathTextOf(name)}`)
@@ -396,6 +405,8 @@ function pathsOfCall(call: ToolCall): readonly string[] {
         case 'topic':
         case 'untopic':
         case 'raise':
+        case 'pattern':
+        case 'unpattern':
             return [call.path]
         default:
             return []

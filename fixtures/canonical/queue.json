@@ -8288,6 +8288,7 @@
                         "edits": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -8475,6 +8476,7 @@
                         "edits": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -11702,6 +11704,7 @@
                         "edits": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -12170,6 +12173,7 @@
                         ],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": [
                             {
@@ -12291,6 +12295,7 @@
                         "edits": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": [
                             {
@@ -12356,6 +12361,7 @@
                         "edits": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -12521,6 +12527,7 @@
                         ],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": ["Archive"],
                         "proposals": [
                             {
@@ -17219,6 +17226,7 @@
                         "edits": [],
                         "homeTopics": [],
                         "ignoredPaths": ["boards/shed.canvas"],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -17476,6 +17484,7 @@
                             "Boards/Barn.canvas",
                             "Plans/Barn.canvas"
                         ],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": []
                     }
@@ -18270,6 +18279,420 @@
                     "why": "the status stops too",
                     "refused": true,
                     "says": "the ignored paths name \"Plans/Hut.canvas\", which is not a canvas of the vault, with exactly that name"
+                }
+            ]
+        },
+        {
+            "name": "the name patterns guard the notes and the canvases whose name they match, in every folder, and the edits of the patterns follow the deny list (R175, issue 262)",
+            "denyList": ["Locked"],
+            "vault": {
+                "Notes/Public.md": "Public\n",
+                "Notes/Draft one.md": "One\n",
+                "Notes/Draft two.md": "Two\n",
+                "Notes/Plan (copy).md": "Plan\n",
+                "Boards/Draft board.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Draft\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Boards/Plan.canvas": "{\"nodes\":[{\"id\":\"t\",\"type\":\"text\",\"text\":\"Plan\",\"x\":0,\"y\":0,\"width\":100,\"height\":50}],\"edges\":[]}\n",
+                "Locked/Secret.md": "Secret\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "three files go live: a note, a note with a name that a pattern will match, and a canvas with such a name",
+                    "selection": {
+                        "include": [
+                            "Boards/Draft board.canvas",
+                            "Notes/Draft one.md",
+                            "Notes/Public.md"
+                        ]
+                    },
+                    "time": "2031-06-01T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Notes/Draft one.md", "Notes/Public.md"],
+                        "published": [
+                            "Boards/Draft board.canvas",
+                            "Notes/Draft one.md",
+                            "Notes/Public.md"
+                        ],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "no name pattern yet",
+                    "guards": {
+                        "denyList": ["Locked"],
+                        "edits": [],
+                        "homeTopics": [],
+                        "ignoredPaths": [],
+                        "namePatterns": [],
+                        "noindexFolders": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a pattern that matches no note of the site applies at once",
+                    "action": "pattern",
+                    "path": "Nothing *",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "pattern",
+                        "path": "Nothing *",
+                        "state": "applied",
+                        "face": "mcp-server",
+                        "time": "2031-06-01T09:00:00Z",
+                        "device": "garden-shed",
+                        "id": "65e5a96cff37aa23"
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the pattern is at the end of its list in the configuration, with every other key kept",
+                    "vault": {},
+                    "store": {
+                        "configuration.json": "{\n  \"denyList\": [\n    \"Locked\"\n  ],\n  \"namePatterns\": [\n    \"Nothing *\"\n  ]\n}\n"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "a pattern that the list holds already",
+                    "action": "pattern",
+                    "path": "Nothing *",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "already in the name patterns"
+                },
+                {
+                    "do": "edit",
+                    "why": "a pattern with a slash",
+                    "action": "pattern",
+                    "path": "Notes/Draft *",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "is not a name pattern"
+                },
+                {
+                    "do": "edit",
+                    "why": "an empty pattern",
+                    "action": "pattern",
+                    "path": "",
+                    "time": "2031-06-01T09:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "is not a name pattern"
+                },
+                {
+                    "do": "edit",
+                    "why": "a pattern with a published note and a published canvas that it matches is only proposed, with the entries that would leave",
+                    "action": "pattern",
+                    "path": "Draft *",
+                    "time": "2031-06-01T10:00:00Z",
+                    "face": "mcp-server",
+                    "event": {
+                        "action": "pattern",
+                        "path": "Draft *",
+                        "state": "proposed",
+                        "face": "mcp-server",
+                        "time": "2031-06-01T10:00:00Z",
+                        "removes": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                        "device": "garden-shed",
+                        "id": "11817b02fc5b7073"
+                    }
+                },
+                {
+                    "do": "edit",
+                    "why": "the same proposal again",
+                    "action": "pattern",
+                    "path": "Draft *",
+                    "time": "2031-06-01T10:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "an open proposal"
+                },
+                {
+                    "do": "edit",
+                    "why": "a pattern that is not on the list",
+                    "action": "unpattern",
+                    "path": "Absent",
+                    "time": "2031-06-01T11:00:00Z",
+                    "face": "mcp-server",
+                    "refused": true,
+                    "says": "is not an entry of the name patterns"
+                },
+                {
+                    "do": "edit",
+                    "why": "a removal of a pattern is always a proposal, also from the command line",
+                    "action": "unpattern",
+                    "path": "Nothing *",
+                    "time": "2031-06-01T11:00:00Z",
+                    "face": "command-line",
+                    "event": {
+                        "action": "unpattern",
+                        "path": "Nothing *",
+                        "state": "proposed",
+                        "face": "command-line",
+                        "time": "2031-06-01T11:00:00Z",
+                        "device": "garden-shed",
+                        "id": "709a530a4766607e"
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author confirms the proposal on another device: the pattern joins the list",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\"Locked\"],\n  \"namePatterns\": [\"Nothing *\", \"Draft *\"]\n}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the pattern leaves out the note whose name it matches, and the published note leaves: a canvas is in no list of the queue",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 1,
+                            "unchanged": 1
+                        },
+                        "missing": [],
+                        "new": ["Notes/Plan (copy).md"],
+                        "technicalUpdates": [],
+                        "toRemove": ["Notes/Draft one.md"],
+                        "unchanged": ["Notes/Public.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": [
+                            {
+                                "action": "pattern",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "11817b02fc5b7073",
+                                "path": "Draft *",
+                                "removes": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                                "state": "proposed",
+                                "time": "2031-06-01T10:00:00Z"
+                            },
+                            {
+                                "action": "unpattern",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "709a530a4766607e",
+                                "path": "Nothing *",
+                                "state": "proposed",
+                                "time": "2031-06-01T11:00:00Z"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan without paths holds the two forced removals, the note and the canvas",
+                    "configurationChanged": true,
+                    "selection": {
+                        "hold": [],
+                        "include": [],
+                        "remove": []
+                    },
+                    "plan": {
+                        "forcedRemove": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [
+                            {
+                                "action": "pattern",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "65e5a96cff37aa23",
+                                "path": "Nothing *",
+                                "state": "applied",
+                                "time": "2031-06-01T09:00:00Z"
+                            },
+                            {
+                                "action": "pattern",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "11817b02fc5b7073",
+                                "path": "Draft *",
+                                "removes": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                                "state": "proposed",
+                                "time": "2031-06-01T10:00:00Z"
+                            },
+                            {
+                                "action": "unpattern",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "709a530a4766607e",
+                                "path": "Nothing *",
+                                "state": "proposed",
+                                "time": "2031-06-01T11:00:00Z"
+                            }
+                        ],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a note that a pattern matches cannot be included",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Notes/Draft two.md"],
+                        "remove": []
+                    },
+                    "refused": true
+                },
+                {
+                    "do": "plan",
+                    "why": "a canvas that a pattern matches cannot be included",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Boards/Draft board.canvas"],
+                        "remove": []
+                    },
+                    "refused": true
+                },
+                {
+                    "do": "plan",
+                    "why": "the removal of a note that a pattern matches cannot be held",
+                    "selection": {
+                        "hold": ["Notes/Draft one.md"],
+                        "include": [],
+                        "remove": []
+                    },
+                    "refused": true
+                },
+                {
+                    "do": "plan",
+                    "why": "a note that no pattern matches can be included",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Notes/Plan (copy).md"],
+                        "remove": []
+                    },
+                    "configurationChanged": true,
+                    "plan": {
+                        "forcedRemove": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                        "publish": ["Notes/Plan (copy).md"],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [
+                            {
+                                "action": "pattern",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "65e5a96cff37aa23",
+                                "path": "Nothing *",
+                                "state": "applied",
+                                "time": "2031-06-01T09:00:00Z"
+                            },
+                            {
+                                "action": "pattern",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "11817b02fc5b7073",
+                                "path": "Draft *",
+                                "removes": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                                "state": "proposed",
+                                "time": "2031-06-01T10:00:00Z"
+                            },
+                            {
+                                "action": "unpattern",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "709a530a4766607e",
+                                "path": "Nothing *",
+                                "state": "proposed",
+                                "time": "2031-06-01T11:00:00Z"
+                            }
+                        ],
+                        "guardedAttachments": []
+                    }
+                },
+                {
+                    "do": "publish",
+                    "why": "the publication removes the note and the canvas whatever is selected",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Notes/Plan (copy).md"],
+                        "remove": [],
+                        "accept": ["Boards/Draft board.canvas", "Notes/Draft one.md"]
+                    },
+                    "time": "2031-06-02T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                        "propertyRemoved": ["Notes/Draft one.md"],
+                        "propertySet": ["Notes/Plan (copy).md"],
+                        "published": ["Notes/Plan (copy).md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "expect",
+                    "why": "the files of the note and of the canvas left the content store, and the note that no pattern matches is there",
+                    "vault": {},
+                    "store": {
+                        "notes/Notes/Draft one.md": null,
+                        "notes/Boards/Draft board.canvas": null,
+                        "notes/Notes/Plan (copy).md": "Plan\n",
+                        "notes/Notes/Draft two.md": null
+                    }
+                },
+                {
+                    "do": "guards",
+                    "why": "the patterns in the order of the file, the proposals that no one decided, and no event that a publication did not show",
+                    "guards": {
+                        "denyList": ["Locked"],
+                        "edits": [],
+                        "homeTopics": [],
+                        "ignoredPaths": [],
+                        "namePatterns": ["Nothing *", "Draft *"],
+                        "noindexFolders": [],
+                        "proposals": [
+                            {
+                                "action": "pattern",
+                                "device": "garden-shed",
+                                "face": "mcp-server",
+                                "id": "11817b02fc5b7073",
+                                "path": "Draft *",
+                                "removes": ["Boards/Draft board.canvas", "Notes/Draft one.md"],
+                                "state": "proposed",
+                                "time": "2031-06-01T10:00:00Z"
+                            },
+                            {
+                                "action": "unpattern",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "709a530a4766607e",
+                                "path": "Nothing *",
+                                "state": "proposed",
+                                "time": "2031-06-01T11:00:00Z"
+                            }
+                        ]
+                    }
                 }
             ]
         }

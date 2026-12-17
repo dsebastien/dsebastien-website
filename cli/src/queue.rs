@@ -17,7 +17,8 @@ use crate::configuration::Configuration;
 use crate::device::{Entry, Vault};
 use crate::edits::{EditLog, Event};
 use crate::frontmatter::{remove_property, set_property};
-use crate::guards::{guard_of, in_deny_list};
+use crate::glob::pattern_of_path;
+use crate::guards::{guard_of, guard_of_path};
 use crate::hash::{bytes_hash, content_hash};
 use crate::links::{LinkIndex, Targets, is_canvas, link_paths_of, resolve_links, same_links};
 use crate::manifest::{ManifestEntry, State, is_published_fingerprint, keeps_older_fingerprint};
@@ -469,7 +470,7 @@ fn missing_of(to_remove: &[String], guards: &Guards) -> Vec<String> {
     to_remove
         .iter()
         .filter(|path| {
-            !in_deny_list(path, configuration)
+            guard_of_path(path, configuration).is_none()
                 && !ignored.contains(*path)
                 && !moved_under.contains(*path)
                 && !moved_under_guard(path, denied_file_names)
@@ -508,7 +509,7 @@ fn unpublished_under_guard(
         .iter()
         .filter(|(path, entry)| {
             entry.state == State::Unpublished
-                && (in_deny_list(path, configuration)
+                && (guard_of_path(path, configuration).is_some()
                     || ignored.contains(*path)
                     || moved_under.contains(*path)
                     || (!notes.contains_key(*path)
@@ -628,6 +629,14 @@ fn read_vault(
         &denied,
     );
     ignored.extend(excluded);
+    // A name pattern guards a canvas too (R175): the notes took it in their
+    // read.
+    ignored.extend(
+        notes
+            .keys()
+            .filter(|path| is_canvas_file(path) && guard_of_path(path, configuration).is_some())
+            .cloned(),
+    );
     Ok(VaultRead {
         notes,
         ignored,
@@ -648,6 +657,8 @@ pub enum GuardChange<'a> {
     Deny(&'a str),
     /// The note is read as excluded by the ignore property.
     Ignore(&'a str),
+    /// The name pattern goes on the list of the name patterns (R175).
+    Pattern(&'a str),
 }
 
 impl VaultRead {
@@ -678,6 +689,18 @@ impl VaultRead {
                 if read.notes.contains_key(path) {
                     read.ignored.insert(path.to_owned());
                 }
+            }
+            GuardChange::Pattern(pattern) => {
+                // Every note and canvas of the scan whose name the pattern
+                // matches is read as excluded. No note is read again.
+                let patterns = [pattern.to_owned()];
+                let matched: Vec<String> = read
+                    .notes
+                    .keys()
+                    .filter(|path| pattern_of_path(path, &patterns).is_some())
+                    .cloned()
+                    .collect();
+                read.ignored.extend(matched);
             }
             GuardChange::Deny(folder) => {
                 let below = format!("{folder}/");
@@ -737,7 +760,7 @@ pub fn compute_guard_queues(
                 ..Configuration::default()
             },
         )?),
-        GuardChange::Ignore(_) => None,
+        GuardChange::Ignore(_) | GuardChange::Pattern(_) => None,
     };
     let read = read_vault(vault, entries, &journals, configuration)?;
     let edited = read.changed(change, listed, &journals.lines);
@@ -748,6 +771,9 @@ pub fn compute_guard_queues(
         && !changed.deny_list.iter().any(|one| one == folder)
     {
         changed.deny_list.push(folder.to_owned());
+    }
+    if let GuardChange::Pattern(pattern) = change {
+        changed.name_patterns.push(pattern.to_owned());
     }
     let base = queue_of(
         vault,
@@ -851,7 +877,7 @@ fn moves_of(
     apply_moves(
         entries,
         folded,
-        |path| in_deny_list(path, configuration) || ignored.contains(path),
+        |path| guard_of_path(path, configuration).is_some() || ignored.contains(path),
         |path| notes.contains_key(path),
         |path| notes.get(path).map(|note| note.source_hash.clone()),
         |path| twins.get(path).cloned(),

@@ -179,7 +179,8 @@ describe('the settings of the content store in the publication center (R114)', (
             denyList: ['80 Templates', LOCKED],
             noindexFolders: [],
             ignoredPaths: [],
-            homeTopics: []
+            homeTopics: [],
+            namePatterns: []
         })
     }, 120_000)
 
@@ -335,7 +336,8 @@ describe('the settings of the content store in the publication center (R114)', (
             denyList: ['80 Templates', LOCKED],
             noindexFolders: [],
             ignoredPaths: [],
-            homeTopics: []
+            homeTopics: [],
+            namePatterns: []
         })
     }, 120_000)
 

@@ -1132,6 +1132,7 @@ describe('the decisions of the author', () => {
             edits: [proposal, rejected],
             homeTopics: [],
             ignoredPaths: [],
+            namePatterns: [],
             noindexFolders: [],
             proposals: []
         })
@@ -1659,4 +1660,135 @@ describe('the home topics after an edit of them (R153)', () => {
             '"deny" is not an edit of the home topics'
         )
     })
+})
+
+// The name patterns (issue 262, R175): the edits `pattern` and `unpattern` follow
+// the deny list. The shared scenario of `fixtures/canonical/queue.json` states
+// the events and the refusals; these tests state the confirmation of the
+// author, the settings of the view and the files of the content store.
+describe('the name patterns (R175)', () => {
+    const WITH_PATTERN =
+        '{\n  "denyList": [\n    "Locked"\n  ],\n  "namePatterns": [\n    "Draft*"\n  ]\n}\n'
+    const PATTERNS = (...names: string[]): string =>
+        `{\n  "denyList": [\n    "Locked"\n  ],\n  "namePatterns": [\n${names.map((one) => `    "${one}"`).join(',\n')}\n  ]\n}\n`
+
+    test('a pattern that takes nothing away applies at once, writes the key, and the matching note leaves the queue', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores)
+
+        const event = await edit(device, { action: 'pattern', path: 'Draft*' }, AGENT)
+
+        expect(event.state).toBe('applied')
+        expect(await inStore(stores, 'configuration.json')).toBe(WITH_PATTERN)
+        // The note is in no list: it is never a candidate (rule 4).
+        expect((await status(device)).new).not.toContain('Notes/Draft.md')
+        expect((await guards(device)).namePatterns).toEqual(['Draft*'])
+        // The same pattern again, in another Unicode form, and in another letter case.
+        expect(
+            await rejectionOf(edit(device, { action: 'pattern', path: 'Draft*' }, AGENT))
+        ).toContain('already in the name patterns')
+        expect((await edit(device, { action: 'pattern', path: 'draft*' }, AGENT)).state).toBe(
+            'applied'
+        )
+    }, 60_000)
+
+    test('a pattern that matches a published note is only proposed, and the confirmation of the author applies it', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores)
+        await publishNotes(device, ['Notes/Draft.md', 'Notes/Public.md'], '2031-06-01T08:00:00Z')
+
+        const proposal = await edit(device, { action: 'pattern', path: 'Draft' }, AGENT)
+
+        expect(proposal.state).toBe('proposed')
+        expect(proposal.removes).toEqual(['Notes/Draft.md'])
+        expect(await inStore(stores, 'configuration.json')).toBe(CONFIGURATION)
+        const review = await reviewProposal(device, proposal.id)
+        expect(review.removes).toEqual(['Notes/Draft.md'])
+        const confirmed = await confirmProposal(
+            device,
+            { proposal: proposal.id, removes: review.removes, affects: [], opens: [] },
+            AUTHOR
+        )
+        expect(confirmed.state).toBe('confirmed')
+        expect(await inStore(stores, 'configuration.json')).toBe(PATTERNS('Draft'))
+        // The published note leaves at the next publication, whatever is selected.
+        expect((await status(device)).toRemove).toEqual(['Notes/Draft.md'])
+        const planned = await plan(device, { include: [] })
+        expect(planned.plan.forcedRemove).toEqual(['Notes/Draft.md'])
+        const report = await publish(device, planned.id, AUTHOR)
+        expect(report.forcedRemoved).toEqual(['Notes/Draft.md'])
+        expect(await inStore(stores, 'notes/Notes/Draft.md')).toBeNull()
+        expect(await inStore(stores, 'notes/Notes/Public.md')).not.toBeNull()
+    }, 120_000)
+
+    test('the author adds a pattern from the settings: the review lists the notes that leave, and the change keeps the other keys', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores)
+        await publishNotes(device, ['Notes/Draft.md'], '2031-06-01T08:00:00Z')
+
+        const review = await reviewStoreSetting(device, { action: 'pattern', path: 'D?aft' })
+        expect(review.removes).toEqual(['Notes/Draft.md'])
+        const events = await changeStoreSetting(device, review, AUTHOR)
+
+        expect(events.map((event) => event.state)).toEqual(['proposed', 'confirmed'])
+        expect(await inStore(stores, 'configuration.json')).toBe(PATTERNS('D?aft'))
+        // A review of a pattern that matches nothing that is live lists nothing: it applies at once.
+        const none = await reviewStoreSetting(device, { action: 'pattern', path: 'Nothing' })
+        expect(none.removes).toEqual([])
+        expect(
+            (await changeStoreSetting(device, none, AUTHOR)).map((event) => event.state)
+        ).toEqual(['applied'])
+    }, 120_000)
+
+    test('a removal of a pattern is always a proposal, from every face, and the confirmation takes it off the list', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores, WITH_PATTERN)
+        expect(
+            await rejectionOf(edit(device, { action: 'unpattern', path: 'Draft' }, AGENT))
+        ).toContain('is not an entry of the name patterns')
+
+        const proposal = await edit(device, { action: 'unpattern', path: 'Draft*' }, PROGRAM)
+
+        expect(proposal.state).toBe('proposed')
+        expect(proposal.removes).toBeUndefined()
+        expect(
+            await rejectionOf(edit(device, { action: 'unpattern', path: 'Draft*' }, AGENT))
+        ).toContain('an open proposal')
+        await confirmProposal(
+            device,
+            { proposal: proposal.id, removes: [], affects: [], opens: [] },
+            AUTHOR
+        )
+        expect(await inStore(stores, 'configuration.json')).toBe(
+            '{\n  "denyList": [\n    "Locked"\n  ],\n  "namePatterns": []\n}\n'
+        )
+        // The note is a candidate again: a looser guard publishes nothing alone.
+        expect((await status(device)).new).toContain('Notes/Draft.md')
+    }, 60_000)
+
+    test('a pattern with a slash or with nothing in it is no pattern', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores)
+        for (const path of ['Notes/Draft', '', '/']) {
+            expect(await rejectionOf(edit(device, { action: 'pattern', path }, AGENT))).toContain(
+                'is not a name pattern'
+            )
+        }
+        expect(await inStore(stores, 'configuration.json')).toBe(CONFIGURATION)
+    }, 60_000)
+
+    test('an ignore of a note whose name a pattern matches says that the pattern guards it already', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores, WITH_PATTERN)
+        expect(
+            await rejectionOf(edit(device, { action: 'ignore', path: 'Notes/Draft.md' }, AGENT))
+        ).toContain('a name pattern matches')
+    }, 60_000)
+
+    test('a plan cannot include a note that a pattern matches', async () => {
+        await using stores = await makeMemoryStores()
+        const { device } = await setUp(stores, WITH_PATTERN)
+        const message = await rejectionOf(plan(device, { include: ['Notes/Draft.md'] }))
+        expect(message).toContain('has a name that a name pattern of the configuration matches')
+    }, 60_000)
 })

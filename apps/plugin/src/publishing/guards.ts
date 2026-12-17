@@ -1,19 +1,27 @@
 import type { Configuration } from './configuration.ts'
 import { namesInProperties } from './frontmatter.ts'
+import { patternOfPath } from './glob.ts'
 
-// The two guards (ADR 0011): a note under a guard is never published,
+// The guards (ADR 0011, and the name patterns of R175): a note under a guard is never published,
 // whatever is selected. The Rust twin is `cli/src/guards.rs`.
 
 /** The property that says that the tool must never publish a note. */
 export const IGNORE_PROPERTY = 'publish_ignore'
 
-export type Guard = 'deny-list' | 'ignore-property'
+export type Guard = 'deny-list' | 'name-pattern' | 'ignore-property'
 
-/** The guard that excludes the path alone: a folder of the deny list covers every file below it. */
+/**
+ * The guard that excludes the path alone: a folder of the deny list covers
+ * every file below it, and a name pattern (R175) covers every note and canvas
+ * whose name it matches, in any folder.
+ */
 export function guardOfPath(path: string, configuration: Configuration): Guard | undefined {
-    return configuration.denyList.some((folder) => path.startsWith(`${folder}/`))
-        ? 'deny-list'
-        : undefined
+    if (configuration.denyList.some((folder) => path.startsWith(`${folder}/`))) {
+        return 'deny-list'
+    }
+    return patternOfPath(path, configuration.namePatterns) === undefined
+        ? undefined
+        : 'name-pattern'
 }
 
 /** The guard that excludes the note, or `undefined` when no guard does. */

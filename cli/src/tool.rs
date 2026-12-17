@@ -18,7 +18,8 @@ use crate::canvas::{
 };
 use crate::clean::{CLEANING_VERSION, STATE_PROPERTY, clean_note, fingerprint_of, source_of};
 use crate::configuration::{
-    CONFIGURATION_FILE, Configuration, TAG_FORM, is_topic_tag, is_vault_path, parse_configuration,
+    CONFIGURATION_FILE, Configuration, PATTERN_FORM, TAG_FORM, is_topic_tag, is_vault_path,
+    parse_configuration,
 };
 use crate::device::{
     AttachmentStorage, ContentStore, Entry, Fetch, Lock, PUSH_NOT_KNOWN, Recovery, Vault,
@@ -26,13 +27,14 @@ use crate::device::{
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
-    is_noindex_edit, is_topic_edit, parse_edits,
+    is_noindex_edit, is_pattern_edit, is_topic_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
 };
 use crate::frozen::{has_list_to_refresh, has_live_query};
-use crate::guards::{IGNORE_PROPERTY, in_deny_list};
+use crate::glob::is_name_pattern;
+use crate::guards::{Guard, IGNORE_PROPERTY, guard_of_path};
 use crate::hash::{bytes_hash, content_hash, sha256_hex};
 use crate::json::parse_json;
 use crate::links::{NoteLink, links_of};
@@ -59,6 +61,7 @@ use crate::seal::{
     folders_between, seal_of,
 };
 use crate::withdrawn::{WITHDRAWN_FILE, parse_withdrawn, withdrawn_keys, withdrawn_text};
+use unicode_normalization::UnicodeNormalization;
 
 /// Everything that a publication needs on one device.
 pub struct Device {
@@ -4039,7 +4042,9 @@ fn remove_state(device: &Device, paths: &[String]) -> (Vec<String>, Vec<Value>) 
     };
     for path in paths {
         // A canvas has no state property: the tool never writes into one (R129).
-        if in_deny_list(path, &configuration) || is_canvas_file(path) {
+        // The tool never writes a file of the deny list; a name pattern
+        // (R175) guards like the ignore property.
+        if guard_of_path(path, &configuration) == Some(Guard::DenyList) || is_canvas_file(path) {
             continue;
         }
         let written = device.vault.read(path).and_then(|text| match text {
@@ -4102,6 +4107,7 @@ pub fn guards(device: &Device) -> Result<String, String> {
         "edits": events_of(log.since())?,
         "homeTopics": configuration.home_topics,
         "ignoredPaths": configuration.ignored_paths,
+        "namePatterns": configuration.name_patterns,
         "noindexFolders": configuration.noindex_folders,
         "proposals": events_of(&log.open_proposals())?,
     });
@@ -4140,7 +4146,7 @@ pub fn edit(device: &Device, action: &str, path: &str, run: &Run) -> Result<Stri
     check_run(run)?;
     if !ACTIONS.contains(&action) {
         return Err(format!(
-            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic and raise"
+            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern and unpattern"
         ));
     }
     let holder = json!({
@@ -4169,6 +4175,15 @@ struct EditContext {
 struct NoteEdit {
     before: String,
     after: String,
+}
+
+/// Writes the list `key` of the configuration with `entry` at its end, in
+/// its place in the data of the file: a file without the key gets it (rule 8).
+fn append_to_list(value: &mut Value, key: &str, mut list: Vec<String>, entry: &str) {
+    list.push(entry.to_owned());
+    if let Some(object) = value.as_object_mut() {
+        object.insert(key.to_owned(), json!(list));
+    }
 }
 
 /// The edit of the guards, with the lock of the device.
@@ -4210,7 +4225,13 @@ fn edit_locked(
     })?;
     let mut files = Vec::new();
     let mut log = context.log.clone();
-    if applies && (action == "deny" || is_noindex_edit(action) || is_topic_edit(action) || canvas) {
+    if applies
+        && (action == "deny"
+            || is_noindex_edit(action)
+            || is_topic_edit(action)
+            || is_pattern_edit(action)
+            || canvas)
+    {
         // A list keeps its order: a folder goes at its end, and an index
         // removes the entry. Every other key of the file stays (rule 8).
         if action == "index" {
@@ -4224,11 +4245,12 @@ fn edit_locked(
             }
         } else if canvas {
             // A file without the key gets it (rule 8).
-            if let Some(object) = value.as_object_mut() {
-                let mut paths = context.configuration.ignored_paths.clone();
-                paths.push(path.to_owned());
-                object.insert("ignoredPaths".to_owned(), json!(paths));
-            }
+            let paths = context.configuration.ignored_paths.clone();
+            append_to_list(&mut value, "ignoredPaths", paths, path);
+        } else if action == "pattern" {
+            // A file without the key gets it (rule 8, R175).
+            let patterns = context.configuration.name_patterns.clone();
+            append_to_list(&mut value, "namePatterns", patterns, path);
         } else if is_topic_edit(action) {
             // A file without the key gets it (rule 8, R153).
             if let Some(object) = value.as_object_mut() {
@@ -4489,6 +4511,7 @@ fn taken_away(
     let change = match action {
         "deny" => GuardChange::Deny(path),
         "ignore" => GuardChange::Ignore(path),
+        "pattern" => GuardChange::Pattern(path),
         _ => {
             return Ok(TakenAway {
                 removes: Vec::new(),
@@ -4506,6 +4529,8 @@ fn taken_away(
             // The guard of a canvas (R129). An entry that names no canvas
             // does not stop an edit: an edit is how the agent corrects it.
             ignored_paths: context.configuration.ignored_paths.clone(),
+            // The guard of the names (R175): a pattern changes it.
+            name_patterns: context.configuration.name_patterns.clone(),
             ..Configuration::default()
         },
         change,
@@ -4651,6 +4676,13 @@ fn check_edit(
             None,
         ));
     }
+    if is_pattern_edit(action) {
+        check_pattern(context, action, path)?;
+        refuse_open_proposal(context, action, path)?;
+        // A pattern takes the notes whose name it matches away; its removal
+        // only opens (R175).
+        return Ok((taken_away(device, context, action, path)?, None));
+    }
     if !is_vault_path(path) {
         return Err(format!(
             "\"{path}\" is not a vault path: write it as \"Folder/Sub folder\" or \"Folder/Note.md\", relative to the root of the vault"
@@ -4736,6 +4768,34 @@ fn check_topic(context: &EditContext, action: &str, tag: &str) -> Result<(), Str
     refuse_inexact_numbers(&context.text)
 }
 
+/// Checks an edit of the name patterns (R175): a `pattern` names a text that
+/// is not empty and has no `/`, and that the list does not hold (in the
+/// composed Unicode form); an `unpattern` names an entry of the list, as it is
+/// written. The configuration must be written again with the same bytes in
+/// both implementations (rule 8).
+fn check_pattern(context: &EditContext, action: &str, pattern: &str) -> Result<(), String> {
+    let patterns = &context.configuration.name_patterns;
+    if !is_name_pattern(pattern) {
+        return Err(format!(
+            "\"{pattern}\" is not a name pattern: a pattern is not empty and has no \"/\", because it reads the name of a note or of a canvas alone, with no folder. {PATTERN_FORM}"
+        ));
+    }
+    if action == "pattern" {
+        let composed: String = pattern.nfc().collect();
+        if patterns
+            .iter()
+            .any(|one| one.nfc().collect::<String>() == composed)
+        {
+            return Err(format!("\"{pattern}\" is already in the name patterns"));
+        }
+    } else if !patterns.iter().any(|one| one == pattern) {
+        return Err(format!(
+            "\"{pattern}\" is not an entry of the name patterns"
+        ));
+    }
+    refuse_inexact_numbers(&context.text)
+}
+
 /// The home topics after an edit of them (rule 8): a `topic` goes at the end,
 /// an `untopic` takes the entry away, and a `raise` swaps the entry with the
 /// one before it. Every other action is refused, as in `topicsAfter` of the
@@ -4772,10 +4832,18 @@ fn check_canvas(
         }
         return Ok(());
     }
-    if in_deny_list(path, &context.configuration) {
-        return Err(format!(
-            "\"{path}\" is in a folder of the deny list, which guards it already"
-        ));
+    match guard_of_path(path, &context.configuration) {
+        Some(Guard::DenyList) => {
+            return Err(format!(
+                "\"{path}\" is in a folder of the deny list, which guards it already"
+            ));
+        }
+        Some(_) => {
+            return Err(format!(
+                "\"{path}\" has a name that a name pattern matches, which guards it already"
+            ));
+        }
+        None => {}
     }
     let deny_list = edit_deny_list(device, &context.configuration.deny_list)?;
     let (now, _) = guard_queues(
@@ -4817,10 +4885,18 @@ fn check_note(
         ));
     }
     // The tool never reads or writes a file in a folder of the deny list.
-    if in_deny_list(path, &context.configuration) {
-        return Err(format!(
-            "\"{path}\" is in a folder of the deny list: the tool never reads or writes a file there"
-        ));
+    match guard_of_path(path, &context.configuration) {
+        Some(Guard::DenyList) => {
+            return Err(format!(
+                "\"{path}\" is in a folder of the deny list: the tool never reads or writes a file there"
+            ));
+        }
+        Some(_) => {
+            return Err(format!(
+                "\"{path}\" has a name that a name pattern matches: the tool never reads or writes that file"
+            ));
+        }
+        None => {}
     }
     let text = if is_outside_vault(path) {
         None

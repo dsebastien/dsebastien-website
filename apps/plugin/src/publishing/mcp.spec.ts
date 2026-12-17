@@ -130,6 +130,7 @@ describe('the tools of the MCP server', () => {
             'ignore',
             'index',
             'noindex',
+            'pattern',
             'plan',
             'publish',
             'raise',
@@ -138,6 +139,7 @@ describe('the tools of the MCP server', () => {
             'topic',
             'unignore',
             'unlock',
+            'unpattern',
             'unpublish',
             'untopic'
         ])
@@ -158,7 +160,9 @@ describe('the tools of the MCP server', () => {
                           'index',
                           'topic',
                           'untopic',
-                          'raise'
+                          'raise',
+                          'pattern',
+                          'unpattern'
                       ].includes(name)
                     ? { path: 'a.md' }
                     : name === 'confirm_store_state'
@@ -307,11 +311,12 @@ describe('the output of the tools of the guards (issue 42)', () => {
                 edits: [event],
                 homeTopics: ['garden/compost'],
                 ignoredPaths: ['Boards/Shed.canvas'],
+                namePatterns: ['Draft *'],
                 noindexFolders: ['Archive'],
                 proposals: []
             })
         ).toEqual({
-            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "homeTopics": [\n    "garden/compost"\n  ],\n  "ignoredPaths": [\n    "Boards/Shed.canvas"\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
+            output: `{\n  "denyList": [\n    "Private"\n  ],\n  "edits": [\n    {\n      "action": "deny",\n      "device": "garden-shed",\n      "face": "mcp-server",\n      "id": "34f508006aa66095",\n      "path": "Private",\n      "state": "applied",\n      "time": "2031-06-01T09:00:00Z"\n    }\n  ],\n  "homeTopics": [\n    "garden/compost"\n  ],\n  "ignoredPaths": [\n    "Boards/Shed.canvas"\n  ],\n  "namePatterns": [\n    "Draft *"\n  ],\n  "noindexFolders": [\n    "Archive"\n  ],\n  "proposals": []\n}\n`
         })
     })
 

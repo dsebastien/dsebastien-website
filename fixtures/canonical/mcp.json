@@ -1228,6 +1228,61 @@
             }
         },
         {
+            "name": "pattern a name pattern (R175)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 113,
+                "method": "tools/call",
+                "params": { "name": "pattern", "arguments": { "path": "Draft *" } }
+            },
+            "call": { "tool": "pattern", "path": "Draft *" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 113,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "unpattern a name pattern (R175)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 114,
+                "method": "tools/call",
+                "params": { "name": "unpattern", "arguments": { "path": "Draft *" } }
+            },
+            "call": { "tool": "unpattern", "path": "Draft *" },
+            "operation": { "output": "edit" },
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 114,
+                "result": { "content": [{ "type": "text", "text": "edit" }], "isError": false }
+            }
+        },
+        {
+            "name": "pattern with no path (R175)",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 115,
+                "method": "tools/call",
+                "params": { "name": "pattern", "arguments": {} }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 115,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "pattern needs the argument \"path\": the name pattern, such as \"Draft *\""
+                        }
+                    ],
+                    "isError": true
+                }
+            }
+        },
+        {
             "name": "deny with no path",
             "request": {
                 "jsonrpc": "2.0",

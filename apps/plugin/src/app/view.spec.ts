@@ -1009,7 +1009,8 @@ const SETTINGS = {
     denyList: ['Shed/Private', 'Garden/Herbs'],
     noindexFolders: ['Garden/Seeds'],
     ignoredPaths: ['Garden/Plan.canvas'],
-    homeTopics: []
+    homeTopics: [],
+    namePatterns: []
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -1054,7 +1055,13 @@ describe('the Settings tab and the count line (issue 243)', () => {
 
     test('with every count at 0, the line is not shown', async () => {
         await openView({
-            settings: { denyList: [], noindexFolders: [], ignoredPaths: [], homeTopics: [] }
+            settings: {
+                denyList: [],
+                noindexFolders: [],
+                ignoredPaths: [],
+                homeTopics: [],
+                namePatterns: []
+            }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
         // The settings are still in their tab, with their add buttons.
@@ -2095,7 +2102,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 denyList: [],
                 noindexFolders: [],
                 ignoredPaths: ['Boards/One.canvas'],
-                homeTopics: []
+                homeTopics: [],
+                namePatterns: []
             }
         })
 
@@ -2137,7 +2145,13 @@ describe('never publish a note or a canvas (issue 225)', () => {
 
     test('the dialog says None when nothing is excluded and the list was read', () => {
         const center = new FakeCenter({
-            settings: { denyList: [], noindexFolders: [], ignoredPaths: [], homeTopics: [] }
+            settings: {
+                denyList: [],
+                noindexFolders: [],
+                ignoredPaths: [],
+                homeTopics: [],
+                namePatterns: []
+            }
         })
 
         new NeverPublishedModal(

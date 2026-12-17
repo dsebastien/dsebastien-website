@@ -12,7 +12,7 @@ use crate::canvas::is_canvas_file;
 use crate::configuration::is_vault_path;
 use crate::device::Vault;
 use crate::edits::Event;
-use crate::guards::{IGNORE_PROPERTY, in_deny_list};
+use crate::guards::{Guard, IGNORE_PROPERTY, guard_of_path};
 use crate::manifest::{ManifestEntry, State};
 use crate::names::{
     first_part, folded_form, is_changed_by_obsidian, is_refused_by_windows, is_reserved_root_name,
@@ -198,8 +198,10 @@ impl Selection {
 
 /// Why a path that is in no list of the queue cannot be published.
 fn reason_out_of_queue(path: &str, scan: &Scan) -> String {
-    if in_deny_list(path, &scan.configuration) {
-        return "is in a folder of the deny list".to_owned();
+    match guard_of_path(path, &scan.configuration) {
+        Some(Guard::DenyList) => return "is in a folder of the deny list".to_owned(),
+        Some(_) => return "has a name that a name pattern of the configuration matches".to_owned(),
+        None => {}
     }
     if scan.ignored.contains(path) {
         // A canvas has no properties: its guard is the list of ignored paths

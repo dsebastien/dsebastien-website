@@ -2,6 +2,7 @@
 // content store (GATE-04 of the spec). The Rust twin is `cli/src/configuration.rs`.
 
 import { parseJson } from './json.ts'
+import { isNamePattern } from './glob.ts'
 import { foldedForm } from './names.ts'
 import { sortByCodePoint } from './order.ts'
 
@@ -45,6 +46,12 @@ export interface Configuration {
      * its automatic topics.
      */
     readonly homeTopics: readonly string[]
+    /**
+     * The name patterns (R175): globs on the name of a note or of a canvas,
+     * without its folder and its `.md` (`.canvas`). A file whose name one of
+     * them matches is never published. No key: an empty list.
+     */
+    readonly namePatterns: readonly string[]
 }
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
@@ -67,7 +74,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
             noindexFolders: [],
             fingerprintIgnoredProperties: DEFAULT_FINGERPRINT_IGNORED_PROPERTIES,
             ignoredPaths: [],
-            homeTopics: []
+            homeTopics: [],
+            namePatterns: []
         }
     }
     let value: unknown
@@ -91,7 +99,16 @@ export function parseConfiguration(text: string | undefined): Configuration {
     const ignoredPaths = 'ignoredPaths' in object ? canvasesOf(object['ignoredPaths']) : []
     // An optional list (R153), but a wrong one is never read as an empty one.
     const homeTopics = 'homeTopics' in object ? homeTopicsOf(object['homeTopics']) : []
-    return { denyList, noindexFolders, fingerprintIgnoredProperties, ignoredPaths, homeTopics }
+    // An optional list (R175), read to fail closed: a wrong one stops every run.
+    const namePatterns = 'namePatterns' in object ? namePatternsOf(object['namePatterns']) : []
+    return {
+        denyList,
+        noindexFolders,
+        fingerprintIgnoredProperties,
+        ignoredPaths,
+        homeTopics,
+        namePatterns
+    }
 }
 
 /** The keys that the tool reads (rule 8 of the configuration). */
@@ -100,8 +117,12 @@ const KNOWN_KEYS = [
     'fingerprintIgnoredProperties',
     'homeTopics',
     'ignoredPaths',
+    'namePatterns',
     'noindexFolders'
 ]
+
+/** How to write a name pattern. */
+export const PATTERN_FORM = 'Write a pattern for the name of a note, such as "Draft *"'
 
 /** How to write a tag of the home topics. */
 export const TAG_FORM = 'Write a tag as the vault writes it, without "#", such as "garden/compost"'
@@ -150,6 +171,48 @@ function homeTopicsOf(list: unknown): readonly string[] {
             )
         }
         seen.add(folded)
+    }
+    return list
+}
+
+/**
+ * The patterns of the list `namePatterns`, in their order, or an error (rule
+ * 10 of the configuration): each entry, in its order, must be a text that is
+ * not empty and has no `/`, and the list names one pattern one time, in the
+ * composed Unicode form. The letter case counts: two patterns of another case
+ * are two patterns.
+ */
+function namePatternsOf(list: unknown): readonly string[] {
+    if (
+        !Array.isArray(list) ||
+        !list.every((pattern: unknown): pattern is string => typeof pattern === 'string')
+    ) {
+        throw new ConfigurationError(
+            `${CONFIGURATION_FILE}: the name patterns must be a list of patterns`
+        )
+    }
+    const seen = new Set<string>()
+    for (const pattern of list) {
+        if (pattern === '') {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: a name pattern is empty. ${PATTERN_FORM}`,
+                `${CONFIGURATION_FILE}: a name pattern is empty`
+            )
+        }
+        if (!isNamePattern(pattern)) {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: the name pattern "${pattern}" has a "/", but a pattern reads the name alone, with no folder. Write a pattern such as "Draft *"`,
+                `${CONFIGURATION_FILE}: a name pattern has a "/"`
+            )
+        }
+        const composed = pattern.normalize('NFC')
+        if (seen.has(composed)) {
+            throw new ConfigurationError(
+                `${CONFIGURATION_FILE}: the name patterns name "${pattern}" two times`,
+                `${CONFIGURATION_FILE}: the name patterns name an entry two times`
+            )
+        }
+        seen.add(composed)
     }
     return list
 }

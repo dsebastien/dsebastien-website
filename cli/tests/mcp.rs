@@ -194,6 +194,8 @@ fn initializes_and_lists_the_tools_of_the_commands() {
             "topic",
             "untopic",
             "raise",
+            "pattern",
+            "unpattern",
             "unlock",
             "confirm_store_state",
             "deploy"

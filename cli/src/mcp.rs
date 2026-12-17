@@ -41,7 +41,7 @@ pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-2
 
 /// The names of the tools: the names of the commands of the program, but
 /// `mcp`.
-pub const TOOL_NAMES: [&str; 18] = [
+pub const TOOL_NAMES: [&str; 20] = [
     "status",
     "plan",
     "publish",
@@ -57,15 +57,27 @@ pub const TOOL_NAMES: [&str; 18] = [
     "topic",
     "untopic",
     "raise",
+    "pattern",
+    "unpattern",
     "unlock",
     "confirm_store_state",
     "deploy",
 ];
 
-/// The tools that edit the guards, the noindex folders and the home topics:
-/// each takes one path (R69, R114, R153).
-const EDIT_TOOLS: [&str; 9] = [
-    "deny", "allow", "ignore", "unignore", "noindex", "index", "topic", "untopic", "raise",
+/// The tools that edit the guards, the noindex folders, the home topics and
+/// the name patterns: each takes one path (R69, R114, R153, R175).
+const EDIT_TOOLS: [&str; 11] = [
+    "deny",
+    "allow",
+    "ignore",
+    "unignore",
+    "noindex",
+    "index",
+    "topic",
+    "untopic",
+    "raise",
+    "pattern",
+    "unpattern",
 ];
 
 /// The name of the server in `initialize`.
@@ -215,7 +227,7 @@ fn arguments_of(tool: &str) -> &'static [&'static str] {
         "unpublish" => &["paths", "accept"],
         "takedown" => &["paths"],
         "deny" | "allow" | "ignore" | "unignore" | "noindex" | "index" | "topic" | "untopic"
-        | "raise" => &["path"],
+        | "raise" | "pattern" | "unpattern" => &["path"],
         "deploy" => &["last", "takedown"],
         "confirm_store_state" => &["head"],
         _ => &[],
@@ -298,6 +310,7 @@ fn call_of(name: &str, arguments: Option<&Value>) -> Result<Call, Refusal> {
                 let what = match name {
                     "ignore" | "unignore" => "the vault path of the note",
                     "topic" | "untopic" | "raise" => "the tag, without \"#\"",
+                    "pattern" | "unpattern" => "the name pattern, such as \"Draft *\"",
                     _ => "the vault path of the folder",
                 };
                 Refusal::Arguments(format!("{name} needs the argument \"path\": {what}"))
@@ -866,7 +879,7 @@ mod tests {
                 "unpublish" | "takedown" => json!({ "paths": ["a.md"] }),
                 "confirm_store_state" => json!({ "head": "ab".repeat(20) }),
                 "deny" | "allow" | "ignore" | "unignore" | "noindex" | "index" | "topic"
-                | "untopic" | "raise" => json!({ "path": "a.md" }),
+                | "untopic" | "raise" | "pattern" | "unpattern" => json!({ "path": "a.md" }),
                 _ => json!({}),
             };
             let call = call_of(name, Some(&arguments));

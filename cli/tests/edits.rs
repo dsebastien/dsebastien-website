@@ -650,6 +650,7 @@ fn guards_and_an_edit_work_when_a_deny_list_entry_names_no_folder() {
             "edits": [],
             "homeTopics": [],
             "ignoredPaths": [],
+            "namePatterns": [],
             "noindexFolders": [],
             "proposals": []
         })
@@ -672,7 +673,7 @@ fn guards_read_no_network_and_write_nothing() {
     assert!(output.status.success(), "{}", errors_of(&output));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\"\n  ],\n  \"edits\": [],\n  \"homeTopics\": [],\n  \"ignoredPaths\": [],\n  \"noindexFolders\": [],\n  \"proposals\": []\n}\n"
+        "{\n  \"denyList\": [\n    \"80 Templates\",\n    \"90 Locked Shed\"\n  ],\n  \"edits\": [],\n  \"homeTopics\": [],\n  \"ignoredPaths\": [],\n  \"namePatterns\": [],\n  \"noindexFolders\": [],\n  \"proposals\": []\n}\n"
     );
     assert_eq!(setup.state(), before);
     assert!(!setup.local_file("lock").exists());

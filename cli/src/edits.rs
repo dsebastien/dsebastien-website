@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::canonical::to_canonical_json;
 use crate::configuration::{is_topic_tag, is_vault_path};
+use crate::glob::is_name_pattern;
 use crate::hash::sha256_hex;
 use crate::json::parse_json;
 use crate::manifest::whole_number;
@@ -23,9 +24,20 @@ pub const EDITS_FILE: &str = "edits.json";
 /// `allow` and `unignore` make it looser. `noindex` and `index` edit the
 /// noindex folders (R114): they change the signals of the next deploy only.
 /// `topic`, `untopic` and `raise` edit the home topics (R153): they change the
-/// home page of the next deploy only.
-pub const ACTIONS: [&str; 9] = [
-    "deny", "allow", "ignore", "unignore", "noindex", "index", "topic", "untopic", "raise",
+/// home page of the next deploy only. `pattern` and `unpattern` edit the name
+/// patterns (R175): guards, as the deny list is.
+pub const ACTIONS: [&str; 11] = [
+    "deny",
+    "allow",
+    "ignore",
+    "unignore",
+    "noindex",
+    "index",
+    "topic",
+    "untopic",
+    "raise",
+    "pattern",
+    "unpattern",
 ];
 
 /// The states of an event.
@@ -36,11 +48,20 @@ const EVENT_KEYS: [&str; 10] = [
     "action", "affects", "device", "face", "id", "path", "proposal", "removes", "state", "time",
 ];
 
-/// True when the action is always a proposal from this face: an `allow` and
-/// an `unignore` from every face (R69, decision 1), and an `index` of an
-/// agent, the face `mcp-server` (R114, decision 2).
+/// True when the action is always a proposal from this face: an `allow`, an
+/// `unpattern` (R175) and an `unignore` from every face (R69, decision 1),
+/// and an `index` of an agent, the face `mcp-server` (R114, decision 2).
 pub fn is_always_proposed(action: &str, face: &str) -> bool {
-    action == "allow" || action == "unignore" || (action == "index" && face == "mcp-server")
+    action == "allow"
+        || action == "unignore"
+        || action == "unpattern"
+        || (action == "index" && face == "mcp-server")
+}
+
+/// True when the action edits the list `namePatterns` of the configuration
+/// (R175): `pattern` adds a pattern at its end, `unpattern` removes it.
+pub fn is_pattern_edit(action: &str) -> bool {
+    action == "pattern" || action == "unpattern"
 }
 
 /// True when the action edits the list `noindexFolders` of the configuration
@@ -363,6 +384,27 @@ fn always_proposed(action: &str, face: &str) -> String {
     }
 }
 
+/// Why the path of an event is wrong for its action, or `None`.
+fn path_refusal(action: &str, path: &str) -> Option<&'static str> {
+    // Letter case is never ignored in the logic.
+    #[allow(clippy::case_sensitive_file_extension_comparisons)]
+    let is_note = path.ends_with(".md") || path.ends_with(".canvas");
+    if is_topic_edit(action) {
+        // An edit of the home topics names a tag (R153).
+        (!is_topic_tag(path)).then_some("has a path that is not a tag of the home topics")
+    } else if is_pattern_edit(action) {
+        // An edit of the name patterns names a pattern (R175).
+        (!is_name_pattern(path))
+            .then_some("has a path that is not a name pattern: it is empty or has a \"/\"")
+    } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
+        // An ignore and an unignore guard a note, or a canvas by the list of
+        // ignored paths (R129).
+        Some("has a path that is not the vault path of a folder, of a note or of a canvas")
+    } else {
+        None
+    }
+}
+
 /// Reads one event strictly. `Err` with the reason.
 fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let wrong = |what: &str| format!("the event {} {what}", place + 1);
@@ -386,7 +428,7 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let id = required("id")?;
     if !ACTIONS.contains(&action) {
         return Err(wrong(&format!(
-            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic or raise"
+            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern or unpattern"
         )));
     }
     if !STATES.contains(&state) {
@@ -394,20 +436,8 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
             "has the state \"{state}\", which is not applied, proposed, confirmed or rejected"
         )));
     }
-    // Letter case is never ignored in the logic.
-    #[allow(clippy::case_sensitive_file_extension_comparisons)]
-    let is_note = path.ends_with(".md") || path.ends_with(".canvas");
-    // An edit of the home topics names a tag (R153).
-    if is_topic_edit(action) {
-        if !is_topic_tag(path) {
-            return Err(wrong("has a path that is not a tag of the home topics"));
-        }
-    } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
-        // An ignore and an unignore guard a note, or a canvas by the list of
-        // ignored paths (R129).
-        return Err(wrong(
-            "has a path that is not the vault path of a folder, of a note or of a canvas",
-        ));
+    if let Some(why) = path_refusal(action, path) {
+        return Err(wrong(why));
     }
     if !FACES.contains(&face) {
         return Err(wrong(&format!(
@@ -803,6 +833,45 @@ mod tests {
             "{error}"
         );
         error
+    }
+
+    /// The name patterns (R175): the events of the two edits, as the
+    /// TypeScript twin reads them.
+    #[test]
+    fn the_edits_of_the_name_patterns_name_a_pattern() {
+        let pattern = |action: &str, path: &str, state: &str| {
+            Event::new(facts(action, path, state, "2031-06-01T12:00:00Z"))
+        };
+        let events = vec![
+            pattern("pattern", "Draft *", "applied").expect("an id"),
+            Event::new(EventFacts {
+                removes: vec!["Notes/[x] (1).md".to_owned()],
+                face: "command-line",
+                ..facts("pattern", "[x] (?)", "proposed", "2031-06-01T12:00:00Z")
+            })
+            .expect("an id"),
+            pattern("unpattern", "Draft *", "proposed").expect("an id"),
+        ];
+        let log = log_of(events, 0);
+        let text = log.text().expect("the log has a canonical form");
+        assert_eq!(parse_edits(Some(&text)), Ok(log));
+        assert!(is_pattern_edit("pattern") && is_pattern_edit("unpattern"));
+        assert!(!is_pattern_edit("deny"));
+        assert!(!is_always_proposed("pattern", "mcp-server"));
+        for face in ["mcp-server", "command-line", "plugin"] {
+            assert!(is_always_proposed("unpattern", face));
+        }
+        let value = |event: &Event| event_value(event).expect("data");
+        let slash = pattern("pattern", "Notes/Draft *", "applied").expect("an id");
+        assert!(
+            refusal(&text_with(&[value(&slash)], 0))
+                .contains("has a path that is not a name pattern: it is empty or has a \"/\"")
+        );
+        let applied = pattern("unpattern", "Draft *", "applied").expect("an id");
+        assert!(
+            refusal(&text_with(&[value(&applied)], 0))
+                .contains("is an unpattern that applied, but such an edit is always a proposal")
+        );
     }
 
     #[test]

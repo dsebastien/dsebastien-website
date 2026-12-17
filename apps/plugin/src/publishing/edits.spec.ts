@@ -6,6 +6,7 @@ import {
     eventsSince,
     isAlwaysProposed,
     isNoindexEdit,
+    isPatternEdit,
     isTopicEdit,
     logAfterPublication,
     makeEvent,
@@ -230,7 +231,7 @@ describe('the strict read of edits.json', () => {
         [
             'an action that does not exist',
             textOf({ edits: [{ ...DENY, action: 'delete' }], published: 0 }),
-            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic or raise'
+            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern or unpattern'
         ],
         [
             'a face that does not exist',
@@ -350,6 +351,37 @@ describe('the strict read of edits.json', () => {
             'has a path that is not a tag of the home topics'
         ],
         [
+            'a pattern with a slash (R175)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'pattern', path: 'Notes/Draft *' })],
+                published: 0
+            }),
+            'has a path that is not a name pattern: it is empty or has a "/"'
+        ],
+        [
+            'an unpattern that applied (R175)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'unpattern', path: 'Draft *' })],
+                published: 0
+            }),
+            'is an unpattern that applied, but such an edit is always a proposal'
+        ],
+        [
+            'a list affects on a pattern (R175)',
+            textOf({
+                edits: [
+                    makeEvent({
+                        ...PROPOSAL,
+                        action: 'pattern',
+                        path: 'Draft *',
+                        affects: ['A.md']
+                    })
+                ],
+                published: 0
+            }),
+            'has a list "affects", which only a proposal and a confirmation of a deny have'
+        ],
+        [
             'a list removes on a proposal of a topic (R153)',
             textOf({
                 edits: [makeEvent({ ...PROPOSAL, action: 'topic', path: 'garden' })],
@@ -462,6 +494,44 @@ describe('the edits of the home topics (R153)', () => {
             expect(isAlwaysProposed(action, 'mcp-server')).toBe(false)
         }
         expect(isTopicEdit('noindex')).toBe(false)
+    })
+})
+
+describe('the edits of the name patterns (R175)', () => {
+    const at = { device: 'garden-shed', time: '2031-06-01T12:00:00Z' } as const
+    test('a pattern applies from every face, an unpattern is always a proposal, and a pattern can take entries away', () => {
+        const events = [
+            makeEvent({
+                ...at,
+                action: 'pattern',
+                path: 'Draft *',
+                face: 'mcp-server',
+                state: 'applied'
+            }),
+            makeEvent({
+                ...at,
+                action: 'pattern',
+                path: '[x] (?)',
+                face: 'command-line',
+                state: 'proposed',
+                removes: ['Notes/[x] (1).md']
+            }),
+            makeEvent({
+                ...at,
+                action: 'unpattern',
+                path: 'Draft *',
+                face: 'plugin',
+                state: 'proposed'
+            })
+        ]
+        const log: EditsLog = { edits: events, published: 0 }
+        expect(parseEdits(editsText(log))).toEqual(log)
+        expect(isPatternEdit('pattern') && isPatternEdit('unpattern')).toBe(true)
+        expect(isPatternEdit('deny')).toBe(false)
+        expect(isAlwaysProposed('pattern', 'mcp-server')).toBe(false)
+        for (const face of ['mcp-server', 'command-line', 'plugin'] as const) {
+            expect(isAlwaysProposed('unpattern', face)).toBe(true)
+        }
     })
 })
 

@@ -1,5 +1,6 @@
 import { toCanonicalJson } from './canonical.ts'
 import { isTopicTag, isVaultPath } from './configuration.ts'
+import { isNamePattern } from './glob.ts'
 import { sha256Hex } from './hash.ts'
 import { parseJson } from './json.ts'
 import { compareCodePoints, sortByCodePoint } from './order.ts'
@@ -18,7 +19,8 @@ export const EDITS_FILE = 'edits.json'
  * The edits of the guards: two that make the guards stricter, two that make
  * them looser, the two edits of the noindex folders (R114), which change
  * the signals of the next deploy only, and the three edits of the home topics
- * (R153), which change the home page of the next deploy only.
+ * (R153), which change the home page of the next deploy only, and the two
+ * edits of the name patterns (R175), which are guards as the deny list is.
  */
 export const EDIT_ACTIONS = [
     'deny',
@@ -29,7 +31,9 @@ export const EDIT_ACTIONS = [
     'index',
     'topic',
     'untopic',
-    'raise'
+    'raise',
+    'pattern',
+    'unpattern'
 ] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
@@ -46,7 +50,7 @@ export type EditEvent = {
     readonly face: Face
     /** 16 small hexadecimal digits of the SHA-256 of the event without `id`, in the canonical form. */
     readonly id: string
-    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), or the tag (`topic`, `untopic`, `raise`). */
+    /** The folder (`deny`, `allow`, `noindex`, `index`), the vault path of the note or of the canvas (`ignore`, `unignore`), the tag (`topic`, `untopic`, `raise`), or the name pattern (`pattern`, `unpattern`). */
     readonly path: string
     /** For `confirmed` and `rejected`: the id of the proposal. */
     readonly proposal?: string
@@ -82,13 +86,16 @@ export type EditsLog = {
 export const NO_EDITS: EditsLog = { edits: [], published: 0 }
 
 /**
- * True for an edit that is always a proposal from this face: an `allow` and
- * an `unignore` from every face (R69, decision 1), and an `index` of an agent,
- * the face `mcp-server` (R114, decision 2).
+ * True for an edit that is always a proposal from this face: an `allow`, an
+ * `unpattern` (R175) and an `unignore` from every face (R69, decision 1), and
+ * an `index` of an agent, the face `mcp-server` (R114, decision 2).
  */
 export function isAlwaysProposed(action: EditAction, face: Face): boolean {
     return (
-        action === 'allow' || action === 'unignore' || (action === 'index' && face === 'mcp-server')
+        action === 'allow' ||
+        action === 'unignore' ||
+        action === 'unpattern' ||
+        (action === 'index' && face === 'mcp-server')
     )
 }
 
@@ -104,6 +111,11 @@ export function isNoindexEdit(action: EditAction): boolean {
  */
 export function isTopicEdit(action: EditAction): action is 'topic' | 'untopic' | 'raise' {
     return action === 'topic' || action === 'untopic' || action === 'raise'
+}
+
+/** True for an edit of the list `namePatterns` of the configuration (R175): `pattern` adds a pattern at its end, `unpattern` removes it. */
+export function isPatternEdit(action: EditAction): action is 'pattern' | 'unpattern' {
+    return action === 'pattern' || action === 'unpattern'
 }
 
 /** True for an edit of the guard of one file: the ignore property of a note, or the ignored paths for a canvas (R129). */
@@ -304,7 +316,7 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     const id = required('id')
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
         return refuse(
-            `has the action "${action}", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic or raise`
+            `has the action "${action}", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern or unpattern`
         )
     }
     if (!(EDIT_STATES as readonly string[]).includes(state)) {
@@ -318,6 +330,11 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     if (isTopicEdit(edit)) {
         if (!isTopicTag(path)) {
             return refuse('has a path that is not a tag of the home topics')
+        }
+    } else if (isPatternEdit(edit)) {
+        // An edit of the name patterns names a pattern (R175).
+        if (!isNamePattern(path)) {
+            return refuse('has a path that is not a name pattern: it is empty or has a "/"')
         }
     } else if (
         // An ignore and an unignore guard a note, or a canvas by the list of ignored paths (R129).

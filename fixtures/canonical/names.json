@@ -376,5 +376,187 @@
             "changed": false
         },
         { "name": "a dot inside a name", "text": "A plan. v2.md", "changed": false }
+    ],
+    "glob": [
+        {
+            "name": "a star alone matches every name",
+            "pattern": "*",
+            "path": "Folder/Any name.md",
+            "matches": true
+        },
+        {
+            "name": "a name with no folder",
+            "pattern": "Draft",
+            "path": "Draft.md",
+            "matches": true
+        },
+        {
+            "name": "the folder is no part of the name",
+            "pattern": "Folder*",
+            "path": "Folder/Note.md",
+            "matches": false
+        },
+        {
+            "name": "exact letter case: a small letter is not a capital",
+            "pattern": "draft",
+            "path": "Folder/Draft.md",
+            "matches": false
+        },
+        {
+            "name": "a star at the end",
+            "pattern": "Draft *",
+            "path": "Inbox/Draft one.md",
+            "matches": true
+        },
+        {
+            "name": "a star at the end matches no character too",
+            "pattern": "Draft*",
+            "path": "Draft.md",
+            "matches": true
+        },
+        {
+            "name": "a star at the start",
+            "pattern": "* (copy)",
+            "path": "Sub/Note (copy).md",
+            "matches": true
+        },
+        {
+            "name": "a star in the middle",
+            "pattern": "a*c",
+            "path": "a long way to c.md",
+            "matches": true
+        },
+        {
+            "name": "a star needs its end",
+            "pattern": "a*c",
+            "path": "a long way to d.md",
+            "matches": false
+        },
+        {
+            "name": "two stars go back to the first",
+            "pattern": "a*b*c",
+            "path": "aXbXbXc.md",
+            "matches": true
+        },
+        {
+            "name": "two stars that fail",
+            "pattern": "a*b*c",
+            "path": "aXbXbX.md",
+            "matches": false
+        },
+        {
+            "name": "a question mark is one character",
+            "pattern": "Day ??",
+            "path": "Daily/Day 12.md",
+            "matches": true
+        },
+        {
+            "name": "a question mark is not two characters",
+            "pattern": "Day ?",
+            "path": "Daily/Day 12.md",
+            "matches": false
+        },
+        {
+            "name": "a question mark is not no character",
+            "pattern": "Day ?",
+            "path": "Daily/Day .md",
+            "matches": false
+        },
+        {
+            "name": "a question mark is one code point outside the first plane",
+            "pattern": "?",
+            "path": "Fun/😀.md",
+            "matches": true
+        },
+        {
+            "name": "two question marks are not one code point outside the first plane",
+            "pattern": "??",
+            "path": "Fun/😀.md",
+            "matches": false
+        },
+        {
+            "name": "the end .md is no part of the name",
+            "pattern": "*.md",
+            "path": "Note.md",
+            "matches": false
+        },
+        {
+            "name": "a name that holds .md before its end",
+            "pattern": "*.md",
+            "path": "Note.md.md",
+            "matches": true
+        },
+        {
+            "name": "a canvas without its end",
+            "pattern": "Board *",
+            "path": "Maps/Board 1.canvas",
+            "matches": true
+        },
+        {
+            "name": "the end .canvas is no part of the name",
+            "pattern": "*.canvas",
+            "path": "Board.canvas",
+            "matches": false
+        },
+        {
+            "name": "a file that is no note and no canvas is never matched",
+            "pattern": "*",
+            "path": "Folder/Picture.png",
+            "matches": false
+        },
+        {
+            "name": "a text file is never matched",
+            "pattern": "*",
+            "path": "Folder/Note.txt",
+            "matches": false
+        },
+        {
+            "name": "a dot is a dot, not any character",
+            "pattern": "a.c",
+            "path": "abc.md",
+            "matches": false
+        },
+        {
+            "name": "brackets and parentheses are plain characters",
+            "pattern": "[a] (*)",
+            "path": "[a] (x).md",
+            "matches": true
+        },
+        {
+            "name": "a backslash is a plain character",
+            "pattern": "a\\*",
+            "path": "a\\b.md",
+            "matches": true
+        },
+        {
+            "name": "the pattern in the decomposed form matches the name in the composed form",
+            "pattern": "Café *",
+            "path": "Food/Café menu.md",
+            "matches": true
+        },
+        {
+            "name": "the name in the decomposed form matches the pattern in the composed form",
+            "pattern": "Café *",
+            "path": "Food/Café menu.md",
+            "matches": true
+        },
+        {
+            "name": "a question mark is one composed character",
+            "pattern": "Caf?",
+            "path": "Food/Café.md",
+            "matches": true
+        },
+        {
+            "name": "an empty name matches a star only",
+            "pattern": "*",
+            "path": "Folder/.md",
+            "matches": true
+        },
+        {
+            "name": "an empty name does not match a question mark",
+            "pattern": "?",
+            "path": "Folder/.md",
+            "matches": false
+        }
     ]
 }

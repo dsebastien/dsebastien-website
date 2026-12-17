@@ -88,7 +88,14 @@ export type NormalSelection = {
  * another reason.
  */
 export type SelectionRefusal =
-    'denyList' | 'ignoreProperty' | 'ignoredPath' | 'underGuard' | 'notInVault' | 'name' | 'other'
+    | 'denyList'
+    | 'namePattern'
+    | 'ignoreProperty'
+    | 'ignoredPath'
+    | 'underGuard'
+    | 'notInVault'
+    | 'name'
+    | 'other'
 
 /** A selection that cannot become a plan. The message says which path and why. */
 export class SelectionError extends Error {
@@ -184,7 +191,11 @@ export function normalSelection(selection: Selection): NormalSelection {
 
 /** Why a path that is in no list of the queue cannot be published, with the kind of the refusal. */
 function reasonOutOfQueue(path: string, scan: Scan): [string, SelectionRefusal] {
-    if (guardOfPath(path, scan.configuration) !== undefined) {
+    const guard = guardOfPath(path, scan.configuration)
+    if (guard === 'name-pattern') {
+        return ['has a name that a name pattern of the configuration matches', 'namePattern']
+    }
+    if (guard !== undefined) {
         return ['is in a folder of the deny list', 'denyList']
     }
     if (scan.ignored.has(path)) {

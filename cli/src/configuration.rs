@@ -4,6 +4,9 @@
 
 use serde_json::Value;
 
+use unicode_normalization::UnicodeNormalization;
+
+use crate::glob::is_name_pattern;
 use crate::json::parse_json;
 use crate::names::folded_form;
 
@@ -30,6 +33,10 @@ pub struct Configuration {
     /// checks them. No key: an empty list, and the home page keeps its
     /// automatic topics.
     pub home_topics: Vec<String>,
+    /// The name patterns (R175): globs on the name of a note or of a canvas,
+    /// without its folder and its `.md` (`.canvas`). A file whose name one of
+    /// them matches is never published. No key: an empty list.
+    pub name_patterns: Vec<String>,
 }
 
 /// The properties that the fingerprint of a note leaves out when the
@@ -48,6 +55,7 @@ impl Default for Configuration {
                 .to_vec(),
             ignored_paths: Vec::new(),
             home_topics: Vec::new(),
+            name_patterns: Vec::new(),
         }
     }
 }
@@ -109,23 +117,34 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         Some(list) => home_topics_of(list)?,
         None => Vec::new(),
     };
+    // An optional list (R175), read to fail closed: a wrong one stops every
+    // run.
+    let name_patterns = match object.and_then(|object| object.get("namePatterns")) {
+        Some(list) => name_patterns_of(list)?,
+        None => Vec::new(),
+    };
     Ok(Configuration {
         deny_list,
         noindex_folders,
         fingerprint_ignored_properties,
         ignored_paths,
         home_topics,
+        name_patterns,
     })
 }
 
 /// The keys that the tool reads (rule 8 of the configuration).
-const KNOWN_KEYS: [&str; 5] = [
+const KNOWN_KEYS: [&str; 6] = [
     "denyList",
     "fingerprintIgnoredProperties",
     "homeTopics",
     "ignoredPaths",
+    "namePatterns",
     "noindexFolders",
 ];
+
+/// How to write a name pattern.
+pub const PATTERN_FORM: &str = "Write a pattern for the name of a note, such as \"Draft *\"";
 
 /// How to write a tag of the home topics.
 pub const TAG_FORM: &str =
@@ -166,6 +185,39 @@ fn home_topics_of(list: &Value) -> Result<Vec<String>, String> {
         }
     }
     Ok(tags)
+}
+
+/// The patterns of the list `namePatterns`, in their order, or an error (rule
+/// 10 of the configuration): each entry, in its order, must be a text that is
+/// not empty and has no `/`, and the list names one pattern one time, in the
+/// composed Unicode form. The letter case counts: two patterns of another
+/// case are two patterns.
+fn name_patterns_of(list: &Value) -> Result<Vec<String>, String> {
+    let not_a_list =
+        || format!("{CONFIGURATION_FILE}: the name patterns must be a list of patterns");
+    let mut patterns = Vec::new();
+    for entry in list.as_array().ok_or_else(not_a_list)? {
+        patterns.push(entry.as_str().ok_or_else(not_a_list)?.to_owned());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for pattern in &patterns {
+        if pattern.is_empty() {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: a name pattern is empty. {PATTERN_FORM}"
+            ));
+        }
+        if !is_name_pattern(pattern) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the name pattern \"{pattern}\" has a \"/\", but a pattern reads the name alone, with no folder. Write a pattern such as \"Draft *\""
+            ));
+        }
+        if !seen.insert(pattern.nfc().collect::<String>()) {
+            return Err(format!(
+                "{CONFIGURATION_FILE}: the name patterns name \"{pattern}\" two times"
+            ));
+        }
+    }
+    Ok(patterns)
 }
 
 /// `Err` on a key at the top of the file that the tool does not know (rule 8
@@ -318,6 +370,16 @@ mod tests {
                     .collect()
             });
             assert_eq!(configuration.home_topics, topics, "{}", case["name"]);
+            // No key: an empty list (R175).
+            let patterns: Vec<String> =
+                case["namePatterns"]
+                    .as_array()
+                    .map_or_else(Vec::new, |list| {
+                        list.iter()
+                            .map(|pattern| pattern.as_str().expect("a pattern").to_owned())
+                            .collect()
+                    });
+            assert_eq!(configuration.name_patterns, patterns, "{}", case["name"]);
         }
     }
 }

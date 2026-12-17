@@ -206,7 +206,9 @@ const ACTION_TEXT: Record<EditAction, string> = {
     index: 'Let the folder be indexed',
     topic: 'Show the tag as a topic of the home page',
     untopic: 'Stop showing the tag as a topic of the home page',
-    raise: 'Move the topic of the home page one place up'
+    raise: 'Move the topic of the home page one place up',
+    pattern: 'Never publish the notes with this name pattern',
+    unpattern: 'Publish the notes with this name pattern again'
 }
 
 /** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */

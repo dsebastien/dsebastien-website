@@ -16,6 +16,7 @@ mod device;
 mod edits;
 mod frontmatter;
 mod frozen;
+mod glob;
 mod guards;
 mod hash;
 mod images;
@@ -147,7 +148,8 @@ struct EditArguments {
 
     /// The folder (deny, allow, noindex, index) or the vault path of the
     /// note or of the canvas (ignore, unignore), exactly as the vault names
-    /// it; for topic, untopic and raise, the tag, without "#".
+    /// it; for topic, untopic and raise, the tag, without "#"; for pattern and
+    /// unpattern, the name pattern, such as "Draft *".
     #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     path: String,
 
@@ -479,6 +481,32 @@ enum Command {
     /// (R153): the home page shows it before the one that was before it. It
     /// applies at once, as `topic` does. It writes the event (`edit`).
     Raise {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Adds a name pattern to the name patterns of the configuration (R175):
+    /// no note and no canvas whose name the pattern matches can be published.
+    /// A pattern is a glob on the name of the file without its folder and
+    /// without `.md` (`.canvas`): `*` stands for any characters, `?` for one
+    /// character, and every other character for itself, in its exact letter
+    /// case (the pattern and the name go to the composed Unicode form first).
+    /// It applies at once when it takes no manifest entry away; else it is a
+    /// proposal, with the entries that would leave the content store
+    /// (`removes`), which only the author confirms, in the view of the plugin.
+    /// The edit is logged in `edits.json` of the content store, in one commit
+    /// that is pushed. It writes the event (`edit`).
+    Pattern {
+        #[command(flatten)]
+        edit: EditArguments,
+    },
+
+    /// Proposes to remove a name pattern from the name patterns of the
+    /// configuration (R175). It never applies at once: only the author
+    /// confirms it, in the view of the plugin. The proposal is logged in
+    /// `edits.json` of the content store, in one commit that is pushed. It
+    /// writes the event (`edit`).
+    Unpattern {
         #[command(flatten)]
         edit: EditArguments,
     },
@@ -1342,6 +1370,8 @@ fn run_status(places: &Places) -> Result<String, String> {
     Ok(output)
 }
 
+// A dispatcher: one arm for each command.
+#[allow(clippy::too_many_lines)]
 fn run(command: Command) -> Result<Ran, String> {
     let done = |output: String| Ran::from(Outcome::of(output));
     match command {
@@ -1405,6 +1435,8 @@ fn run(command: Command) -> Result<Ran, String> {
         Command::Topic { edit } => run_edit("topic", edit).map(Ran::from),
         Command::Untopic { edit } => run_edit("untopic", edit).map(Ran::from),
         Command::Raise { edit } => run_edit("raise", edit).map(Ran::from),
+        Command::Pattern { edit } => run_edit("pattern", edit).map(Ran::from),
+        Command::Unpattern { edit } => run_edit("unpattern", edit).map(Ran::from),
         Command::Mcp {
             places,
             attachment_storage,

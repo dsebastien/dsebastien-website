@@ -18,6 +18,7 @@ interface Cases {
         fingerprintIgnoredProperties?: string[]
         ignoredPaths?: string[]
         homeTopics?: string[]
+        namePatterns?: string[]
         error?: string
         kind?: string
     }[]
@@ -53,7 +54,9 @@ describe('the configuration of the content store', () => {
             // No key: an empty list (R129).
             ignoredPaths: entry.ignoredPaths ?? [],
             // No key: an empty list, and the home page keeps its automatic topics (R153).
-            homeTopics: entry.homeTopics ?? []
+            homeTopics: entry.homeTopics ?? [],
+            // No key: an empty list (R175).
+            namePatterns: entry.namePatterns ?? []
         })
     })
 
@@ -62,6 +65,13 @@ describe('the configuration of the content store', () => {
         expect(
             cases.cases.filter((entry) => entry.error?.includes('home topics') === true).length
         ).toBeGreaterThan(10)
+    })
+
+    test('the shared file has valid and refused texts of the name patterns (R175)', () => {
+        expect(cases.cases.filter((entry) => (entry.namePatterns ?? []).length > 0).length).toBe(3)
+        expect(
+            cases.cases.filter((entry) => entry.error?.includes('name pattern') === true).length
+        ).toBeGreaterThan(6)
     })
 
     test('the shared file has valid and refused texts of the ignored paths (R129)', () => {
