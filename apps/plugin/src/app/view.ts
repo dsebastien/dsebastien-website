@@ -4,6 +4,7 @@ import {
     bulkScope,
     bulkText,
     filterRows,
+    leavingLive,
     liveOnSite,
     pairByHand,
     previewOfGuard,
@@ -25,6 +26,7 @@ import {
     showsChanges
 } from '../publishing/center.ts'
 import type { Filter, NoteChanges, Row, RowGroup, ViewList } from '../publishing/center.ts'
+import type { QueueLists } from '../publishing/queue.ts'
 import { withContext } from '../publishing/line-diff.ts'
 import type { DiffLine } from '../publishing/line-diff.ts'
 import type { EditAction, EditEvent } from '../publishing/edits.ts'
@@ -48,7 +50,12 @@ import {
     treeLines
 } from '../publishing/folder-tree.ts'
 import type { FolderLine, FolderTree, NoteLine, TreeLine } from '../publishing/folder-tree.ts'
-import { isNamePattern, patternOfPath } from '../publishing/glob.ts'
+import {
+    isNamePattern,
+    matchesLetters,
+    nameLettersOf,
+    patternLettersOf
+} from '../publishing/glob.ts'
 import { sortByCodePoint } from '../publishing/order.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
@@ -300,11 +307,19 @@ export function confirmSetting(
         if (review === undefined) {
             return
         }
-        new ConfirmProposalModal(app, review, () => {
-            void center.changeSetting(review)
-        }).open()
+        new ConfirmProposalModal(
+            app,
+            review,
+            () => {
+                void center.changeSetting(review)
+            },
+            center.state.queue
+        ).open()
     })
 }
+
+/** The wait before the preview of a name pattern, in milliseconds (issue 262). */
+const PATTERN_DELAY = 150
 
 /** The tabs of the center, in their order: Publish is the main one and opens first. */
 const PAGES = [
@@ -448,6 +463,10 @@ export class PublicationCenterView extends ItemView {
     #logPage!: HTMLElement
     /** The panel of the Settings tab. */
     #settingsPage!: HTMLElement
+    /** The wait before the preview of a name pattern: a key restarts it. */
+    #patternTimer = 0
+    /** The notes and canvases of the vault with the code points of their names, kept until the vault changes (issue 262). */
+    #names: Map<string, readonly string[]> | undefined
     /** What the author typed in the field of the name patterns: it stays through a render (issue 262). */
     #patternDraft = ''
     /** The line of the counts of the settings in Publish: it opens the Settings tab. */
@@ -612,6 +631,13 @@ export class PublicationCenterView extends ItemView {
                 this.#cacheChanged()
             })
         )
+        // The names for the preview of a name pattern follow the files of the vault.
+        const forgetNames = (): void => {
+            this.#names = undefined
+        }
+        this.registerEvent(this.app.vault.on('create', forgetNames))
+        this.registerEvent(this.app.vault.on('delete', forgetNames))
+        this.registerEvent(this.app.vault.on('rename', forgetNames))
         this.#chips = publish.createDiv({ cls: 'vault-publish-filter-chips' })
         this.#makeChips()
         this.#summary = publish.createDiv({ cls: 'vault-publish-summary' })
@@ -668,6 +694,7 @@ export class PublicationCenterView extends ItemView {
 
     override async onClose(): Promise<void> {
         window.clearTimeout(this.#cacheTimer)
+        window.clearTimeout(this.#patternTimer)
         this.#unsubscribe?.()
         this.#unsubscribeNotes?.()
         for (const timer of this.#rereads.values()) {
@@ -2308,9 +2335,14 @@ export class PublicationCenterView extends ItemView {
                     if (review === undefined) {
                         return
                     }
-                    new ConfirmProposalModal(this.app, review, () => {
-                        void center.confirmProposal(review)
-                    }).open()
+                    new ConfirmProposalModal(
+                        this.app,
+                        review,
+                        () => {
+                            void center.confirmProposal(review)
+                        },
+                        center.state.queue
+                    ).open()
                 })
             })
             const reject = actions.createEl('button', {
@@ -2499,6 +2531,21 @@ export class PublicationCenterView extends ItemView {
         this.#renderTopics(box, settings.homeTopics, busy)
     }
 
+    /** The notes and canvases of the vault with the code points of their names: built once, again after a change of the vault. */
+    #vaultNames(): Map<string, readonly string[]> {
+        if (this.#names === undefined) {
+            const names = new Map<string, readonly string[]>()
+            for (const file of this.app.vault.getFiles()) {
+                const letters = nameLettersOf(file.path)
+                if (letters !== undefined) {
+                    names.set(file.path, letters)
+                }
+            }
+            this.#names = names
+        }
+        return this.#names
+    }
+
     /**
      * The name patterns (issue 262, R175), in a card of the Settings tab: the
      * patterns, and a field with its Add button. While the author types, the
@@ -2545,30 +2592,43 @@ export class PublicationCenterView extends ItemView {
         const note = (text: string): void => {
             preview.createDiv({ cls: 'vault-publish-card-text', text })
         }
-        const show = (): void => {
+        // The cheap part, at every render and every key: the state of the Add button and the
+        // words about a pattern that cannot be added.
+        const check = (): boolean => {
             const pattern = input.value
-            preview.empty()
             const valid = pattern !== '' && isNamePattern(pattern)
             const listed = composed.has(pattern.normalize('NFC'))
             button.disabled = busy || !valid || listed
-            if (pattern === '') {
-                return
-            }
-            if (!valid) {
+            if (pattern !== '' && !valid) {
+                preview.empty()
                 note('A pattern reads the name alone: leave out the folder.')
-                return
-            }
-            if (listed) {
+            } else if (valid && listed) {
+                preview.empty()
                 note('This pattern is on the list already.')
+            }
+            return valid && !listed
+        }
+        // The heavy part, once the author stops typing: the matches over the files of the vault.
+        const show = (): void => {
+            if (!check()) {
+                if (input.value === '') {
+                    preview.empty()
+                }
                 return
             }
+            preview.empty()
+            const pattern = patternLettersOf(input.value)
+            const names = this.#vaultNames()
             const live =
                 center.state.queue === undefined
                     ? new Set<string>()
                     : liveOnSite(center.state.queue)
             const found = previewOfGuard(
-                this.app.vault.getFiles().map((file) => file.path),
-                (path) => patternOfPath(path, [pattern]) !== undefined,
+                names.keys(),
+                (path) => {
+                    const letters = names.get(path)
+                    return letters !== undefined && matchesLetters(pattern, letters)
+                },
                 (path) => live.has(path)
             )
             note(
@@ -2596,7 +2656,9 @@ export class PublicationCenterView extends ItemView {
         }
         input.addEventListener('input', () => {
             this.#patternDraft = input.value
-            show()
+            check()
+            window.clearTimeout(this.#patternTimer)
+            this.#patternTimer = window.setTimeout(show, PATTERN_DELAY)
         })
         const add = (): void => {
             if (!button.disabled) {
@@ -2613,7 +2675,12 @@ export class PublicationCenterView extends ItemView {
             }
         })
         button.addEventListener('click', add)
-        show()
+        window.clearTimeout(this.#patternTimer)
+        check()
+        // A draft comes back with its preview only when the Settings tab shows: a hidden tab scans nothing.
+        if (this.#patternDraft !== '' && !this.#settingsPage.hasAttribute('hidden')) {
+            this.#patternTimer = window.setTimeout(show, PATTERN_DELAY)
+        }
         if (patterns.length === 0) {
             element.createDiv({ cls: 'vault-publish-card-empty', text: 'None.' })
         }
@@ -3484,7 +3551,9 @@ export class ConfirmProposalModal extends Modal {
         app: App,
         /** The review of a proposal, or of a change of a setting of the content store (R114). */
         private readonly review: ProposalReview | StoreSettingReview,
-        private readonly confirm: () => void
+        private readonly confirm: () => void,
+        /** The lists of the last check: a name pattern asks the author about the published notes only (issue 262). */
+        private readonly queue?: QueueLists
     ) {
         super(app)
     }
@@ -3500,9 +3569,14 @@ export class ConfirmProposalModal extends Modal {
     }
 
     override onOpen(): void {
-        const { removes, affects } = this.review
+        const { affects } = this.review
         const { contentEl } = this
         const action = 'proposal' in this.review ? this.review.proposal.action : this.review.action
+        // An entry that is not live leaves with no question (issue 262): only the published ones are listed.
+        const removes =
+            action === 'pattern'
+                ? leavingLive(this.queue, this.review.removes)
+                : this.review.removes
         if ('proposal' in this.review) {
             this.setTitle('Confirm this edit of the guards?')
             eventLine(contentEl.createEl('p'), this.review.proposal)

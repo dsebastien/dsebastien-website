@@ -36,6 +36,7 @@ import {
     removalsOf,
     REMOVAL_FAILED,
     selectionOf,
+    leavingLive,
     skippedReasons,
     stateOfNote,
     tickKindOf
@@ -1134,6 +1135,8 @@ export function configurationChangeText(folders: ConfigurationFolders | undefine
         [
             ['joined the deny list', folders.denyListAdded],
             ['left the deny list', folders.denyListRemoved],
+            ['joined the name patterns', folders.namePatternsAdded],
+            ['left the name patterns', folders.namePatternsRemoved],
             ['joined the noindex folders', folders.noindexAdded],
             ['left the noindex folders', folders.noindexRemoved]
         ] as const
@@ -5303,7 +5306,12 @@ export class PublicationCenter {
         if (review === undefined) {
             return undefined
         }
-        if (review.removes.length > 0 || review.affects.length > 0) {
+        // Only the published notes that leave need the word of the author (issue 262): an
+        // entry that is not live leaves at the next publication with no dialog.
+        if (
+            leavingLive(this.#state.queue, review.removes).length > 0 ||
+            review.affects.length > 0
+        ) {
             return review
         }
         await this.changeSetting(review)

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
     bulkScope,
+    leavingLive,
     liveOnSite,
     previewOfGuard,
     bulkText,
@@ -1702,6 +1703,13 @@ describe('the preview of a guard while the author types (issue 262, R175)', () =
             shown: [],
             more: 0
         })
+    })
+
+    test('of the entries that leave, the live ones are the published notes; with no check, all of them', () => {
+        const queue = queueOf({ unchanged: ['A.md'], toRemove: ['B.md'], new: ['C.md'] })
+        expect(leavingLive(queue, ['A.md', 'B.md', 'C.md', 'D.md'])).toEqual(['A.md', 'B.md'])
+        expect(leavingLive(queue, ['C.md', 'D.md'])).toEqual([])
+        expect(leavingLive(undefined, ['C.md'])).toEqual(['C.md'])
     })
 
     test('a note is live on the site while the queue holds its entry: changed, unchanged, to remove, moved', () => {

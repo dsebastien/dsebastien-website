@@ -154,7 +154,11 @@ class ItemView {
             getFileByPath: (path: string) => (CHIP_CACHE.has(path) ? { path } : null),
             getMarkdownFiles: () => [...CHIP_CACHE.keys()].map((path) => ({ path })),
             getAllFolders: () => [{ path: 'Garden' }, { path: 'Garden/Herbs' }, { path: 'Shed' }],
-            getFiles: () => VAULT_FILES.map((path) => ({ path })),
+            on: () => ({}),
+            getFiles: () => {
+                vaultListings += 1
+                return VAULT_FILES.map((path) => ({ path }))
+            },
             getFolderByPath: (path: string) => ({ path })
         },
         loadLocalStorage: (key: string): unknown => localValues.get(key) ?? null,
@@ -183,6 +187,9 @@ class ItemView {
 }
 
 /** The files of the fake vault: the tests of the name patterns change them (issue 262). */
+/** How many times the view listed the files of the fake vault. */
+let vaultListings = 0
+
 const VAULT_FILES = ['Garden/Plan.canvas', 'Garden/Alpha.md']
 
 /** What the metadata cache of the fake Obsidian holds, by path: set by the tests of the filter chips. */
@@ -296,6 +303,29 @@ class Modal {
     }
 }
 
+/** The row of a dialog with a button: the buttons that the tests read are plain buttons. */
+class Setting {
+    constructor(private readonly element: HTMLElement) {}
+    addButton(build: (button: Record<string, (...args: never[]) => unknown>) => void): this {
+        const button = document.createElement('button')
+        const api: Record<string, (...args: never[]) => unknown> = {
+            setButtonText: (text: string) => {
+                button.textContent = text
+                return api
+            },
+            setCta: () => api,
+            setDestructive: () => api,
+            onClick: (handler: () => void) => {
+                button.addEventListener('click', handler)
+                return api
+            }
+        }
+        build(api)
+        this.element.append(button)
+        return this
+    }
+}
+
 let PublicationCenterView: typeof View
 let confirmExclusion: typeof ConfirmExclusion
 let NeverPublishedModal: typeof NeverModal
@@ -310,7 +340,7 @@ beforeAll(async () => {
         Menu,
         Modal,
         Notice: Unused,
-        Setting: Unused,
+        Setting,
         setIcon: () => undefined
     }))
     ;({ PublicationCenterView, confirmExclusion, NeverPublishedModal, CHANGES_REREAD_DELAY } =
@@ -473,9 +503,11 @@ class FakeCenter {
     }
     /** The requests of the name patterns that the author adds, in order (issue 262). */
     readonly patterns: { action: string; path: string }[] = []
-    reviewOrChangeSetting(request: { action: string; path: string }): Promise<undefined> {
+    /** The review that the next add of a pattern gives back for the dialog, when something leaves. */
+    patternReview: unknown = undefined
+    reviewOrChangeSetting(request: { action: string; path: string }): Promise<unknown> {
         this.patterns.push(request)
-        return Promise.resolve(undefined)
+        return Promise.resolve(this.patternReview)
     }
     /** The requests of the dialog of a change of a setting, in order. */
     readonly reviewed: { action: string; path: string }[] = []
@@ -1223,6 +1255,8 @@ describe('the Settings tab and the count line (issue 243)', () => {
             input.dispatchEvent(new window.Event('input') as unknown as Event)
             return input
         }
+        /** The end of the wait before the preview (150 ms). */
+        const quiet = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 220))
 
         test('lists the matches while the author types: the count, the live ones first with a mark, at most 50, then and N more', async () => {
             const drafts = Array.from(
@@ -1245,6 +1279,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 })
                 expect(one('.vault-publish-pattern-preview').textContent).toBe('')
                 typed('Draft *')
+                await quiet()
                 const preview = one('.vault-publish-pattern-preview')
                 expect(preview.querySelector('.vault-publish-card-text')?.textContent).toBe(
                     '61 notes and canvases match:'
@@ -1263,12 +1298,45 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 expect(preview.textContent).toContain('and 11 more')
                 // A pattern that matches nothing says so.
                 typed('Nothing *')
+                await quiet()
                 expect(one('.vault-publish-pattern-preview').textContent).toBe(
                     'No note or canvas matches.'
                 )
             } finally {
                 VAULT_FILES.splice(0, VAULT_FILES.length, 'Garden/Plan.canvas', 'Garden/Alpha.md')
             }
+        })
+
+        test('the preview waits until the author stops typing, and the names of the vault are listed once', async () => {
+            await openView({ settings: SETTINGS })
+            vaultListings = 0
+            typed('A')
+            typed('Al')
+            typed('Alpha')
+            // Nothing is scanned while the keys come.
+            expect(vaultListings).toBe(0)
+            expect(one('.vault-publish-pattern-preview').textContent).toBe('')
+            await quiet()
+            expect(vaultListings).toBe(1)
+            expect(one('.vault-publish-pattern-preview').textContent).toContain(
+                '1 note or canvas matches'
+            )
+            typed('Alph*')
+            await quiet()
+            // The names are kept: no second listing for another pattern.
+            expect(vaultListings).toBe(1)
+        })
+
+        test('a render with the Settings tab hidden scans nothing, and a typed draft shows its preview when the tab shows', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            typed('Alp')
+            await quiet()
+            vaultListings = 0
+            tabOf('Publish').click()
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            await quiet()
+            expect(vaultListings).toBe(0)
         })
 
         test('a pattern with a slash, and a pattern that the list holds, say so and cannot be added', async () => {
@@ -1301,6 +1369,35 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 { action: 'pattern', path: 'Alpha' }
             ])
             expect(openedModal).toBeUndefined()
+        })
+
+        test('the review dialog lists only the published notes that leave, and counts only them', async () => {
+            const { center } = await openView({
+                settings: SETTINGS,
+                queue: queueOf({ unchanged: ['Drafts/Live.md'], toRemove: ['Drafts/Gone.md'] })
+            })
+            center.patternReview = {
+                action: 'pattern',
+                path: 'Draft*',
+                removes: ['Drafts/Gone.md', 'Drafts/Live.md', 'Drafts/Unpublished.md'],
+                affects: [],
+                opens: [],
+                candidates: 0,
+                inside: [],
+                linkingCandidates: []
+            }
+            typed('Draft*')
+            one('.vault-publish-patterns .vault-publish-card-add').click()
+            await settled()
+            const dialog = openedModal?.contentEl
+            expect(openedModal?.title).toBe('Never publish the notes with this name pattern?')
+            expect(
+                Array.from(dialog?.querySelectorAll('.vault-publish-name') ?? []).map(
+                    (one) => one.textContent
+                )
+            ).toEqual(['Draft*', 'Drafts/Gone.md', 'Drafts/Live.md'])
+            expect(dialog?.textContent).toContain('These 2 published notes and canvases leave')
+            expect(dialog?.textContent).toContain('Never publish: 2 notes leave the site')
         })
 
         test('a remove asks for the review of the removal, and the typed text stays through a render', async () => {

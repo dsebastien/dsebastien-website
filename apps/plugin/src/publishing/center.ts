@@ -1548,6 +1548,20 @@ export function previewOfGuard(
 }
 
 /**
+ * The entries of `removes` that the site shows now, in their order: the ones
+ * the author must see before they leave (issue 262, R175). An entry that is not
+ * live (unpublished, or a candidate) leaves with no dialog. With no check yet,
+ * every entry counts as live.
+ */
+export function leavingLive(queue: QueueLists | undefined, removes: readonly string[]): string[] {
+    if (queue === undefined) {
+        return [...removes]
+    }
+    const live = liveOnSite(queue)
+    return removes.filter((path) => live.has(path))
+}
+
+/**
  * The notes and canvases that the site shows now, or still shows until the
  * next publication: the paths with a published entry in the lists of the last
  * check. A candidate and an unpublished entry are not in it. One set for many
