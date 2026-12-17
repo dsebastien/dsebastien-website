@@ -895,6 +895,84 @@ describe('the settings of the content store, from the publication center (R114)'
         expect(noindexFolders).toEqual(['Mixed'])
     }, 120_000)
 
+    // R179, issue 273: the third-party note types are no guard.
+    test('a tick of a third-party note type applies at once in one commit, and an untick removes it', async () => {
+        await using stores = await makeMemoryStores()
+        const { copy, device } = await setUp(stores)
+        const listed = async (): Promise<unknown> =>
+            (
+                JSON.parse((await textOf(join(copy, 'configuration.json'))) ?? '{}') as Record<
+                    string,
+                    unknown
+                >
+            )['thirdPartyNoteTypes']
+        const commits = async (): Promise<number> =>
+            Number(await git(copy, 'rev-list', '--count', 'HEAD'))
+        const before = await commits()
+
+        const [ticked] = await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'thirdparty', path: 'verses' }),
+            AUTHOR
+        )
+        expect([ticked?.action, ticked?.state, ticked?.face]).toEqual([
+            'thirdparty',
+            'applied',
+            'plugin'
+        ])
+        expect(await commits()).toBe(before + 1)
+        expect(await git(copy, 'log', '-1', '--format=%s')).toBe('Edit: thirdparty (applied)')
+        expect(await listed()).toEqual(['verses'])
+        await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'thirdparty', path: 'quotes' }),
+            AUTHOR
+        )
+        expect(await listed()).toEqual(['verses', 'quotes'])
+
+        const [removed] = await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'unthirdparty', path: 'verses' }),
+            AUTHOR
+        )
+        // An untick is no proposal: it opens nothing and takes nothing away.
+        expect([removed?.action, removed?.state, removed?.removes]).toEqual([
+            'unthirdparty',
+            'applied',
+            undefined
+        ])
+        expect(await listed()).toEqual(['quotes'])
+        // No guard: nothing in the report of the guards, and no proposal.
+        const report = await guards(device)
+        expect(report).not.toHaveProperty('thirdPartyNoteTypes')
+        expect(report.proposals).toEqual([])
+    }, 120_000)
+
+    test('a third-party note type that is not a name, that the list holds, or that it lacks is refused', async () => {
+        await using stores = await makeMemoryStores()
+        const { copy, device } = await setUp(stores)
+        await changeStoreSetting(
+            device,
+            await reviewStoreSetting(device, { action: 'thirdparty', path: 'verses' }),
+            AUTHOR
+        )
+        const head = await git(copy, 'rev-parse', 'HEAD')
+        expect(
+            await rejectionOf(
+                reviewStoreSetting(device, { action: 'thirdparty', path: 'Verses and more' })
+            )
+        ).toContain('is not a note type name')
+        expect(
+            await rejectionOf(reviewStoreSetting(device, { action: 'thirdparty', path: 'verses' }))
+        ).toContain('is already in the third-party note types')
+        expect(
+            await rejectionOf(
+                reviewStoreSetting(device, { action: 'unthirdparty', path: 'quotes' })
+            )
+        ).toContain('is not an entry of the third-party note types')
+        expect(await git(copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 120_000)
+
     test('an allow of the author names what the folder opens, and applies with its confirmation', async () => {
         await using stores = await makeMemoryStores()
         const { device } = await setUp(stores)

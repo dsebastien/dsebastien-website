@@ -20,6 +20,7 @@ interface Cases {
         homeTopics?: string[]
         namePatterns?: string[]
         excludedNoteTypes?: string[]
+        thirdPartyNoteTypes?: string[]
         error?: string
         kind?: string
     }[]
@@ -59,7 +60,9 @@ describe('the configuration of the content store', () => {
             // No key: an empty list (R175).
             namePatterns: entry.namePatterns ?? [],
             // No key: an empty list, and no question about the new notes (R176).
-            excludedNoteTypes: entry.excludedNoteTypes ?? []
+            excludedNoteTypes: entry.excludedNoteTypes ?? [],
+            // No key: an empty list, and every note is the text of the author (R179).
+            thirdPartyNoteTypes: entry.thirdPartyNoteTypes ?? []
         })
     })
 
@@ -71,6 +74,16 @@ describe('the configuration of the content store', () => {
             cases.cases.filter((entry) => entry.error?.includes('excluded note types') === true)
                 .length
         ).toBeGreaterThan(8)
+    })
+
+    test('the shared file has valid and refused texts of the third-party note types (R179)', () => {
+        expect(
+            cases.cases.filter((entry) => (entry.thirdPartyNoteTypes ?? []).length > 0).length
+        ).toBe(1)
+        expect(
+            cases.cases.filter((entry) => entry.error?.includes('third-party note types') === true)
+                .length
+        ).toBeGreaterThan(6)
     })
 
     test('the shared file has valid and refused texts of the home topics (R153)', () => {

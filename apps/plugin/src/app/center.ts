@@ -589,6 +589,8 @@ const TOOL_ACTIVITIES: Record<Exclude<ToolCall['tool'], 'deploy'>, Activity> = {
     unpattern: 'editing',
     type: 'editing',
     untype: 'editing',
+    thirdparty: 'editing',
+    unthirdparty: 'editing',
     unlock: 'unlocking',
     confirm_store_state: 'editing'
 }
@@ -804,6 +806,8 @@ export interface StoreSettings {
     readonly homeTopics: readonly string[]
     readonly namePatterns: readonly string[]
     readonly excludedNoteTypes: readonly string[]
+    /** The third-party note types (R179): the card "Content of other people" ticks them. */
+    readonly thirdPartyNoteTypes: readonly string[]
 }
 
 /**
@@ -4769,6 +4773,8 @@ export class PublicationCenter {
                 namePatterns,
                 excludedNoteTypes
             } = await guards(device)
+            // No guard, so not in the report of the guards (R179).
+            const { thirdPartyNoteTypes } = parseConfiguration(await configurationText(device))
             this.#set({
                 settings: {
                     denyList,
@@ -4776,7 +4782,8 @@ export class PublicationCenter {
                     ignoredPaths,
                     homeTopics,
                     namePatterns,
-                    excludedNoteTypes
+                    excludedNoteTypes,
+                    thirdPartyNoteTypes
                 }
             })
         } catch {
@@ -5790,7 +5797,9 @@ export class PublicationCenter {
             case 'pattern':
             case 'unpattern':
             case 'type':
-            case 'untype': {
+            case 'untype':
+            case 'thirdparty':
+            case 'unthirdparty': {
                 this.#log(`Agent edit started: ${call.tool} "${call.path}"`)
                 this.#fresh = false
                 const event = await edit(device, { action: call.tool, path: call.path }, run)
@@ -6342,6 +6351,19 @@ export class PublicationCenter {
      */
     async changeHomeTopic(action: 'topic' | 'untopic' | 'raise', tag: string): Promise<void> {
         const review = await this.reviewSetting({ action, path: tag })
+        if (review !== undefined) {
+            await this.changeSetting(review)
+        }
+    }
+
+    /**
+     * A change of the third-party note types (R179): `thirdparty` adds a note
+     * type, `unthirdparty` removes it. It is no guard: it publishes nothing and
+     * takes nothing away, so it needs no dialog, as a change of the home
+     * topics. The change is live at the next deploy.
+     */
+    async changeThirdParty(action: 'thirdparty' | 'unthirdparty', name: string): Promise<void> {
+        const review = await this.reviewSetting({ action, path: name })
         if (review !== undefined) {
             await this.changeSetting(review)
         }

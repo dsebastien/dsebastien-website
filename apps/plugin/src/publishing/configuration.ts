@@ -60,6 +60,16 @@ export interface Configuration {
      * list, and no question about the types of the new notes.
      */
     readonly excludedNoteTypes: readonly string[]
+    /**
+     * The note types of the content of other people (R179, issue 273):
+     * canonical names of the Starter Kit, each one time, in the order of the
+     * file. The build gives a note of such a type the third-party content
+     * class (`ai-train=no`); every other note is the text of the author. It
+     * is no guard: the site build applies it and the publishing tool only
+     * checks it. No key: an empty list, and every note is the text of the
+     * author.
+     */
+    readonly thirdPartyNoteTypes: readonly string[]
 }
 
 /** The properties that the fingerprint of a note leaves out when the configuration names none (R108). */
@@ -84,7 +94,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
             ignoredPaths: [],
             homeTopics: [],
             namePatterns: [],
-            excludedNoteTypes: []
+            excludedNoteTypes: [],
+            thirdPartyNoteTypes: []
         }
     }
     let value: unknown
@@ -112,7 +123,14 @@ export function parseConfiguration(text: string | undefined): Configuration {
     const namePatterns = 'namePatterns' in object ? namePatternsOf(object['namePatterns']) : []
     // An optional list (R176), read to fail closed: a wrong one stops every run.
     const excludedNoteTypes =
-        'excludedNoteTypes' in object ? noteTypeNamesOf(object['excludedNoteTypes']) : []
+        'excludedNoteTypes' in object
+            ? noteTypeNamesOf(object['excludedNoteTypes'], 'excluded note types')
+            : []
+    // An optional list (R179), but a wrong one is never read as an empty one.
+    const thirdPartyNoteTypes =
+        'thirdPartyNoteTypes' in object
+            ? noteTypeNamesOf(object['thirdPartyNoteTypes'], 'third-party note types')
+            : []
     return {
         denyList,
         noindexFolders,
@@ -120,7 +138,8 @@ export function parseConfiguration(text: string | undefined): Configuration {
         ignoredPaths,
         homeTopics,
         namePatterns,
-        excludedNoteTypes
+        excludedNoteTypes,
+        thirdPartyNoteTypes
     }
 }
 
@@ -132,7 +151,8 @@ const KNOWN_KEYS = [
     'homeTopics',
     'ignoredPaths',
     'namePatterns',
-    'noindexFolders'
+    'noindexFolders',
+    'thirdPartyNoteTypes'
 ]
 
 /** How to write a name pattern. */
@@ -193,32 +213,33 @@ function homeTopicsOf(list: unknown): readonly string[] {
 export const NOTE_TYPE_FORM = 'Write a name as the Starter Kit writes it, such as "permanent-notes"'
 
 /**
- * The names of the list `excludedNoteTypes`, in their order, or an error
- * (rule 11 of the configuration): each entry must be a canonical name of a
- * note type, and the list names one type one time. A type that the Starter
- * Kit no longer knows is no error: it guards nothing.
+ * The names of the list `excludedNoteTypes` or `thirdPartyNoteTypes`, in
+ * their order, or an error (rules 11 and 12 of the configuration): each entry
+ * must be a canonical name of a note type, and the list names one type one
+ * time. A type that the Starter Kit no longer knows is no error: it guards
+ * nothing. `label` is how the messages call the list.
  */
-function noteTypeNamesOf(list: unknown): readonly string[] {
+function noteTypeNamesOf(list: unknown, label: string): readonly string[] {
     if (
         !Array.isArray(list) ||
         !list.every((name: unknown): name is string => typeof name === 'string')
     ) {
         throw new ConfigurationError(
-            `${CONFIGURATION_FILE}: the excluded note types must be a list of note type names`
+            `${CONFIGURATION_FILE}: the ${label} must be a list of note type names`
         )
     }
     const seen = new Set<string>()
     for (const name of list) {
         if (!isCanonicalName(name)) {
             throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: the excluded note types entry "${name}" is not a note type name. ${NOTE_TYPE_FORM}`,
-                `${CONFIGURATION_FILE}: an entry of the excluded note types is not a note type name`
+                `${CONFIGURATION_FILE}: the ${label} entry "${name}" is not a note type name. ${NOTE_TYPE_FORM}`,
+                `${CONFIGURATION_FILE}: an entry of the ${label} is not a note type name`
             )
         }
         if (seen.has(name)) {
             throw new ConfigurationError(
-                `${CONFIGURATION_FILE}: the excluded note types name "${name}" two times`,
-                `${CONFIGURATION_FILE}: the excluded note types name an entry two times`
+                `${CONFIGURATION_FILE}: the ${label} name "${name}" two times`,
+                `${CONFIGURATION_FILE}: the ${label} name an entry two times`
             )
         }
         seen.add(name)

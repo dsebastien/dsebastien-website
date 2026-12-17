@@ -501,6 +501,12 @@ class FakeCenter {
         this.topics.push({ action, tag })
         return Promise.resolve()
     }
+    /** The changes of the third-party note types, in order (R179). */
+    readonly thirdParty: { action: string; name: string }[] = []
+    changeThirdParty(action: string, name: string): Promise<void> {
+        this.thirdParty.push({ action, name })
+        return Promise.resolve()
+    }
     /** The note types that the last check has, with their counts (R176). */
     typeCounts: { type: { name: string; displayName: string }; count: number }[] = []
     noteTypeCounts(): { type: { name: string; displayName: string }; count: number }[] {
@@ -1060,7 +1066,8 @@ const SETTINGS = {
     ignoredPaths: ['Garden/Plan.canvas'],
     homeTopics: [],
     namePatterns: [],
-    excludedNoteTypes: []
+    excludedNoteTypes: [],
+    thirdPartyNoteTypes: []
 }
 
 describe('the Settings tab and the count line (issue 243)', () => {
@@ -1111,7 +1118,8 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 ignoredPaths: [],
                 homeTopics: [],
                 namePatterns: [],
-                excludedNoteTypes: []
+                excludedNoteTypes: [],
+                thirdPartyNoteTypes: []
             }
         })
         expect(document.querySelector('.vault-publish-settings-line')).toBeNull()
@@ -1139,6 +1147,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             'Never published',
             'Name patterns',
             'Note types',
+            'Content of other people',
             'Not indexed',
             'Ignored canvases',
             'Topics of the home page'
@@ -1148,6 +1157,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             '+ Add a folder',
             '+ Add a pattern',
+            undefined,
             undefined,
             '+ Add a folder',
             '+ Add a canvas',
@@ -1329,6 +1339,82 @@ describe('the Settings tab and the count line (issue 243)', () => {
             expect(center.asked).toEqual([])
             await quiet()
             expect(center.asked.at(-1)).toEqual(['A.md', 'B.md'])
+        })
+    })
+
+    // R179, issue 273: the content of other people, from the rows of the note types.
+    describe('the card of the content of other people', () => {
+        const rowsOf = (): HTMLElement[] =>
+            Array.from(
+                document.querySelectorAll<HTMLElement>(
+                    '.vault-publish-third-party .vault-publish-card-row'
+                )
+            )
+        const TYPES = [
+            { type: { name: 'books', displayName: 'Books' }, count: 12 },
+            { type: { name: 'verses', displayName: 'Verses' }, count: 3 }
+        ]
+        const open = async (state: Partial<CenterState>): Promise<{ center: FakeCenter }> => {
+            const { center } = await openView(state)
+            center.typeCounts = TYPES
+            center.set({})
+            await nextFrame()
+            return { center }
+        }
+
+        test('comes after the note types, says that the change is live at the next deploy, and has no add button', async () => {
+            await open({ settings: SETTINGS })
+            const card = one('.vault-publish-third-party')
+            expect(card.previousElementSibling?.classList.contains('vault-publish-types')).toBe(
+                true
+            )
+            expect(card.querySelector('.vault-publish-card-title')?.textContent).toBe(
+                'Content of other people'
+            )
+            expect(card.querySelector('.vault-publish-card-text')?.textContent).toContain(
+                'goes live at the next deploy'
+            )
+            expect(card.querySelector('.vault-publish-card-add')).toBeNull()
+        })
+
+        test('has the rows of the note types with the same counts, the listed ones ticked, and a listed type that no note has marked as such', async () => {
+            await open({ settings: { ...SETTINGS, thirdPartyNoteTypes: ['verses', 'gone'] } })
+            expect(
+                rowsOf().map((row) => [
+                    row.querySelector('.vault-publish-card-leaf')?.textContent,
+                    row.querySelector('.vault-publish-chip')?.textContent,
+                    (row.querySelector('input') as HTMLInputElement).checked
+                ])
+            ).toEqual([
+                ['Books', '12', false],
+                ['Verses', '3', true],
+                ['gone', 'no note of this type', true]
+            ])
+            expect(one('.vault-publish-third-party .vault-publish-chip').textContent).toBe('2')
+        })
+
+        test('a tick adds the type and an untick removes it, each at once with no review and no dialog', async () => {
+            const { center } = await open({
+                settings: { ...SETTINGS, thirdPartyNoteTypes: ['verses'] }
+            })
+            const [books, verses] = rowsOf().map(
+                (row) => row.querySelector('input') as HTMLInputElement
+            ) as [HTMLInputElement, HTMLInputElement]
+            books.checked = true
+            books.dispatchEvent(new window.Event('change') as unknown as Event)
+            verses.checked = false
+            verses.dispatchEvent(new window.Event('change') as unknown as Event)
+            expect(center.thirdParty).toEqual([
+                { action: 'thirdparty', name: 'books' },
+                { action: 'unthirdparty', name: 'verses' }
+            ])
+            // No guard: no proposal flow, no dialog of the other lists.
+            expect(center.reviewed).toEqual([])
+            expect(center.patterns).toEqual([])
+            expect(openedModal).toBeUndefined()
+            // The row shows the list as it is until the change is saved.
+            expect(books.checked).toBe(false)
+            expect(verses.checked).toBe(true)
         })
     })
 
@@ -1532,7 +1618,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(6)
+        ).toBe(7)
     })
 })
 
@@ -2412,7 +2498,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 ignoredPaths: ['Boards/One.canvas'],
                 homeTopics: [],
                 namePatterns: [],
-                excludedNoteTypes: []
+                excludedNoteTypes: [],
+                thirdPartyNoteTypes: []
             }
         })
 
@@ -2460,7 +2547,8 @@ describe('never publish a note or a canvas (issue 225)', () => {
                 ignoredPaths: [],
                 homeTopics: [],
                 namePatterns: [],
-                excludedNoteTypes: []
+                excludedNoteTypes: [],
+                thirdPartyNoteTypes: []
             }
         })
 

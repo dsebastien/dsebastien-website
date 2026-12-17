@@ -34,6 +34,7 @@ import {
     isAlwaysProposed,
     isNoteEdit,
     isPatternEdit,
+    isThirdPartyEdit,
     isTopicEdit,
     isTypeEdit,
     makeEvent,
@@ -306,7 +307,8 @@ async function readConfiguration(
         ignoredPaths: configuration.ignoredPaths,
         homeTopics: configuration.homeTopics,
         namePatterns: configuration.namePatterns,
-        excludedNoteTypes: configuration.excludedNoteTypes
+        excludedNoteTypes: configuration.excludedNoteTypes,
+        thirdPartyNoteTypes: configuration.thirdPartyNoteTypes
     })
     // A folder of the deny list that the new lines of the journals moved is
     // denied at its new path, at the end of the list, and the next
@@ -481,6 +483,8 @@ export interface StoreSettings {
     readonly homeTopics: readonly string[]
     readonly namePatterns: readonly string[]
     readonly excludedNoteTypes: readonly string[]
+    /** The third-party note types (R179): no guard, so no part of the report of the guards. */
+    readonly thirdPartyNoteTypes: readonly string[]
 }
 
 /** What a read of the state gives along the way. */
@@ -624,7 +628,8 @@ async function readState(
         ignoredPaths: scan.ignoredPaths,
         homeTopics: configuration.homeTopics,
         namePatterns: configuration.namePatterns,
-        excludedNoteTypes: configuration.excludedNoteTypes
+        excludedNoteTypes: configuration.excludedNoteTypes,
+        thirdPartyNoteTypes: configuration.thirdPartyNoteTypes
     })
     return {
         scan,
@@ -4553,6 +4558,8 @@ async function scansOfOneRead(
                 noindexFolders: [],
                 // Nor the home topics (R153).
                 homeTopics: [],
+                // Nor the third-party note types (R179).
+                thirdPartyNoteTypes: [],
                 // The guard of the names (R175): an edit of the patterns changes it.
                 namePatterns,
                 // The guard of the types (R176): only for an edit of the types.
@@ -4840,6 +4847,12 @@ async function checkEdit(
         refuseOpenProposal(context, action, path, open)
         return { removes: [], affects: [] }
     }
+    if (isThirdPartyEdit(action)) {
+        // No guard: it changes the class of the pages of the next deploy and takes nothing away (R179).
+        checkThirdPartyEdit(context, action, path)
+        refuseOpenProposal(context, action, path, open)
+        return { removes: [], affects: [] }
+    }
     if (isPatternEdit(action)) {
         checkPatternEdit(context, action, path)
         refuseOpenProposal(context, action, path, open)
@@ -5108,6 +5121,29 @@ function checkTypeEdit(context: EditContext, action: EditAction, name: string): 
 }
 
 /**
+ * Checks an edit of the third-party note types (R179): the path is a canonical
+ * name of a note type; a `thirdparty` names a type that the list does not
+ * hold; an `unthirdparty` names an entry of the list. Any name is allowed,
+ * also one that the Starter Kit does not know: the list is no guard, and an
+ * entry that matches no note does nothing. The configuration must be written
+ * again with the same bytes in both implementations (rule 8).
+ */
+function checkThirdPartyEdit(context: EditContext, action: EditAction, name: string): void {
+    const { thirdPartyNoteTypes } = context.configuration
+    if (!isCanonicalName(name)) {
+        throw new Error(`"${name}" is not a note type name. ${NOTE_TYPE_FORM}`)
+    }
+    if (action === 'thirdparty') {
+        if (thirdPartyNoteTypes.includes(name)) {
+            throw new Error(`"${name}" is already in the third-party note types`)
+        }
+    } else if (!thirdPartyNoteTypes.includes(name)) {
+        throw new Error(`"${name}" is not an entry of the third-party note types`)
+    }
+    refuseInexactNumbers(context.configurationText)
+}
+
+/**
  * Checks an edit of the name patterns (R175): a `pattern` names a text that is
  * not empty and has no `/`, and that the list does not hold (in the composed
  * Unicode form); an `unpattern` names an entry of the list, as it is written.
@@ -5141,7 +5177,8 @@ function configurationWith(
         | 'ignoredPaths'
         | 'homeTopics'
         | 'namePatterns'
-        | 'excludedNoteTypes',
+        | 'excludedNoteTypes'
+        | 'thirdPartyNoteTypes',
     folders: readonly string[]
 ): string {
     // Also for an allow: TypeScript cannot tell 1.0 from 1 (rule 8).
@@ -5372,6 +5409,17 @@ function configurationAfter(context: EditContext, event: EditEvent): string | un
                 context.configurationText,
                 'excludedNoteTypes',
                 context.configuration.excludedNoteTypes.filter((one) => one !== event.path)
+            )
+        case 'thirdparty':
+            return configurationWith(context.configurationText, 'thirdPartyNoteTypes', [
+                ...context.configuration.thirdPartyNoteTypes,
+                event.path
+            ])
+        case 'unthirdparty':
+            return configurationWith(
+                context.configurationText,
+                'thirdPartyNoteTypes',
+                context.configuration.thirdPartyNoteTypes.filter((one) => one !== event.path)
             )
         case 'ignore':
         case 'unignore':
@@ -5700,7 +5748,9 @@ export const STORE_SETTING_ACTIONS = [
     'pattern',
     'unpattern',
     'type',
-    'untype'
+    'untype',
+    'thirdparty',
+    'unthirdparty'
 ] as const
 export type StoreSettingAction = (typeof STORE_SETTING_ACTIONS)[number]
 
@@ -5720,7 +5770,7 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
 } {
     if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
         throw new Error(
-            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise) the name patterns (pattern, unpattern) and the excluded note types (type, untype)`
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise), the name patterns (pattern, unpattern) the excluded note types (type, untype) and the third-party note types (thirdparty, unthirdparty)`
         )
     }
     // The ignore property of a note is an edit of the note, not a setting.

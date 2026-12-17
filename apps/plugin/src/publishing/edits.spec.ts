@@ -7,6 +7,7 @@ import {
     isAlwaysProposed,
     isNoindexEdit,
     isPatternEdit,
+    isThirdPartyEdit,
     isTopicEdit,
     isTypeEdit,
     logAfterPublication,
@@ -232,7 +233,7 @@ describe('the strict read of edits.json', () => {
         [
             'an action that does not exist',
             textOf({ edits: [{ ...DENY, action: 'delete' }], published: 0 }),
-            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type or untype'
+            'which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type, untype, thirdparty or unthirdparty'
         ],
         [
             'a face that does not exist',
@@ -405,6 +406,27 @@ describe('the strict read of edits.json', () => {
                 published: 0
             }),
             'has a path that is not the name of a note type'
+        ],
+        [
+            'a thirdparty whose path is a display name (R179)',
+            textOf({
+                edits: [makeEvent({ ...DENY, action: 'thirdparty', path: 'Permanent notes' })],
+                published: 0
+            }),
+            'has a path that is not the name of a note type'
+        ],
+        [
+            'a thirdparty with a list removes (R179)',
+            textOf({
+                edits: [
+                    {
+                        ...makeEvent({ ...DENY, action: 'thirdparty', path: 'quotes' }),
+                        removes: ['Notes/One.md']
+                    }
+                ],
+                published: 0
+            }),
+            'has a list "removes", which an edit of the third-party note types never has'
         ],
         [
             'an untype that applied, which is always a proposal (R176)',
@@ -596,6 +618,38 @@ describe('the edits of the excluded note types (R176)', () => {
         expect(isTypeEdit('type')).toBe(true)
         expect(isTypeEdit('untype')).toBe(true)
         expect(isTypeEdit('topic')).toBe(false)
+    })
+})
+
+describe('the edits of the third-party note types (R179)', () => {
+    const at = { device: 'garden-shed', time: '2031-06-01T12:00:00Z' } as const
+    test('apply from every face, never a proposal, and name a note type', () => {
+        const events = [
+            makeEvent({
+                ...at,
+                action: 'thirdparty',
+                path: 'quotes',
+                face: 'plugin',
+                state: 'applied'
+            }),
+            makeEvent({
+                ...at,
+                action: 'unthirdparty',
+                path: 'x_1-b',
+                face: 'plugin',
+                state: 'applied'
+            })
+        ]
+        const log: EditsLog = { edits: events, published: 0 }
+        expect(parseEdits(editsText(log))).toEqual(log)
+        for (const face of ['mcp-server', 'command-line', 'plugin'] as const) {
+            expect(isAlwaysProposed('thirdparty', face)).toBe(false)
+            expect(isAlwaysProposed('unthirdparty', face)).toBe(false)
+        }
+        expect(isThirdPartyEdit('thirdparty')).toBe(true)
+        expect(isThirdPartyEdit('unthirdparty')).toBe(true)
+        expect(isThirdPartyEdit('type')).toBe(false)
+        expect(isTypeEdit('thirdparty')).toBe(false)
     })
 })
 

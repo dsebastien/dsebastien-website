@@ -290,6 +290,8 @@ function pathTextOf(tool: EditAction): string {
             return 'the tag, without "#"'
         case 'type':
         case 'untype':
+        case 'thirdparty':
+        case 'unthirdparty':
             return 'the canonical name of the note type'
         case 'deny':
         case 'allow':

@@ -22,7 +22,9 @@ export const EDITS_FILE = 'edits.json'
  * the signals of the next deploy only, and the three edits of the home topics
  * (R153), which change the home page of the next deploy only, and the two
  * edits of the name patterns (R175) and the two edits of the excluded note
- * types (R176), which are guards as the deny list is.
+ * types (R176), which are guards as the deny list is, and the two edits of
+ * the third-party note types (R179), which change the content class of the
+ * pages of the next deploy only.
  */
 export const EDIT_ACTIONS = [
     'deny',
@@ -37,7 +39,9 @@ export const EDIT_ACTIONS = [
     'pattern',
     'unpattern',
     'type',
-    'untype'
+    'untype',
+    'thirdparty',
+    'unthirdparty'
 ] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
@@ -135,6 +139,15 @@ export function isPatternEdit(action: EditAction): action is 'pattern' | 'unpatt
  */
 export function isTypeEdit(action: EditAction): action is 'type' | 'untype' {
     return action === 'type' || action === 'untype'
+}
+
+/**
+ * True for an edit of the list `thirdPartyNoteTypes` of the configuration
+ * (R179): `thirdparty` adds a note type at its end, `unthirdparty` removes it.
+ * It is no guard: it applies at once, and it takes nothing away.
+ */
+export function isThirdPartyEdit(action: EditAction): action is 'thirdparty' | 'unthirdparty' {
+    return action === 'thirdparty' || action === 'unthirdparty'
 }
 
 /** True for an edit of the guard of one file: the ignore property of a note, or the ignored paths for a canvas (R129). */
@@ -353,8 +366,8 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
         if (!isNamePattern(path)) {
             return refuse('has a path that is not a name pattern: it is empty or has a "/"')
         }
-    } else if (isTypeEdit(edit)) {
-        // An edit of the excluded note types names a note type (R176).
+    } else if (isTypeEdit(edit) || isThirdPartyEdit(edit)) {
+        // An edit of the excluded or of the third-party note types names a note type (R176, R179).
         if (!isCanonicalName(path)) {
             return refuse('has a path that is not the name of a note type')
         }
@@ -406,6 +419,10 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     // Nor does a change of the home topics (R153).
     if (isTopicEdit(edit) && item['removes'] !== undefined) {
         return refuse('has a list "removes", which an edit of the home topics never has')
+    }
+    // Nor does a change of the third-party note types (R179).
+    if (isThirdPartyEdit(edit) && item['removes'] !== undefined) {
+        return refuse('has a list "removes", which an edit of the third-party note types never has')
     }
     const removes = pathListOf(
         item['removes'],

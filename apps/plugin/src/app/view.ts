@@ -223,7 +223,9 @@ const ACTION_TEXT: Record<EditAction, string> = {
     pattern: 'Never publish the notes with this name pattern',
     unpattern: 'Publish the notes with this name pattern again',
     type: 'Never publish the note type',
-    untype: 'Publish the note type again'
+    untype: 'Publish the note type again',
+    thirdparty: 'Mark the notes of the note type as the content of other people',
+    unthirdparty: 'Mark the notes of the note type as my own text'
 }
 
 /** What the view says of the action of an edit: `ignore` and `unignore` name a canvas or a note (issue 164). */
@@ -2517,6 +2519,7 @@ export class PublicationCenterView extends ItemView {
         })
         this.#renderNamePatterns(box, settings.namePatterns, busy)
         this.#renderNoteTypes(box, settings.excludedNoteTypes, busy)
+        this.#renderThirdParty(box, settings.thirdPartyNoteTypes, busy)
         card({
             title: 'Not indexed',
             text: 'Their notes stay published; the next deploy asks search engines not to index them.',
@@ -2746,19 +2749,7 @@ export class PublicationCenterView extends ItemView {
             cls: 'vault-publish-card-text',
             text: 'A note of a ticked type is never published. A published one leaves the site at the next publication. A note has the type that your Obsidian Starter Kit gives it now, and a note with no type can be published.'
         })
-        const counts = center.noteTypeCounts()
-        const known = new Set(counts.map(({ type }) => type.name))
-        const rows = [
-            ...counts.map(({ type, count }) => ({
-                name: type.name,
-                label: type.displayName,
-                count,
-                unknown: false
-            })),
-            ...excluded
-                .filter((name) => !known.has(name))
-                .map((name) => ({ name, label: name, count: 0, unknown: true }))
-        ]
+        const rows = this.#noteTypeRows(excluded)
         if (rows.length === 0) {
             element.createDiv({ cls: 'vault-publish-card-empty', text: 'No note type yet.' })
         }
@@ -2799,6 +2790,76 @@ export class PublicationCenterView extends ItemView {
             this.#typesTimer = window.setTimeout(() => {
                 void center.askNoteTypes(queue.new.filter((path) => !isCanvasFile(path)))
             }, PATTERN_DELAY)
+        }
+    }
+
+    /**
+     * The rows of the cards of the note types: one row for each type that the
+     * notes of the last check have, with its display name and its count, and a
+     * row for each listed type that no note has now, shown as unknown.
+     */
+    #noteTypeRows(
+        listed: readonly string[]
+    ): { name: string; label: string; count: number; unknown: boolean }[] {
+        const counts = this.host.center.noteTypeCounts()
+        const known = new Set(counts.map(({ type }) => type.name))
+        return [
+            ...counts.map(({ type, count }) => ({
+                name: type.name,
+                label: type.displayName,
+                count,
+                unknown: false
+            })),
+            ...listed
+                .filter((name) => !known.has(name))
+                .map((name) => ({ name, label: name, count: 0, unknown: true }))
+        ]
+    }
+
+    /**
+     * The content of other people (R179, issue 273), in a card of the Settings
+     * tab, after the note types and built from the same rows: a tick means
+     * that the notes of the type are not the text of the author, so the pages
+     * of the site say that AI training is not allowed for them. It is no
+     * guard: a tick or an untick is saved at once with no dialog, and it
+     * changes the site at the next deploy.
+     */
+    #renderThirdParty(box: HTMLElement, listed: readonly string[], busy: boolean): void {
+        const { center } = this.host
+        const element = box.createDiv({ cls: 'vault-publish-card vault-publish-third-party' })
+        const head = element.createDiv({ cls: 'vault-publish-card-head' })
+        head.createSpan({ cls: 'vault-publish-card-title', text: 'Content of other people' })
+        head.createSpan({ cls: 'vault-publish-chip', text: listed.length.toLocaleString() })
+        element.createDiv({
+            cls: 'vault-publish-card-text',
+            text: 'Tick the note types whose notes are not your own text (quotes, poems, highlights, media). The site tells AI crawlers that they may search and read these pages but may not train on them. Every file attached to a note says the same. A change is saved at once and goes live at the next deploy.'
+        })
+        const rows = this.#noteTypeRows(listed)
+        if (rows.length === 0) {
+            element.createDiv({ cls: 'vault-publish-card-empty', text: 'No note type yet.' })
+        }
+        for (const { name, label, count, unknown } of rows) {
+            const row = element.createDiv({ cls: 'vault-publish-card-row' })
+            const ticked = listed.includes(name)
+            const tick = row.createEl('input', {
+                type: 'checkbox',
+                attr: { 'aria-label': `The notes of ${isolated(label)} are not my own text` }
+            })
+            tick.checked = ticked
+            tick.disabled = busy
+            row.createSpan({
+                cls: 'vault-publish-card-path',
+                attr: { dir: 'auto', title: label }
+            }).createSpan({ cls: 'vault-publish-card-leaf', text: label })
+            row.createSpan({
+                cls: 'vault-publish-chip',
+                text: unknown ? 'no note of this type' : count.toLocaleString()
+            })
+            tick.addEventListener('change', () => {
+                // The row shows the list after the change.
+                tick.checked = ticked
+                void center.changeThirdParty(ticked ? 'unthirdparty' : 'thirdparty', name)
+            })
         }
     }
 
