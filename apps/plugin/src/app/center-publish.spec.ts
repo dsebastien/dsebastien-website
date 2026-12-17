@@ -23,7 +23,18 @@ import {
     reportOfRun
 } from '../publishing/deploy.ts'
 import type { PublicationCenter } from './center.ts'
-import { CHANGES_NOT_SHOWN, deployNotSetText, REPORT_LINK, runLineText } from './center.ts'
+import {
+    CHANGES_NOT_SHOWN,
+    DEPLOY_FAILED,
+    deployNotSetText,
+    deploySentence,
+    nextRun,
+    problemsText,
+    REPORT_LINK,
+    runLineText
+} from './center.ts'
+import type { DeploymentState, LastRun } from './center.ts'
+import type { DeployReport } from '../publishing/deploy.ts'
 import type { Destination } from './destination.ts'
 import type { Vault } from '../publishing/ports.ts'
 import {
@@ -56,15 +67,39 @@ describe('the line of the last run (issue 265)', () => {
 
         await center.publish()
 
-        expect(center.state.runLine).toBe(true)
-        expect(center.state.reportAt).toMatch(/^\d{4}-\d{2}-\d{2}T/u)
+        expect(center.state.lastRun?.line).toBe(true)
+        expect(center.state.lastRun?.at).toMatch(/^\d{4}-\d{2}-\d{2}T/u)
         expect(runLineText(center.state)).toBe('Published 2 notes.')
         expect(REPORT_LINK).toBe('See the report in the Log tab.')
         const report = center.state.report
         await center.check()
-        expect(center.state.runLine).toBeUndefined()
+        expect(center.state.lastRun?.line).toBe(false)
         expect(center.state.report).toBe(report)
-        expect(center.state.reportAt).toBeDefined()
+        expect(center.state.lastRun?.at).toBeDefined()
+    }, 60_000)
+
+    test('while a new run goes, the report before is marked as the run before, until its own report comes (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        expect(center.state.lastRun?.older).toBe(false)
+        const first = center.state.report
+        const seen: (boolean | undefined)[] = []
+        center.subscribe(() => {
+            if (center.state.activity === 'publishing' && center.state.report === first) {
+                seen.push(center.state.lastRun?.older)
+            }
+        })
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+
+        await center.publish()
+
+        expect(seen).toContain(true)
+        expect(seen).not.toContain(false)
+        expect(center.state.report).not.toBe(first)
+        expect(center.state.lastRun?.older).toBe(false)
     }, 60_000)
 
     test('closing the report takes its line and its time with it', async () => {
@@ -77,8 +112,7 @@ describe('the line of the last run (issue 265)', () => {
         center.closeReport()
 
         expect(center.state.report).toBeUndefined()
-        expect(center.state.runLine).toBeUndefined()
-        expect(center.state.reportAt).toBeUndefined()
+        expect(center.state.lastRun).toBeUndefined()
     }, 60_000)
 })
 
@@ -147,6 +181,138 @@ describe('the words of the line of a run (issue 265)', () => {
             'Published 1 note. 2 notes were not published.'
         )
         expect(line([])).toBe('Published 1 note.')
+    })
+
+    test('a run with only left-out notes does not say that nothing changed, and a failure has its own sentence', () => {
+        const only = runLineText({
+            report: {
+                kind: 'publication',
+                report: none,
+                addresses: [],
+                leftOut: ['Garden/X.md', 'Garden/Y.md']
+            }
+        })
+        expect(only).toBe('2 notes were not published.')
+        const failed = runLineText({
+            report: {
+                kind: 'publication',
+                report: {
+                    ...none,
+                    published: ['Garden/A.md'],
+                    failed: [{ path: 'Garden/B.md', reason: 'a reason' }]
+                },
+                addresses: []
+            }
+        })
+        expect(failed).toBe('Published 1 note. 1 note failed.')
+        expect(problemsText(undefined)).toBeUndefined()
+        expect(
+            problemsText({
+                kind: 'publication',
+                report: { ...none, failed: [{ path: 'Garden/B.md', reason: 'r' }] },
+                addresses: [],
+                leftOut: ['Garden/X.md']
+            })
+        ).toBe('1 note was not published. 1 note failed.')
+    })
+
+    describe('the result of the deploy of the same run (issue 265)', () => {
+        const base: DeployReport = {
+            push: 'ok',
+            takedown: false,
+            build: 'ok',
+            deploy: 'ok',
+            live: true,
+            url: 'https://notes.example',
+            uploaded: 3,
+            deleted: 0,
+            warnings: []
+        }
+        const done = (report: Partial<DeployReport>): DeploymentState => ({
+            running: false,
+            report: { ...base, ...report },
+            output: ''
+        })
+        const run = {
+            report: {
+                kind: 'publication',
+                report: { ...none, published: ['Garden/A.md', 'Garden/B.md', 'Garden/C.md'] },
+                addresses: []
+            }
+        } as const
+
+        test('live: the line gives the address', () => {
+            expect(runLineText({ ...run, deployment: done({}) })).toBe(
+                'Published 3 notes. The site is live (https://notes.example).'
+            )
+        })
+
+        test('a deploy that runs says that the site is not updated yet', () => {
+            expect(runLineText({ ...run, deployment: { running: true } })).toBe(
+                'Published 3 notes. The deploy runs: the site is not updated yet.'
+            )
+        })
+
+        test('failed: the line keeps the plain text and what to do next, never the error', () => {
+            const line = runLineText({
+                ...run,
+                deployment: done({ deploy: 'failed', live: false, error: 'exit code 1: boom' })
+            })
+            expect(line).toBe(`Published 3 notes. ${DEPLOY_FAILED}`)
+            expect(line).not.toContain('boom')
+        })
+
+        test('done but not live yet, and stopped by the author, say so', () => {
+            expect(runLineText({ ...run, deployment: done({ live: false }) })).toBe(
+                'Published 3 notes. The deploy is done, but the site does not show the new version yet.'
+            )
+            expect(
+                runLineText({
+                    ...run,
+                    deployment: done({
+                        deploy: 'failed',
+                        live: false,
+                        error: 'the deploy was stopped by the author, with the programs that it started'
+                    })
+                })
+            ).toContain('stopped')
+        })
+
+        test('a device with no deployment says what to set', () => {
+            const line = runLineText({
+                ...run,
+                deployment: done({
+                    build: 'skipped',
+                    deploy: 'skipped',
+                    live: false,
+                    error: 'nothing was deployed: the folder of the site code is not set (x)'
+                })
+            })
+            expect(line).toContain('No deployment is set on this device')
+        })
+
+        test('pages that stay offline are counted, with the live address', () => {
+            const warning =
+                'The page of "Garden/Z.md" is offline: its properties cannot be read. Fix the note, then publish it again.'
+            const line = runLineText({
+                ...run,
+                deployment: done({ warnings: [warning, 'a technical one'] })
+            })
+            expect(line).toBe(
+                'Published 3 notes. The site is live (https://notes.example). 1 note stays offline: their properties cannot be read. See the report.'
+            )
+            expect(deploySentence(undefined)).toBeUndefined()
+        })
+    })
+
+    test('the last run follows its marks in one place', () => {
+        const at = '2026-12-17T10:00:00Z'
+        const fresh = nextRun(undefined, 'new', at) as LastRun
+        expect(fresh).toEqual({ at, line: true, older: false })
+        expect(nextRun(fresh, 'older', 'x')).toEqual({ at, line: true, older: true })
+        expect(nextRun(fresh, 'read', 'x')).toEqual({ at, line: false, older: false })
+        expect(nextRun(fresh, 'cleared', 'x')).toBeUndefined()
+        expect(nextRun(undefined, 'older', 'x')).toBeUndefined()
     })
 
     test('a takedown and a deploy with no publication have their own words', () => {

@@ -438,3 +438,27 @@ function problemOf(
             ]
     }
 }
+
+/**
+ * A notice with a link that opens the report of the run (issue 265): the
+ * text, a space, then the link. The click opens the report and never follows
+ * the address of the link.
+ */
+export function noticeWithLink(
+    doc: Document,
+    text: string,
+    link: string,
+    onOpen: () => void
+): DocumentFragment {
+    const fragment = doc.createDocumentFragment()
+    fragment.append(`${isolateNames(text)} `)
+    const open = doc.createElement('a')
+    open.textContent = link
+    open.setAttribute('href', '#')
+    open.addEventListener('click', (event) => {
+        event.preventDefault()
+        onOpen()
+    })
+    fragment.append(open)
+    return fragment
+}

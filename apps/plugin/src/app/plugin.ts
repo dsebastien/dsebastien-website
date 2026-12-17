@@ -44,12 +44,13 @@ import {
     deployText,
     exclusionTitle,
     folderMenuTitle,
+    problemsText,
     PublicationCenter,
     REPORT_LINK
 } from './center.ts'
 import type { FileStat, PropertyWrite } from './center.ts'
 import { editorWrites, rereadFromDisk, saveUnsavedEditors } from './editor-writes.ts'
-import { isolateNames, lockState } from './messages.ts'
+import { isolateNames, lockState, noticeWithLink } from './messages.ts'
 import { obsidianLinks } from './note-links.ts'
 import { noteTarget, vaultPathOf, writePathOf } from './note-paths.ts'
 import { addCopyButton } from './copy.ts'
@@ -604,8 +605,9 @@ export class VaultPublishPlugin extends Plugin {
             leaf.view.showLog()
         }
         // The lists show the last check at once, and a new check runs in the
-        // background (PERF-01, R67).
-        void this.center.check()
+        // background (PERF-01, R67). It is no check of the author: the line of the
+        // last run stays until he asks for one (issue 265).
+        void this.center.check(false, true)
     }
 
     #openSettings(): void {
@@ -1202,20 +1204,20 @@ export class VaultPublishPlugin extends Plugin {
      * the Log tab. A run with no report, and an error, get the text alone.
      */
     #notifyWithReport(text: string, link: boolean): void {
-        if (!link || this.center.state.runLine === undefined) {
+        if (!link || this.center.state.lastRun?.line !== true) {
             notify(text)
             return
         }
-        const fragment = document.createDocumentFragment()
-        fragment.append(`${isolateNames(text)} `)
-        const open = document.createElement('a')
-        open.textContent = REPORT_LINK
-        open.setAttribute('href', '#')
-        open.addEventListener('click', (event) => {
-            event.preventDefault()
-            void this.#openView(undefined, false, true)
-        })
-        fragment.append(open)
+        // The notes that were not put online are in the notice too, as in the line (issue 265).
+        const problems = problemsText(this.center.state.report)
+        const fragment = noticeWithLink(
+            document,
+            problems === undefined ? text : `${text} ${problems}`,
+            REPORT_LINK,
+            () => {
+                void this.#openView(undefined, false, true)
+            }
+        )
         new Notice(fragment)
     }
 

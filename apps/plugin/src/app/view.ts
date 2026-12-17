@@ -76,6 +76,7 @@ import {
     refreshingText,
     REPORT_LINK,
     rowFolderTitle,
+    RUN_WORDS,
     runLineText,
     shownWarnings,
     sortedForView
@@ -3080,16 +3081,16 @@ export class PublicationCenterView extends ItemView {
      * The report itself, and the deploy report, are in the Log tab.
      */
     #renderPanels(): void {
-        const { report, deployment, runLine } = this.host.center.state
+        const { report, deployment, lastRun } = this.host.center.state
         // The line changes only when what it shows changes (issue 196).
-        const shown = [report, deployment, runLine]
+        const shown = [report, deployment, lastRun?.line]
         const before = this.#panelsOf
         if (before !== undefined && shown.every((one, index) => one === before[index])) {
             return
         }
         this.#panelsOf = shown
         this.#panels.empty()
-        const text = runLine === undefined ? undefined : runLineText({ report, deployment })
+        const text = lastRun?.line === true ? runLineText({ report, deployment }) : undefined
         if (text === undefined) {
             return
         }
@@ -3358,8 +3359,8 @@ export class PublicationCenterView extends ItemView {
 
     /** The report of the last run, as one group (issue 265): a publication, a takedown, or a deploy with no publication. */
     #renderGroup(group: HTMLElement): void {
-        const { report, deployment, refreshing, destination, reportAt } = this.host.center.state
-        const shown = [report, deployment, refreshing, destination, reportAt]
+        const { report, deployment, refreshing, destination, lastRun } = this.host.center.state
+        const shown = [report, deployment, refreshing, destination, lastRun]
         const before = this.#groupOf
         if (before !== undefined && shown.every((one, index) => one === before[index])) {
             return
@@ -3369,13 +3370,19 @@ export class PublicationCenterView extends ItemView {
         if (report === undefined && deployment === undefined) {
             return
         }
-        const when = reportAt === undefined ? '' : `, ${shownTime(reportAt)}`
+        const when = lastRun === undefined ? '' : `, ${shownTime(lastRun.at)}`
+        // A new run goes on and has no report yet: this one is the run before (issue 265).
+        if (lastRun?.older === true) {
+            group.createDiv({
+                cls: 'vault-publish-info vault-publish-older',
+                text: RUN_WORDS.older
+            })
+        }
         if (report !== undefined) {
-            const kind = report.kind === 'publication' ? 'Publication' : 'Takedown'
-            this.#renderReport(group, report, `${kind}${when}`)
+            this.#renderReport(group, report, `${RUN_WORDS.titles[report.kind]}${when}`)
             this.#renderDeployment(group)
         } else {
-            this.#renderDeployment(group, `Deploy${when}`, true)
+            this.#renderDeployment(group, `${RUN_WORDS.titles.deploy}${when}`, true)
         }
         group.createEl('hr')
     }

@@ -49,6 +49,7 @@ import {
     live,
     holdingAfterPush,
     deployAsked,
+    quietCheckDone,
     memoryRecord,
     eventAt,
     jsonl,
@@ -748,16 +749,78 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         await deployEnd(center)
         expect(center.state.report?.kind).toBe('publication')
         await center.check()
-        expect(center.state.runLine).toBeUndefined()
+        expect(center.state.lastRun?.line).toBe(false)
 
         await center.deploy()
         await deployEnd(center)
 
         expect(center.state.report).toBeUndefined()
         expect(center.state.deployment?.running).toBe(false)
-        expect(center.state.runLine).toBe(true)
-        expect(center.state.reportAt).toBeDefined()
-        expect(runLineText(center.state)).toBe('Deployed the site: it is live.')
+        expect(center.state.lastRun?.line).toBe(true)
+        expect(runLineText(center.state)).toBe('The site is live (https://preview.example.org/).')
+    }, 60_000)
+
+    test('the deploy of a publication never takes its report away: the report stays with the deploy inside (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const report = center.state.report
+        expect(report?.kind).toBe('publication')
+        fake.held = false
+        fake.release()
+        await deployEnd(center)
+        await quietCheckDone(center)
+        expect(fake.runs).toEqual([{ push: 'ok', takedown: false }])
+        expect(center.state.report).toBe(report)
+        expect(center.state.deployment?.running).toBe(false)
+        // The deploy and the checks that the run starts keep the line (issue 265).
+        expect(center.state.lastRun?.line).toBe(true)
+    }, 60_000)
+
+    test('a deploy asked meanwhile joins the deploy of the next publication: its report stays (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        fake.held = true
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        const again = center.deploy()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        await center.publish()
+        const second = center.state.report
+        expect(second?.kind).toBe('publication')
+        fake.held = false
+        fake.release()
+        fake.release()
+        await again
+        await deployEnd(center)
+        await quietCheckDone(center)
+        expect(center.state.report).toBe(second)
+        expect(fake.runs.at(-1)?.push).toBe('ok')
+    }, 60_000)
+
+    test('the check that opens the center keeps the line; the check of the author takes it (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        await quietCheckDone(center)
+        expect(center.state.lastRun?.line).toBe(true)
+
+        await center.check(false, true)
+        expect(center.state.lastRun?.line).toBe(true)
+
+        await center.check()
+        expect(center.state.lastRun?.line).toBe(false)
+        expect(center.state.report?.kind).toBe('publication')
     }, 60_000)
 
     test('a takedown never waits for a deploy, and its deploy follows with --takedown', async () => {

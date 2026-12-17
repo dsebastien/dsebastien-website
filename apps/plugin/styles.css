@@ -468,6 +468,10 @@
     white-space: normal;
 }
 
+.vault-publish-run-line-link:focus-visible {
+    box-shadow: 0 0 0 2px var(--interactive-accent);
+}
+
 .vault-publish-log-group {
     display: flex;
     flex-direction: column;

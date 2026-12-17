@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test'
+import { Window } from 'happy-dom'
 import { noteTypesOf } from '../publishing/queue.ts'
 import {
     isolateName,
     isolateNames,
     lockState,
     LONG_WAIT_MINUTES,
+    noticeWithLink,
     shownTime,
     starterKitText,
     waysOut
@@ -326,5 +328,32 @@ describe('the dates and times that the plugin shows (issue 259)', () => {
     test('a date that is not valid shows as an unknown time', () => {
         expect(shownTime(new Date(Number.NaN))).toBe('an unknown time')
         expect(shownTime(new Date('not a date'), 'clock')).toBe('an unknown time')
+    })
+})
+
+describe('the notice that links to the report (issue 265)', () => {
+    test('it holds the text, a space and the link; the click opens the report and never follows the link', () => {
+        const window = new Window()
+        const doc = window.document as unknown as Document
+        let opened = 0
+        const fragment = noticeWithLink(
+            doc,
+            'Vault Publish: done. 1 note was not published.',
+            'See the report in the Log tab.',
+            () => {
+                opened += 1
+            }
+        )
+        const holder = doc.createElement('div')
+        holder.append(fragment)
+        expect(holder.textContent).toBe(
+            'Vault Publish: done. 1 note was not published. See the report in the Log tab.'
+        )
+        const link = holder.querySelector('a')
+        expect(link?.textContent).toBe('See the report in the Log tab.')
+        const click = new window.MouseEvent('click', { cancelable: true, bubbles: true })
+        link?.dispatchEvent(click as unknown as Event)
+        expect(opened).toBe(1)
+        expect(click.defaultPrevented).toBe(true)
     })
 })
