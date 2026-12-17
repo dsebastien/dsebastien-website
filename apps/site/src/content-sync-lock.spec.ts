@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -352,13 +352,63 @@ describe('the integration of the lock', () => {
         lock.release()
     })
 
-    test('a step that removes the generated files never waits for a build that ended', async () => {
-        const site = join(folder, 'ended-build')
-        const lockFolder = join(site, 'lock')
-        const end = recordBuild(lockFolder, 2 ** 22 + 12_345)
+    test('an exclusive take that waits for a live build fails loudly and frees the lock', async () => {
+        const lockFolder = join(folder, 'live-build', 'lock')
+        const end = recordBuild(lockFolder)
+        const error = await lockError(takeLock(lockFolder, { exclusive: true, waitMs: 300 }))
+        expect(error).toContain('for the builds of')
+        // The failed take released the lock: a plain take gets it at once.
+        expect(await lockError(takeLock(lockFolder, { waitMs: 1000 }))).toBe('')
+        end()
+    })
+
+    test('an exclusive take never waits for a build that ended, and removes its record', async () => {
+        const lockFolder = join(folder, 'ended-build', 'lock')
+        recordBuild(lockFolder, 2 ** 22 + 12_345)
         const lock = await takeLock(lockFolder, { exclusive: true, waitMs: 5000 })
         lock.release()
-        end()
+        expect(await readdir(join(lockFolder, 'active'))).toEqual([])
+    })
+
+    test('a second exclusive take gets the lock after the first one releases it', async () => {
+        const lockFolder = join(folder, 'two-exclusive', 'lock')
+        const first = await takeLock(lockFolder, { exclusive: true })
+        let second = false
+        const taking = takeLock(lockFolder, { exclusive: true }).then((lock) => {
+            second = true
+            return lock
+        })
+        await new Promise((done) => setTimeout(done, 200))
+        expect(second).toBe(false)
+        first.release()
+        ;(await taking).release()
+        expect(second).toBe(true)
+    })
+
+    test('a build that ends without astro:build:done leaves no record', async () => {
+        const lockFolder = join(folder, 'exit-path', 'lock')
+        await inProcess(`
+            const integration = lock.contentSyncLock(${JSON.stringify(lockFolder)}, true)
+            await integration.hooks['astro:config:done']({
+                config: { root: new URL('file:///nowhere/') },
+                logger: { info() {} }
+            })
+        `)
+        expect(await readdir(join(lockFolder, 'active'))).toEqual([])
+    })
+
+    test('the end of a record that cannot be removed does not throw', async () => {
+        const lockFolder = join(folder, 'kept-record', 'lock')
+        const end = recordBuild(lockFolder)
+        const active = join(lockFolder, 'active')
+        const [name = ''] = await readdir(active)
+        // A folder with a file in place of the record: rmSync fails, as a file that Windows keeps.
+        await rm(join(active, name))
+        await mkdir(join(active, name))
+        await writeFile(join(active, name, 'kept'), '')
+        expect(() => {
+            end()
+        }).not.toThrow()
     })
 
     test('the folder of the lock is in the packages of the site', () => {

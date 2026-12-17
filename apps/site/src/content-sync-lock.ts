@@ -66,23 +66,30 @@ export const GENERATED_FILES_MISSING =
 /** The folder of the builds that run, in the lock folder: one file per build (`<pid>-<random>`). */
 const ACTIVE_FOLDER = 'active'
 
-/** The process ids of the recorded builds that still run. */
+/** The process ids of the recorded builds that still run; the records of processes that ended are removed. */
 function activeBuilds(folder: string, runs: (pid: number) => boolean): number[] {
+    const active = join(folder, ACTIVE_FOLDER)
     let names: string[]
     try {
-        names = readdirSync(join(folder, ACTIVE_FOLDER))
+        names = readdirSync(active)
     } catch {
         return []
     }
-    return names
-        .map((name) => Number.parseInt(name, 10))
-        .filter((pid) => Number.isSafeInteger(pid) && pid > 0 && runs(pid))
+    const running: number[] = []
+    for (const name of names) {
+        const pid = Number.parseInt(name, 10)
+        if (!Number.isSafeInteger(pid) || pid <= 0) continue
+        if (runs(pid)) running.push(pid)
+        else removeLockFile(join(active, name))
+    }
+    return running
 }
 
 /**
  * Records a build that runs, from its sync until the returned function is
- * called (once) or its process ends. A file of a process that ended is
- * ignored by `takeLock({ exclusive: true })`, and removed here later.
+ * called (once) or its process ends. A file that Windows does not let the
+ * build remove stays, harmless: a file of a process that ended is ignored by
+ * `takeLock({ exclusive: true })`, which removes it.
  */
 export function recordBuild(folder: string, pid = process.pid): () => void {
     const active = join(folder, ACTIVE_FOLDER)
@@ -90,7 +97,7 @@ export function recordBuild(folder: string, pid = process.pid): () => void {
     const file = join(active, `${String(pid)}-${Math.random().toString(36).slice(2)}`)
     writeFileSync(file, '')
     return () => {
-        rmSync(file, { force: true })
+        removeLockFile(file)
     }
 }
 
@@ -225,7 +232,7 @@ export async function takeLock(
     const pid = options.pid ?? process.pid
     const runs = options.runs ?? processRuns
     const waitMs = options.waitMs ?? LOCK_WAIT_MS
-    const until = Date.now() + waitMs
+    let until = Date.now() + waitMs
     mkdirSync(folder, { recursive: true })
     for (;;) {
         const numbers = numbersOf(folder)
@@ -278,6 +285,8 @@ export async function takeLock(
                         if (own()) rewrite(mine, `handed ${String(pid)} ${token}\n`)
                     }
                 }
+                // Each wait has its own limit: the one for the builds starts now.
+                until = Date.now() + waitMs
                 // The builds past their sync still read `.astro/`: wait for them,
                 // holding the lock, so that no new build starts meanwhile.
                 while (options.exclusive === true && activeBuilds(folder, runs).length > 0) {

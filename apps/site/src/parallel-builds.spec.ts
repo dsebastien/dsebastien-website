@@ -28,7 +28,8 @@ import { startSiteBuild } from './test-build.ts'
 // after Astro checked that it exists: a removal between the two stops that
 // build (`Could not load .astro/content-modules.mjs`, issue 271). So the test
 // takes the lock as `exclusive`: it waits, holding the lock, until no build of
-// another test file is past its sync and still running (`recordBuild`).
+// another test file is past its sync and still running (`recordBuild`); the
+// wait for the lock and the wait for those builds have 120 s each.
 //
 // The check that exactly one build of a round finds the files missing rests
 // on Astro: its content sync writes `.astro/content-modules.mjs` before the
@@ -86,7 +87,10 @@ beforeAll(async () => {
     folder = await mkdtemp(join(cache, 'parallel-builds-'))
     for (let round = 1; round <= ROUNDS; round += 1) {
         const token = `parallel-builds-${String(process.pid)}-${String(round)}`
-        const lock = await takeLock(syncLockFolder(SITE), { exclusive: true })
+        const lock = await takeLock(syncLockFolder(SITE), {
+            exclusive: true,
+            waitMs: 120_000
+        })
         try {
             await rm(join(SITE, '.astro'), { recursive: true, force: true })
             lock.handOff(token)
