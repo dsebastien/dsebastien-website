@@ -541,6 +541,116 @@ describe.concurrent('parity of the edits of the home topics (R153)', () => {
     }, 300_000)
 })
 
+// R175: the name patterns. Both implementations read the same list, check the
+// same edits, and write the same events and configuration.
+describe('the edits of the name patterns (R175)', () => {
+    const PATTERN_EDITS: readonly {
+        action: EditAction
+        path: string
+        time: string
+        refused?: string
+    }[] = [
+        // A pattern that matches nothing: it applies at once.
+        { action: 'pattern', path: 'Nothing *', time: '2031-04-02T08:00:00Z' },
+        // A pattern that the list holds already.
+        {
+            action: 'pattern',
+            path: 'Nothing *',
+            time: '2031-04-02T08:01:00Z',
+            refused: 'is already in the name patterns'
+        },
+        // A pattern with a folder in it: refused.
+        {
+            action: 'pattern',
+            path: '10 Garden/Compost*',
+            time: '2031-04-02T08:02:00Z',
+            refused: 'is not a name pattern'
+        },
+        // A pattern that matches a published note: a proposal that names it.
+        { action: 'pattern', path: 'Compost*', time: '2031-04-02T08:03:00Z' },
+        {
+            action: 'pattern',
+            path: 'Compost*',
+            time: '2031-04-02T08:04:00Z',
+            refused: 'an open proposal'
+        },
+        // The exact letter case counts: this pattern matches no note.
+        { action: 'pattern', path: 'reading list', time: '2031-04-02T08:05:00Z' },
+        // A note that was never published: the pattern applies at once.
+        { action: 'pattern', path: 'Wormer?', time: '2031-04-02T08:06:00Z' },
+        {
+            action: 'unpattern',
+            path: 'Absent',
+            time: '2031-04-02T08:07:00Z',
+            refused: 'is not an entry of the name patterns'
+        },
+        // A removal is always a proposal.
+        { action: 'unpattern', path: 'Nothing *', time: '2031-04-02T08:08:00Z' }
+    ]
+
+    test('both write the same events, files, queue, plan and guards', async () => {
+        const outcome = async (toolOf: (vault: string, copy: string) => Tool): Promise<Outcome> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = toolOf(vault, copy)
+            await tool.publish([PUBLISHED, WRITING], '2031-04-01T08:00:00Z')
+            const events: string[] = []
+            for (const { action, path, time, refused } of PATTERN_EDITS) {
+                events.push(await tool.edit(action, path, time, refused))
+            }
+            const text = (path: string): Promise<string> => readFile(path, 'utf8')
+            return {
+                events,
+                guards: await tool.guards(),
+                status: await tool.status(),
+                plan: await tool.plan(),
+                files: {
+                    'configuration.json': await text(join(copy, 'configuration.json')),
+                    'edits.json': await text(join(copy, 'edits.json'))
+                }
+            }
+        }
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
+
+        expect(fromRust).toEqual(fromTypeScript)
+        const states = fromTypeScript.events.map((event) =>
+            event.startsWith('refused: ')
+                ? event
+                : (JSON.parse(event) as { edit: { state: string } }).edit.state
+        )
+        expect(states).toEqual([
+            'applied',
+            'refused: is already in the name patterns',
+            'refused: is not a name pattern',
+            'proposed',
+            'refused: an open proposal',
+            'applied',
+            'applied',
+            'refused: is not an entry of the name patterns',
+            'proposed'
+        ])
+        const written = JSON.parse(fromTypeScript.files['configuration.json'] ?? '{}') as {
+            namePatterns: string[]
+        }
+        expect(written.namePatterns).toEqual(['Nothing *', 'reading list', 'Wormer?'])
+        // The proposal names the published note that would leave.
+        const proposed = JSON.parse(fromTypeScript.events[3] ?? '{}') as {
+            edit: { removes: string[] }
+        }
+        expect(proposed.edit.removes).toEqual([PUBLISHED])
+        // The note that a pattern matches is no candidate: it is in no list.
+        const queue = JSON.parse(fromTypeScript.status) as { new: string[] }
+        expect(queue.new).not.toContain(NEVER)
+        expect(JSON.parse(fromTypeScript.guards)).toMatchObject({
+            namePatterns: ['Nothing *', 'reading list', 'Wormer?']
+        })
+    }, 300_000)
+})
+
 async function git(cwd: string, ...args: string[]): Promise<void> {
     const child = Bun.spawn(['git', ...args], { cwd, env: gitEnvironment(), stderr: 'pipe' })
     const errors = await new Response(child.stderr).text()
