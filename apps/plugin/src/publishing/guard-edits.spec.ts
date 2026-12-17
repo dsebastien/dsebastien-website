@@ -948,6 +948,20 @@ describe('the settings of the content store, from the publication center (R114)'
         expect(report.proposals).toEqual([])
     }, 120_000)
 
+    test('an agent, the command line program and the plugin run as an agent cannot change the third-party note types', async () => {
+        await using stores = await makeMemoryStores()
+        const { copy, device } = await setUp(stores)
+        const head = await git(copy, 'rev-parse', 'HEAD')
+        for (const action of ['thirdparty', 'unthirdparty'] as const) {
+            for (const run of [AGENT, PROGRAM]) {
+                expect(await rejectionOf(edit(device, { action, path: 'quotes' }, run))).toContain(
+                    'set by the author in the publication center'
+                )
+            }
+        }
+        expect(await git(copy, 'rev-parse', 'HEAD')).toBe(head)
+    }, 120_000)
+
     test('a third-party note type that is not a name, that the list holds, or that it lacks is refused', async () => {
         await using stores = await makeMemoryStores()
         const { copy, device } = await setUp(stores)

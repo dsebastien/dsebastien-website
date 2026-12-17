@@ -453,6 +453,42 @@
             }
         },
         {
+            "name": "an agent cannot tick a third-party note type",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 9001,
+                "method": "tools/call",
+                "params": { "name": "thirdparty", "arguments": { "path": "quotes" } }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 9001,
+                "error": {
+                    "code": -32602,
+                    "message": "Unknown tool: thirdparty. The third-party note types are set by the author in the publication center of Obsidian, never by an agent"
+                }
+            }
+        },
+        {
+            "name": "an agent cannot untick a third-party note type",
+            "request": {
+                "jsonrpc": "2.0",
+                "id": 9002,
+                "method": "tools/call",
+                "params": { "name": "unthirdparty", "arguments": { "path": "quotes" } }
+            },
+            "call": null,
+            "response": {
+                "jsonrpc": "2.0",
+                "id": 9002,
+                "error": {
+                    "code": -32602,
+                    "message": "Unknown tool: unthirdparty. The third-party note types are set by the author in the publication center of Obsidian, never by an agent"
+                }
+            }
+        },
+        {
             "name": "status with no arguments",
             "request": {
                 "jsonrpc": "2.0",

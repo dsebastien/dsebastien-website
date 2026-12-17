@@ -43,12 +43,6 @@ pub struct Configuration {
     /// such a type is under a guard, as a note of the deny list is. No key:
     /// an empty list, and no question about the types of the new notes.
     pub excluded_note_types: Vec<String>,
-    /// The note types of the content of other people (R179): canonical names
-    /// of the Starter Kit, each one time, in the order of the file. The site
-    /// build gives a note of such a type the third-party content class; the
-    /// program only checks the list. No key: an empty list, and every note is
-    /// the text of the author. It is no guard.
-    pub third_party_note_types: Vec<String>,
 }
 
 /// The properties that the fingerprint of a note leaves out when the
@@ -69,7 +63,6 @@ impl Default for Configuration {
             home_topics: Vec::new(),
             name_patterns: Vec::new(),
             excluded_note_types: Vec::new(),
-            third_party_note_types: Vec::new(),
         }
     }
 }
@@ -143,12 +136,12 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         Some(list) => note_type_names_of(list, "excluded note types")?,
         None => Vec::new(),
     };
-    // An optional list (R179), but a wrong one is never read as an empty one.
-    // The site build applies it; the program only checks it.
-    let third_party_note_types = match object.and_then(|object| object.get("thirdPartyNoteTypes")) {
-        Some(list) => note_type_names_of(list, "third-party note types")?,
-        None => Vec::new(),
-    };
+    // An optional list of the content of other people (R179), but a wrong one
+    // is never read as an empty one. The site build applies it and the
+    // program keeps nothing of it: it only checks it.
+    if let Some(list) = object.and_then(|object| object.get("thirdPartyNoteTypes")) {
+        note_type_names_of(list, "third-party note types")?;
+    }
     Ok(Configuration {
         deny_list,
         noindex_folders,
@@ -157,7 +150,6 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         home_topics,
         name_patterns,
         excluded_note_types,
-        third_party_note_types,
     })
 }
 
@@ -455,22 +447,6 @@ mod tests {
                     });
             assert_eq!(
                 configuration.excluded_note_types, excluded,
-                "{}",
-                case["name"]
-            );
-            // No key: an empty list, every note is the text of the author
-            // (R179).
-            let third_party: Vec<String> =
-                case["thirdPartyNoteTypes"]
-                    .as_array()
-                    .map_or_else(Vec::new, |names| {
-                        names
-                            .iter()
-                            .map(|name| name.as_str().expect("a note type name").to_owned())
-                            .collect()
-                    });
-            assert_eq!(
-                configuration.third_party_note_types, third_party,
                 "{}",
                 case["name"]
             );

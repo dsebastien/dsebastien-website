@@ -284,10 +284,23 @@ fn paths_of(tool: &str, arguments: &Map<String, Value>) -> Result<Vec<String>, R
     })
 }
 
+/// The refusal of a name that is no tool. The two edits of the third-party
+/// note types (R179) are no tool: only the author ticks them, in the card of
+/// the publication center, and the answer says so.
+fn unknown_tool(name: &str) -> Refusal {
+    if name == "thirdparty" || name == "unthirdparty" {
+        Refusal::UnknownTool(format!(
+            "Unknown tool: {name}. The third-party note types are set by the author in the publication center of Obsidian, never by an agent"
+        ))
+    } else {
+        Refusal::UnknownTool(format!("Unknown tool: {name}"))
+    }
+}
+
 /// The call of a tool with its arguments.
 fn call_of(name: &str, arguments: Option<&Value>) -> Result<Call, Refusal> {
     if !TOOL_NAMES.contains(&name) {
-        return Err(Refusal::UnknownTool(format!("Unknown tool: {name}")));
+        return Err(unknown_tool(name));
     }
     let empty = Map::new();
     let arguments = match arguments {

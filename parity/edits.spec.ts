@@ -817,6 +817,60 @@ describe.concurrent('parity of the edits of the excluded note types (R176)', () 
     }, 300_000)
 })
 
+// R179: the third-party note types. Only the card of the publication center
+// writes the two edits (face `plugin`); the Rust program has no command for
+// them, but it must read the log that holds them and the key of the
+// configuration, and say the same as the TypeScript side.
+describe('parity of a content store with the third-party note types (R179)', () => {
+    test('both read the same edits.json with both actions and the same configuration', async () => {
+        await using stores = await makeTestStores()
+        const vault = await copyFixtureVault(stores)
+        const copy = await makeContentStoreCopy(stores)
+        const typescript = typescriptTool(vault, copy)
+        const rust = rustTool(vault, copy)
+        await typescript.publish([PUBLISHED, WRITING], '2031-04-01T08:00:00Z')
+        const device = nodeDevice({
+            noteTypes: fileNoteTypes(FIXTURE_NOTE_TYPES),
+            vault,
+            contentStore: copy,
+            attachmentStorage: storageOf(copy)
+        })
+        const steps = [
+            ['thirdparty', 'verses', '2031-04-02T08:00:00Z'],
+            ['thirdparty', 'quotes', '2031-04-02T08:01:00Z'],
+            ['unthirdparty', 'verses', '2031-04-02T08:02:00Z']
+        ] as const
+        for (const [action, path, time] of steps) {
+            const review = await reviewStoreSetting(device, { action, path })
+            await changeStoreSetting(device, review, { time, device: DEVICE, face: 'plugin' })
+        }
+        const configuration = await readFile(join(copy, 'configuration.json'), 'utf8')
+        expect(JSON.parse(configuration)).toMatchObject({ thirdPartyNoteTypes: ['quotes'] })
+        const log = JSON.parse(await readFile(join(copy, 'edits.json'), 'utf8')) as {
+            edits: { action: string; state: string }[]
+        }
+        expect(log.edits.map((event) => `${event.action} ${event.state}`)).toEqual([
+            'thirdparty applied',
+            'thirdparty applied',
+            'unthirdparty applied'
+        ])
+        // Each side reads the same files: the guards list the events, and the
+        // list is no guard, so it is no part of the report.
+        const fromTypeScript = {
+            guards: await typescript.guards(),
+            status: await typescript.status()
+        }
+        const fromRust = { guards: await rust.guards(), status: await rust.status() }
+        expect(fromRust).toEqual(fromTypeScript)
+        expect(JSON.parse(fromRust.guards)).not.toHaveProperty('thirdPartyNoteTypes')
+        expect(
+            (JSON.parse(fromRust.guards) as { edits: { action: string }[] }).edits.map(
+                (event) => event.action
+            )
+        ).toEqual(['thirdparty', 'thirdparty', 'unthirdparty'])
+    }, 300_000)
+})
+
 // R103: the list `noindexFolders` is for the site build. Both implementations
 // accept it, keep it when they write the configuration, and refuse a wrong
 // list with the same message.

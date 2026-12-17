@@ -4230,6 +4230,15 @@ export async function guards(given: Device): Promise<GuardsReport> {
     }
 }
 
+/**
+ * Why an agent and the command line program cannot change the third-party
+ * note types (R179): an `unthirdparty` would turn pages to `ai-train=yes`
+ * with no word of the author, so only the card of the publication center
+ * writes the two edits (`changeStoreSetting`, face `plugin`).
+ */
+export const THIRD_PARTY_BY_THE_AUTHOR =
+    'the third-party note types are set by the author in the publication center of Obsidian, never by an agent or the command line program'
+
 /** An edit of the guards: its action and its path (a folder, or the vault path of a note). */
 export interface EditRequest {
     readonly action: EditAction
@@ -5549,6 +5558,9 @@ export async function edit(
     const device = forRun(given)
     checkRun(run)
     checkAction(request.action)
+    if (isThirdPartyEdit(request.action)) {
+        throw new Error(THIRD_PARTY_BY_THE_AUTHOR)
+    }
     return await withLock(device, editHolder(run), async (ownLock) => {
         const { owed, verified } = await prepareEdit(device, ownLock)
         const context = await editContext(device, scansOf(verified, options))
@@ -5770,7 +5782,7 @@ function checkStoreSetting(request: EditRequest): asserts request is EditRequest
 } {
     if (!(STORE_SETTING_ACTIONS as readonly string[]).includes(request.action)) {
         throw new Error(
-            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise), the name patterns (pattern, unpattern) the excluded note types (type, untype) and the third-party note types (thirdparty, unthirdparty)`
+            `"${request.action}" is not a setting of the content store: the settings are the deny list (deny, allow), the noindex folders (noindex, index), the ignored paths of the canvases (ignore, unignore), the home topics (topic, untopic, raise), the name patterns (pattern, unpattern), the excluded note types (type, untype) and the third-party note types (thirdparty, unthirdparty)`
         )
     }
     // The ignore property of a note is an edit of the note, not a setting.

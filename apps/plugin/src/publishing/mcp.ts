@@ -309,6 +309,11 @@ function pathTextOf(tool: EditAction): string {
  * the message for the agent when the arguments do not fit the tool.
  */
 export function toolCallOf(name: string, args: unknown): ToolCall {
+    if (name === 'thirdparty' || name === 'unthirdparty') {
+        throw new UnknownTool(
+            `Unknown tool: ${name}. The third-party note types are set by the author in the publication center of Obsidian, never by an agent`
+        )
+    }
     if (!isToolName(name)) {
         throw new UnknownTool(`Unknown tool: ${name}`)
     }
