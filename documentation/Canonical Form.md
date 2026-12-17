@@ -907,6 +907,8 @@ Decision of the author R176 (issue 263). The list `excludedNoteTypes` of the con
 
 The shared scenarios of `fixtures/canonical/queue.json` check the guard and the edits in both implementations; `parity/edits.spec.ts` checks the edits.
 
+9. A note that Obsidian has not indexed in time (R177, issue 264) is outside this parity rule: the plugin leaves it out of the publication after 1 minute, so no question names it, and it is no note of an excluded type and no forced removal. A published note that cannot be asked about at all fails closed as rule 3 says, whatever the wait. The command line program asks `osk-cli recognize` and waits for no index: the plan, the record and the report are the same bytes for the same input, and the report of a publication has no list for the notes left out for this reason (the plugin keeps their lines in the data of the report of the center, and an agent gets them in the failure of the tool `publish`, as it gets the notes of `failed`).
+
 ## The original of a note
 
 ADR 0010, decisions of the author on issue 55 (R90), IDX-11 to IDX-15 and PUB-100 of the spec. Some notes also exist as posts on the main site (`https://www.dsebastien.net`). The post is their original: the page of the note names it in its canonical link, once the tool checked at publication that the post answers 200 and names itself. The manifest entry keeps the result of that check; the build reads only it and opens no connection.

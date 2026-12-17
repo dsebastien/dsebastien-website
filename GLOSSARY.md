@@ -113,6 +113,9 @@ _Avoid_: dry run (the act that gives a publication plan)
 **Publication report**:
 The result of a publication, shown to the author: what is live, what failed, and the warnings.
 
+**Not published**:
+The lines of a publication report for the ticked notes that it left out, each with one plain reason and what to do. A note that Obsidian has not finished reading after 1 minute is left out with the action "try again": its tick stays, a move waits whole, and the rest of the selection is published (R177).
+
 **Publication center**:
 The view of the plugin where the author reviews the publication queue, ticks what goes live and what leaves the site, and starts one publication for all of it (issue 224). It has tabs: **Publish** (the main tab, open by default: the lists, the Publish button, the status of a run in progress and one line with the counts of the settings), **Log** (the run log, newest first) and **Settings** (the settings of the content store), in that order (issues 242 and 243).
 
