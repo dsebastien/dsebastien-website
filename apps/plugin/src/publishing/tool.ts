@@ -26,6 +26,7 @@ import {
 } from './configuration.ts'
 import type { Configuration } from './configuration.ts'
 import {
+    actionsText,
     EDIT_ACTIONS,
     EDITS_FILE,
     editsText,
@@ -472,7 +473,7 @@ function refuseUnnamedIgnoredPaths(scan: Scan): Scan {
     return scan
 }
 
-/** The settings of the content store that the view shows (R114): the deny list, the noindex folders, the ignored paths (issue 164), the home topics (R153) the name patterns (R175) and the excluded note types (R176). */
+/** The settings of the content store that the view shows (R114): the deny list, the noindex folders, the ignored paths (issue 164), the home topics (R153), the name patterns (R175) and the excluded note types (R176). */
 export interface StoreSettings {
     readonly denyList: readonly string[]
     readonly noindexFolders: readonly string[]
@@ -4301,7 +4302,7 @@ function isOutsideVault(path: string): boolean {
 function checkAction(action: string): void {
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
         throw new Error(
-            `"${action}" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type and untype`
+            `"${action}" is not an edit of the guards: the edits are ${actionsText('and')}`
         )
     }
 }
@@ -4400,6 +4401,19 @@ type NoteForm = { readonly path: string; readonly text: string }
  * of guards (a deny list, and a note read in another form). A deny list
  * entry that names no folder lists no file, so it does not stop a scan.
  */
+/**
+ * The lists of the guards that a scan of an edit reads in place of the lists
+ * of the configuration, each one optional: a note read in another form, the
+ * ignored paths (R129), the name patterns (R175) and the excluded note types
+ * (R176).
+ */
+interface GuardLists {
+    readonly note?: NoteForm
+    readonly ignoredPaths?: readonly string[]
+    readonly namePatterns?: readonly string[]
+    readonly excludedNoteTypes?: readonly string[]
+}
+
 async function scansOfOneRead(
     device: Device,
     log: EditsLog,
@@ -4409,13 +4423,7 @@ async function scansOfOneRead(
     covered?: string
 ): Promise<{
     readonly vault: Device['vault']
-    readonly scan: (
-        denyList: readonly string[],
-        note?: NoteForm,
-        ignoredPaths?: readonly string[],
-        namePatterns?: readonly string[],
-        excludedNoteTypes?: readonly string[]
-    ) => Promise<Scan>
+    readonly scan: (denyList: readonly string[], lists?: GuardLists) => Promise<Scan>
     /** The facts of a note of the vault: from the file records, else from a read (issue 220). */
     readonly facts: (path: string) => Promise<NoteFacts | undefined>
     /**
@@ -4481,12 +4489,14 @@ async function scansOfOneRead(
     }
     const scan = async (
         denyList: readonly string[],
-        note?: NoteForm,
-        ignoredPaths: readonly string[] = configuration.ignoredPaths,
-        namePatterns: readonly string[] = configuration.namePatterns,
-        // Only an edit of the note types asks the Starter Kit (R176): with
-        // no list, the scan guards no type and asks nothing.
-        excludedNoteTypes?: readonly string[]
+        {
+            note,
+            ignoredPaths = configuration.ignoredPaths,
+            namePatterns = configuration.namePatterns,
+            // Only an edit of the note types asks the Starter Kit (R176):
+            // with no list, the scan guards no type and asks nothing.
+            excludedNoteTypes
+        }: GuardLists = {}
     ): Promise<Scan> => {
         const present: string[] = []
         for (const folder of denyList) {
@@ -4615,20 +4625,15 @@ async function takenAway(
 async function editLists(
     device: Device,
     context: EditContext,
-    applied: {
+    {
+        deny: covered,
+        ...applied
+    }: GuardLists & {
         /** The folder of a `deny`. */
         readonly deny?: string
-        readonly note?: NoteForm
-        /** For an `ignore` of a canvas: the list `ignoredPaths` with the canvas (R129). */
-        readonly ignoredPaths?: readonly string[]
-        /** For a `pattern`: the list `namePatterns` with the pattern (R175). */
-        readonly namePatterns?: readonly string[]
-        /** For a `type`: the list `excludedNoteTypes` with the type (R176). The Starter Kit is asked. */
-        readonly excludedNoteTypes?: readonly string[]
     }
 ): Promise<{ removes: string[]; affects: string[] }> {
     // The notes of the entries that a new folder of the deny list covers are read (issue 220).
-    const covered = applied.deny
     const { scan, guarding } = await scansOfOneRead(
         device,
         context.log,
@@ -4638,17 +4643,16 @@ async function editLists(
     )
     // The guards of a run, with the folders that the journals moved (R173).
     const denyList = await guarding(context.configuration.denyList)
-    const types =
+    // A `type` asks the Starter Kit in both scans, with the list as it is and with the type.
+    const before = await scan(
+        denyList,
         applied.excludedNoteTypes === undefined
-            ? undefined
-            : context.configuration.excludedNoteTypes
-    const before = await scan(denyList, undefined, undefined, undefined, types)
+            ? {}
+            : { excludedNoteTypes: context.configuration.excludedNoteTypes }
+    )
     const after = await scan(
         covered === undefined || denyList.includes(covered) ? denyList : [...denyList, covered],
-        applied.note,
-        applied.ignoredPaths,
-        applied.namePatterns,
-        applied.excludedNoteTypes
+        applied
     )
     // An ignore, a pattern and a type guard a note or a canvas, not a file.
     return await takenAway(
@@ -5440,11 +5444,11 @@ async function heldByUnignore(
         context.configuration,
         context.scans
     )
-    const after = await scan(
-        await guarding(context.configuration.denyList),
-        undefined,
-        (context.ignoredNow ?? context.configuration.ignoredPaths).filter((one) => one !== path)
-    )
+    const after = await scan(await guarding(context.configuration.denyList), {
+        ignoredPaths: (context.ignoredNow ?? context.configuration.ignoredPaths).filter(
+            (one) => one !== path
+        )
+    })
     const edited =
         after.manifest.get(path)?.id === entry.id &&
         after.queue.changed.includes(path) &&
@@ -5717,11 +5721,11 @@ async function unignoreOpens(
         context.configuration,
         context.scans
     )
-    const after = await scan(
-        await guarding(context.configuration.denyList),
-        undefined,
-        (context.ignoredNow ?? context.configuration.ignoredPaths).filter((one) => one !== path)
-    )
+    const after = await scan(await guarding(context.configuration.denyList), {
+        ignoredPaths: (context.ignoredNow ?? context.configuration.ignoredPaths).filter(
+            (one) => one !== path
+        )
+    })
     const published = after.manifest.get(path)?.state === 'published'
     return {
         candidates: after.queue.new.includes(path) ? 1 : 0,

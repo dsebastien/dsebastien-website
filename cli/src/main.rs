@@ -880,6 +880,8 @@ fn warn_when_configuration_changed(plan: &str) {
         ("denyListRemoved", "left the deny list"),
         ("namePatternsAdded", "joined the name patterns"),
         ("namePatternsRemoved", "left the name patterns"),
+        ("excludedNoteTypesAdded", "joined the excluded note types"),
+        ("excludedNoteTypesRemoved", "left the excluded note types"),
         ("noindexAdded", "joined the noindex folders"),
         ("noindexRemoved", "left the noindex folders"),
     ]

@@ -1282,7 +1282,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             return { center }
         }
 
-        test('has a row for each type with its display name and its count, the excluded ones ticked, and an unknown listed type as unknown', async () => {
+        test('has a row for each type with its display name and its count, the excluded ones ticked, and a listed type that no note has marked as such', async () => {
             await open({ settings: { ...SETTINGS, excludedNoteTypes: ['movies', 'gone'] } })
             expect(
                 rowsOf().map((row) => [
@@ -1293,7 +1293,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
             ).toEqual([
                 ['Books', '12', false],
                 ['Movies', '3', true],
-                ['gone', 'unknown', true]
+                ['gone', 'no note of this type', true]
             ])
             expect(one('.vault-publish-types .vault-publish-chip').textContent).toBe('2')
         })

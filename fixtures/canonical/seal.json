@@ -361,8 +361,8 @@
                 }
             ],
             "texts": {
-                "3dfed792a33edf409d50370ccc0e0c16c281ed91": "{\n  \"denyList\": [\n    \"Drafts\",\n    \"Inbox\"\n  ],\n  \"namePatterns\": [\n    \"Draft *\"\n  ],\n  \"noindexFolders\": [\n    \"Journal\"\n  ]\n}\n",
-                "2a2082bea5862c16b149a831aebcdf2971a72d65": "{\n  \"denyList\": [\n    \"Inbox\",\n    \"Journal\"\n  ],\n  \"namePatterns\": [\n    \"Zed*\"\n  ],\n  \"noindexFolders\": [\n    \"Garden\"\n  ]\n}\n",
+                "3dfed792a33edf409d50370ccc0e0c16c281ed91": "{\n  \"denyList\": [\n    \"Drafts\",\n    \"Inbox\"\n  ],\n  \"excludedNoteTypes\": [\n    \"books\",\n    \"movies\"\n  ],\n  \"namePatterns\": [\n    \"Draft *\"\n  ],\n  \"noindexFolders\": [\n    \"Journal\"\n  ]\n}\n",
+                "2a2082bea5862c16b149a831aebcdf2971a72d65": "{\n  \"denyList\": [\n    \"Inbox\",\n    \"Journal\"\n  ],\n  \"excludedNoteTypes\": [\n    \"books\",\n    \"herbs\"\n  ],\n  \"namePatterns\": [\n    \"Zed*\"\n  ],\n  \"noindexFolders\": [\n    \"Garden\"\n  ]\n}\n",
                 "7473e68010893e01526b35d0bf555b0b0e56f886": "{\n  \"path\": \"Garden/Fern.md\",\n  \"state\": \"unpublished\"\n}\n",
                 "6b2db30163cdabb3b376e29e88d0002c5a391797": "{\n  \"path\": \"Garden/Fern.md\",\n  \"state\": \"published\"\n}\n",
                 "6ee298c61473cf741d96939e00a4bce2353586e5": "{\n  \"path\": \"Drafts/Plan.md\",\n  \"state\": \"published\"\n}\n",
@@ -399,6 +399,8 @@
                 "denyListAdded": ["Journal"],
                 "namePatternsRemoved": ["Draft *"],
                 "namePatternsAdded": ["Zed*"],
+                "excludedNoteTypesRemoved": ["movies"],
+                "excludedNoteTypesAdded": ["herbs"],
                 "noindexRemoved": ["Journal"],
                 "noindexAdded": ["Garden"],
                 "files": [
@@ -420,7 +422,7 @@
                     }
                 ]
             },
-            "text": "the state of the content store at 2222222222222222222222222222222222222222 is not the state that a commit of the tool sealed (1111111111111111111111111111111111111111): a commit that no tool wrote changed it (a push of someone else, or an edit by hand). Nothing is planned or published until you confirm it. What differs from the sealed state: manifest entries added (2): \"Private/Diary.md\" (none to published), \"Drafts/Plan.md\" (none to published); manifest entries changed (1): \"Garden/Fern.md\" (unpublished to published); folders that left the deny list, so the guards are looser: \"Drafts\"; folders added to the deny list: \"Journal\"; name patterns that left the list, so the guards are looser: \"Draft *\"; name patterns added to the list: \"Zed*\"; folders that left the noindex folders, so their notes can be indexed: \"Journal\"; folders added to the noindex folders: \"Garden\"; files of the store: .gitattributes (added), configuration.json (changed), renames.json (added); cleaned notes (1): notes/Garden/Old.md (removed). When you made or accept every change, confirm the state of commit 2222222222222222222222222222222222222222 (the command confirm-state --head 2222222222222222222222222222222222222222 or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store"
+            "text": "the state of the content store at 2222222222222222222222222222222222222222 is not the state that a commit of the tool sealed (1111111111111111111111111111111111111111): a commit that no tool wrote changed it (a push of someone else, or an edit by hand). Nothing is planned or published until you confirm it. What differs from the sealed state: manifest entries added (2): \"Private/Diary.md\" (none to published), \"Drafts/Plan.md\" (none to published); manifest entries changed (1): \"Garden/Fern.md\" (unpublished to published); folders that left the deny list, so the guards are looser: \"Drafts\"; folders added to the deny list: \"Journal\"; name patterns that left the list, so the guards are looser: \"Draft *\"; name patterns added to the list: \"Zed*\"; note types that left the excluded note types, so the guards are looser: \"movies\"; note types added to the excluded note types: \"herbs\"; folders that left the noindex folders, so their notes can be indexed: \"Journal\"; folders added to the noindex folders: \"Garden\"; files of the store: .gitattributes (added), configuration.json (changed), renames.json (added); cleaned notes (1): notes/Garden/Old.md (removed). When you made or accept every change, confirm the state of commit 2222222222222222222222222222222222222222 (the command confirm-state --head 2222222222222222222222222222222222222222 or the action of the publication center: only the author confirms, never an agent); else take the commits back in the content store"
         },
         {
             "name": "a store with no sealed state, and an entry that cannot be read",
@@ -461,6 +463,8 @@
                 "denyListAdded": ["Inbox"],
                 "namePatternsRemoved": [],
                 "namePatternsAdded": [],
+                "excludedNoteTypesRemoved": [],
+                "excludedNoteTypesAdded": [],
                 "noindexRemoved": [],
                 "noindexAdded": [],
                 "files": [
@@ -1199,6 +1203,8 @@
                 "denyListAdded": [],
                 "namePatternsRemoved": [],
                 "namePatternsAdded": [],
+                "excludedNoteTypesRemoved": [],
+                "excludedNoteTypesAdded": [],
                 "noindexRemoved": [],
                 "noindexAdded": [],
                 "files": [
@@ -1349,6 +1355,8 @@
                 "denyListAdded": [],
                 "namePatternsRemoved": [],
                 "namePatternsAdded": [],
+                "excludedNoteTypesRemoved": [],
+                "excludedNoteTypesAdded": [],
                 "noindexRemoved": [],
                 "noindexAdded": [],
                 "files": [

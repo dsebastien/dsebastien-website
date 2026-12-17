@@ -1140,6 +1140,8 @@ export function configurationChangeText(folders: ConfigurationFolders | undefine
             ['left the deny list', folders.denyListRemoved],
             ['joined the name patterns', folders.namePatternsAdded],
             ['left the name patterns', folders.namePatternsRemoved],
+            ['joined the excluded note types', folders.excludedNoteTypesAdded],
+            ['left the excluded note types', folders.excludedNoteTypesRemoved],
             ['joined the noindex folders', folders.noindexAdded],
             ['left the noindex folders', folders.noindexRemoved]
         ] as const

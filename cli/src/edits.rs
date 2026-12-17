@@ -44,6 +44,13 @@ pub const ACTIONS: [&str; 13] = [
     "untype",
 ];
 
+/// The actions as a text for a message: `deny, allow and ignore`, or `deny,
+/// allow or ignore` (the last one with `or`).
+pub fn actions_text(last: &str) -> String {
+    let (head, tail) = ACTIONS.split_at(ACTIONS.len() - 1);
+    format!("{} {last} {}", head.join(", "), tail[0])
+}
+
 /// The states of an event.
 const STATES: [&str; 4] = ["applied", "proposed", "confirmed", "rejected"];
 
@@ -443,7 +450,8 @@ fn read_event(value: &Value, place: usize) -> Result<Event, String> {
     let id = required("id")?;
     if !ACTIONS.contains(&action) {
         return Err(wrong(&format!(
-            "has the action \"{action}\", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type or untype"
+            "has the action \"{action}\", which is not {}",
+            actions_text("or")
         )));
     }
     if !STATES.contains(&state) {

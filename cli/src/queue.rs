@@ -26,7 +26,7 @@ use crate::names::{
     first_part, folded_form, is_changed_by_obsidian, is_changed_by_windows, is_refused_by_windows,
     is_reserved_root_name, obsidian_path, obsidian_twins,
 };
-use crate::note_types::{NoteType, StarterKit, note_types_of};
+use crate::note_types::{NoteType, StarterKit, askable, note_types_of};
 use crate::originals::{PostProperties, post_from, post_properties_of};
 use crate::renames::{
     Fold, JournalLine, JournalState, RenameWarning, fold_moves, former_paths_after,
@@ -195,6 +195,10 @@ pub struct Scan {
     /// configuration excludes (R176): a part of `ignored`. Empty when the
     /// list is empty.
     pub excluded_by_type: BTreeSet<String>,
+    /// The published notes whose type cannot be asked for (their path is read
+    /// as another path by Obsidian, or another file has their Obsidian path)
+    /// while the list is not empty: a part of `ignored` (R176).
+    pub type_unknown: BTreeSet<String>,
     /// The list `ignoredPaths` after the moves of the new lines of the
     /// journals (R129).
     pub ignored_paths: IgnoredPaths,
@@ -454,6 +458,9 @@ struct TypeGuard {
     typed: Option<BTreeMap<String, NoteType>>,
     /// The notes that the list excludes.
     excluded: BTreeSet<String>,
+    /// The published notes whose type cannot be asked for: they fail closed
+    /// while the list is not empty (R176).
+    unknown: BTreeSet<String>,
 }
 
 impl TypeGuard {
@@ -465,16 +472,33 @@ impl TypeGuard {
     fn of(
         kit: &StarterKit,
         configuration: &Configuration,
+        entries: &BTreeMap<String, ManifestEntry>,
         notes: &BTreeMap<String, ScannedNote>,
         twins: &BTreeMap<String, String>,
         ignored: &mut BTreeSet<String>,
     ) -> Result<Self, String> {
         let mut excluded = BTreeSet::new();
+        let mut unknown = BTreeSet::new();
         if configuration.excluded_note_types.is_empty() {
             return Ok(Self {
                 typed: None,
                 excluded,
+                unknown,
             });
+        }
+        // A published note that cannot be asked about is not a note with no
+        // type: it fails closed, so it cannot pass the guard (R176).
+        for path in notes.keys() {
+            if entries
+                .get(path)
+                .is_some_and(|entry| entry.state == State::Published)
+                && !ignored.contains(path)
+                && !is_canvas_file(path)
+                && (twins.contains_key(path) || askable(std::slice::from_ref(path)).is_empty())
+            {
+                ignored.insert(path.clone());
+                unknown.insert(path.clone());
+            }
         }
         let question: Vec<String> = notes
             .keys()
@@ -493,6 +517,7 @@ impl TypeGuard {
         Ok(Self {
             typed: Some(types),
             excluded,
+            unknown,
         })
     }
 
@@ -1126,7 +1151,7 @@ fn queue_of(
     // The twins over every file that Obsidian shows: a twin in a folder of
     // the deny list or among the other files counts too (issue 115).
     let twins = obsidian_twins(notes.keys().chain(others.iter()).chain(denied.iter()));
-    let type_guard = TypeGuard::of(kit, &configuration, &notes, &twins, &mut ignored)?;
+    let type_guard = TypeGuard::of(kit, &configuration, entries, &notes, &twins, &mut ignored)?;
     let moves = moves_of(entries, &journals, &configuration, &notes, &ignored, &twins);
     let mut manifest = moves.manifest;
     let index = LinkIndex::new(notes.keys().chain(others.iter()).chain(denied.iter()));
@@ -1217,6 +1242,7 @@ fn queue_of(
         notes,
         ignored,
         excluded_by_type: type_guard.excluded,
+        type_unknown: type_guard.unknown,
         index,
         guarded,
         files,

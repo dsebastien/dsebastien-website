@@ -2765,7 +2765,7 @@ export class PublicationCenterView extends ItemView {
             }).createSpan({ cls: 'vault-publish-card-leaf', text: label })
             row.createSpan({
                 cls: 'vault-publish-chip',
-                text: unknown ? 'unknown' : count.toLocaleString()
+                text: unknown ? 'no note of this type' : count.toLocaleString()
             })
             tick.addEventListener('change', () => {
                 // The row shows the list after the change: the dialog can be cancelled.

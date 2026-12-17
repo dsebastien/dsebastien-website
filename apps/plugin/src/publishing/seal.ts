@@ -252,6 +252,9 @@ export type StoreDifference = {
     /** The name patterns that left the list (the guards are looser) and the ones that came in (R175). */
     readonly namePatternsRemoved: readonly string[]
     readonly namePatternsAdded: readonly string[]
+    /** The note types that left the list `excludedNoteTypes` (the guards are looser) and the ones that came in (R176). */
+    readonly excludedNoteTypesRemoved: readonly string[]
+    readonly excludedNoteTypesAdded: readonly string[]
     /** The other files that differ (`configuration.json`, the logs, the cleaned notes), with their change. */
     readonly files: readonly { readonly path: string; readonly change: string }[]
 }
@@ -396,10 +399,11 @@ function configurationOf(
           denyList: readonly string[]
           noindexFolders: readonly string[]
           namePatterns: readonly string[]
+          excludedNoteTypes: readonly string[]
       }
     | undefined {
     if (file === undefined) {
-        return { denyList: [], noindexFolders: [], namePatterns: [] }
+        return { denyList: [], noindexFolders: [], namePatterns: [], excludedNoteTypes: [] }
     }
     if (text === undefined) {
         return undefined
@@ -474,6 +478,8 @@ export async function differenceOf(
     let noindexAdded: readonly string[] = []
     let namePatternsRemoved: readonly string[] = []
     let namePatternsAdded: readonly string[] = []
+    let excludedNoteTypesRemoved: readonly string[] = []
+    let excludedNoteTypesAdded: readonly string[] = []
     for (const { path, change, one, two } of changes) {
         if (isManifestFile(path)) {
             const old = entryFacts(one, textOf(one))
@@ -500,6 +506,8 @@ export async function differenceOf(
             noindexAdded = missingFrom(now.noindexFolders, old.noindexFolders)
             namePatternsRemoved = missingFrom(old.namePatterns, now.namePatterns)
             namePatternsAdded = missingFrom(now.namePatterns, old.namePatterns)
+            excludedNoteTypesRemoved = missingFrom(old.excludedNoteTypes, now.excludedNoteTypes)
+            excludedNoteTypesAdded = missingFrom(now.excludedNoteTypes, old.excludedNoteTypes)
         }
         files.push({ path, change })
     }
@@ -514,6 +522,8 @@ export async function differenceOf(
         noindexAdded,
         namePatternsRemoved,
         namePatternsAdded,
+        excludedNoteTypesRemoved,
+        excludedNoteTypesAdded,
         files
     }
 }
@@ -580,6 +590,16 @@ export function differenceText(difference: StoreDifference): string {
     if (difference.namePatternsAdded.length > 0) {
         parts.push(`name patterns added to the list: ${foldersText(difference.namePatternsAdded)}`)
     }
+    if (difference.excludedNoteTypesRemoved.length > 0) {
+        parts.push(
+            `note types that left the excluded note types, so the guards are looser: ${foldersText(difference.excludedNoteTypesRemoved)}`
+        )
+    }
+    if (difference.excludedNoteTypesAdded.length > 0) {
+        parts.push(
+            `note types added to the excluded note types: ${foldersText(difference.excludedNoteTypesAdded)}`
+        )
+    }
     if (difference.noindexRemoved.length > 0) {
         parts.push(
             `folders that left the noindex folders, so their notes can be indexed: ${foldersText(difference.noindexRemoved)}`
@@ -626,6 +646,8 @@ export type ConfigurationFolders = {
     readonly denyListRemoved: readonly string[]
     readonly namePatternsAdded: readonly string[]
     readonly namePatternsRemoved: readonly string[]
+    readonly excludedNoteTypesAdded: readonly string[]
+    readonly excludedNoteTypesRemoved: readonly string[]
     readonly noindexAdded: readonly string[]
     readonly noindexRemoved: readonly string[]
 }
@@ -636,11 +658,13 @@ export function foldersBetween(
         readonly denyList: readonly string[]
         readonly noindexFolders: readonly string[]
         readonly namePatterns: readonly string[]
+        readonly excludedNoteTypes: readonly string[]
     },
     now: {
         readonly denyList: readonly string[]
         readonly noindexFolders: readonly string[]
         readonly namePatterns: readonly string[]
+        readonly excludedNoteTypes: readonly string[]
     }
 ): ConfigurationFolders {
     return {
@@ -648,6 +672,8 @@ export function foldersBetween(
         denyListRemoved: missingFrom(old.denyList, now.denyList),
         namePatternsAdded: missingFrom(now.namePatterns, old.namePatterns),
         namePatternsRemoved: missingFrom(old.namePatterns, now.namePatterns),
+        excludedNoteTypesAdded: missingFrom(now.excludedNoteTypes, old.excludedNoteTypes),
+        excludedNoteTypesRemoved: missingFrom(old.excludedNoteTypes, now.excludedNoteTypes),
         noindexAdded: missingFrom(now.noindexFolders, old.noindexFolders),
         noindexRemoved: missingFrom(old.noindexFolders, now.noindexFolders)
     }

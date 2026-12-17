@@ -200,6 +200,12 @@ function reasonOutOfQueue(path: string, scan: Scan): [string, SelectionRefusal] 
     if (guard !== undefined) {
         return ['is in a folder of the deny list', 'denyList']
     }
+    if (scan.typeUnknown.has(path)) {
+        return [
+            'has a path that Obsidian reads as another path, or that another file shares, so its note type cannot be known: while note types are excluded, such a note is never published',
+            'noteType'
+        ]
+    }
     if (scan.excludedByType.has(path)) {
         return ['is of a note type that is never published', 'noteType']
     }

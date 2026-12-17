@@ -185,6 +185,14 @@ export interface Scan {
      * is empty.
      */
     readonly excludedByType: ReadonlySet<string>
+    /**
+     * The published notes whose type the tool cannot ask for (their path is
+     * read as another path by Obsidian, or another file has their Obsidian
+     * path) while the list of excluded note types is not empty: a part of
+     * `ignored`, because a note with no known type must not pass the guard
+     * (R176). Empty when the list is empty.
+     */
+    readonly typeUnknown: ReadonlySet<string>
     /** The files of the scan and of the folders of the deny list, by their names: what a link is resolved against. */
     readonly index: LinkIndex
     /** The files that a guard excludes: a link to one of them gives no item. */
@@ -720,8 +728,22 @@ export async function computeQueue(input: {
     // nothing is asked here.
     const excludedTypes = new Set(input.configuration.excludedNoteTypes)
     const excludedByType = new Set<string>()
+    const typeUnknown = new Set<string>()
     let typedNotes: Map<string, NoteType> | undefined
     if (excludedTypes.size > 0) {
+        // A published note that cannot be asked about is not a note with no
+        // type: it fails closed, so it cannot pass the guard (R176).
+        for (const path of notes.keys()) {
+            if (
+                input.manifest.get(path)?.state === 'published' &&
+                !ignored.has(path) &&
+                !isCanvasFile(path) &&
+                (twins.has(path) || askable([path]).length === 0)
+            ) {
+                ignored.add(path)
+                typeUnknown.add(path)
+            }
+        }
         progress({ step: 'asking the note types' })
         typedNotes = await noteTypesWithRecords(
             input.noteTypes,
@@ -1127,6 +1149,7 @@ export async function computeQueue(input: {
         notes,
         ignored,
         excludedByType,
+        typeUnknown,
         index,
         guarded,
         denied,

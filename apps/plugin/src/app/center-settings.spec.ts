@@ -37,12 +37,39 @@ import type { DiskUse, Setup } from './center-test-setup.ts'
 // `center-test-setup.ts`.
 
 describe('the change line of the configuration names the name patterns (R175)', () => {
+    test('a note type that joined or left the excluded note types is named, and the line never says none for it', () => {
+        const folders = {
+            denyListAdded: [],
+            denyListRemoved: [],
+            namePatternsAdded: [],
+            namePatternsRemoved: [],
+            excludedNoteTypesAdded: ['herbs'],
+            excludedNoteTypesRemoved: ['movies'],
+            noindexAdded: [],
+            noindexRemoved: []
+        }
+        const text = configurationChangeText(folders)
+        expect(text).toContain(
+            '"herbs" joined the excluded note types; "movies" left the excluded note types'
+        )
+        expect(text).not.toContain(': none')
+        expect(
+            configurationChangeText({
+                ...folders,
+                excludedNoteTypesAdded: [],
+                excludedNoteTypesRemoved: []
+            })
+        ).toContain(': none')
+    })
+
     test('a pattern that joined or left is named, and the line never says none for it', () => {
         const folders = {
             denyListAdded: [],
             denyListRemoved: [],
             namePatternsAdded: ['Zed'],
+            excludedNoteTypesAdded: [],
             namePatternsRemoved: ['Draft'],
+            excludedNoteTypesRemoved: [],
             noindexAdded: [],
             noindexRemoved: []
         }
@@ -55,6 +82,31 @@ describe('the change line of the configuration names the name patterns (R175)', 
             configurationChangeText({ ...folders, namePatternsAdded: [], namePatternsRemoved: [] })
         ).toContain(': none')
     })
+})
+
+describe('the counts of the card of the note types (R176)', () => {
+    /** The types of the last check and their counts, after the card asked for the types of the new notes. */
+    async function countsOf(excluding: boolean): Promise<string[]> {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        if (excluding) {
+            // A list that is not empty: the check asks the types of every note.
+            await center.reviewOrChangeSetting({ action: 'type', path: 'vanished' })
+            expect(center.state.error).toBeUndefined()
+        }
+        await center.check()
+        await center.askNoteTypes(
+            (center.state.queue?.new ?? []).filter((path) => !path.endsWith('.canvas'))
+        )
+        return center.noteTypeCounts().map(({ type, count }) => `${type.name} ${String(count)}`)
+    }
+
+    test('are the same whether the list of excluded types is empty or not', async () => {
+        const empty = await countsOf(false)
+        const listed = await countsOf(true)
+        expect(empty.length).toBeGreaterThan(1)
+        expect(listed).toEqual(empty)
+    }, 240_000)
 })
 
 describe('the edits of the guards in the publication center (issue 42)', () => {
@@ -834,7 +886,9 @@ describe('the line of a change of the configuration (R117)', () => {
                 denyListAdded: ['Private'],
                 denyListRemoved: [],
                 namePatternsAdded: [],
+                excludedNoteTypesAdded: [],
                 namePatternsRemoved: [],
+                excludedNoteTypesRemoved: [],
                 noindexAdded: ['Mixed', 'Notes'],
                 noindexRemoved: ['Old']
             })

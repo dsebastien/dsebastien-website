@@ -1231,6 +1231,7 @@ describe.concurrent('parity of the folders of a change of the configuration (R11
                 copy,
                 JSON.stringify({
                     denyList: ['80 Templates', '90 Locked Shed'],
+                    excludedNoteTypes: ['movies'],
                     noindexFolders: ['40 Writing']
                 })
             )
@@ -1238,7 +1239,11 @@ describe.concurrent('parity of the folders of a change of the configuration (R11
             const before = await planOutput()
             await writeConfiguration(
                 copy,
-                JSON.stringify({ denyList: ['90 Locked Shed'], noindexFolders: ['20 Library'] })
+                JSON.stringify({
+                    denyList: ['90 Locked Shed'],
+                    excludedNoteTypes: ['herbs'],
+                    noindexFolders: ['20 Library']
+                })
             )
             const changed = await planOutput()
             await tool.edit('deny', '30 People', '2031-04-02T08:00:00Z')
@@ -1264,7 +1269,9 @@ describe.concurrent('parity of the folders of a change of the configuration (R11
             denyListAdded: [],
             denyListRemoved: ['80 Templates'],
             namePatternsAdded: [],
+            excludedNoteTypesAdded: ['herbs'],
             namePatternsRemoved: [],
+            excludedNoteTypesRemoved: ['movies'],
             noindexAdded: ['20 Library'],
             noindexRemoved: ['40 Writing']
         })
@@ -1272,7 +1279,9 @@ describe.concurrent('parity of the folders of a change of the configuration (R11
             denyListAdded: ['30 People'],
             denyListRemoved: ['80 Templates'],
             namePatternsAdded: [],
+            excludedNoteTypesAdded: ['herbs'],
             namePatternsRemoved: [],
+            excludedNoteTypesRemoved: ['movies'],
             noindexAdded: ['20 Library'],
             noindexRemoved: []
         })

@@ -41,6 +41,12 @@ export const EDIT_ACTIONS = [
 ] as const
 export type EditAction = (typeof EDIT_ACTIONS)[number]
 
+/** The actions as a text for a message: `deny, allow and ignore`, or `deny, allow or ignore` (the last one with `or`). */
+export function actionsText(last: 'and' | 'or'): string {
+    const first = EDIT_ACTIONS.slice(0, -1)
+    return `${first.join(', ')} ${last} ${EDIT_ACTIONS.slice(-1).join('')}`
+}
+
 /** The states of an event. */
 export const EDIT_STATES = ['applied', 'proposed', 'confirmed', 'rejected'] as const
 export type EditState = (typeof EDIT_STATES)[number]
@@ -328,9 +334,7 @@ function readEvent(item: unknown, refuse: (why: string) => never): EditEvent {
     const time = required('time')
     const id = required('id')
     if (!(EDIT_ACTIONS as readonly string[]).includes(action)) {
-        return refuse(
-            `has the action "${action}", which is not deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type or untype`
-        )
+        return refuse(`has the action "${action}", which is not ${actionsText('or')}`)
     }
     if (!(EDIT_STATES as readonly string[]).includes(state)) {
         return refuse(

@@ -1138,7 +1138,9 @@ fn the_plan_names_the_folders_of_a_change_of_the_configuration() {
             "denyListAdded": [FOLDER],
             "denyListRemoved": ["80 Templates"],
             "namePatternsAdded": [],
+            "excludedNoteTypesAdded": [],
             "namePatternsRemoved": [],
+            "excludedNoteTypesRemoved": [],
             "noindexAdded": ["30 People"],
             "noindexRemoved": []
         })

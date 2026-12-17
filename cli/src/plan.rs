@@ -203,6 +203,9 @@ fn reason_out_of_queue(path: &str, scan: &Scan) -> String {
         Some(_) => return "has a name that a name pattern of the configuration matches".to_owned(),
         None => {}
     }
+    if scan.type_unknown.contains(path) {
+        return "has a path that Obsidian reads as another path, or that another file shares, so its note type cannot be known: while note types are excluded, such a note is never published".to_owned();
+    }
     if scan.excluded_by_type.contains(path) {
         return "is of a note type that is never published".to_owned();
     }

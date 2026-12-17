@@ -26,8 +26,8 @@ use crate::device::{
     crash_point, overwrite_point, steal_point,
 };
 use crate::edits::{
-    ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, edit_output, event_value, is_always_proposed,
-    is_noindex_edit, is_pattern_edit, is_topic_edit, is_type_edit, parse_edits,
+    ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, actions_text, edit_output, event_value,
+    is_always_proposed, is_noindex_edit, is_pattern_edit, is_topic_edit, is_type_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
@@ -4149,7 +4149,8 @@ pub fn edit(device: &Device, action: &str, path: &str, run: &Run) -> Result<Stri
     check_run(run)?;
     if !ACTIONS.contains(&action) {
         return Err(format!(
-            "\"{action}\" is not an edit of the guards: the edits are deny, allow, ignore, unignore, noindex, index, topic, untopic, raise, pattern, unpattern, type and untype"
+            "\"{action}\" is not an edit of the guards: the edits are {}",
+            actions_text("and")
         ));
     }
     let holder = json!({

@@ -1018,6 +1018,8 @@ const COUNT_KEYS = ['changed', 'new', 'toRemove', 'unchanged']
 const FOLDER_KEYS = [
     'denyListAdded',
     'denyListRemoved',
+    'excludedNoteTypesAdded',
+    'excludedNoteTypesRemoved',
     'namePatternsAdded',
     'namePatternsRemoved',
     'noindexAdded',

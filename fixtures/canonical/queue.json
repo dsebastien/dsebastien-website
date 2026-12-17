@@ -6048,6 +6048,136 @@
             ]
         },
         {
+            "name": "a published note whose type cannot be asked for fails closed while note types are excluded (R176)",
+            "denyList": [],
+            "noteTypes": {
+                "noteTypes": [
+                    {
+                        "name": "herbs",
+                        "displayName": "Herbs",
+                        "prefix": "",
+                        "suffix": "",
+                        "prefixOptional": false,
+                        "suffixOptional": false
+                    }
+                ],
+                "notes": {
+                    "Plain.md": "herbs"
+                }
+            },
+            "vault": {
+                "Plain.md": "Plain\n",
+                "Tw b.md": "Twin\n"
+            },
+            "steps": [
+                {
+                    "do": "publish",
+                    "why": "two notes are published, one of them with no type",
+                    "selection": {
+                        "hold": [],
+                        "include": ["Plain.md", "Tw b.md"],
+                        "remove": []
+                    },
+                    "time": "2031-06-01T08:00:00Z",
+                    "report": {
+                        "attachmentsDeleted": [],
+                        "attachmentsUploaded": [],
+                        "failed": [],
+                        "forcedRemoved": [],
+                        "propertyRemoved": [],
+                        "propertySet": ["Plain.md", "Tw b.md"],
+                        "published": ["Plain.md", "Tw b.md"],
+                        "removed": [],
+                        "skipped": [],
+                        "updated": [],
+                        "warnings": [],
+                        "moved": []
+                    }
+                },
+                {
+                    "do": "write",
+                    "why": "a file with the same Obsidian path as the second note comes: Obsidian can take one for the other",
+                    "files": {
+                        "Tw\u00a0b.md": "Other\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "with no excluded type nothing changes: the twin is a new note and the published note stays",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 0,
+                            "unchanged": 2
+                        },
+                        "missing": [],
+                        "new": ["Tw\u00a0b.md"],
+                        "technicalUpdates": [],
+                        "toRemove": [],
+                        "unchanged": ["Plain.md", "Tw b.md"],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author excludes a type: the list is not empty",
+                    "files": {
+                        "configuration.json": "{\"denyList\":[],\"excludedNoteTypes\":[\"herbs\"]}\n"
+                    }
+                },
+                {
+                    "do": "status",
+                    "why": "the note of the excluded type waits for its removal, and the published note that has a twin fails closed too: its type cannot be known, so it passes no guard that reads types",
+                    "queue": {
+                        "changed": [],
+                        "counts": {
+                            "changed": 0,
+                            "new": 1,
+                            "toRemove": 2,
+                            "unchanged": 0
+                        },
+                        "missing": [],
+                        "new": ["Tw\u00a0b.md"],
+                        "technicalUpdates": [],
+                        "toRemove": ["Plain.md", "Tw b.md"],
+                        "unchanged": [],
+                        "behind": 0,
+                        "unpublishedUnderGuard": [],
+                        "pairings": [],
+                        "renamed": [],
+                        "movedEdited": [],
+                        "proposals": []
+                    }
+                },
+                {
+                    "do": "plan",
+                    "why": "a plan names no reason: both are forced removals",
+                    "selection": {
+                        "hold": [],
+                        "include": [],
+                        "remove": []
+                    },
+                    "configurationChanged": true,
+                    "plan": {
+                        "forcedRemove": ["Plain.md", "Tw b.md"],
+                        "publish": [],
+                        "remove": [],
+                        "update": [],
+                        "move": [],
+                        "edits": [],
+                        "guardedAttachments": []
+                    }
+                }
+            ]
+        },
+        {
             "name": "a plan whose note types changed is refused at its publication (issue 96)",
             "denyList": [],
             "noteTypes": {

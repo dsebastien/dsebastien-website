@@ -1035,7 +1035,9 @@ describe('the plan names the folders of a change of the configuration (R117)', (
             denyListAdded: ['Private'],
             denyListRemoved: [],
             namePatternsAdded: [],
+            excludedNoteTypesAdded: [],
             namePatternsRemoved: [],
+            excludedNoteTypesRemoved: [],
             noindexAdded: ['Mixed'],
             noindexRemoved: ['Notes']
         }
@@ -1821,7 +1823,9 @@ describe('the name patterns (R175)', () => {
             denyListAdded: [],
             denyListRemoved: [],
             namePatternsAdded: ['Zed'],
+            excludedNoteTypesAdded: [],
             namePatternsRemoved: ['Draft'],
+            excludedNoteTypesRemoved: [],
             noindexAdded: [],
             noindexRemoved: []
         })
