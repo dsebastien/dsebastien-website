@@ -1465,3 +1465,83 @@ describe('a release with its map in parts (issue 121)', () => {
         expect(reported).toHaveLength(1)
     })
 })
+
+// AI-03, R179, issue 273: the Content Signals of the answers.
+describe('the Content Signals', () => {
+    const OWN = 'search=yes, ai-input=yes, ai-train=yes'
+    const THIRD_PARTY = 'search=yes, ai-input=yes, ai-train=no'
+    const MARKDOWN = { accept: 'text/markdown' }
+    const signals = resolverMapOf(
+        [
+            { path: 'Mine.md', aliases: [] },
+            { path: 'Verses/Ode.md', aliases: [], thirdParty: true }
+        ],
+        { ...FILES, homeMarkdown: '-/home.md' },
+        { [PHOTO]: KEY, [`/-/attachments/${KEY}/plan.pdf`]: KEY },
+        { '/-/search': 'search.html' },
+        [{ path: 'Gone/Old.md', aliases: [] }],
+        [{ path: 'Board.canvas.md', aliases: [] }]
+    )
+    const through = (path: string, headers: Record<string, string> = {}): Promise<Response> =>
+        get(path, headers, { map: signals })
+    const signalOf = (response: Response): string | null => response.headers.get('content-signal')
+
+    test('are in the map as the key of the page and the key of its Markdown file only', () => {
+        expect(signals.thirdParty).toEqual({ '/Verses/Ode': true, '/-/md/Verses/Ode.md': true })
+        expect(resolve('/Verses/Ode', signals)).toMatchObject({ kind: 'page', thirdParty: true })
+        expect(resolve('/Mine', signals)).toEqual({
+            kind: 'page',
+            file: 'page/Mine.md.html',
+            note: true
+        })
+    })
+
+    test('allow training on the page of a note of the author, on both forms', async () => {
+        expect(signalOf(await through('/Mine'))).toBe(OWN)
+        expect(signalOf(await through('/Mine', MARKDOWN))).toBe(OWN)
+        expect(signalOf(await through('/-/md/Mine.md'))).toBe(OWN)
+    })
+
+    test('refuse training on the page of a third-party note, the same on both forms', async () => {
+        expect(signalOf(await through('/Verses/Ode'))).toBe(THIRD_PARTY)
+        expect(signalOf(await through('/Verses/Ode', MARKDOWN))).toBe(THIRD_PARTY)
+        expect(signalOf(await through('/-/md/Verses/Ode.md'))).toBe(THIRD_PARTY)
+        expect(signalOf(await through('/Verses/Ode.md', MARKDOWN))).toBe(THIRD_PARTY)
+        // The 304 of a form says it too.
+        const tagged = await through('/Verses/Ode', { 'if-none-match': '"1b"' })
+        expect(signalOf(tagged)).toBe(THIRD_PARTY)
+    })
+
+    test('allow training on a generated page, the home page and a canvas', async () => {
+        expect(signalOf(await through('/-/search'))).toBe(OWN)
+        expect(signalOf(await through('/'))).toBe(OWN)
+        expect(signalOf(await through('/', MARKDOWN))).toBe(OWN)
+        expect(signalOf(await through('/Board.canvas'))).toBe(OWN)
+    })
+
+    test('refuse training on every attached file', async () => {
+        expect(signalOf(await through(PHOTO))).toBe(THIRD_PARTY)
+        expect(signalOf(await through(`/-/attachments/${KEY}/plan.pdf`))).toBe(THIRD_PARTY)
+        expect(signalOf(await through(PHOTO, { range: 'bytes=0-3' }))).toBe(THIRD_PARTY)
+        expect(signalOf(await through(PHOTO, { range: 'bytes=50-60' }))).toBe(THIRD_PARTY)
+    })
+
+    test('say nothing on a redirect, a "not found" and a "gone" answer', async () => {
+        const variant = await through('/mine')
+        expect(variant.status).toBe(301)
+        expect(signalOf(variant)).toBeNull()
+        const missing = await through('/Nothing/here')
+        expect(missing.status).toBe(404)
+        expect(signalOf(missing)).toBeNull()
+        expect(signalOf(await through('/Nothing/here', MARKDOWN))).toBeNull()
+        const gone = await through('/Gone/Old')
+        expect(gone.status).toBe(410)
+        expect(signalOf(gone)).toBeNull()
+        expect(signalOf(await through('/Gone/Old', MARKDOWN))).toBeNull()
+    })
+
+    test('say nothing on a file that is no page or attachment', async () => {
+        expect(signalOf(await through('/robots.txt'))).toBeNull()
+        expect(signalOf(await through('/_astro/site.css'))).toBeNull()
+    })
+})

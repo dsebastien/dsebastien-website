@@ -86,6 +86,7 @@ describe('the reader of a resolver map', () => {
         ['gone', { longest: 3, paths: { a: 'yes' }, folded: {}, names: {}, aliases: {} }],
         ['forms', { '/': 1 }],
         ['folderLists', { '/Garden': 'yes' }],
+        ['thirdParty', { '/Verses/Ode': 'yes' }],
         ['former', { folded: {}, names: {} }],
         ['former', { folded: { a: '/A' }, names: {}, markdown: {} }],
         ['redirects', { longest: 1, folded: {} }],

@@ -30,6 +30,18 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 }
 
 /**
+ * The Content Signals of a page (AI-03, R179, issue 273): the header
+ * `Content-Signal`, with the same syntax as the line of `robots.txt`. The text
+ * of the author allows search, AI input and AI training; the content of other
+ * people (a page of a note type that the configuration lists) and every
+ * attached file allow search and AI input, and keep AI training for the
+ * owner of the content.
+ */
+export const CONTENT_SIGNAL_HEADER = 'content-signal'
+export const CONTENT_SIGNAL_OWN = 'search=yes, ai-input=yes, ai-train=yes'
+export const CONTENT_SIGNAL_THIRD_PARTY = 'search=yes, ai-input=yes, ai-train=no'
+
+/**
  * The file of the output of the build with the Content Security Policy of its
  * pages (`pagePolicy()` of the site): one line, with the hashes of the inline
  * scripts and styles of the pages.

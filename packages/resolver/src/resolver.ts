@@ -56,6 +56,14 @@ export interface ResolverMap {
      * of the page, so a page reads one part of a map in parts (R94).
      */
     readonly folderLists?: Readonly<Record<string, true>>
+    /**
+     * The pages of the content of other people (R179, issue 273): the canonical
+     * path of each note of a third-party note type, and its Markdown path. The
+     * key is the key of the page (and of its Markdown file), so a request reads
+     * one part of a map in parts (R94). A path that is not here is the text of
+     * the author.
+     */
+    readonly thirdParty?: Readonly<Record<string, true>>
 }
 
 /**
@@ -180,8 +188,15 @@ export type Resolution =
      * page, and the handler looks for the Markdown only for a request that
      * asks for it, so a page reads one part of the map (R94).
      */
-    | { kind: 'page'; file: string; note?: true; folder?: true; markdown?: string }
-    | { kind: 'file'; file: string; type: SiteFileType }
+    | {
+          kind: 'page'
+          file: string
+          note?: true
+          folder?: true
+          markdown?: string
+          thirdParty?: true
+      }
+    | { kind: 'file'; file: string; type: SiteFileType; thirdParty?: true }
     /** `image`: the file of the image of a variant (issue 87, R92), for a storage that lacks the variant. */
     | {
           kind: 'attachment'
@@ -328,13 +343,18 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
                 ? { kind: 'page', file: page }
                 : { kind: 'page', file: page, markdown }
         }
-        return own(map.folderLists, path) === true
-            ? { kind: 'page', file: page, folder: true }
+        if (own(map.folderLists, path) === true) {
+            return { kind: 'page', file: page, folder: true }
+        }
+        return own(map.thirdParty, path) === true
+            ? { kind: 'page', file: page, note: true, thirdParty: true }
             : { kind: 'page', file: page, note: true }
     }
     const file = own(map.files, path)
     if (file !== undefined) {
-        return { kind: 'file', file: file.file, type: file.type }
+        return file.type === 'markdown' && own(map.thirdParty, path) === true
+            ? { kind: 'file', file: file.file, type: file.type, thirdParty: true }
+            : { kind: 'file', file: file.file, type: file.type }
     }
     const key = own(map.attachments, path)
     if (key !== undefined) {

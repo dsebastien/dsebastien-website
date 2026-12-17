@@ -21,6 +21,7 @@ import {
     type SiteFolder,
     type SiteNote
 } from '@dsebastien-website/resolver'
+import { contentClassOf } from './content-class.ts'
 import type { PublishedCanvas, PublishedNote, RemovedCanvas, RemovedNote } from './content-store.ts'
 import type { NoteList } from './generated-pages.ts'
 import { INDEXNOW_KEY_PATH } from './indexnow.ts'
@@ -139,11 +140,18 @@ export function rootFilesOf(
 }
 
 /** The site notes of the resolver: the vault path and the aliases of each published note. */
-function siteNotesOf(notes: readonly PublishedNote[]): SiteNote[] {
+function siteNotesOf(
+    notes: readonly PublishedNote[],
+    thirdPartyNoteTypes: readonly string[] = []
+): SiteNote[] {
     return notes.map((note) => ({
         path: note.vaultPath,
         aliases: note.aliases,
-        formerPaths: note.formerPaths
+        formerPaths: note.formerPaths,
+        // The content of other people says `ai-train=no` (R179).
+        ...(contentClassOf(note.noteType?.name, thirdPartyNoteTypes) === 'third-party'
+            ? { thirdParty: true as const }
+            : {})
     }))
 }
 
@@ -215,6 +223,7 @@ export function tagIndexFile(path: string): string {
  * @param llmsIndexes the paths of the indexes for agents (issue 10)
  * @param canvases the published and the unpublished canvases (issue 165)
  * @param stats true when the build has stats: the stats page (issue 58)
+ * @param thirdPartyNoteTypes the note types of the content of other people (R179)
  */
 export function resolverMapFor(
     notes: readonly PublishedNote[],
@@ -226,7 +235,8 @@ export function resolverMapFor(
         readonly published: readonly PublishedCanvas[]
         readonly removed: readonly RemovedCanvas[]
     } = { published: [], removed: [] },
-    stats = false
+    stats = false,
+    thirdPartyNoteTypes: readonly string[] = []
 ): ResolverMap {
     const attachments: Record<string, string> = {}
     for (const note of [...notes, ...canvases.published]) {
@@ -258,7 +268,7 @@ export function resolverMapFor(
         }
     }
     return resolverMapOf(
-        siteNotesOf(notes),
+        siteNotesOf(notes, thirdPartyNoteTypes),
         siteFilesOf(notes, llmsIndexes, canvases.published),
         attachments,
         generated,

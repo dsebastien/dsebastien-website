@@ -23,8 +23,9 @@ import { comparisonForm, MAIN_SITE_ORIGIN } from '../../plugin/src/publishing/or
 // manifest, and nothing else is published. It also holds the redirect list
 // (`redirects.json`, issue 44), which only the resolver map uses, and the
 // configuration of the publishing tool, of which the build reads only the
-// noindex folders (`noindexFolders`, R103) and the home topics (`homeTopics`,
-// R153).
+// noindex folders (`noindexFolders`, R103), the home topics (`homeTopics`,
+// R153) and the note types of the content of other people
+// (`thirdPartyNoteTypes`, R179).
 //
 // The variable CONTENT_STORE names the folder of a copy of the content store.
 // Without it the site has no note, which is the state of the public CI: the
@@ -703,4 +704,18 @@ export async function readHomeTopics(
     store: string | undefined = contentStoreFolder()
 ): Promise<readonly string[]> {
     return (await readConfiguration(store))?.homeTopics ?? []
+}
+
+/**
+ * The note types of the content of other people in the configuration of the
+ * content store (R179): canonical names. An empty list when the build has no
+ * content store, or the store has no `configuration.json` or no list: every
+ * note is then the text of the author.
+ *
+ * @throws when the file cannot be read as a configuration: the build stops
+ */
+export async function readThirdPartyNoteTypes(
+    store: string | undefined = contentStoreFolder()
+): Promise<readonly string[]> {
+    return (await readConfiguration(store))?.thirdPartyNoteTypes ?? []
 }

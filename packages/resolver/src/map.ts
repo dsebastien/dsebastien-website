@@ -83,7 +83,8 @@ export function resolverMapFrom(value: unknown): ResolverMap {
         !(value['former'] === undefined || isFormerMap(value['former'])) ||
         !(value['redirects'] === undefined || isRedirectMap(value['redirects'])) ||
         !everyValue(value['forms'] ?? {}, isText) ||
-        !(value['folderLists'] === undefined || isSet(value['folderLists']))
+        !(value['folderLists'] === undefined || isSet(value['folderLists'])) ||
+        !(value['thirdParty'] === undefined || isSet(value['thirdParty']))
     ) {
         throw new Error(`${RESOLVER_MAP_FILE} is not a resolver map`)
     }

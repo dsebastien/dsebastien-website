@@ -49,7 +49,7 @@ const ODD = '20 Library/100% rain + sun? #1 & more.md'
 const map = resolverMapOf(
     [
         { path: 'Welcome.md', aliases: [] },
-        { path: ODD, aliases: [] }
+        { path: ODD, aliases: [], thirdParty: true }
     ],
     FILES,
     { [SONG]: KEY, [COVER]: KEY }
@@ -235,6 +235,7 @@ const SITE: Record<string, string> = {
 `,
     '/404.html': '<h1>Not found</h1>',
     '/-/note/10.html': '<h1>Welcome</h1>',
+    '/-/md/Welcome.md': '# Welcome',
     '/-/md/20%20Library/100%25%20rain%20%2B%20sun%3F%20%231%20%26%20more.md': '# Rain',
     '/_astro/site.abc.css': 'body{}'
 }
@@ -566,6 +567,28 @@ describe('the Worker', () => {
         expect(response.status).toBe(200)
         expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
         expect(await response.text()).toBe('# Rain')
+    })
+
+    // AI-03, R179, issue 273: the class of a page comes from the resolver map
+    // that the Worker reads anyway, so the signal costs no read.
+    test('gives the Content Signals from the entry of the map: both forms, attachments, no error answer', async () => {
+        const site = host()
+        const own = 'search=yes, ai-input=yes, ai-train=yes'
+        const other = 'search=yes, ai-input=yes, ai-train=no'
+        const signal = async (path: string, headers: Record<string, string> = {}) =>
+            (await site.get(path, headers)).headers.get('content-signal')
+        expect(await signal('/Welcome')).toBe(own)
+        expect(await signal('/Welcome', { accept: 'text/markdown' })).toBe(own)
+        expect(await signal('/-/md/Welcome.md')).toBe(own)
+        const odd = '/20+Library/100%25+rain+%2B+sun%3F+%231+%26+more'
+        expect(await signal('/-/md/20+Library/100%25+rain+%2B+sun%3F+%231+%26+more.md')).toBe(other)
+        expect(await signal(odd, { accept: 'text/markdown' })).toBe(other)
+        expect(await signal(SONG)).toBe(other)
+        expect(await signal(COVER)).toBe(other)
+        // A redirect and a "not found" answer say nothing.
+        expect(await signal('/welcome')).toBeNull()
+        expect(await signal('/Nothing/here')).toBeNull()
+        expect(await signal('/Nothing/here', { accept: 'text/markdown' })).toBeNull()
     })
 
     test('gives a file that the pages load, and the "not found" page for one that does not exist', async () => {

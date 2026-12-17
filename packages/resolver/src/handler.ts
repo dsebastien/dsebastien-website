@@ -13,6 +13,9 @@ import {
     type SiteFile
 } from './resolver.ts'
 import {
+    CONTENT_SIGNAL_HEADER,
+    CONTENT_SIGNAL_OWN,
+    CONTENT_SIGNAL_THIRD_PARTY,
     FILE_POLICY,
     FRAME_ONLY_POLICY,
     reportedPageHeaders,
@@ -217,6 +220,20 @@ export interface MarkdownForm {
     readonly vary?: string
     /** Other values of the `Link` header, after the canonical link (issue 216). */
     readonly links?: string
+    /** True for a note of the content of other people: its signal says `ai-train=no` (R179). */
+    readonly thirdParty?: true
+}
+
+/**
+ * The Content Signals of a page and of its Markdown form (AI-03, R179): the
+ * text of the author, or the content of other people. Both forms of a note
+ * say the same.
+ */
+function pageSignal(thirdParty: true | undefined): Record<string, string> {
+    return {
+        [CONTENT_SIGNAL_HEADER]:
+            thirdParty === true ? CONTENT_SIGNAL_THIRD_PARTY : CONTENT_SIGNAL_OWN
+    }
 }
 
 /**
@@ -267,7 +284,8 @@ async function markdownFormResponse(
             `<${new URL(form.page, SITE_ORIGIN).href}>; rel="canonical"`,
             ...(form.links === undefined ? [] : [form.links])
         ].join(', '),
-        'content-security-policy': FILE_POLICY
+        'content-security-policy': FILE_POLICY,
+        ...pageSignal(form.thirdParty)
     }
     if (form.disposition.kind === 'attachment') {
         headers['content-disposition'] = contentDisposition(form.disposition.name)
@@ -399,7 +417,10 @@ async function attachmentResponse(
         'accept-ranges': 'bytes',
         'cache-control': cacheControl,
         'content-type': type,
-        'x-content-type-options': 'nosniff'
+        'x-content-type-options': 'nosniff',
+        // The build cannot tell the images of the author from the images of
+        // other people (R179): every attached file keeps AI training.
+        [CONTENT_SIGNAL_HEADER]: CONTENT_SIGNAL_THIRD_PARTY
     }
     // An SVG or any other file opened alone runs no script. The viewer of a
     // browser refuses a PDF in a sandbox, and it runs the PDF apart anyway.
@@ -789,7 +810,10 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                     : await markdownFormResponse(request, file, {
                           page: pageOfMarkdownPath(pathname),
                           disposition:
-                              name === undefined ? { kind: 'inline' } : { kind: 'attachment', name }
+                              name === undefined
+                                  ? { kind: 'inline' }
+                                  : { kind: 'attachment', name },
+                          ...(resolution.thirdParty === true ? { thirdParty: true } : {})
                       })
             }
             case 'page': {
@@ -802,7 +826,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                 if (form === undefined) {
                     // A generated page with one form, whatever the header
                     // asks: no `Vary`.
-                    return await fileOf(resolution.file, HTML)
+                    return await fileOf(resolution.file, HTML, 200, pageSignal(undefined))
                 }
                 // Markdown on request (URL-11): only a request that asks for
                 // Markdown looks for the Markdown form, so a page reads one
@@ -816,7 +840,8 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                     const link = [alternateLink(form), ...(home === undefined ? [] : [home])]
                     return await fileOf(resolution.file, HTML, 200, {
                         ...NOTE_VARY,
-                        link: link.join(', ')
+                        link: link.join(', '),
+                        ...pageSignal(resolution.thirdParty)
                     })
                 }
                 const file = await release.file(markdown.file)
@@ -826,7 +851,8 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                           page: pathname,
                           disposition: { kind: 'inline' },
                           vary: NOTE_VARY.vary,
-                          ...(home === undefined ? {} : { links: home })
+                          ...(home === undefined ? {} : { links: home }),
+                          ...(resolution.thirdParty === true ? { thirdParty: true } : {})
                       })
             }
         }

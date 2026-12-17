@@ -10,7 +10,8 @@ import {
     readNoindexFolders,
     readPublication,
     readPublishedNotes,
-    readRedirectList
+    readRedirectList,
+    readThirdPartyNoteTypes
 } from './content-store.ts'
 
 // How the build reads the content store. A content store that cannot be
@@ -654,6 +655,51 @@ describe('the home topics of a content store', () => {
         for (const [value, kind] of wrong) {
             await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify(value))
             const message = await rejectionOf(readHomeTopics())
+            expect(message).toBe(kind)
+            expect(message.toLowerCase()).not.toContain('shed-secret')
+        }
+    })
+})
+
+// The note types of the content of other people (R179): the optional list of
+// configuration.json, with the rules of the other lists.
+describe('the third-party note types of a content store', () => {
+    test('are the list thirdPartyNoteTypes of configuration.json, in its order', async () => {
+        await contentStore({})
+        await Bun.write(
+            join(folder ?? '', 'configuration.json'),
+            JSON.stringify({ denyList: [], thirdPartyNoteTypes: ['verses', 'quotes'] })
+        )
+        expect(await readThirdPartyNoteTypes()).toEqual(['verses', 'quotes'])
+    })
+
+    test('are empty without the list, without the file, and without a content store', async () => {
+        expect(await readThirdPartyNoteTypes()).toEqual([])
+        await contentStore({})
+        expect(await readThirdPartyNoteTypes()).toEqual([])
+        await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify({ denyList: [] }))
+        expect(await readThirdPartyNoteTypes()).toEqual([])
+    })
+
+    test('stop the build when the list is wrong, with no name in the message', async () => {
+        await contentStore({})
+        const wrong: [unknown, string][] = [
+            [
+                { denyList: [], thirdPartyNoteTypes: ['Shed-Secret'] },
+                'configuration.json: an entry of the third-party note types is not a note type name'
+            ],
+            [
+                { denyList: [], thirdPartyNoteTypes: ['shed-secret', 'shed-secret'] },
+                'configuration.json: the third-party note types name an entry two times'
+            ],
+            [
+                { denyList: [], thirdPartyNoteTypes: 'shed-secret' },
+                'configuration.json: the third-party note types must be a list of note type names'
+            ]
+        ]
+        for (const [value, kind] of wrong) {
+            await Bun.write(join(folder ?? '', 'configuration.json'), JSON.stringify(value))
+            const message = await rejectionOf(readThirdPartyNoteTypes())
             expect(message).toBe(kind)
             expect(message.toLowerCase()).not.toContain('shed-secret')
         }

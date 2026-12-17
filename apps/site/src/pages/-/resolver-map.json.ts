@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro'
 import { applyRedirectList } from '@dsebastien-website/resolver'
-import { readRedirectList } from '../../content-store.ts'
+import { readRedirectList, readThirdPartyNoteTypes } from '../../content-store.ts'
 import { publishedSite } from '../../published-site.ts'
 import { resolverMapFor } from '../../site-files.ts'
 import { buildVaultStats } from '../../stats.ts'
@@ -26,7 +26,9 @@ export const GET: APIRoute = async () => {
         site.llmsIndexPaths,
         { published: site.canvases, removed: site.removedCanvases },
         // The stats page, in a build whose content store has stats (issue 58).
-        (await buildVaultStats()) !== undefined
+        (await buildVaultStats()) !== undefined,
+        // The note types of the content of other people (R179).
+        await readThirdPartyNoteTypes()
     )
     const { map, dropped, kept } = applyRedirectList(base, await readRedirectList())
     const counts = [
