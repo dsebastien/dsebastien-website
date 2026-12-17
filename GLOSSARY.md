@@ -198,6 +198,10 @@ _Avoid_: signature, checksum
 The vault folders whose notes can never be published. It lives in the configuration of the publishing tool.
 _Avoid_: block list, ignore list, excluded folders
 
+**Name pattern**:
+A glob of the list `namePatterns` of the configuration of the content store (R175) that guards the name of a note or of a canvas, in any folder. It reads the file name without its folder and without `.md` (`.canvas`): `*` stands for any characters, `?` for one character, nothing else, in the exact letter case, the pattern and the name in the composed Unicode form first. A note or a canvas whose name it matches is never published, and a published one leaves at the next publication. It is a guard. The edits `pattern` (add) and `unpattern` (remove, always a proposal) change the list.
+_Avoid_: name filter, wildcard rule, regular expression
+
 **Noindex folder**:
 A vault folder of the list `noindexFolders` of the configuration of the content store (R103). Its notes are published, but their pages say `noindex` and they leave the sitemaps, as a note with `publish_noindex: true`. It is not a guard: it excludes no note from publication. The edits `noindex` and `index` change the list (R114).
 _Avoid_: hidden folder, excluded folder
@@ -207,7 +211,7 @@ The tags of the list `homeTopics` of the configuration of the content store (R15
 _Avoid_: featured tags, pinned topics, home tags
 
 **Guard**:
-A rule that says that a note or a canvas can never be published, whatever the author selects. There are three: the deny list, the ignore property, and the list of ignored vault paths in the configuration of the content store, for a file that has no properties, such as a canvas.
+A rule that says that a note or a canvas can never be published, whatever the author selects. There are four: the deny list, the name patterns, the ignore property, and the list of ignored vault paths in the configuration of the content store, for a file that has no properties, such as a canvas.
 
 **Ignore property**:
 A property on a note that says that the publishing tool must never publish that note.
