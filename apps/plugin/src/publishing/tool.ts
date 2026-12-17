@@ -4638,7 +4638,10 @@ async function editLists(
     )
     // The guards of a run, with the folders that the journals moved (R173).
     const denyList = await guarding(context.configuration.denyList)
-    const types = applied.excludedNoteTypes === undefined ? undefined : context.configuration.excludedNoteTypes
+    const types =
+        applied.excludedNoteTypes === undefined
+            ? undefined
+            : context.configuration.excludedNoteTypes
     const before = await scan(denyList, undefined, undefined, undefined, types)
     const after = await scan(
         covered === undefined || denyList.includes(covered) ? denyList : [...denyList, covered],

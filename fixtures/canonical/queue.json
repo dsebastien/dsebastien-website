@@ -5929,6 +5929,7 @@
                         "excludedNoteTypes": ["vanished", "herbs"],
                         "homeTopics": [],
                         "ignoredPaths": [],
+                        "namePatterns": [],
                         "noindexFolders": [],
                         "proposals": [
                             {
@@ -5965,7 +5966,7 @@
                 },
                 {
                     "do": "edit",
-                    "why": "a type that has a published note and an unpublished note is added from the command line",
+                    "why": "a type that takes a published note and an unpublished note away is a proposal, with their paths, as a deny is",
                     "action": "type",
                     "path": "recipes",
                     "time": "2031-06-05T08:00:00Z",
@@ -5974,10 +5975,18 @@
                         "action": "type",
                         "device": "garden-shed",
                         "face": "command-line",
-                        "id": "2bd9ee8f497db902",
+                        "id": "df353cd51ba6f8e7",
                         "path": "recipes",
-                        "state": "applied",
+                        "removes": ["Tomato (Recipe).md", "Welcome.md"],
+                        "state": "proposed",
                         "time": "2031-06-05T08:00:00Z"
+                    }
+                },
+                {
+                    "do": "store",
+                    "why": "the author puts the type on the list by hand",
+                    "files": {
+                        "configuration.json": "{\n  \"denyList\": [\"Locked\"],\n  \"excludedNoteTypes\": [\"vanished\", \"herbs\", \"recipes\"]\n}\n"
                     }
                 },
                 {
@@ -6011,6 +6020,16 @@
                                 "path": "vanished",
                                 "state": "proposed",
                                 "time": "2031-06-03T10:00:00Z"
+                            },
+                            {
+                                "action": "type",
+                                "device": "garden-shed",
+                                "face": "command-line",
+                                "id": "df353cd51ba6f8e7",
+                                "path": "recipes",
+                                "removes": ["Tomato (Recipe).md", "Welcome.md"],
+                                "state": "proposed",
+                                "time": "2031-06-05T08:00:00Z"
                             }
                         ]
                     }
@@ -18861,6 +18880,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": [],
@@ -19197,6 +19217,7 @@
                     "guards": {
                         "denyList": ["Locked"],
                         "edits": [],
+                        "excludedNoteTypes": [],
                         "homeTopics": [],
                         "ignoredPaths": [],
                         "namePatterns": ["Nothing *", "Draft *"],

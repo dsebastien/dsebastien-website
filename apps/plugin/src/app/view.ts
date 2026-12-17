@@ -315,7 +315,8 @@ export function confirmSetting(
             () => {
                 void center.changeSetting(review)
             },
-            center.state.queue
+            center.state.queue,
+            (name) => center.noteTypeDisplayName(name)
         ).open()
     })
 }
@@ -467,6 +468,8 @@ export class PublicationCenterView extends ItemView {
     #settingsPage!: HTMLElement
     /** The wait before the preview of a name pattern: a key restarts it. */
     #patternTimer = 0
+    /** The wait before the question about the types of the new notes: a render restarts it (R176). */
+    #typesTimer = 0
     /** The notes and canvases of the vault with the code points of their names, kept until the vault changes (issue 262). */
     #names: Map<string, readonly string[]> | undefined
     /** What the author typed in the field of the name patterns: it stays through a render (issue 262). */
@@ -697,6 +700,7 @@ export class PublicationCenterView extends ItemView {
     override async onClose(): Promise<void> {
         window.clearTimeout(this.#cacheTimer)
         window.clearTimeout(this.#patternTimer)
+        window.clearTimeout(this.#typesTimer)
         this.#unsubscribe?.()
         this.#unsubscribeNotes?.()
         for (const timer of this.#rereads.values()) {
@@ -2500,6 +2504,7 @@ export class PublicationCenterView extends ItemView {
             candidates: folderPaths
         })
         this.#renderNamePatterns(box, settings.namePatterns, busy)
+        this.#renderNoteTypes(box, settings.excludedNoteTypes, busy)
         card({
             title: 'Not indexed',
             text: 'Their notes stay published; the next deploy asks search engines not to index them.',
@@ -2704,6 +2709,84 @@ export class PublicationCenterView extends ItemView {
             remove.addEventListener('click', () => {
                 this.#changeSetting('unpattern', pattern)
             })
+        }
+    }
+
+    /**
+     * The note types (R176), in a card of the Settings tab, after the name
+     * patterns: one row for each type that the notes of the last check have,
+     * with its display name and its number of notes, the excluded ones
+     * ticked, and a row for each listed type that no note has now, shown as
+     * unknown. The counts come from the last check, with no new scan: the new
+     * notes get their types in one question to the Starter Kit only while the
+     * Settings tab shows, after a wait (the types of the other notes are in
+     * the index of the check). A tick saves the type at once when no
+     * published note leaves; else it opens the review of the published notes
+     * that leave. An untick asks for the dialog, as a removal of a pattern.
+     */
+    #renderNoteTypes(box: HTMLElement, excluded: readonly string[], busy: boolean): void {
+        const { center } = this.host
+        const element = box.createDiv({ cls: 'vault-publish-card vault-publish-types' })
+        const head = element.createDiv({ cls: 'vault-publish-card-head' })
+        head.createSpan({ cls: 'vault-publish-card-title', text: 'Note types' })
+        head.createSpan({ cls: 'vault-publish-chip', text: excluded.length.toLocaleString() })
+        element.createDiv({
+            cls: 'vault-publish-card-text',
+            text: 'A note of a ticked type is never published. A published one leaves the site at the next publication. A note has the type that your Obsidian Starter Kit gives it now, and a note with no type can be published.'
+        })
+        const counts = center.noteTypeCounts()
+        const known = new Set(counts.map(({ type }) => type.name))
+        const rows = [
+            ...counts.map(({ type, count }) => ({
+                name: type.name,
+                label: type.displayName,
+                count,
+                unknown: false
+            })),
+            ...excluded
+                .filter((name) => !known.has(name))
+                .map((name) => ({ name, label: name, count: 0, unknown: true }))
+        ]
+        if (rows.length === 0) {
+            element.createDiv({ cls: 'vault-publish-card-empty', text: 'No note type yet.' })
+        }
+        for (const { name, label, count, unknown } of rows) {
+            const row = element.createDiv({ cls: 'vault-publish-card-row' })
+            const ticked = excluded.includes(name)
+            const tick = row.createEl('input', {
+                type: 'checkbox',
+                attr: { 'aria-label': `Never publish the notes of ${isolated(label)}` }
+            })
+            tick.checked = ticked
+            tick.disabled = busy
+            row.createSpan({
+                cls: 'vault-publish-card-path',
+                attr: { dir: 'auto', title: label }
+            }).createSpan({ cls: 'vault-publish-card-leaf', text: label })
+            row.createSpan({
+                cls: 'vault-publish-chip',
+                text: unknown ? 'unknown' : count.toLocaleString()
+            })
+            tick.addEventListener('change', () => {
+                // The row shows the list after the change: the dialog can be cancelled.
+                tick.checked = ticked
+                if (ticked) {
+                    this.#changeSetting('untype', name)
+                } else {
+                    confirmSetting(
+                        this.app,
+                        center,
+                        center.reviewOrChangeSetting({ action: 'type', path: name })
+                    )
+                }
+            })
+        }
+        window.clearTimeout(this.#typesTimer)
+        const { queue } = center.state
+        if (queue !== undefined && !this.#settingsPage.hasAttribute('hidden')) {
+            this.#typesTimer = window.setTimeout(() => {
+                void center.askNoteTypes(queue.new.filter((path) => !isCanvasFile(path)))
+            }, PATTERN_DELAY)
         }
     }
 
@@ -3555,7 +3638,9 @@ export class ConfirmProposalModal extends Modal {
         private readonly review: ProposalReview | StoreSettingReview,
         private readonly confirm: () => void,
         /** The lists of the last check: a name pattern asks the author about the published notes only (issue 262). */
-        private readonly queue?: QueueLists
+        private readonly queue?: QueueLists,
+        /** The display name of a note type, from its canonical name (R176). */
+        private readonly typeName: (name: string) => string = (name) => name
     ) {
         super(app)
     }
@@ -3576,12 +3661,25 @@ export class ConfirmProposalModal extends Modal {
         const action = 'proposal' in this.review ? this.review.proposal.action : this.review.action
         // An entry that is not live leaves with no question (issue 262): only the published ones are listed.
         const removes =
-            action === 'pattern'
+            action === 'pattern' || action === 'type'
                 ? leavingLive(this.queue, this.review.removes)
                 : this.review.removes
         if ('proposal' in this.review) {
             this.setTitle('Confirm this edit of the guards?')
             eventLine(contentEl.createEl('p'), this.review.proposal)
+        } else if (action === 'type' || action === 'untype') {
+            // A note type: plain words and the display name, no mention of the content store (rule 23).
+            this.setTitle(
+                action === 'type'
+                    ? 'Never publish the notes of this type?'
+                    : 'Publish the notes of this type again?'
+            )
+            const line = contentEl.createEl('p', { text: 'Note type ' })
+            line.createSpan({
+                cls: 'vault-publish-name',
+                text: this.typeName(this.review.path),
+                attr: { dir: 'auto' }
+            })
         } else if (action === 'pattern' || action === 'unpattern') {
             // A name pattern: plain words, no mention of the content store (rule 23).
             this.setTitle(
@@ -3640,6 +3738,10 @@ export class ConfirmProposalModal extends Modal {
                 })
                 this.#paths(linkingCandidates)
             }
+        } else if (action === 'untype') {
+            contentEl.createEl('p', {
+                text: 'The notes of this type can be published again: they show in the list New, and a new note is published only when a plan includes it. Nothing is published now.'
+            })
         } else if (action === 'unpattern') {
             contentEl.createEl('p', {
                 text: 'The notes and canvases with a name that matches it can be published again: they show in the list New, and a new note is published only when a plan includes it. Nothing is published now.'
@@ -3666,7 +3768,7 @@ export class ConfirmProposalModal extends Modal {
                 text: 'No entry of the content store leaves with this edit now, and no published note loses an attachment.'
             })
         }
-        if (removes.length > 0 && action === 'pattern') {
+        if (removes.length > 0 && (action === 'pattern' || action === 'type')) {
             contentEl.createEl('p', {
                 text: `${removes.length === 1 ? 'This published note or canvas leaves' : `These ${removes.length.toLocaleString()} published notes and canvases leave`} the site at the next publication, and no plan can keep ${removes.length === 1 ? 'it' : 'them'}:`
             })

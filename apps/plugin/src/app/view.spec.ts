@@ -501,6 +501,14 @@ class FakeCenter {
         this.topics.push({ action, tag })
         return Promise.resolve()
     }
+    /** The note types that the last check has, with their counts (R176). */
+    typeCounts: { type: { name: string; displayName: string }; count: number }[] = []
+    noteTypeCounts(): { type: { name: string; displayName: string }; count: number }[] {
+        return this.typeCounts
+    }
+    noteTypeDisplayName(name: string): string {
+        return this.typeCounts.find((one) => one.type.name === name)?.type.displayName ?? name
+    }
     /** The requests of the name patterns that the author adds, in order (issue 262). */
     readonly patterns: { action: string; path: string }[] = []
     /** The review that the next add of a pattern gives back for the dialog, when something leaves. */
@@ -1130,6 +1138,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             'Never published',
             'Name patterns',
+            'Note types',
             'Not indexed',
             'Ignored canvases',
             'Topics of the home page'
@@ -1139,6 +1148,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         ).toEqual([
             '+ Add a folder',
             '+ Add a pattern',
+            undefined,
             '+ Add a folder',
             '+ Add a canvas',
             '+ Add a tag'
@@ -1247,6 +1257,79 @@ describe('the Settings tab and the count line (issue 243)', () => {
             suggest.inputEl.closest('.vault-publish-topics')
         ) as unknown as { getSuggestions(query: string): string[] } | undefined
         expect(field?.getSuggestions('')).toEqual(['Vélo'])
+    })
+
+    // R176: the note types, one row for each type that the last check has.
+    describe('the card of the note types', () => {
+        const rowsOf = (): HTMLElement[] =>
+            Array.from(
+                document.querySelectorAll<HTMLElement>(
+                    '.vault-publish-types .vault-publish-card-row'
+                )
+            )
+        const quiet = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 220))
+        const TYPES = [
+            { type: { name: 'books', displayName: 'Books' }, count: 12 },
+            { type: { name: 'movies', displayName: 'Movies' }, count: 3 }
+        ]
+
+        /** Opens the view, then gives the center the types of the last check and renders again. */
+        const open = async (state: Partial<CenterState>): Promise<{ center: FakeCenter }> => {
+            const { center } = await openView(state)
+            center.typeCounts = TYPES
+            center.set({})
+            await nextFrame()
+            return { center }
+        }
+
+        test('has a row for each type with its display name and its count, the excluded ones ticked, and an unknown listed type as unknown', async () => {
+            await open({ settings: { ...SETTINGS, excludedNoteTypes: ['movies', 'gone'] } })
+            expect(
+                rowsOf().map((row) => [
+                    row.querySelector('.vault-publish-card-leaf')?.textContent,
+                    row.querySelector('.vault-publish-chip')?.textContent,
+                    (row.querySelector('input') as HTMLInputElement).checked
+                ])
+            ).toEqual([
+                ['Books', '12', false],
+                ['Movies', '3', true],
+                ['gone', 'unknown', true]
+            ])
+            expect(one('.vault-publish-types .vault-publish-chip').textContent).toBe('2')
+        })
+
+        test('a tick asks for the review of the type, an untick for the dialog of its removal, and the row stays as the list says', async () => {
+            const { center } = await open({
+                settings: { ...SETTINGS, excludedNoteTypes: ['movies'] }
+            })
+            const [books, movies] = rowsOf().map(
+                (row) => row.querySelector('input') as HTMLInputElement
+            ) as [HTMLInputElement, HTMLInputElement]
+            books.checked = true
+            books.dispatchEvent(new window.Event('change') as unknown as Event)
+            movies.checked = false
+            movies.dispatchEvent(new window.Event('change') as unknown as Event)
+            expect(center.patterns).toEqual([{ action: 'type', path: 'books' }])
+            expect(center.reviewed).toEqual([{ action: 'untype', path: 'movies' }])
+            expect(books.checked).toBe(false)
+            expect(movies.checked).toBe(true)
+        })
+
+        test('asks the Starter Kit for the types of the new notes only after a wait, while the Settings tab shows', async () => {
+            const { center } = await open({
+                settings: SETTINGS,
+                queue: queueOf({ new: ['A.md', 'Board.canvas', 'B.md'] })
+            })
+            await quiet()
+            // The tab is hidden: nothing is asked.
+            expect(center.asked).toEqual([])
+            tabOf('Settings').click()
+            center.set({})
+            await nextFrame()
+            expect(center.asked).toEqual([])
+            await quiet()
+            expect(center.asked.at(-1)).toEqual(['A.md', 'B.md'])
+        })
     })
 
     // Issue 262, R175: the name patterns, with what the pattern matches while the author types.
@@ -1449,7 +1532,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(5)
+        ).toBe(6)
     })
 })
 

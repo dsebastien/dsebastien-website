@@ -346,6 +346,21 @@ export class FactIndex {
         return this.#data?.noteTypes?.notes.get(path)?.noteType
     }
 
+    /**
+     * The note type of each note of the index that has one, one item per
+     * note, in no order (R176): the card of the note types counts them. Only
+     * the notes that the index holds now count.
+     */
+    noteTypesOfNotes(): NoteType[] {
+        const found: NoteType[] = []
+        for (const [path, known] of this.#data?.noteTypes?.notes ?? []) {
+            if (known.noteType !== undefined && this.#data?.notes.has(path) === true) {
+                found.push(known.noteType)
+            }
+        }
+        return found
+    }
+
     /** True when the index asked the Starter Kit for this note: with or without a type (issue 248). */
     knowsNoteType(path: string): boolean {
         return this.#data?.noteTypes?.notes.has(path) ?? false

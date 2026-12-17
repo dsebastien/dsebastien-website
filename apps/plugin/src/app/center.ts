@@ -2043,6 +2043,41 @@ export class PublicationCenter {
         return this.#loadedNow?.noteType(path) ?? this.#askedTypes.get(path) ?? undefined
     }
 
+    /**
+     * The note types that the notes of the last check have, each with its
+     * number of notes, sorted by display name (R176): from the types that the
+     * check kept in the index of facts (every note when the list of excluded
+     * types is not empty, the published notes else) and the types asked since
+     * for the new notes (`askNoteTypes`). No question is asked here.
+     */
+    noteTypeCounts(): { type: NoteType; count: number }[] {
+        const counts = new Map<string, { type: NoteType; count: number }>()
+        const add = (type: NoteType): void => {
+            const known = counts.get(type.name)
+            if (known === undefined) {
+                counts.set(type.name, { type, count: 1 })
+            } else {
+                known.count += 1
+            }
+        }
+        for (const type of this.#loadedNow?.noteTypesOfNotes() ?? []) {
+            add(type)
+        }
+        for (const [path, type] of this.#askedTypes) {
+            if (type !== null && this.#loadedNow?.knowsNoteType(path) !== true) {
+                add(type)
+            }
+        }
+        return [...counts.values()].sort((one, two) =>
+            compareCodePoints(one.type.displayName, two.type.displayName)
+        )
+    }
+
+    /** The display name of a note type that the last check knows, else its name (R176). */
+    noteTypeDisplayName(name: string): string {
+        return this.noteTypeCounts().find((one) => one.type.name === name)?.type.displayName ?? name
+    }
+
     /** The note types that the index of facts holds, sorted by display name (issue 248). */
     noteTypeList(): NoteType[] {
         const types = new Map(
