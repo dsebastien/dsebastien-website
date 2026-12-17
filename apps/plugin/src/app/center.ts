@@ -527,10 +527,14 @@ export interface LastRun {
 export type RunMark = 'new' | 'older' | 'read' | 'cleared'
 
 /** The last run after a mark. `read`: the author asked for a check, or closed the report. */
-export function nextRun(run: LastRun | undefined, mark: RunMark, now: string): LastRun | undefined {
+export function nextRun(
+    run: LastRun | undefined,
+    mark: RunMark,
+    now: () => string
+): LastRun | undefined {
     switch (mark) {
         case 'new':
-            return { at: now, line: true, older: false }
+            return { at: now(), line: true, older: false }
         case 'older':
             return run === undefined ? undefined : { ...run, older: true }
         case 'read':
@@ -2055,7 +2059,7 @@ export class PublicationCenter {
         // A report of a new run replaces the last one, with its time and its line (issue 265).
         // The refresh after the run and the removals of the same click keep the same run.
         if (change.report !== undefined && change.report.report !== this.#state.report?.report) {
-            const lastRun = nextRun(undefined, 'new', canonicalTime(this.host.now()))
+            const lastRun = nextRun(undefined, 'new', () => canonicalTime(this.host.now()))
             change = { ...change, ...(lastRun === undefined ? {} : { lastRun }) }
         }
         this.#state = { ...this.#state, ...change }
@@ -2066,7 +2070,11 @@ export class PublicationCenter {
 
     /** The one place that changes the last run, other than the arrival of a report (issue 265). */
     #markRun(mark: RunMark): void {
-        const lastRun = nextRun(this.#state.lastRun, mark, canonicalTime(this.host.now()))
+        // No run, nothing to mark: no change of the state, no call of the listeners.
+        if (this.#state.lastRun === undefined && mark !== 'new') {
+            return
+        }
+        const lastRun = nextRun(this.#state.lastRun, mark, () => canonicalTime(this.host.now()))
         if (lastRun === undefined) {
             this.#drop('lastRun')
         } else {

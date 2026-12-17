@@ -307,12 +307,12 @@ describe('the words of the line of a run (issue 265)', () => {
 
     test('the last run follows its marks in one place', () => {
         const at = '2026-12-17T10:00:00Z'
-        const fresh = nextRun(undefined, 'new', at) as LastRun
+        const fresh = nextRun(undefined, 'new', () => at) as LastRun
         expect(fresh).toEqual({ at, line: true, older: false })
-        expect(nextRun(fresh, 'older', 'x')).toEqual({ at, line: true, older: true })
-        expect(nextRun(fresh, 'read', 'x')).toEqual({ at, line: false, older: false })
-        expect(nextRun(fresh, 'cleared', 'x')).toBeUndefined()
-        expect(nextRun(undefined, 'older', 'x')).toBeUndefined()
+        expect(nextRun(fresh, 'older', () => 'x')).toEqual({ at, line: true, older: true })
+        expect(nextRun(fresh, 'read', () => 'x')).toEqual({ at, line: false, older: false })
+        expect(nextRun(fresh, 'cleared', () => 'x')).toBeUndefined()
+        expect(nextRun(undefined, 'older', () => 'x')).toBeUndefined()
     })
 
     test('a takedown and a deploy with no publication have their own words', () => {
