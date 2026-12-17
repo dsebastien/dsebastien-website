@@ -27,8 +27,12 @@ pub const EDITS_FILE: &str = "edits.json";
 /// `topic`, `untopic` and `raise` edit the home topics (R153): they change the
 /// home page of the next deploy only. `pattern` and `unpattern` edit the name
 /// patterns (R175): guards, as the deny list is. `type` and `untype` edit the
-/// excluded note types (R176): guards too.
-pub const ACTIONS: [&str; 13] = [
+/// excluded note types (R176): guards too. `thirdparty` and `unthirdparty`
+/// edit the third-party note types (R179): they change the content class of
+/// the pages of the next deploy only. The command line program has no command
+/// for them: the card of the publication center writes them, and the program
+/// reads and checks them in the log.
+pub const ACTIONS: [&str; 15] = [
     "deny",
     "allow",
     "ignore",
@@ -42,6 +46,8 @@ pub const ACTIONS: [&str; 13] = [
     "unpattern",
     "type",
     "untype",
+    "thirdparty",
+    "unthirdparty",
 ];
 
 /// The actions as a text for a message: `deny, allow and ignore`, or `deny,
@@ -94,6 +100,13 @@ pub fn is_topic_edit(action: &str) -> bool {
 /// removes it.
 pub fn is_type_edit(action: &str) -> bool {
     action == "type" || action == "untype"
+}
+
+/// True when the action edits the list `thirdPartyNoteTypes` of the
+/// configuration (R179): `thirdparty` adds a note type at its end,
+/// `unthirdparty` removes it.
+pub fn is_third_party_edit(action: &str) -> bool {
+    action == "thirdparty" || action == "unthirdparty"
 }
 
 /// True when the action names a note, not a folder.
@@ -348,6 +361,13 @@ fn removes_of(value: Option<&Value>, action: &str, state: &str) -> Result<Vec<St
             "has a list \"removes\", which an edit of the home topics never has".to_owned(),
         );
     }
+    // Nor does a change of the third-party note types (R179).
+    if is_third_party_edit(action) {
+        return Err(
+            "has a list \"removes\", which an edit of the third-party note types never has"
+                .to_owned(),
+        );
+    }
     if state != "proposed" && state != "confirmed" {
         return Err(
             "has a list \"removes\", which only a proposal and a confirmation have".to_owned(),
@@ -415,8 +435,9 @@ fn path_refusal(action: &str, path: &str) -> Option<&'static str> {
         // An edit of the name patterns names a pattern (R175).
         (!is_name_pattern(path))
             .then_some("has a path that is not a name pattern: it is empty or has a \"/\"")
-    } else if is_type_edit(action) {
-        // An edit of the excluded note types names a note type (R176).
+    } else if is_type_edit(action) || is_third_party_edit(action) {
+        // An edit of the excluded or of the third-party note types names a
+        // note type (R176, R179).
         (!is_canonical_name(path)).then_some("has a path that is not the name of a note type")
     } else if !is_vault_path(path) || (names_a_note(action) && !is_note) {
         // An ignore and an unignore guard a note, or a canvas by the list of

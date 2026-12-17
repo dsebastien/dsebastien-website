@@ -27,7 +27,8 @@ use crate::device::{
 };
 use crate::edits::{
     ACTIONS, EDITS_FILE, EditLog, Event, EventFacts, actions_text, edit_output, event_value,
-    is_always_proposed, is_noindex_edit, is_pattern_edit, is_topic_edit, is_type_edit, parse_edits,
+    is_always_proposed, is_noindex_edit, is_pattern_edit, is_third_party_edit, is_topic_edit,
+    is_type_edit, parse_edits,
 };
 use crate::frontmatter::{
     Aliases, aliases_of, has_flow_properties, names_in_properties, remove_property, set_property,
@@ -4235,6 +4236,7 @@ fn edit_locked(
             || is_topic_edit(action)
             || is_pattern_edit(action)
             || is_type_edit(action)
+            || is_third_party_edit(action)
             || canvas)
     {
         // A list keeps its order: a folder goes at its end, and an index
@@ -4256,10 +4258,8 @@ fn edit_locked(
             // A file without the key gets it (rule 8, R175).
             let patterns = context.configuration.name_patterns.clone();
             append_to_list(&mut value, "namePatterns", patterns, path);
-        } else if action == "type" {
-            // A file without the key gets it (rule 8, R176).
-            let types = context.configuration.excluded_note_types.clone();
-            append_to_list(&mut value, "excludedNoteTypes", types, path);
+        } else if action == "type" || is_third_party_edit(action) {
+            write_type_list(&mut value, &context, action, path);
         } else if is_topic_edit(action) {
             // A file without the key gets it (rule 8, R153).
             if let Some(object) = value.as_object_mut() {
@@ -4703,6 +4703,19 @@ fn check_edit(
         // only opens (R175).
         return Ok((taken_away(device, context, action, path)?, None));
     }
+    if is_third_party_edit(action) {
+        // No guard: it changes the class of the pages of the next deploy and
+        // takes nothing away (R179).
+        check_third_party(context, action, path)?;
+        refuse_open_proposal(context, action, path)?;
+        return Ok((
+            TakenAway {
+                removes: Vec::new(),
+                affects: Vec::new(),
+            },
+            None,
+        ));
+    }
     if is_type_edit(action) {
         check_type(context, action, path)?;
         refuse_open_proposal(context, action, path)?;
@@ -4818,6 +4831,57 @@ fn check_type(context: &EditContext, action: &str, name: &str) -> Result<(), Str
         ));
     }
     refuse_inexact_numbers(&context.text)
+}
+
+/// Checks an edit of the third-party note types (R179): the path is a
+/// canonical name of a note type; a `thirdparty` names a type that the list
+/// does not hold; an `unthirdparty` names an entry of the list. Any name is
+/// allowed, also one that the Starter Kit does not know: the list is no
+/// guard. The configuration must be written again with the same bytes in both
+/// implementations (rule 8).
+fn check_third_party(context: &EditContext, action: &str, name: &str) -> Result<(), String> {
+    let types = &context.configuration.third_party_note_types;
+    if !is_canonical_name(name) {
+        return Err(format!(
+            "\"{name}\" is not a note type name. {NOTE_TYPE_FORM}"
+        ));
+    }
+    if action == "thirdparty" {
+        if types.iter().any(|one| one == name) {
+            return Err(format!(
+                "\"{name}\" is already in the third-party note types"
+            ));
+        }
+    } else if !types.iter().any(|one| one == name) {
+        return Err(format!(
+            "\"{name}\" is not an entry of the third-party note types"
+        ));
+    }
+    refuse_inexact_numbers(&context.text)
+}
+
+/// Writes the list of note types of a `type` (R176) or of a third-party edit
+/// (R179): a file without the key gets it (rule 8).
+fn write_type_list(value: &mut Value, context: &EditContext, action: &str, path: &str) {
+    if action == "type" {
+        let types = context.configuration.excluded_note_types.clone();
+        append_to_list(value, "excludedNoteTypes", types, path);
+    } else if let Some(object) = value.as_object_mut() {
+        let types = third_party_after(&context.configuration.third_party_note_types, action, path);
+        object.insert("thirdPartyNoteTypes".to_owned(), json!(types));
+    }
+}
+
+/// The third-party note types after an edit of them (rule 8): a `thirdparty`
+/// goes at the end and an `unthirdparty` takes the entry away.
+fn third_party_after(types: &[String], action: &str, name: &str) -> Vec<String> {
+    let mut after = types.to_vec();
+    if action == "thirdparty" {
+        after.push(name.to_owned());
+    } else {
+        after.retain(|one| one != name);
+    }
+    after
 }
 
 /// Checks an edit of the name patterns (R175): a `pattern` names a text that
@@ -5013,6 +5077,19 @@ mod tests {
 
     /// The home topics after an edit of them (R153), as `topicsAfter` of the
     /// TypeScript face: an edit of another list is never a raise.
+    #[test]
+    fn the_third_party_note_types_change_with_thirdparty_and_unthirdparty() {
+        let types = vec!["quotes".to_owned(), "verses".to_owned()];
+        assert_eq!(
+            third_party_after(&types, "thirdparty", "poems"),
+            ["quotes", "verses", "poems"]
+        );
+        assert_eq!(
+            third_party_after(&types, "unthirdparty", "quotes"),
+            ["verses"]
+        );
+    }
+
     #[test]
     fn the_home_topics_change_only_with_topic_untopic_and_raise() {
         let topics: Vec<String> = ["pond", "garden/compost", "reading"]

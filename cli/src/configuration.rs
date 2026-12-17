@@ -43,6 +43,12 @@ pub struct Configuration {
     /// such a type is under a guard, as a note of the deny list is. No key:
     /// an empty list, and no question about the types of the new notes.
     pub excluded_note_types: Vec<String>,
+    /// The note types of the content of other people (R179): canonical names
+    /// of the Starter Kit, each one time, in the order of the file. The site
+    /// build gives a note of such a type the third-party content class; the
+    /// program only checks the list. No key: an empty list, and every note is
+    /// the text of the author. It is no guard.
+    pub third_party_note_types: Vec<String>,
 }
 
 /// The properties that the fingerprint of a note leaves out when the
@@ -63,6 +69,7 @@ impl Default for Configuration {
             home_topics: Vec::new(),
             name_patterns: Vec::new(),
             excluded_note_types: Vec::new(),
+            third_party_note_types: Vec::new(),
         }
     }
 }
@@ -133,7 +140,13 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
     // An optional list (R176), read to fail closed: a wrong one stops every
     // run.
     let excluded_note_types = match object.and_then(|object| object.get("excludedNoteTypes")) {
-        Some(list) => note_type_names_of(list)?,
+        Some(list) => note_type_names_of(list, "excluded note types")?,
+        None => Vec::new(),
+    };
+    // An optional list (R179), but a wrong one is never read as an empty one.
+    // The site build applies it; the program only checks it.
+    let third_party_note_types = match object.and_then(|object| object.get("thirdPartyNoteTypes")) {
+        Some(list) => note_type_names_of(list, "third-party note types")?,
         None => Vec::new(),
     };
     Ok(Configuration {
@@ -144,11 +157,12 @@ pub fn parse_configuration(text: Option<&str>) -> Result<Configuration, String> 
         home_topics,
         name_patterns,
         excluded_note_types,
+        third_party_note_types,
     })
 }
 
 /// The keys that the tool reads (rule 8 of the configuration).
-const KNOWN_KEYS: [&str; 7] = [
+const KNOWN_KEYS: [&str; 8] = [
     "denyList",
     "excludedNoteTypes",
     "fingerprintIgnoredProperties",
@@ -156,6 +170,7 @@ const KNOWN_KEYS: [&str; 7] = [
     "ignoredPaths",
     "namePatterns",
     "noindexFolders",
+    "thirdPartyNoteTypes",
 ];
 
 /// How to write a name pattern.
@@ -239,14 +254,14 @@ fn name_patterns_of(list: &Value) -> Result<Vec<String>, String> {
 pub const NOTE_TYPE_FORM: &str =
     "Write a name as the Starter Kit writes it, such as \"permanent-notes\"";
 
-/// The names of the list `excludedNoteTypes`, in their order, or an error
-/// (rule 11 of the configuration): each entry must be a canonical name of a
-/// note type, and the list names one type one time. A type that the Starter
-/// Kit no longer knows is no error: it guards nothing.
-fn note_type_names_of(list: &Value) -> Result<Vec<String>, String> {
-    let not_a_list = || {
-        format!("{CONFIGURATION_FILE}: the excluded note types must be a list of note type names")
-    };
+/// The names of the list `excludedNoteTypes` or `thirdPartyNoteTypes`, in
+/// their order, or an error (rules 11 and 12 of the configuration): each entry
+/// must be a canonical name of a note type, and the list names one type one
+/// time. A type that the Starter Kit no longer knows is no error: it guards
+/// nothing. `label` is how the messages call the list.
+fn note_type_names_of(list: &Value, label: &str) -> Result<Vec<String>, String> {
+    let not_a_list =
+        || format!("{CONFIGURATION_FILE}: the {label} must be a list of note type names");
     let mut names = Vec::new();
     for entry in list.as_array().ok_or_else(not_a_list)? {
         names.push(entry.as_str().ok_or_else(not_a_list)?.to_owned());
@@ -255,12 +270,12 @@ fn note_type_names_of(list: &Value) -> Result<Vec<String>, String> {
     for name in &names {
         if !is_canonical_name(name) {
             return Err(format!(
-                "{CONFIGURATION_FILE}: the excluded note types entry \"{name}\" is not a note type name. {NOTE_TYPE_FORM}"
+                "{CONFIGURATION_FILE}: the {label} entry \"{name}\" is not a note type name. {NOTE_TYPE_FORM}"
             ));
         }
         if !seen.insert(name.as_str()) {
             return Err(format!(
-                "{CONFIGURATION_FILE}: the excluded note types name \"{name}\" two times"
+                "{CONFIGURATION_FILE}: the {label} name \"{name}\" two times"
             ));
         }
     }
@@ -440,6 +455,22 @@ mod tests {
                     });
             assert_eq!(
                 configuration.excluded_note_types, excluded,
+                "{}",
+                case["name"]
+            );
+            // No key: an empty list, every note is the text of the author
+            // (R179).
+            let third_party: Vec<String> =
+                case["thirdPartyNoteTypes"]
+                    .as_array()
+                    .map_or_else(Vec::new, |names| {
+                        names
+                            .iter()
+                            .map(|name| name.as_str().expect("a note type name").to_owned())
+                            .collect()
+                    });
+            assert_eq!(
+                configuration.third_party_note_types, third_party,
                 "{}",
                 case["name"]
             );
