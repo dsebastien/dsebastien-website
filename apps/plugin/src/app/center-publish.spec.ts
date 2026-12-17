@@ -29,6 +29,7 @@ import {
     deployNotSetText,
     deploySentence,
     nextRun,
+    noticeOf,
     problemsText,
     REPORT_LINK,
     runLineText
@@ -87,9 +88,13 @@ describe('the line of the last run (issue 265)', () => {
         expect(center.state.lastRun?.older).toBe(false)
         const first = center.state.report
         const seen: (boolean | undefined)[] = []
+        const during: { text: string; link: boolean }[] = []
         center.subscribe(() => {
             if (center.state.activity === 'publishing' && center.state.report === first) {
                 seen.push(center.state.lastRun?.older)
+                if (during.length === 0) {
+                    during.push(noticeOf(center.state, 'Vault Publish: failed'))
+                }
             }
         })
         center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
@@ -98,9 +103,57 @@ describe('the line of the last run (issue 265)', () => {
 
         expect(seen).toContain(true)
         expect(seen).not.toContain(false)
+        // The notice of a run that has no report of its own names no old counts and links to no old report.
+        expect(during).toEqual([{ text: 'Vault Publish: failed', link: false }])
         expect(center.state.report).not.toBe(first)
         expect(center.state.lastRun?.older).toBe(false)
+        expect(noticeOf(center.state, 'Vault Publish: done')).toEqual({
+            text: 'Vault Publish: done',
+            link: true
+        })
     }, 60_000)
+
+    const empty = {
+        attachmentsDeleted: [],
+        attachmentsRemoved: [],
+        attachmentsUploaded: [],
+        failed: [],
+        forcedRemoved: [],
+        moved: [],
+        originalsNotVerified: [],
+        propertyRemoved: [],
+        propertySet: [],
+        published: [],
+        removed: [],
+        skipped: [],
+        updated: [],
+        warnings: []
+    }
+
+    test('the notice of a run says the notes not published and failed of its own report, with the link', () => {
+        const report = {
+            kind: 'publication',
+            report: {
+                ...empty,
+                published: ['Garden/A.md'],
+                failed: [{ path: 'Garden/B.md', reason: 'r' }]
+            },
+            addresses: [],
+            leftOut: ['Garden/X.md']
+        } as const
+        const fresh = { at: '2026-12-17T10:00:00Z', line: true, older: false, deploys: false }
+        expect(noticeOf({ report, lastRun: fresh }, 'Vault Publish: done')).toEqual({
+            text: 'Vault Publish: done 1 note was not published. 1 note failed.',
+            link: true
+        })
+        // Read, or the run before: no link and no count.
+        for (const lastRun of [{ ...fresh, line: false }, { ...fresh, older: true }, undefined]) {
+            expect(noticeOf({ report, lastRun }, 'Vault Publish: failed')).toEqual({
+                text: 'Vault Publish: failed',
+                link: false
+            })
+        }
+    })
 
     test('closing the report takes its line and its time with it', async () => {
         await using stores = await makeMemoryStores()
@@ -308,11 +361,30 @@ describe('the words of the line of a run (issue 265)', () => {
     test('the last run follows its marks in one place', () => {
         const at = '2026-12-17T10:00:00Z'
         const fresh = nextRun(undefined, 'new', () => at) as LastRun
-        expect(fresh).toEqual({ at, line: true, older: false })
-        expect(nextRun(fresh, 'older', () => 'x')).toEqual({ at, line: true, older: true })
-        expect(nextRun(fresh, 'read', () => 'x')).toEqual({ at, line: false, older: false })
+        expect(fresh).toEqual({ at, line: true, older: false, deploys: false })
+        expect(nextRun(fresh, 'older', () => 'x')).toEqual({
+            at,
+            line: true,
+            older: true,
+            deploys: false
+        })
+        expect(nextRun(fresh, 'read', () => 'x')).toEqual({
+            at,
+            line: false,
+            older: false,
+            deploys: false
+        })
         expect(nextRun(fresh, 'cleared', () => 'x')).toBeUndefined()
         expect(nextRun(undefined, 'older', () => 'x')).toBeUndefined()
+        expect(nextRun(fresh, 'deployed', () => 'x')?.deploys).toBe(true)
+        expect(
+            nextRun(
+                nextRun(fresh, 'older', () => 'x'),
+                'deployed',
+                () => 'x'
+            )?.deploys
+        ).toBe(false)
+        expect(nextRun(undefined, 'new', () => at, true)?.deploys).toBe(true)
     })
 
     test('a takedown and a deploy with no publication have their own words', () => {

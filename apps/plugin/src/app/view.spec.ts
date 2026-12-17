@@ -2714,7 +2714,7 @@ describe('the changes of a note in its row (issue 213)', () => {
     })
 })
 
-const LAST = { at: '2026-12-17T10:22:00Z', line: true, older: false }
+const LAST = { at: '2026-12-17T10:22:00Z', line: true, older: false, deploys: true }
 
 describe('the report of the last run in the Log tab (issue 265)', () => {
     const LEFT_OUT: Report = {
@@ -2726,7 +2726,7 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
     test('Publish keeps one plain line with the counts and no report, and the Log tab has the report', async () => {
         await openView({
             report: REPORT,
-            lastRun: { at: '2026-12-17T10:22:00Z', line: true, older: false }
+            lastRun: { at: '2026-12-17T10:22:00Z', line: true, older: false, deploys: true }
         })
         const publish = one('.vault-publish-page-publish')
         const line = one('.vault-publish-page-publish .vault-publish-run-line')
@@ -2770,7 +2770,7 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
     test('the group has a title with its time, the live addresses as links, and the copy button', async () => {
         await openView({
             report: REPORT,
-            lastRun: { at: '2026-12-17T10:22:00Z', line: false, older: false }
+            lastRun: { at: '2026-12-17T10:22:00Z', line: false, older: false, deploys: true }
         })
         const title = one('.vault-publish-log-group .vault-publish-section-title span').textContent
         expect(title).toMatch(/^Publication, 2026-12-17 /u)
@@ -2789,7 +2789,7 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
         }
         await openView({
             report: takedown,
-            lastRun: { at: '2026-12-17T11:00:00Z', line: true, older: false }
+            lastRun: { at: '2026-12-17T11:00:00Z', line: true, older: false, deploys: true }
         })
         expect(one('.vault-publish-run-line').textContent).toBe(
             'Removed 1 note from the site. See the report in the Log tab.'
@@ -2816,7 +2816,7 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
                 } as never,
                 output: ''
             },
-            lastRun: { at: '2026-12-17T12:00:00Z', line: true, older: false }
+            lastRun: { at: '2026-12-17T12:00:00Z', line: true, older: false, deploys: true }
         })
         expect(one('.vault-publish-run-line').textContent).toBe(
             'The site is live (https://notes.example). See the report in the Log tab.'
@@ -2832,7 +2832,7 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
     test('a new run replaces the group, and a render with the same run keeps it', async () => {
         const { center } = await openView({
             report: REPORT,
-            lastRun: { at: '2026-12-17T10:22:00Z', line: false, older: false }
+            lastRun: { at: '2026-12-17T10:22:00Z', line: false, older: false, deploys: true }
         })
         const before = one('.vault-publish-log-group .vault-publish-report')
         center.set({ checkedAt: new Date(0) })
@@ -2840,7 +2840,7 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
         expect(one('.vault-publish-log-group .vault-publish-report')).toBe(before)
         center.set({
             report: { ...LEFT_OUT, report: { ...NO_REPORT }, addresses: [] },
-            lastRun: { at: '2026-12-17T13:00:00Z', line: false, older: false }
+            lastRun: { at: '2026-12-17T13:00:00Z', line: false, older: false, deploys: true }
         })
         await nextFrame()
         expect(
@@ -2848,6 +2848,42 @@ describe('the report of the last run in the Log tab (issue 265)', () => {
         ).toBe(1)
         expect(one('.vault-publish-log-group').textContent).not.toContain('Garden/Alpha.md')
         expect(one('.vault-publish-log-group').textContent).toContain('Garden/Delta.md')
+    })
+
+    test('the line is hidden while the group is the run before: during a new run, and after a run with no report', async () => {
+        const older = { ...LAST, older: true }
+        await openView({ report: REPORT, lastRun: older, activity: 'publishing' })
+        expect(document.querySelector('.vault-publish-run-line')).toBeNull()
+        expect(one('.vault-publish-log-group .vault-publish-older')).toBeDefined()
+        document.body.replaceChildren()
+        await openView({ report: REPORT, lastRun: older, error: 'The publication failed.' })
+        expect(document.querySelector('.vault-publish-run-line')).toBeNull()
+        document.body.replaceChildren()
+        const { center } = await openView({ report: REPORT, lastRun: older })
+        center.set({ lastRun: LAST })
+        await nextFrame()
+        expect(one('.vault-publish-run-line').textContent).toContain('Published 1 note')
+    })
+
+    test('a deploy of an earlier run is in neither the line nor the group', async () => {
+        const deployment = {
+            running: false,
+            report: {
+                push: 'ok',
+                takedown: false,
+                build: 'ok',
+                deploy: 'ok',
+                live: true,
+                url: 'https://notes.example',
+                uploaded: 1,
+                deleted: 0,
+                warnings: []
+            },
+            output: ''
+        } as never
+        await openView({ report: REPORT, deployment, lastRun: { ...LAST, deploys: false } })
+        expect(one('.vault-publish-run-line').textContent).not.toContain('live')
+        expect(document.querySelector('.vault-publish-deployment')).toBeNull()
     })
 
     test('the group of the run before is marked while a new run goes', async () => {

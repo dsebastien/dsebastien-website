@@ -521,20 +521,25 @@ export interface LastRun {
     readonly line: boolean
     /** True while a new run goes and has no report yet: the group is the run before. */
     readonly older: boolean
+    /** True when the deploy in the state is the deploy of this run: another is the one of an earlier run. */
+    readonly deploys: boolean
 }
 
 /** What happens to the last run (issue 265): the one place that changes it. */
-export type RunMark = 'new' | 'older' | 'read' | 'cleared'
+export type RunMark = 'new' | 'older' | 'read' | 'cleared' | 'deployed'
 
 /** The last run after a mark. `read`: the author asked for a check, or closed the report. */
 export function nextRun(
     run: LastRun | undefined,
     mark: RunMark,
-    now: () => string
+    now: () => string,
+    deployed = false
 ): LastRun | undefined {
     switch (mark) {
         case 'new':
-            return { at: now(), line: true, older: false }
+            return { at: now(), line: true, older: false, deploys: deployed }
+        case 'deployed':
+            return run === undefined || run.older ? run : { ...run, deploys: true }
         case 'older':
             return run === undefined ? undefined : { ...run, older: true }
         case 'read':
@@ -1452,6 +1457,24 @@ export function runLineText(state: {
     return [head, deploy].filter((part) => part !== undefined).join(' ')
 }
 
+/**
+ * The notice at the end of a run (issue 265): with the link to the report and
+ * the notes not published or failed only when the report is new in this run
+ * and not read. A run that stopped or failed before its report says its own
+ * text, never the counts of the run before.
+ */
+export function noticeOf(
+    state: { readonly report?: Report | undefined; readonly lastRun?: LastRun | undefined },
+    text: string
+): { readonly text: string; readonly link: boolean } {
+    const { lastRun, report } = state
+    if (lastRun?.line !== true || lastRun.older) {
+        return { text, link: false }
+    }
+    const problems = problemsText(report)
+    return { text: problems === undefined ? text : `${text} ${problems}`, link: true }
+}
+
 /** The link of the line of a run, and of the notice at its end (issue 265). */
 export const REPORT_LINK = 'See the report in the Log tab.'
 
@@ -2059,7 +2082,12 @@ export class PublicationCenter {
         // A report of a new run replaces the last one, with its time and its line (issue 265).
         // The refresh after the run and the removals of the same click keep the same run.
         if (change.report !== undefined && change.report.report !== this.#state.report?.report) {
-            const lastRun = nextRun(undefined, 'new', () => canonicalTime(this.host.now()))
+            const lastRun = nextRun(
+                undefined,
+                'new',
+                () => canonicalTime(this.host.now()),
+                this.#runDeployed
+            )
             change = { ...change, ...(lastRun === undefined ? {} : { lastRun }) }
         }
         this.#state = { ...this.#state, ...change }
@@ -2068,13 +2096,21 @@ export class PublicationCenter {
         }
     }
 
+    /** True when a deploy started since the run began: its result is the one of this run (issue 265). */
+    #runDeployed = false
+
     /** The one place that changes the last run, other than the arrival of a report (issue 265). */
     #markRun(mark: RunMark): void {
         // No run, nothing to mark: no change of the state, no call of the listeners.
         if (this.#state.lastRun === undefined && mark !== 'new') {
             return
         }
-        const lastRun = nextRun(this.#state.lastRun, mark, () => canonicalTime(this.host.now()))
+        const lastRun = nextRun(
+            this.#state.lastRun,
+            mark,
+            () => canonicalTime(this.host.now()),
+            this.#runDeployed
+        )
         if (lastRun === undefined) {
             this.#drop('lastRun')
         } else {
@@ -3520,9 +3556,12 @@ export class PublicationCenter {
         this.#log(kind.takedown ? 'Deploy started, after a takedown' : 'Deploy started')
         this.#drop('stopNote', 'deployProgress')
         // A deploy with no publication is a run of its own: the report of the run before goes (issue 265).
+        this.#runDeployed = true
         if (kind.push === 'skipped') {
             this.#drop('report')
             this.#markRun('older')
+        } else {
+            this.#markRun('deployed')
         }
         this.#set({ deployment: { running: true } })
         this.#stopRequested = false
@@ -3540,10 +3579,7 @@ export class PublicationCenter {
                 deployment = { report: reportOfStartError(messageOf(error), kind), output: '' }
             }
             const asked = this.#stopRequested
-            await this.#deployEnded(deployment, asked, holds)
-            if (kind.push === 'skipped' && this.#state.deployment?.running === false) {
-                this.#markRun('new')
-            }
+            await this.#deployEnded(deployment, asked, holds, kind.push === 'skipped')
             return deployment
         })()
         this.#deploying = running
@@ -3819,7 +3855,12 @@ export class PublicationCenter {
      * attention of a failure, and the log. `holds` counts the pushes of this
      * load that the deploy built: the rows of a later push stay saved.
      */
-    async #deployEnded(deployment: Deployment, asked: boolean, holds: number): Promise<void> {
+    async #deployEnded(
+        deployment: Deployment,
+        asked: boolean,
+        holds: number,
+        deployOnly = false
+    ): Promise<void> {
         const { report, output } = deployment
         this.#stopRequested = false
         this.#pollCancel?.()
@@ -3832,6 +3873,10 @@ export class PublicationCenter {
             this.#log('A newer version was pushed during this deploy, so a new deploy follows')
             await this.refreshTakedowns()
             return
+        }
+        // A deploy with no publication is a run of its own: its group and its line come with its result.
+        if (deployOnly) {
+            this.#markRun('new')
         }
         this.#set({ deployment: { running: false, report, output } })
         const rows = this.#state.publication?.rows
@@ -3905,6 +3950,7 @@ export class PublicationCenter {
         const background = this.#quiet && activity === 'checking'
         // The report before stays in the Log tab, marked as the run before (issue 265).
         if (pushes) {
+            this.#runDeployed = false
             this.#markRun('older')
         }
         if (activity !== 'answering' && activity !== 'refreshing the lists' && !background) {
@@ -4767,13 +4813,14 @@ export class PublicationCenter {
     }
 
     #startCheck(full: boolean, automatic = false): Promise<RunResult> {
-        // The line of the last run goes at the next check that the author asks for (issue 265).
-        if (!this.#quiet && !automatic) {
-            this.#markRun('read')
-        }
-        const started = this.#run('checking', full ? 'Full check' : 'Check', () =>
-            this.#check(false, full)
-        )
+        const started = this.#run('checking', full ? 'Full check' : 'Check', () => {
+            // The line of the last run goes when a check that the author asks for really starts
+            // (issue 265): a check that is refused because the center is busy keeps it.
+            if (!this.#quiet && !automatic) {
+                this.#markRun('read')
+            }
+            return this.#check(false, full)
+        })
         this.#checking = started
         // A refused check never reaches the end of `#run`.
         void started.finally(() => {

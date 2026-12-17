@@ -3083,14 +3083,18 @@ export class PublicationCenterView extends ItemView {
     #renderPanels(): void {
         const { report, deployment, lastRun } = this.host.center.state
         // The line changes only when what it shows changes (issue 196).
-        const shown = [report, deployment, lastRun?.line]
+        const shown = [report, deployment, lastRun]
         const before = this.#panelsOf
         if (before !== undefined && shown.every((one, index) => one === before[index])) {
             return
         }
         this.#panelsOf = shown
         this.#panels.empty()
-        const text = lastRun?.line === true ? runLineText({ report, deployment }) : undefined
+        // Hidden while the group is the run before: a new run goes, or it ended with no report.
+        const text =
+            lastRun?.line === true && !lastRun.older
+                ? runLineText({ report, deployment: lastRun.deploys ? deployment : undefined })
+                : undefined
         if (text === undefined) {
             return
         }
@@ -3380,7 +3384,9 @@ export class PublicationCenterView extends ItemView {
         }
         if (report !== undefined) {
             this.#renderReport(group, report, `${RUN_WORDS.titles[report.kind]}${when}`)
-            this.#renderDeployment(group)
+            if (lastRun?.deploys !== false) {
+                this.#renderDeployment(group)
+            }
         } else {
             this.#renderDeployment(group, `${RUN_WORDS.titles.deploy}${when}`, true)
         }

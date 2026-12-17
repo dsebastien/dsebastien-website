@@ -44,7 +44,7 @@ import {
     deployText,
     exclusionTitle,
     folderMenuTitle,
-    problemsText,
+    noticeOf,
     PublicationCenter,
     REPORT_LINK
 } from './center.ts'
@@ -1204,20 +1204,14 @@ export class VaultPublishPlugin extends Plugin {
      * the Log tab. A run with no report, and an error, get the text alone.
      */
     #notifyWithReport(text: string, link: boolean): void {
-        if (!link || this.center.state.lastRun?.line !== true) {
+        const notice = link ? noticeOf(this.center.state, text) : { text, link: false }
+        if (!notice.link) {
             notify(text)
             return
         }
-        // The notes that were not put online are in the notice too, as in the line (issue 265).
-        const problems = problemsText(this.center.state.report)
-        const fragment = noticeWithLink(
-            document,
-            problems === undefined ? text : `${text} ${problems}`,
-            REPORT_LINK,
-            () => {
-                void this.#openView(undefined, false, true)
-            }
-        )
+        const fragment = noticeWithLink(document, notice.text, REPORT_LINK, () => {
+            void this.#openView(undefined, false, true)
+        })
         new Notice(fragment)
     }
 

@@ -804,6 +804,51 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         expect(fake.runs.at(-1)?.push).toBe('ok')
     }, 60_000)
 
+    test('a publication on a device that deploys nothing shows no deploy of an earlier run (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        await quietCheckDone(center)
+        expect(center.state.lastRun?.deploys).toBe(true)
+        // The device now deploys nothing: the deploy that stays in the state is the one before.
+        delete (center as unknown as { host: { deploy?: unknown } }).host.deploy
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+
+        await center.publish()
+
+        expect(center.state.deployment?.running).toBe(false)
+        expect(center.state.lastRun?.deploys).toBe(false)
+        expect(runLineText({ report: center.state.report })).toBe('Published 1 note.')
+    }, 60_000)
+
+    test('a check that is refused because the center is busy keeps the line (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+        let refused: Promise<{ refused: boolean; line: boolean | undefined }> | undefined
+        let asked = false
+        center.subscribe(() => {
+            if (center.state.activity === 'publishing' && !asked) {
+                asked = true
+                refused = center.check().then((result) => ({
+                    refused: 'refused' in result,
+                    line: center.state.lastRun?.line
+                }))
+            }
+        })
+
+        await center.publish()
+
+        expect(await refused).toEqual({ refused: true, line: true })
+    }, 60_000)
+
     test('the check that opens the center keeps the line; the check of the author takes it (issue 265)', async () => {
         await using stores = await makeMemoryStores()
         const fake = fakeDeploy(live)
