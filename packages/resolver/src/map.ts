@@ -52,6 +52,7 @@ const isRedirectMap = (value: unknown): boolean =>
 const isSiteFile = (value: unknown): value is SiteFile =>
     isRecord(value) &&
     isText(value['file']) &&
+    (value['contentClass'] === undefined || value['contentClass'] === 'third-party') &&
     (value['type'] === 'markdown' ||
         value['type'] === 'text' ||
         value['type'] === 'icon' ||
@@ -83,8 +84,7 @@ export function resolverMapFrom(value: unknown): ResolverMap {
         !(value['former'] === undefined || isFormerMap(value['former'])) ||
         !(value['redirects'] === undefined || isRedirectMap(value['redirects'])) ||
         !everyValue(value['forms'] ?? {}, isText) ||
-        !(value['folderLists'] === undefined || isSet(value['folderLists'])) ||
-        !(value['thirdParty'] === undefined || isSet(value['thirdParty']))
+        !(value['folderLists'] === undefined || isSet(value['folderLists']))
     ) {
         throw new Error(`${RESOLVER_MAP_FILE} is not a resolver map`)
     }

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
+import { pageFileOf, resolve, SITE_ORIGIN, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
 import { LLMS_FOLDER, llmsLinksOf, LLMS_PATH } from './llms.ts'
 import { readPageSignals, signalFindings, type PageSignals } from './search-signals.ts'
@@ -275,7 +275,7 @@ export function siteChecks(): AstroIntegration {
                 ) as ResolverMap
                 const pages = new Map<string, BuiltPage>()
                 const signals = new Map<string, PageSignals>()
-                for (const file of new Set(Object.values(map.pages))) {
+                for (const file of new Set(Object.values(map.pages).map(pageFileOf))) {
                     const html = await readFile(join(output, file), 'utf8')
                     pages.set(file, readBuiltPage(html))
                     signals.set(file, readPageSignals(html))
@@ -323,8 +323,11 @@ export function siteChecks(): AstroIntegration {
                         (file) => file.startsWith('-/note/') || file.startsWith('-/canvas/')
                     )
                 )
-                const found = siteFindings(pages, map.pages['/'] ?? 'index.html', notes, (link) =>
-                    fileOfLink(link, map)
+                const found = siteFindings(
+                    pages,
+                    pageFileOf(map.pages['/'] ?? 'index.html'),
+                    notes,
+                    (link) => fileOfLink(link, map)
                 )
                 const findings: Findings = {
                     stops: [

@@ -1,11 +1,13 @@
 import {
     foldedForm,
     goneKey,
+    pageValueOf,
     type FormerMap,
     type GoneMap,
     type ResolverMap,
     type SiteFile
 } from './resolver.ts'
+import type { ContentClass } from './security.ts'
 import {
     canonicalPath,
     canvasFilePath,
@@ -38,8 +40,8 @@ export interface SiteNote {
     readonly aliases: readonly string[]
     /** The vault paths that the note had before it moved (decision R66), with the time of each move (R82). */
     readonly formerPaths?: readonly FormerPath[]
-    /** True for a note of the content of other people (R179): its pages say `ai-train=no`. */
-    readonly thirdParty?: true
+    /** `third-party` for a note of the content of other people (R179): its pages say `ai-train=no`. */
+    readonly contentClass?: ContentClass
 }
 
 /** The vault paths of the former paths of a note. */
@@ -358,8 +360,15 @@ export function resolverMapOf(
     }
     for (const note of ordered) {
         const path = canonicalPath(note.path)
-        pages[path] = files.page(note.path)
-        siteFiles[markdownPath(note.path)] = { file: files.markdown(note.path), type: 'markdown' }
+        // The class of a note of the content of other people (R179) is a mark
+        // on the value of its page and a key of its Markdown entry.
+        const contentClass = note.contentClass ?? 'own'
+        pages[path] = pageValueOf(files.page(note.path), contentClass)
+        siteFiles[markdownPath(note.path)] = {
+            file: files.markdown(note.path),
+            type: 'markdown',
+            ...(contentClass === 'third-party' ? { contentClass } : {})
+        }
         fold(note.path.slice(0, -'.md'.length), path)
     }
     // A note keeps its address: a canvas with the address of a note has no
@@ -392,15 +401,6 @@ export function resolverMapOf(
         siteFiles[path] = file
     }
     const folderLists: Record<string, true> = {}
-    // The notes of the content of other people (R179): the key of the page
-    // and the key of its Markdown file.
-    const thirdParty: Record<string, true> = {}
-    for (const note of ordered) {
-        if (note.thirdParty === true) {
-            thirdParty[canonicalPath(note.path)] = true
-            thirdParty[markdownPath(note.path)] = true
-        }
-    }
     // A note and a folder with the same text: the note wins (URL-16).
     for (const folder of foldersOf(ordered)) {
         const target =
@@ -442,8 +442,7 @@ export function resolverMapOf(
         gone: goneMapOf(removed, files.gone),
         former: formerMapOf([...ordered, ...boards], removed, folded),
         ...(Object.keys(forms).length === 0 ? {} : { forms }),
-        ...(Object.keys(folderLists).length === 0 ? {} : { folderLists }),
-        ...(Object.keys(thirdParty).length === 0 ? {} : { thirdParty })
+        ...(Object.keys(folderLists).length === 0 ? {} : { folderLists })
     }
 }
 

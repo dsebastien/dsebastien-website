@@ -149,9 +149,7 @@ function siteNotesOf(
         aliases: note.aliases,
         formerPaths: note.formerPaths,
         // The content of other people says `ai-train=no` (R179).
-        ...(contentClassOf(note.noteType?.name, thirdPartyNoteTypes) === 'third-party'
-            ? { thirdParty: true as const }
-            : {})
+        contentClass: contentClassOf(note.noteType?.name, thirdPartyNoteTypes)
     }))
 }
 

@@ -13,9 +13,8 @@ import {
     type SiteFile
 } from './resolver.ts'
 import {
-    CONTENT_SIGNAL_HEADER,
-    CONTENT_SIGNAL_OWN,
-    CONTENT_SIGNAL_THIRD_PARTY,
+    contentSignal,
+    type ContentClass,
     FILE_POLICY,
     FRAME_ONLY_POLICY,
     reportedPageHeaders,
@@ -220,20 +219,8 @@ export interface MarkdownForm {
     readonly vary?: string
     /** Other values of the `Link` header, after the canonical link (issue 216). */
     readonly links?: string
-    /** True for a note of the content of other people: its signal says `ai-train=no` (R179). */
-    readonly thirdParty?: true
-}
-
-/**
- * The Content Signals of a page and of its Markdown form (AI-03, R179): the
- * text of the author, or the content of other people. Both forms of a note
- * say the same.
- */
-function pageSignal(thirdParty: true | undefined): Record<string, string> {
-    return {
-        [CONTENT_SIGNAL_HEADER]:
-            thirdParty === true ? CONTENT_SIGNAL_THIRD_PARTY : CONTENT_SIGNAL_OWN
-    }
+    /** The class of the note, for its Content Signals (R179). No key: own text. */
+    readonly contentClass?: ContentClass | undefined
 }
 
 /**
@@ -285,7 +272,7 @@ async function markdownFormResponse(
             ...(form.links === undefined ? [] : [form.links])
         ].join(', '),
         'content-security-policy': FILE_POLICY,
-        ...pageSignal(form.thirdParty)
+        ...contentSignal(form.contentClass ?? 'own')
     }
     if (form.disposition.kind === 'attachment') {
         headers['content-disposition'] = contentDisposition(form.disposition.name)
@@ -323,7 +310,9 @@ async function canvasFileResponse(
         'link': `<${new URL(page, SITE_ORIGIN).href}>; rel="canonical"`,
         'content-security-policy': FILE_POLICY,
         'content-disposition': contentDisposition(name),
-        'cache-control': 'no-store'
+        'cache-control': 'no-store',
+        // The file of a canvas is the text of the author.
+        ...contentSignal('own')
     })
 }
 
@@ -419,8 +408,9 @@ async function attachmentResponse(
         'content-type': type,
         'x-content-type-options': 'nosniff',
         // The build cannot tell the images of the author from the images of
-        // other people (R179): every attached file keeps AI training.
-        [CONTENT_SIGNAL_HEADER]: CONTENT_SIGNAL_THIRD_PARTY
+        // other people (R179): every attached file says that AI training is
+        // not allowed.
+        ...contentSignal('third-party')
     }
     // An SVG or any other file opened alone runs no script. The viewer of a
     // browser refuses a PDF in a sandbox, and it runs the PDF apart anyway.
@@ -813,7 +803,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                               name === undefined
                                   ? { kind: 'inline' }
                                   : { kind: 'attachment', name },
-                          ...(resolution.thirdParty === true ? { thirdParty: true } : {})
+                          contentClass: resolution.contentClass
                       })
             }
             case 'page': {
@@ -826,7 +816,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                 if (form === undefined) {
                     // A generated page with one form, whatever the header
                     // asks: no `Vary`.
-                    return await fileOf(resolution.file, HTML, 200, pageSignal(undefined))
+                    return await fileOf(resolution.file, HTML, 200, contentSignal('own'))
                 }
                 // Markdown on request (URL-11): only a request that asks for
                 // Markdown looks for the Markdown form, so a page reads one
@@ -841,7 +831,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                     return await fileOf(resolution.file, HTML, 200, {
                         ...NOTE_VARY,
                         link: link.join(', '),
-                        ...pageSignal(resolution.thirdParty)
+                        ...contentSignal(resolution.contentClass ?? 'own')
                     })
                 }
                 const file = await release.file(markdown.file)
@@ -852,7 +842,7 @@ export function siteHandler(release: Release): (request: Request) => Promise<Res
                           disposition: { kind: 'inline' },
                           vary: NOTE_VARY.vary,
                           ...(home === undefined ? {} : { links: home }),
-                          ...(resolution.thirdParty === true ? { thirdParty: true } : {})
+                          contentClass: resolution.contentClass
                       })
             }
         }

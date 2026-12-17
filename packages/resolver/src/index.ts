@@ -50,6 +50,8 @@ export {
 export {
     foldedForm,
     goneKey,
+    pageFileOf,
+    pageValueOf,
     readingsOf,
     resolve,
     type GoneMap,
@@ -125,9 +127,8 @@ export {
     TYPES_PATH
 } from './url.ts'
 export {
-    CONTENT_SIGNAL_HEADER,
-    CONTENT_SIGNAL_OWN,
-    CONTENT_SIGNAL_THIRD_PARTY,
+    contentSignal,
+    type ContentClass,
     CSP_REPORT_PATH,
     FILE_POLICY,
     FRAME_ONLY_POLICY,

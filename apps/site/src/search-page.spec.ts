@@ -75,6 +75,10 @@ let exitCode = -1
 /** The error output of the build. */
 let buildErrors = ''
 let map: ResolverMap | undefined
+/** The map of a second build, after a change of configuration.json alone (R179). */
+let classedMap: ResolverMap | undefined
+let classedDir: string | undefined
+let classedExit = -1
 /** The vault paths of the published notes. */
 const published = new Set<string>()
 /** The notes of the publication whose original is not verified. */
@@ -211,12 +215,40 @@ beforeAll(async () => {
     exitCode = await child.exited
     if (exitCode !== 0) return
     map = JSON.parse(await readFile(join(outDir, '-', 'resolver-map.json'), 'utf8')) as ResolverMap
-}, 300_000)
+    // R179: the author ticks the note types of other people, and nothing else
+    // changes in the content store: a new build reads the new list.
+    const types = (await Bun.file(FIXTURE_NOTE_TYPES).json()) as { noteTypes: { name: string }[] }
+    const first = JSON.parse(
+        await readFile(join(contentStore, 'configuration.json'), 'utf8')
+    ) as Record<string, unknown>
+    await writeFile(
+        join(contentStore, 'configuration.json'),
+        JSON.stringify({
+            ...first,
+            thirdPartyNoteTypes: types.noteTypes.map((type) => type.name)
+        })
+    )
+    classedDir = await mkdtemp(join(cache, 'search-spec-classed-'))
+    const second = startSiteBuild(classedDir, {
+        env: { CONTENT_STORE: contentStore },
+        stdout: 'ignore',
+        stderr: 'ignore'
+    })
+    classedExit = await second.exited
+    if (classedExit === 0) {
+        classedMap = JSON.parse(
+            await readFile(join(classedDir, '-', 'resolver-map.json'), 'utf8')
+        ) as ResolverMap
+    }
+}, 600_000)
 
 afterAll(async () => {
     // Remove only the folders that this test made.
     if (outDir !== undefined) {
         await rm(outDir, { recursive: true, force: true })
+    }
+    if (classedDir !== undefined) {
+        await rm(classedDir, { recursive: true, force: true })
     }
     await stores?.remove()
 })
@@ -226,6 +258,32 @@ describe('build of the fixture vault with the search', () => {
         expect(exitCode).toBe(0)
         expect(published.has(NOT_SELECTED)).toBe(false)
         for (const path of GUARDED) expect(published.has(path)).toBe(false)
+    })
+})
+
+// R179, issue 273: "live at the next deploy". A deploy builds the site from the
+// content store as it is then, with no skip when no note changed: a build after
+// a change of configuration.json alone reads the new list.
+describe('a build after a change of configuration.json alone (R179)', () => {
+    test('picks up the third-party note types: only the class of the pages changes', () => {
+        expect(classedExit).toBe(0)
+        const before = map?.pages ?? {}
+        const after = classedMap?.pages ?? {}
+        expect(Object.values(before).some((file) => file.startsWith('./'))).toBe(false)
+        const marked = Object.entries(after).filter(([, file]) => file.startsWith('./'))
+        expect(marked.length).toBeGreaterThan(0)
+        // Every page keeps its file: the mark is the only change.
+        expect(Object.keys(after)).toEqual(Object.keys(before))
+        for (const [path, file] of Object.entries(after)) {
+            expect(file.startsWith('./') ? file.slice(2) : file, path).toBe(before[path] ?? '')
+        }
+        const entries = Object.values(classedMap?.files ?? {}).filter(
+            (file) => file.contentClass === 'third-party'
+        )
+        expect(entries).toHaveLength(marked.length)
+        expect(
+            Object.values(map?.files ?? {}).some((file) => file.contentClass !== undefined)
+        ).toBe(false)
     })
 })
 

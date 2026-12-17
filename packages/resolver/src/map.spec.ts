@@ -59,6 +59,27 @@ describe('the reader of a resolver map', () => {
         ).toThrow()
     })
 
+    // R179: the class of a third-party note, which an older reader ignores.
+    test('takes the class of a third-party note, on its page and on its Markdown entry only', () => {
+        const value = {
+            pages: { '/Ode': './page/Ode.html' },
+            files: {
+                '/-/md/Ode.md': {
+                    file: '-/md/Ode.md',
+                    type: 'markdown',
+                    contentClass: 'third-party'
+                }
+            }
+        }
+        expect(resolverMapFrom(value)).toEqual(value as never)
+        expect(() =>
+            resolverMapFrom({
+                pages: {},
+                files: { '/-/md/Ode.md': { file: 'x.md', type: 'markdown', contentClass: 'own' } }
+            })
+        ).toThrow()
+    })
+
     test('takes a map with its pages only', () => {
         expect(resolverMapFrom({ pages: {} })).toEqual({ pages: {} })
     })
@@ -86,7 +107,6 @@ describe('the reader of a resolver map', () => {
         ['gone', { longest: 3, paths: { a: 'yes' }, folded: {}, names: {}, aliases: {} }],
         ['forms', { '/': 1 }],
         ['folderLists', { '/Garden': 'yes' }],
-        ['thirdParty', { '/Verses/Ode': 'yes' }],
         ['former', { folded: {}, names: {} }],
         ['former', { folded: { a: '/A' }, names: {}, markdown: {} }],
         ['redirects', { longest: 1, folded: {} }],

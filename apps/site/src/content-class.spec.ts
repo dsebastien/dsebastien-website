@@ -73,24 +73,44 @@ describe('the content class in the resolver map', () => {
         TYPES
     )
 
-    test('marks the pages of the listed notes and their Markdown files only', () => {
-        expect(Object.keys(map.thirdParty ?? {}).sort()).toEqual(['/-/md/Ode.md', '/Ode'])
-        expect(resolve('/Ode', map)).toMatchObject({ kind: 'page', thirdParty: true })
-        expect(resolve('/-/md/Ode.md', map)).toMatchObject({ kind: 'file', thirdParty: true })
+    test('marks the page and the Markdown entry of the listed notes only', () => {
+        expect(map).not.toHaveProperty('thirdParty')
+        expect(resolve('/Ode', map)).toMatchObject({ kind: 'page', contentClass: 'third-party' })
+        expect(resolve('/-/md/Ode.md', map)).toMatchObject({
+            kind: 'file',
+            contentClass: 'third-party'
+        })
     })
 
     test('leaves a note of another type, a note with no type, a canvas and a generated page', () => {
         for (const path of ['/Essay', '/Loose', '/Board.canvas', '/-/search', '/-/stats', '/']) {
             expect(resolve(path, map)).toMatchObject({ kind: 'page' })
-            expect(resolve(path, map)).not.toHaveProperty('thirdParty')
+            expect(resolve(path, map)).not.toHaveProperty('contentClass')
         }
         for (const path of ['/-/md/Essay.md', '/-/md/Loose.md', '/-/md/Board.canvas.md']) {
-            expect(resolve(path, map)).not.toHaveProperty('thirdParty')
+            expect(resolve(path, map)).not.toHaveProperty('contentClass')
         }
     })
 
-    test('has no mark without a list, so the map does not grow', () => {
+    test('adds a few bytes for each listed note: 2 on its page and 18 on its Markdown entry', () => {
+        const none = resolverMapFor([note('Ode.md', 'verses')])
+        const some = resolverMapFor(
+            [note('Ode.md', 'verses')],
+            [],
+            [],
+            [],
+            [],
+            undefined,
+            false,
+            TYPES
+        )
+        expect(JSON.stringify(some).length - JSON.stringify(none).length).toBe(
+            './'.length + ',"contentClass":"third-party"'.length
+        )
+    })
+
+    test('has no mark without a list', () => {
         const plain = resolverMapFor([note('Ode.md', 'verses')])
-        expect(plain.thirdParty).toBeUndefined()
+        expect(resolve('/Ode', plain)).not.toHaveProperty('contentClass')
     })
 })

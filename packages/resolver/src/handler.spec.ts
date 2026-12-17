@@ -1474,9 +1474,13 @@ describe('the Content Signals', () => {
     const signals = resolverMapOf(
         [
             { path: 'Mine.md', aliases: [] },
-            { path: 'Verses/Ode.md', aliases: [], thirdParty: true }
+            { path: 'Verses/Ode.md', aliases: [], contentClass: 'third-party' }
         ],
-        { ...FILES, homeMarkdown: '-/home.md' },
+        {
+            ...FILES,
+            homeMarkdown: '-/home.md',
+            canvasFile: (path) => `-/canvas-file/${path}`
+        },
         { [PHOTO]: KEY, [`/-/attachments/${KEY}/plan.pdf`]: KEY },
         { '/-/search': 'search.html' },
         [{ path: 'Gone/Old.md', aliases: [] }],
@@ -1486,14 +1490,45 @@ describe('the Content Signals', () => {
         get(path, headers, { map: signals })
     const signalOf = (response: Response): string | null => response.headers.get('content-signal')
 
-    test('are in the map as the key of the page and the key of its Markdown file only', () => {
-        expect(signals.thirdParty).toEqual({ '/Verses/Ode': true, '/-/md/Verses/Ode.md': true })
-        expect(resolve('/Verses/Ode', signals)).toMatchObject({ kind: 'page', thirdParty: true })
+    test('are a mark on the page and on the Markdown entry of a third-party note, and nowhere else', () => {
+        // No new record, so no new key of the map head and no growth of its parts.
+        expect(signals).not.toHaveProperty('thirdParty')
+        expect(signals.pages['/Verses/Ode']).toBe('./page/Verses/Ode.md.html')
+        expect(signals.pages['/Mine']).toBe('page/Mine.md.html')
+        expect(signals.files?.['/-/md/Verses/Ode.md']).toEqual({
+            file: '-/md/Verses/Ode.md',
+            type: 'markdown',
+            contentClass: 'third-party'
+        })
+        expect(signals.files?.['/-/md/Mine.md']).toEqual({ file: '-/md/Mine.md', type: 'markdown' })
+        expect(resolve('/Verses/Ode', signals)).toEqual({
+            kind: 'page',
+            file: 'page/Verses/Ode.md.html',
+            note: true,
+            contentClass: 'third-party'
+        })
         expect(resolve('/Mine', signals)).toEqual({
             kind: 'page',
             file: 'page/Mine.md.html',
             note: true
         })
+    })
+
+    test('say own text for a release whose map has no mark (a release of an older build)', async () => {
+        const plain = resolverMapOf([{ path: 'Verses/Ode.md', aliases: [] }], FILES)
+        expect(plain.pages['/Verses/Ode']).toBe('page/Verses/Ode.md.html')
+        const response = await get('/Verses/Ode', {}, { map: plain })
+        expect(signalOf(response)).toBe(OWN)
+        expect(await response.text()).toBe('file page/Verses/Ode.md.html')
+    })
+
+    test('give the reader of an older Worker a map it serves: the mark is a part of the path that a URL drops', () => {
+        const old = (name: string): string =>
+            `/${name.split('/').map(encodeURIComponent).join('/')}`
+        const marked = signals.pages['/Verses/Ode'] ?? ''
+        expect(new URL(old(marked), 'https://static.invalid').pathname).toBe(
+            new URL(old('page/Verses/Ode.md.html'), 'https://static.invalid').pathname
+        )
     })
 
     test('allow training on the page of a note of the author, on both forms', async () => {
@@ -1510,6 +1545,13 @@ describe('the Content Signals', () => {
         // The 304 of a form says it too.
         const tagged = await through('/Verses/Ode', { 'if-none-match': '"1b"' })
         expect(signalOf(tagged)).toBe(THIRD_PARTY)
+    })
+
+    test('allow training on the file of a canvas', async () => {
+        const response = await through('/-/canvas-file/Board.canvas')
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-disposition')).toContain('attachment')
+        expect(signalOf(response)).toBe(OWN)
     })
 
     test('allow training on a generated page, the home page and a canvas', async () => {

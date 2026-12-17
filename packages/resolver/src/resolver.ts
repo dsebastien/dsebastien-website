@@ -1,3 +1,4 @@
+import type { ContentClass } from './security.ts'
 import { sha256Hex } from './sha256.ts'
 import { smallLetters } from './small-letters.ts'
 import { variantAt } from './variants.ts'
@@ -17,6 +18,38 @@ export type SiteFileType = 'markdown' | 'text' | 'icon' | 'xml' | 'worker' | 'ma
 export interface SiteFile {
     readonly file: string
     readonly type: SiteFileType
+    /**
+     * `third-party` for the Markdown file of a note of the content of other
+     * people (R179). No key: own text. A reader that does not know the key
+     * ignores it.
+     */
+    readonly contentClass?: ContentClass
+}
+
+/**
+ * The mark of the page of a note of the content of other people (R179) in the
+ * value of `pages`: a first part `./` before the file name. A host reads the
+ * name as a URL path, which drops a part `.`, so a reader that does not know
+ * the mark serves the same file. Only `pageFileOf()` and `pageClassOf()` read
+ * a value of `pages`.
+ */
+export const THIRD_PARTY_PAGE_MARK = './'
+
+/** The value of `pages` for a file, with the mark of its class. */
+export function pageValueOf(file: string, contentClass: ContentClass): string {
+    return contentClass === 'third-party' ? `${THIRD_PARTY_PAGE_MARK}${file}` : file
+}
+
+/** The file of a value of `pages`, without the mark of its class. */
+export function pageFileOf(value: string): string {
+    return value.startsWith(THIRD_PARTY_PAGE_MARK)
+        ? value.slice(THIRD_PARTY_PAGE_MARK.length)
+        : value
+}
+
+/** The class of the page of a value of `pages`. */
+export function pageClassOf(value: string): ContentClass {
+    return value.startsWith(THIRD_PARTY_PAGE_MARK) ? 'third-party' : 'own'
 }
 
 /** What the build knows about the paths of the site. The build writes it, and the resolver reads it. */
@@ -56,14 +89,6 @@ export interface ResolverMap {
      * of the page, so a page reads one part of a map in parts (R94).
      */
     readonly folderLists?: Readonly<Record<string, true>>
-    /**
-     * The pages of the content of other people (R179, issue 273): the canonical
-     * path of each note of a third-party note type, and its Markdown path. The
-     * key is the key of the page (and of its Markdown file), so a request reads
-     * one part of a map in parts (R94). A path that is not here is the text of
-     * the author.
-     */
-    readonly thirdParty?: Readonly<Record<string, true>>
 }
 
 /**
@@ -194,9 +219,10 @@ export type Resolution =
           note?: true
           folder?: true
           markdown?: string
-          thirdParty?: true
+          /** `third-party` for a note of the content of other people (R179). No key: own text. */
+          contentClass?: ContentClass
       }
-    | { kind: 'file'; file: string; type: SiteFileType; thirdParty?: true }
+    | { kind: 'file'; file: string; type: SiteFileType; contentClass?: ContentClass }
     /** `image`: the file of the image of a variant (issue 87, R92), for a storage that lacks the variant. */
     | {
           kind: 'attachment'
@@ -334,8 +360,9 @@ function toNotes(
  */
 export function resolve(path: string, map: ResolverMap, query = ''): Resolution {
     requestKeys = new Map()
-    const page = own(map.pages, path)
-    if (page !== undefined) {
+    const value = own(map.pages, path)
+    if (value !== undefined) {
+        const page = pageFileOf(value)
         // The home page and the pages under `/-/` are no note.
         if (path === '/' || path.startsWith(PREFIX)) {
             const markdown = own(map.forms, path)
@@ -346,14 +373,14 @@ export function resolve(path: string, map: ResolverMap, query = ''): Resolution 
         if (own(map.folderLists, path) === true) {
             return { kind: 'page', file: page, folder: true }
         }
-        return own(map.thirdParty, path) === true
-            ? { kind: 'page', file: page, note: true, thirdParty: true }
+        return pageClassOf(value) === 'third-party'
+            ? { kind: 'page', file: page, note: true, contentClass: 'third-party' }
             : { kind: 'page', file: page, note: true }
     }
     const file = own(map.files, path)
     if (file !== undefined) {
-        return file.type === 'markdown' && own(map.thirdParty, path) === true
-            ? { kind: 'file', file: file.file, type: file.type, thirdParty: true }
+        return file.type === 'markdown' && file.contentClass === 'third-party'
+            ? { kind: 'file', file: file.file, type: file.type, contentClass: 'third-party' }
             : { kind: 'file', file: file.file, type: file.type }
     }
     const key = own(map.attachments, path)

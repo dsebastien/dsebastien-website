@@ -37,9 +37,21 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
  * attached file allow search and AI input, and keep AI training for the
  * owner of the content.
  */
-export const CONTENT_SIGNAL_HEADER = 'content-signal'
-export const CONTENT_SIGNAL_OWN = 'search=yes, ai-input=yes, ai-train=yes'
-export const CONTENT_SIGNAL_THIRD_PARTY = 'search=yes, ai-input=yes, ai-train=no'
+export type ContentClass = 'own' | 'third-party'
+
+const CONTENT_SIGNALS: Readonly<Record<ContentClass, string>> = {
+    'own': 'search=yes, ai-input=yes, ai-train=yes',
+    'third-party': 'search=yes, ai-input=yes, ai-train=no'
+}
+
+/**
+ * The header of a content class, the one place that decides the value: a
+ * page, its Markdown form, the file of a canvas and an attached file all
+ * take it from here.
+ */
+export function contentSignal(contentClass: ContentClass): Record<string, string> {
+    return { 'content-signal': CONTENT_SIGNALS[contentClass] }
+}
 
 /**
  * The file of the output of the build with the Content Security Policy of its

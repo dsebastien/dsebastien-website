@@ -1,7 +1,7 @@
 import { readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ResolverMap } from '@dsebastien-website/resolver'
+import { pageFileOf, type ResolverMap } from '@dsebastien-website/resolver'
 import type { AstroIntegration } from 'astro'
 import * as pagefind from 'pagefind'
 import { FULL_TEXT_BASE } from './paths.ts'
@@ -27,9 +27,9 @@ const INDEXED_PAGES = ['-/note/', '-/canvas/']
 
 /** The note pages and the pages of the canvases of a resolver map, by canonical path. */
 export function indexedPagesOf(map: ResolverMap): [path: string, file: string][] {
-    return Object.entries(map.pages).filter(([, file]) =>
-        INDEXED_PAGES.some((folder) => file.startsWith(folder))
-    )
+    return Object.entries(map.pages)
+        .map(([path, value]): [string, string] => [path, pageFileOf(value)])
+        .filter(([, file]) => INDEXED_PAGES.some((folder) => file.startsWith(folder)))
 }
 
 /** Writes the full-text index of the note pages and the canvases of a built site into its output. */

@@ -49,7 +49,7 @@ const ODD = '20 Library/100% rain + sun? #1 & more.md'
 const map = resolverMapOf(
     [
         { path: 'Welcome.md', aliases: [] },
-        { path: ODD, aliases: [], thirdParty: true }
+        { path: ODD, aliases: [], contentClass: 'third-party' }
     ],
     FILES,
     { [SONG]: KEY, [COVER]: KEY }
@@ -589,6 +589,18 @@ describe('the Worker', () => {
         expect(await signal('/welcome')).toBeNull()
         expect(await signal('/Nothing/here')).toBeNull()
         expect(await signal('/Nothing/here', { accept: 'text/markdown' })).toBeNull()
+    })
+
+    // R179: the mark of a third-party page is a part of the path that a URL drops.
+    test('reads the file of a third-party page by its plain path, and says ai-train=no for it', async () => {
+        const page = `/-/note/${String(ODD.length)}.html`
+        const site = host({ ...SITE, [page]: '<h1>Rain</h1>' })
+        const response = await site.get('/20+Library/100%25+rain+%2B+sun%3F+%231+%26+more')
+        expect(response.status).toBe(200)
+        expect(await response.text()).toBe('<h1>Rain</h1>')
+        expect(response.headers.get('content-signal')).toBe('search=yes, ai-input=yes, ai-train=no')
+        expect(site.files.asked).toContain(page)
+        expect(site.files.asked.some((path) => path.includes('./'))).toBe(false)
     })
 
     test('gives a file that the pages load, and the "not found" page for one that does not exist', async () => {

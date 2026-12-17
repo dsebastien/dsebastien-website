@@ -8,8 +8,9 @@
 // learns the class from the entry that it reads for the path anyway, with no
 // other subrequest.
 
-/** The two classes of content. */
-export type ContentClass = 'own' | 'third-party'
+import type { ContentClass } from '@dsebastien-website/resolver'
+
+export type { ContentClass }
 
 /**
  * The class of a note, from the canonical name of its note type (`undefined`
