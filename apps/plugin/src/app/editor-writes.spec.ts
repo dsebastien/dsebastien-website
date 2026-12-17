@@ -181,10 +181,95 @@ describe('the time limit of the writes through Obsidian', () => {
         expect(message).toContain('did not save')
     })
 
-    test('a write of Obsidian that does not end within the limit stops the run', async () => {
+    test('a write that Obsidian does not start within the limit stops the run, and writes nothing', async () => {
         const files = new Map([['A.md', { text: 'old\n' }]])
         const editor: EditorVault<Note> = { ...obsidian(files, []), process: never }
         const vault = editorWrites(logicVault(new Map(), []), editor, 30)
+
+        const message = await vault.write('A.md', 'new\n', 'old\n').then(
+            () => 'no error',
+            (error: unknown) => (error instanceof Error ? error.message : String(error))
+        )
+
+        expect(message).toContain('"A.md"')
+        expect(message).toContain('was not written')
+    })
+
+    // The write of Obsidian waits in one queue with the writes of every plugin
+    // (issue 272): a busy queue is not a lost write.
+    test('a change that Obsidian runs after the limit writes nothing, and says so', async () => {
+        const note: Note = { text: 'old\n' }
+        let ran: Promise<string> | undefined
+        const editor: EditorVault<Note> = {
+            ...obsidian(new Map([['A.md', note]]), []),
+            process(file, change) {
+                ran = new Promise((resolve) => {
+                    setTimeout(() => {
+                        file.text = change(file.text)
+                        resolve(file.text)
+                    }, 60)
+                })
+                return ran
+            }
+        }
+        const vault = editorWrites(logicVault(new Map(), []), editor, 30)
+
+        const message = await vault.write('A.md', 'new\n', 'old\n').then(
+            () => 'no error',
+            (error: unknown) => (error instanceof Error ? error.message : String(error))
+        )
+        await ran
+
+        expect(message).toContain('"A.md"')
+        expect(message).toContain('was not written')
+        expect(note.text).toBe('old\n')
+    })
+
+    test('a write that Obsidian started in time and ends after the first limit succeeds', async () => {
+        const note: Note = { text: 'old\n' }
+        const editor: EditorVault<Note> = {
+            ...obsidian(new Map([['A.md', note]]), []),
+            process(file, change) {
+                file.text = change(file.text)
+                return new Promise((resolve) => {
+                    setTimeout(() => {
+                        resolve(file.text)
+                    }, 45)
+                })
+            }
+        }
+        const vault = editorWrites(logicVault(new Map(), []), editor, 30)
+
+        expect(await vault.write('A.md', 'new\n', 'old\n')).toBe(true)
+        expect(note.text).toBe('new\n')
+    })
+
+    test('a write that Obsidian started and that does not end succeeds when the disk has its text', async () => {
+        const note: Note = { text: 'old\n' }
+        const disk = new Map([['A.md', 'old\n']])
+        const editor: EditorVault<Note> = {
+            ...obsidian(new Map([['A.md', note]]), []),
+            process(file, change) {
+                file.text = change(file.text)
+                disk.set('A.md', file.text)
+                return never()
+            }
+        }
+        const vault = editorWrites(logicVault(disk, []), editor, 30)
+
+        expect(await vault.write('A.md', 'new\n', 'old\n')).toBe(true)
+    })
+
+    test('a write that Obsidian started and that does not reach the disk stops the run', async () => {
+        const note: Note = { text: 'old\n' }
+        const editor: EditorVault<Note> = {
+            ...obsidian(new Map([['A.md', note]]), []),
+            process(file, change) {
+                file.text = change(file.text)
+                return never()
+            }
+        }
+        const vault = editorWrites(logicVault(new Map([['A.md', 'old\n']]), []), editor, 30)
 
         const message = await vault.write('A.md', 'new\n', 'old\n').then(
             () => 'no error',

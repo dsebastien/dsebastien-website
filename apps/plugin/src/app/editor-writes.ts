@@ -36,6 +36,21 @@ async function within<T>(step: Promise<T>, limit: number, message: string): Prom
     }
 }
 
+/** Waits at most `limit` milliseconds for the step: `false` when the limit ends first. */
+async function endsWithin(step: Promise<unknown>, limit: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<false>((resolve) => {
+        timer = setTimeout(() => {
+            resolve(false)
+        }, limit)
+    })
+    try {
+        return await Promise.race([step.then(() => true as const), late])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
 /**
  * The vault of the logic, whose writes go through the vault of Obsidian. A
  * note that Obsidian does not know is written through the vault of the logic.
@@ -65,21 +80,48 @@ export function editorWrites<File>(
             )
             // The text of the note in Obsidian, at the moment of the write:
             // a note that changed since the tool read it stays as it is.
-            let wrote = false
-            await within(
-                editor.process(file, (now) => {
-                    if (now !== before) {
-                        return now
+            // Obsidian runs the change in one queue with the writes of every
+            // plugin (issue 272): a change that it runs after the limit
+            // writes nothing, so a stopped write is never written later.
+            const write = { ran: false, stopped: false, wrote: false }
+            const step = editor.process(file, (now) => {
+                write.ran = true
+                if (write.stopped || now !== before) {
+                    return now
+                }
+                write.wrote = true
+                return text
+            })
+            if (!(await endsWithin(step, limit))) {
+                if (!write.ran) {
+                    write.stopped = true
+                    throw new Error(
+                        `Obsidian was busy with other writes for ${seconds} s and did not reach "${path}": the note was not written, so try again`
+                    )
+                }
+                // Obsidian ran the change: its write to the disk is under way.
+                if (!(await endsWithin(step, limit))) {
+                    if (write.wrote && (await textOnDisk(vault, path)) === text) {
+                        return true
                     }
-                    wrote = true
-                    return text
-                }),
-                limit,
-                `the write of "${path}" through Obsidian did not end within ${seconds} s: Obsidian can still write it later, so check the note`
-            )
-            return wrote
+                    throw new Error(
+                        `the write of "${path}" through Obsidian did not end within ${String(Math.round((2 * limit) / 1000))} s: Obsidian can still write it later, so check the note`
+                    )
+                }
+            }
+            await step
+            return write.wrote
         },
         forRun: () => editorWrites(vault.forRun(), editor, limit)
+    }
+}
+
+/** The text of the note on the disk, read beside Obsidian, or `undefined` when it cannot be read. */
+async function textOnDisk(vault: Vault, path: string): Promise<string | undefined> {
+    try {
+        return await vault.read(path)
+    } catch {
+        return undefined
     }
 }
 
