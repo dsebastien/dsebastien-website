@@ -1068,6 +1068,8 @@ fn the_plan_names_the_folders_of_a_change_of_the_configuration() {
         json!({
             "denyListAdded": [FOLDER],
             "denyListRemoved": ["80 Templates"],
+            "namePatternsAdded": [],
+            "namePatternsRemoved": [],
             "noindexAdded": ["30 People"],
             "noindexRemoved": []
         })

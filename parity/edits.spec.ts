@@ -649,6 +649,35 @@ describe('the edits of the name patterns (R175)', () => {
             namePatterns: ['Nothing *', 'reading list', 'Wormer?']
         })
     }, 300_000)
+    test('a note that a pattern guards and that is not valid UTF-8 stops no run, in both', async () => {
+        const outcome = async (
+            toolOf: (vault: string, copy: string) => Tool
+        ): Promise<string[]> => {
+            await using stores = await makeTestStores()
+            const vault = await copyFixtureVault(stores)
+            const copy = await makeContentStoreCopy(stores)
+            const tool = toolOf(vault, copy)
+            await tool.publish([PUBLISHED], '2031-04-01T08:00:00Z')
+            await writeConfiguration(
+                copy,
+                `{"denyList": ["80 Templates"], "namePatterns": ["Broken*"]}`
+            )
+            await mkdir(join(vault, '10 Garden'), { recursive: true })
+            await writeFile(
+                join(vault, '10 Garden', 'Broken note.md'),
+                new Uint8Array([0xff, 0xfe, 0x41])
+            )
+            return [await tool.status(), await tool.plan()]
+        }
+        const [fromTypeScript, fromRust] = await bothSidesAtOnce(
+            () => outcome(typescriptTool),
+            () => outcome(rustTool)
+        )
+        expect(fromRust).toEqual(fromTypeScript)
+        expect((JSON.parse(fromTypeScript[0] ?? '{}') as { new: string[] }).new).not.toContain(
+            '10 Garden/Broken note.md'
+        )
+    }, 300_000)
 })
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
@@ -1117,12 +1146,16 @@ describe.concurrent('parity of the folders of a change of the configuration (R11
         expect(changed?.configurationFolders).toEqual({
             denyListAdded: [],
             denyListRemoved: ['80 Templates'],
+            namePatternsAdded: [],
+            namePatternsRemoved: [],
             noindexAdded: ['20 Library'],
             noindexRemoved: ['40 Writing']
         })
         expect(after?.configurationFolders).toEqual({
             denyListAdded: ['30 People'],
             denyListRemoved: ['80 Templates'],
+            namePatternsAdded: [],
+            namePatternsRemoved: [],
             noindexAdded: ['20 Library'],
             noindexRemoved: []
         })

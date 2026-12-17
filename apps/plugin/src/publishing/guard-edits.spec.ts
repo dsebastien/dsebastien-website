@@ -29,6 +29,7 @@ import {
     unpublish
 } from './tool.ts'
 import type { Run } from './tool.ts'
+import type { ConfigurationFolders } from './seal.ts'
 import type { Setup } from './guard-edits-test-setup.ts'
 import {
     VAULT,
@@ -1033,6 +1034,8 @@ describe('the plan names the folders of a change of the configuration (R117)', (
         const changed = {
             denyListAdded: ['Private'],
             denyListRemoved: [],
+            namePatternsAdded: [],
+            namePatternsRemoved: [],
             noindexAdded: ['Mixed'],
             noindexRemoved: ['Notes']
         }
@@ -1782,7 +1785,7 @@ describe('the name patterns (R175)', () => {
         const { device } = await setUp(stores, WITH_PATTERN)
         expect(
             await rejectionOf(edit(device, { action: 'ignore', path: 'Notes/Draft.md' }, AGENT))
-        ).toContain('a name pattern matches')
+        ).toContain('a name pattern matches, which guards it already')
     }, 60_000)
 
     test('a plan cannot include a note that a pattern matches', async () => {
@@ -1790,5 +1793,36 @@ describe('the name patterns (R175)', () => {
         const { device } = await setUp(stores, WITH_PATTERN)
         const message = await rejectionOf(plan(device, { include: ['Notes/Draft.md'] }))
         expect(message).toContain('has a name that a name pattern of the configuration matches')
+    }, 60_000)
+    test('a note that a pattern guards and that is not valid UTF-8 stops no run, as a file of the deny list', async () => {
+        await using stores = await makeMemoryStores()
+        const { vault, device } = await setUp(stores, WITH_PATTERN)
+        await writeFile(join(vault, 'Notes/Draft bad.md'), new Uint8Array([0xff, 0xfe, 0x41]))
+        await writeFile(join(vault, 'Locked/bad.md'), new Uint8Array([0xff, 0xfe, 0x41]))
+        expect((await status(device)).new).not.toContain('Notes/Draft bad.md')
+        // A note that no guard covers still stops the run: it is never taken for unguarded.
+        await writeFile(join(vault, 'Notes/Other bad.md'), new Uint8Array([0xff, 0xfe, 0x41]))
+        expect(await rejectionOf(status(device))).toContain('"Notes/Other bad.md" cannot be read')
+    }, 60_000)
+    test('a pattern that the author removes by hand shows in the change of the configuration, never as none', async () => {
+        await using stores = await makeMemoryStores()
+        const { copy, device } = await setUp(stores, PATTERNS('Draft', 'Keep*'))
+        await publishNotes(device, ['Notes/Public.md'], '2031-06-01T08:00:00Z')
+        await pushFiles(copy, { 'configuration.json': PATTERNS('Keep*', 'Zed') })
+
+        const planned = (await plan(device, { include: [] })) as unknown as {
+            configurationChanged: boolean
+            configurationFolders: ConfigurationFolders
+        }
+
+        expect(planned.configurationChanged).toBe(true)
+        expect(planned.configurationFolders).toEqual({
+            denyListAdded: [],
+            denyListRemoved: [],
+            namePatternsAdded: ['Zed'],
+            namePatternsRemoved: ['Draft'],
+            noindexAdded: [],
+            noindexRemoved: []
+        })
     }, 60_000)
 })

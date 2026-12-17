@@ -4938,7 +4938,7 @@ async function checkNoteEdit(
     if (guard !== undefined) {
         throw new Error(
             guard === 'name-pattern'
-                ? `"${path}" has a name that a name pattern matches: the tool never reads or writes that file`
+                ? `"${path}" has a name that a name pattern matches, which guards it already: it needs no property`
                 : `"${path}" is in a folder of the deny list: the tool never reads or writes a file there`
         )
     }

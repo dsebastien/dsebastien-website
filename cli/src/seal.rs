@@ -391,6 +391,10 @@ pub struct StoreDifference {
     /// indexed) and the ones that came in.
     pub noindex_removed: Vec<String>,
     pub noindex_added: Vec<String>,
+    /// The name patterns that left the list (the guards are looser) and the
+    /// ones that came in (R175).
+    pub name_patterns_removed: Vec<String>,
+    pub name_patterns_added: Vec<String>,
     pub files: Vec<FileChange>,
 }
 
@@ -552,17 +556,21 @@ fn entry_facts(file: Option<&TreeFile>, text: Option<&str>) -> (String, String) 
     ("?".to_owned(), String::new())
 }
 
-/// The two lists of a configuration (the deny list and the noindex folders),
-/// or `None` when it cannot be read.
+/// The three lists of a configuration (the deny list, the noindex folders and
+/// the name patterns), or `None` when it cannot be read.
 fn configuration_of(
     file: Option<&TreeFile>,
     text: Option<&str>,
-) -> Option<(Vec<String>, Vec<String>)> {
+) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
     if file.is_none() {
-        return Some((Vec::new(), Vec::new()));
+        return Some((Vec::new(), Vec::new(), Vec::new()));
     }
     let configuration = parse_configuration(Some(text?)).ok()?;
-    Some((configuration.deny_list, configuration.noindex_folders))
+    Some((
+        configuration.deny_list,
+        configuration.noindex_folders,
+        configuration.name_patterns,
+    ))
 }
 
 /// True for a file of the manifest folder in any letter case: a checkout on
@@ -669,6 +677,8 @@ pub fn difference_of(
         deny_list_added: Vec::new(),
         noindex_removed: Vec::new(),
         noindex_added: Vec::new(),
+        name_patterns_removed: Vec::new(),
+        name_patterns_added: Vec::new(),
         files: Vec::new(),
     };
     for Change {
@@ -699,6 +709,8 @@ pub fn difference_of(
                 difference.deny_list_added = missing_from(&now.0, &old.0);
                 difference.noindex_removed = missing_from(&old.1, &now.1);
                 difference.noindex_added = missing_from(&now.1, &old.1);
+                difference.name_patterns_removed = missing_from(&old.2, &now.2);
+                difference.name_patterns_added = missing_from(&now.2, &old.2);
             } else {
                 change = format!("{change}, cannot be read");
             }
@@ -798,29 +810,36 @@ pub fn difference_text(difference: &StoreDifference) -> String {
             with_more(&shown, others.len().saturating_sub(NAMED_IN_TEXT))
         ));
     }
-    if !difference.deny_list_removed.is_empty() {
-        parts.push(format!(
-            "folders that left the deny list, so the guards are looser: {}",
-            folders_text(&difference.deny_list_removed)
-        ));
-    }
-    if !difference.deny_list_added.is_empty() {
-        parts.push(format!(
-            "folders added to the deny list: {}",
-            folders_text(&difference.deny_list_added)
-        ));
-    }
-    if !difference.noindex_removed.is_empty() {
-        parts.push(format!(
-            "folders that left the noindex folders, so their notes can be indexed: {}",
-            folders_text(&difference.noindex_removed)
-        ));
-    }
-    if !difference.noindex_added.is_empty() {
-        parts.push(format!(
-            "folders added to the noindex folders: {}",
-            folders_text(&difference.noindex_added)
-        ));
+    // The folders and the patterns that left or joined a list of the guards.
+    for (list, what) in [
+        (
+            &difference.deny_list_removed,
+            "folders that left the deny list, so the guards are looser",
+        ),
+        (
+            &difference.deny_list_added,
+            "folders added to the deny list",
+        ),
+        (
+            &difference.name_patterns_removed,
+            "name patterns that left the list, so the guards are looser",
+        ),
+        (
+            &difference.name_patterns_added,
+            "name patterns added to the list",
+        ),
+        (
+            &difference.noindex_removed,
+            "folders that left the noindex folders, so their notes can be indexed",
+        ),
+        (
+            &difference.noindex_added,
+            "folders added to the noindex folders",
+        ),
+    ] {
+        if !list.is_empty() {
+            parts.push(format!("{what}: {}", folders_text(list)));
+        }
     }
     let notes_prefix = format!("{NOTES_FOLDER}/");
     let (notes, others): (Vec<&FileChange>, Vec<&FileChange>) = difference
@@ -863,6 +882,8 @@ pub fn folders_between(old: &Configuration, now: &Configuration) -> serde_json::
     serde_json::json!({
         "denyListAdded": missing_from(&now.deny_list, &old.deny_list),
         "denyListRemoved": missing_from(&old.deny_list, &now.deny_list),
+        "namePatternsAdded": missing_from(&now.name_patterns, &old.name_patterns),
+        "namePatternsRemoved": missing_from(&old.name_patterns, &now.name_patterns),
         "noindexAdded": missing_from(&now.noindex_folders, &old.noindex_folders),
         "noindexRemoved": missing_from(&old.noindex_folders, &now.noindex_folders),
     })

@@ -1015,7 +1015,14 @@ const QUEUE_KEYS = [
     'tooLarge'
 ]
 const COUNT_KEYS = ['changed', 'new', 'toRemove', 'unchanged']
-const FOLDER_KEYS = ['denyListAdded', 'denyListRemoved', 'noindexAdded', 'noindexRemoved']
+const FOLDER_KEYS = [
+    'denyListAdded',
+    'denyListRemoved',
+    'namePatternsAdded',
+    'namePatternsRemoved',
+    'noindexAdded',
+    'noindexRemoved'
+]
 const STATUS_KEYS = [
     'changedByObsidian',
     'configurationChanged',

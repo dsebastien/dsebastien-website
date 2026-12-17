@@ -249,6 +249,9 @@ export type StoreDifference = {
     /** The folders that left the list `noindexFolders` (their notes can be indexed) and the ones that came in. */
     readonly noindexRemoved: readonly string[]
     readonly noindexAdded: readonly string[]
+    /** The name patterns that left the list (the guards are looser) and the ones that came in (R175). */
+    readonly namePatternsRemoved: readonly string[]
+    readonly namePatternsAdded: readonly string[]
     /** The other files that differ (`configuration.json`, the logs, the cleaned notes), with their change. */
     readonly files: readonly { readonly path: string; readonly change: string }[]
 }
@@ -388,9 +391,15 @@ interface EntryFacts {
 function configurationOf(
     file: TreeFile | undefined,
     text: string | undefined
-): { denyList: readonly string[]; noindexFolders: readonly string[] } | undefined {
+):
+    | {
+          denyList: readonly string[]
+          noindexFolders: readonly string[]
+          namePatterns: readonly string[]
+      }
+    | undefined {
     if (file === undefined) {
-        return { denyList: [], noindexFolders: [] }
+        return { denyList: [], noindexFolders: [], namePatterns: [] }
     }
     if (text === undefined) {
         return undefined
@@ -463,6 +472,8 @@ export async function differenceOf(
     let denyListAdded: readonly string[] = []
     let noindexRemoved: readonly string[] = []
     let noindexAdded: readonly string[] = []
+    let namePatternsRemoved: readonly string[] = []
+    let namePatternsAdded: readonly string[] = []
     for (const { path, change, one, two } of changes) {
         if (isManifestFile(path)) {
             const old = entryFacts(one, textOf(one))
@@ -487,6 +498,8 @@ export async function differenceOf(
             denyListAdded = missingFrom(now.denyList, old.denyList)
             noindexRemoved = missingFrom(old.noindexFolders, now.noindexFolders)
             noindexAdded = missingFrom(now.noindexFolders, old.noindexFolders)
+            namePatternsRemoved = missingFrom(old.namePatterns, now.namePatterns)
+            namePatternsAdded = missingFrom(now.namePatterns, old.namePatterns)
         }
         files.push({ path, change })
     }
@@ -499,6 +512,8 @@ export async function differenceOf(
         denyListAdded,
         noindexRemoved,
         noindexAdded,
+        namePatternsRemoved,
+        namePatternsAdded,
         files
     }
 }
@@ -557,6 +572,14 @@ export function differenceText(difference: StoreDifference): string {
     if (difference.denyListAdded.length > 0) {
         parts.push(`folders added to the deny list: ${foldersText(difference.denyListAdded)}`)
     }
+    if (difference.namePatternsRemoved.length > 0) {
+        parts.push(
+            `name patterns that left the list, so the guards are looser: ${foldersText(difference.namePatternsRemoved)}`
+        )
+    }
+    if (difference.namePatternsAdded.length > 0) {
+        parts.push(`name patterns added to the list: ${foldersText(difference.namePatternsAdded)}`)
+    }
     if (difference.noindexRemoved.length > 0) {
         parts.push(
             `folders that left the noindex folders, so their notes can be indexed: ${foldersText(difference.noindexRemoved)}`
@@ -601,18 +624,30 @@ export class SealDiffers extends Error {
 export type ConfigurationFolders = {
     readonly denyListAdded: readonly string[]
     readonly denyListRemoved: readonly string[]
+    readonly namePatternsAdded: readonly string[]
+    readonly namePatternsRemoved: readonly string[]
     readonly noindexAdded: readonly string[]
     readonly noindexRemoved: readonly string[]
 }
 
 /** The folders of `now` against `old`, as the difference of the seal lists them. */
 export function foldersBetween(
-    old: { readonly denyList: readonly string[]; readonly noindexFolders: readonly string[] },
-    now: { readonly denyList: readonly string[]; readonly noindexFolders: readonly string[] }
+    old: {
+        readonly denyList: readonly string[]
+        readonly noindexFolders: readonly string[]
+        readonly namePatterns: readonly string[]
+    },
+    now: {
+        readonly denyList: readonly string[]
+        readonly noindexFolders: readonly string[]
+        readonly namePatterns: readonly string[]
+    }
 ): ConfigurationFolders {
     return {
         denyListAdded: missingFrom(now.denyList, old.denyList),
         denyListRemoved: missingFrom(old.denyList, now.denyList),
+        namePatternsAdded: missingFrom(now.namePatterns, old.namePatterns),
+        namePatternsRemoved: missingFrom(old.namePatterns, now.namePatterns),
         noindexAdded: missingFrom(now.noindexFolders, old.noindexFolders),
         noindexRemoved: missingFrom(old.noindexFolders, now.noindexFolders)
     }

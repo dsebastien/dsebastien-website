@@ -4893,7 +4893,7 @@ fn check_note(
         }
         Some(_) => {
             return Err(format!(
-                "\"{path}\" has a name that a name pattern matches: the tool never reads or writes that file"
+                "\"{path}\" has a name that a name pattern matches, which guards it already: it needs no property"
             ));
         }
         None => {}

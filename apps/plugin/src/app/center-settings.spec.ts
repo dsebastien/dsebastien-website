@@ -36,6 +36,27 @@ import type { DiskUse, Setup } from './center-test-setup.ts'
 // vault, a copy of the content store and an attachment storage made for the test. The set-up is in
 // `center-test-setup.ts`.
 
+describe('the change line of the configuration names the name patterns (R175)', () => {
+    test('a pattern that joined or left is named, and the line never says none for it', () => {
+        const folders = {
+            denyListAdded: [],
+            denyListRemoved: [],
+            namePatternsAdded: ['Zed'],
+            namePatternsRemoved: ['Draft'],
+            noindexAdded: [],
+            noindexRemoved: []
+        }
+        const text = configurationChangeText(folders)
+        expect(text).toContain(
+            '"Zed" joined the name patterns; "Draft" left the name patterns'.replace('; ', '; ')
+        )
+        expect(text).not.toContain(': none')
+        expect(
+            configurationChangeText({ ...folders, namePatternsAdded: [], namePatternsRemoved: [] })
+        ).toContain(': none')
+    })
+})
+
 describe('the edits of the guards in the publication center (issue 42)', () => {
     const PEOPLE = '30 People'
     const LOCKED = '90 Locked Shed'
@@ -810,6 +831,8 @@ describe('the line of a change of the configuration (R117)', () => {
             configurationChangeText({
                 denyListAdded: ['Private'],
                 denyListRemoved: [],
+                namePatternsAdded: [],
+                namePatternsRemoved: [],
                 noindexAdded: ['Mixed', 'Notes'],
                 noindexRemoved: ['Old']
             })

@@ -1236,9 +1236,29 @@ fn read_notes(
             );
             continue;
         }
-        let text = vault
-            .read(&path)
-            .map_err(|error| format!("\"{path}\" cannot be read: it {error}"))?;
+        let text = match vault.read(&path) {
+            Ok(text) => text,
+            // A note that a guard of its path covers needs no read, as a file
+            // of a folder of the deny list: it is guarded, whatever its bytes
+            // are (R175).
+            Err(_) if guard_of_path(&path, configuration).is_some() => {
+                let unread = content_hash("");
+                ignored.insert(path.clone());
+                notes.insert(
+                    path,
+                    ScannedNote {
+                        text_hash: unread.clone(),
+                        source_hash: unread,
+                        state_is_set: false,
+                        names_state: false,
+                        post: None,
+                        fingerprint: None,
+                    },
+                );
+                continue;
+            }
+            Err(error) => return Err(format!("\"{path}\" cannot be read: it {error}")),
+        };
         // `None`: the file went away during the scan.
         let Some(text) = text else { continue };
         // The scan left the folders of the deny list out, so only the ignore

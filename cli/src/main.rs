@@ -371,8 +371,10 @@ enum Command {
         deploy: DeployAfterPush,
     },
 
-    /// Writes the guards: the deny list (`denyList`), the noindex folders
-    /// (`noindexFolders`), the open proposals that
+    /// Writes the guards: the deny list (`denyList`), the ignored paths
+    /// (`ignoredPaths`), the name patterns (`namePatterns`), the noindex
+    /// folders (`noindexFolders`), the home topics (`homeTopics`), the open
+    /// proposals that
     /// wait for the author (`proposals`), and the edits of the guards since
     /// the last publication (`edits`). It reads no network, and it also works
     /// when a deny list entry names no folder, which stops every
@@ -515,7 +517,8 @@ enum Command {
     /// one message of JSON per line, until the input ends (TOOL-03). Its tools
     /// are the commands of this program, with the same output: status, plan,
     /// publish, unpublish, takedown, guards, deny, allow, ignore, unignore,
-    /// noindex, index, confirm-state (as `confirm_store_state`) and unlock. The places of this
+    /// noindex, index, topic, untopic, raise, pattern, unpattern, deploy,
+    /// confirm-state (as `confirm_store_state`) and unlock. The places of this
     /// device are
     /// given here, one time. A run takes the time of the clock and the name
     /// of the device, and its face is "mcp-server". Errors of the program go
@@ -850,6 +853,8 @@ fn warn_when_configuration_changed(plan: &str) {
     let parts: Vec<String> = [
         ("denyListAdded", "joined the deny list"),
         ("denyListRemoved", "left the deny list"),
+        ("namePatternsAdded", "joined the name patterns"),
+        ("namePatternsRemoved", "left the name patterns"),
         ("noindexAdded", "joined the noindex folders"),
         ("noindexRemoved", "left the noindex folders"),
     ]

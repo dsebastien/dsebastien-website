@@ -71,6 +71,26 @@ function matchCodePoints(pattern: readonly string[], name: readonly string[]): b
     return at === pattern.length
 }
 
+/**
+ * The code points of the name of a path in the composed form, or `undefined`
+ * for a file that is no note and no canvas. A caller that matches many
+ * patterns against the same names (the editor of the settings) keeps them.
+ */
+export function nameLettersOf(path: string): readonly string[] | undefined {
+    const name = nameOfPath(path)
+    return name === undefined ? undefined : codePointsOf(name)
+}
+
+/** The code points of a pattern in the composed form, for `matchesLetters`. */
+export function patternLettersOf(pattern: string): readonly string[] {
+    return codePointsOf(pattern)
+}
+
+/** True when the pattern, as `patternLettersOf` gives it, matches the name, as `nameLettersOf` gives it. */
+export function matchesLetters(pattern: readonly string[], name: readonly string[]): boolean {
+    return matchCodePoints(pattern, name)
+}
+
 /** The patterns in the composed form, kept for the list that was given (a list is read once and used for every path). */
 const COMPOSED = new WeakMap<readonly string[], readonly (readonly string[])[]>()
 

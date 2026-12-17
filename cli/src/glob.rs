@@ -5,6 +5,9 @@
 //! `apps/plugin/src/publishing/glob.ts`. Change both in the same commit.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
@@ -90,11 +93,28 @@ pub fn pattern_of_path<'a>(path: &str, patterns: &'a [String]) -> Option<&'a str
     let letters: Vec<char> = composed(name).chars().collect();
     patterns
         .iter()
-        .find(|pattern| {
-            let pattern: Vec<char> = composed(pattern).chars().collect();
-            matches_code_points(&pattern, &letters)
-        })
+        .find(|pattern| matches_code_points(&compiled(pattern), &letters))
         .map(String::as_str)
+}
+
+thread_local! {
+    /// The code points of each pattern in the composed form, by the text of
+    /// the pattern: built once, as `COMPOSED` of the TypeScript twin keeps
+    /// them for the list that it was given.
+    static COMPILED: RefCell<HashMap<String, Rc<[char]>>> = RefCell::new(HashMap::new());
+}
+
+/// The code points of a pattern in the composed Unicode form, from the memo.
+fn compiled(pattern: &str) -> Rc<[char]> {
+    COMPILED.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if let Some(found) = memo.get(pattern) {
+            return Rc::clone(found);
+        }
+        let letters: Rc<[char]> = composed(pattern).chars().collect();
+        memo.insert(pattern.to_owned(), Rc::clone(&letters));
+        letters
+    })
 }
 
 #[cfg(test)]

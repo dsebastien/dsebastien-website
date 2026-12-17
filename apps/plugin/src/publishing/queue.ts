@@ -594,6 +594,21 @@ export async function computeQueue(input: {
                     records
                 )
             } catch (error) {
+                // A note that a guard of its path covers needs no read, as a file of a
+                // folder of the deny list: it is guarded, whatever its bytes are (R175).
+                if (guardOfPath(path, input.configuration) !== undefined) {
+                    const unread = contentHash('')
+                    return {
+                        ignored: true,
+                        readsPublication: false,
+                        note: {
+                            textHash: unread,
+                            sourceHash: unread,
+                            stateIsSet: false,
+                            namesState: false
+                        } satisfies ScannedNote
+                    }
+                }
                 // A note that cannot be read is never taken for a note without the ignore property.
                 throw new Error(
                     `"${path}" cannot be read: it ${error instanceof Error ? error.message : 'failed'}`,
