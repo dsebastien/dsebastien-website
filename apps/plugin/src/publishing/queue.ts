@@ -903,9 +903,17 @@ export async function computeQueue(input: {
     const targetsAt = (path: string): Targets => {
         if (isCanvasFile(path)) {
             const read = canvases.get(path)
-            return read === undefined
-                ? { links: [], files: [] }
-                : canvasTargets(read, path, canvasContext)
+            if (read === undefined) {
+                return { links: [], files: [] }
+            }
+            const targets = canvasTargets(read, path, canvasContext)
+            // A canvas gives no new item and takes none away for a note that is not ready (R177).
+            return notReady.size === 0
+                ? targets
+                : {
+                      ...targets,
+                      links: pinNotReadyLinks(targets.links, notReady, manifest.get(path)?.links)
+                  }
         }
         const targets = linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
         return notReady.size === 0

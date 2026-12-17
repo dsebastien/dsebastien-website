@@ -5,6 +5,7 @@ import {
     linkPathOfDestination,
     linkPathsOf,
     linksOf,
+    pinNotReadyLinks,
     sameLinks,
     wikilinksOf
 } from './links.ts'
@@ -172,5 +173,25 @@ describe('links of a note', () => {
         expect(cases.targets.cases.length).toBeGreaterThan(25)
         expect(cases.links.length).toBeGreaterThan(2)
         expect(cases.links.some((entry) => entry.attachments.length > 0)).toBe(true)
+    })
+})
+
+describe('the links to a note that is not ready (issue 264, R177)', () => {
+    const items: NoteLink[] = [
+        { link: 'Kept', path: 'A/Kept.md' },
+        { link: 'Late', path: 'A/Late.md' }
+    ]
+    const notReady = new Set(['A/Late.md'])
+
+    test('an item to that note is the item of the stored entry or none', () => {
+        expect(pinNotReadyLinks(items, notReady, [items[1] as NoteLink])).toEqual(items)
+        expect(pinNotReadyLinks(items, notReady, [])).toEqual([items[0] as NoteLink])
+        expect(pinNotReadyLinks(items, notReady, undefined)).toEqual([items[0] as NoteLink])
+        expect(pinNotReadyLinks(items, new Set(), undefined)).toEqual(items)
+    })
+
+    test('an item is its two fields: a stored item with another link text is not that item', () => {
+        const other: NoteLink = { link: 'Late, again', path: 'A/Late.md' }
+        expect(pinNotReadyLinks(items, notReady, [other])).toEqual([items[0] as NoteLink])
     })
 })

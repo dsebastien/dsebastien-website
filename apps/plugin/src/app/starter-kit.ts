@@ -12,6 +12,9 @@ export const STARTER_KIT_ID = 'obsidian-starter-kit'
 /** What this face reads of `app`: the plugins that Obsidian loaded. */
 export interface PluginHost {
     readonly plugins: { readonly plugins: Readonly<Record<string, unknown>> }
+    /** The index of Obsidian, which says what it has not indexed yet (issue 264). */
+    readonly metadataCache?: { getFileCache(file: unknown): unknown }
+    readonly vault?: { getFileByPath(path: string): unknown }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -170,6 +173,7 @@ export function starterKitNoteTypes(
                 resolve()
             }),
         matchingRules: () => matchingRulesOf(app),
+        unindexed: (paths) => unindexedOf(app, paths),
         async recognize(paths, options) {
             const started = clock.now()
             let wait = NOTE_TYPES_RETRY_FIRST
@@ -200,6 +204,22 @@ export function starterKitNoteTypes(
             }
         }
     }
+}
+
+/**
+ * The paths that Obsidian has not indexed: a file that exists and has no
+ * cache entry yet (issue 264). A path with no file, or a host that does not
+ * show its index, gives none.
+ */
+function unindexedOf(app: PluginHost, paths: readonly string[]): string[] {
+    const { metadataCache, vault } = app
+    if (metadataCache === undefined || vault === undefined) {
+        return []
+    }
+    return paths.filter((path) => {
+        const file = vault.getFileByPath(path)
+        return file !== null && file !== undefined && !isRecord(metadataCache.getFileCache(file))
+    })
 }
 
 /**

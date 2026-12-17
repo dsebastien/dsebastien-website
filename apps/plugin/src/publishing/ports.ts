@@ -392,6 +392,14 @@ export interface NoteTypes {
      * A port without it asks again for the time of the Starter Kit.
      */
     readonly retryBudget?: () => number
+    /**
+     * The paths among these that Obsidian has not indexed (no metadata yet),
+     * from its own index and with no question (issue 264, R177): after the
+     * minute a publication leaves them all out at once, so its wait does not
+     * grow with their number. A port without it names none: the busy answers
+     * name them one at a time.
+     */
+    unindexed?(paths: readonly string[]): string[]
 }
 
 /**

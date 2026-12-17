@@ -475,6 +475,7 @@ export function pinNotReadyLinks(
     if (notReady.size === 0) {
         return [...links]
     }
+    // `NoteLink` has two fields, `link` and `path`: comparing both compares the whole item.
     return links.filter(
         (item) =>
             !notReady.has(item.path) ||

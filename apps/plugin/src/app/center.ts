@@ -1405,7 +1405,18 @@ interface NoteWait {
     readonly since: number
     /** The notes that Obsidian has still not indexed after the minute: no question names them. */
     readonly notReady: Set<string>
+    /** True once the index of Obsidian was asked for every note of the run, after the minute. */
+    listed: boolean
+    /** The busy answers that named one more note, after that: at most `EXTRA_BUSY_NOTES`. */
+    extra: number
 }
+
+/**
+ * The busy answers, after the minute, that may still name one more note that
+ * the index of Obsidian calls indexed (issue 264, R177): after them, the
+ * publication stops as it does for an answer that names no note.
+ */
+const EXTRA_BUSY_NOTES = 3
 
 /** What the author ticked, at the paths of the notes now (issue 223). */
 interface Ticked {
@@ -4012,7 +4023,30 @@ export class PublicationCenter {
 
     /** A new wait for the note types, from now (issue 264). */
     #newWait(): NoteWait {
-        return { since: this.host.ticks?.() ?? performance.now(), notReady: new Set() }
+        return {
+            since: this.host.ticks?.() ?? performance.now(),
+            notReady: new Set(),
+            listed: false,
+            extra: 0
+        }
+    }
+
+    /** The paths of the notes of the lists, for the question to the index of Obsidian. */
+    #pathsOfRun(extra: readonly string[] = []): string[] {
+        const { queue } = this.#state
+        return [
+            ...new Set([
+                ...(queue === undefined
+                    ? []
+                    : [
+                          ...queue.new,
+                          ...queue.changed,
+                          ...queue.unchanged,
+                          ...queue.olderThanPublished
+                      ]),
+                ...extra
+            ])
+        ].filter((path) => path.endsWith('.md'))
     }
 
     /** The device with the notes that are not ready kept out of its questions, and what is left of the minute for asking again (issue 264). */
@@ -4034,7 +4068,12 @@ export class PublicationCenter {
      * error, no scheduler, the unload, a busy answer that names no note or a
      * note left out already.
      */
-    async #afterBusy(error: unknown, wait: NoteWait): Promise<boolean> {
+    async #afterBusy(
+        error: unknown,
+        wait: NoteWait,
+        device: Device,
+        extra: readonly string[] = []
+    ): Promise<boolean> {
         const later = this.host.later?.bind(this.host)
         if (starterKitProblemOf(error) !== 'busy' || later === undefined || this.#stopped) {
             return false
@@ -4045,10 +4084,24 @@ export class PublicationCenter {
         if (left < limit) {
             return await this.#waitWith(PUBLICATION_WAITS, Math.min(NOT_READY_RETRY, limit - left))
         }
+        // After the minute: the index of Obsidian names every note that it has not
+        // indexed, once, so the wait does not grow with their number.
+        if (!wait.listed) {
+            wait.listed = true
+            const before = wait.notReady.size
+            for (const path of device.noteTypes.unindexed?.(this.#pathsOfRun(extra)) ?? []) {
+                wait.notReady.add(path)
+            }
+            if (wait.notReady.size > before) {
+                return true
+            }
+        }
+        // A note that the index calls indexed and the Starter Kit calls busy: one at a time, with a cap.
         const note = busyNoteOfError(error)
-        if (note === undefined || wait.notReady.has(note)) {
+        if (note === undefined || wait.notReady.has(note) || wait.extra >= EXTRA_BUSY_NOTES) {
             return false
         }
+        wait.extra += 1
         wait.notReady.add(note)
         return true
     }
@@ -4584,7 +4637,7 @@ export class PublicationCenter {
                             }
                             break
                         } catch (error) {
-                            if (!(await this.#afterBusy(error, wait))) {
+                            if (!(await this.#afterBusy(error, wait, this.#device()))) {
                                 throw error
                             }
                         }
@@ -5385,9 +5438,18 @@ export class PublicationCenter {
                 let planId = call.tool === 'publish' ? call.plan : ''
                 const left: LeftOut[] = []
                 let report: PublicationReport
+                // The plan is made again, inside the try, so a busy answer of that
+                // plan is handled as the one of the publication (issue 264).
+                let replan = false
                 for (;;) {
                     const used = this.#deviceFor(device, wait)
                     try {
+                        if (replan) {
+                            const next = await this.#planWithout(device, planId, wait, run)
+                            planId = next.id
+                            left.push(...next.left)
+                            replan = false
+                        }
                         report = await this.#pushing(
                             used,
                             () =>
@@ -5401,15 +5463,20 @@ export class PublicationCenter {
                         )
                         break
                     } catch (error) {
-                        const before = wait.notReady.size
-                        if (call.tool !== 'publish' || !(await this.#afterBusy(error, wait))) {
+                        if (call.tool !== 'publish') {
                             throw error
                         }
-                        if (wait.notReady.size > before) {
-                            const next = await this.#planWithout(device, planId, wait, run)
-                            planId = next.id
-                            left.push(...next.left)
+                        const before = wait.notReady.size
+                        const stored = await storedPlanOf(device, planId)
+                        const named = [
+                            ...stored.selection.include,
+                            ...stored.update,
+                            ...stored.selection.pair.flatMap((move) => [move.from, move.to])
+                        ]
+                        if (!(await this.#afterBusy(error, wait, device, named))) {
+                            throw error
                         }
+                        replan ||= wait.notReady.size > before
                     }
                 }
                 if (this.#state.notReady === PUBLICATION_WAITS) {

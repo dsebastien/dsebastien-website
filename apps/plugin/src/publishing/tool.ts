@@ -1362,7 +1362,11 @@ async function readCanvasNote(
         path,
         text,
         source: text,
-        links: cleaned.targets.links,
+        links: pinNotReadyLinks(
+            cleaned.targets.links,
+            scan.notReady,
+            scan.manifest.get(path)?.links
+        ),
         attachments,
         open,
         canvas: {

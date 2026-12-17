@@ -263,6 +263,8 @@ describe('the publication center', () => {
         interface Kit {
             busy: boolean
             asked: number
+            /** The notes that the index of Obsidian has not indexed (issue 264); no index is shown while it is undefined. */
+            unindexed?: Set<string>
             /** The busy answers that named a note (issue 264). */
             named?: number
             /** With a set, only a question that names one of these notes is busy, and the answer names it (issue 264). */
@@ -333,7 +335,15 @@ describe('the publication center', () => {
                 }
             }
             const port = starterKitNoteTypes(
-                { plugins: { plugins: { [STARTER_KIT_ID]: { api } } } },
+                {
+                    plugins: { plugins: { [STARTER_KIT_ID]: { api } } },
+                    // The index of Obsidian: a file with no entry is not indexed yet.
+                    vault: { getFileByPath: (path) => ({ path }) },
+                    metadataCache: {
+                        getFileCache: (file) =>
+                            kit.unindexed?.has((file as { path: string }).path) === true ? null : {}
+                    }
+                },
                 undefined,
                 clock
             )
@@ -876,6 +886,86 @@ describe('the publication center', () => {
             expect(report.leftOut?.toSorted()).toEqual(late.map(notReadyText).toSorted())
         }, 60_000)
 
+        /** The first `count` candidates of the lists that are notes, with a tick on each. */
+        function tickedCandidates(busy: Busy, count: number): string[] {
+            const found = (busy.center.state.queue?.new ?? [])
+                .filter((path) => path.endsWith('.md') && path !== NOTE)
+                .slice(0, count)
+            for (const path of found) {
+                busy.center.choose((queue, choices) => toggleRow(queue, choices, path))
+            }
+            return found
+        }
+
+        test('the wait does not grow with the number of late notes: the index of Obsidian names all of them at once (issue 264)', async () => {
+            const named: number[] = []
+            for (const count of [1, 30]) {
+                await using stores = await makeMemoryStores()
+                const busy = await setUpBusy(stores, false)
+                const { center, kit, later, time, waits } = busy
+                await center.check()
+                center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+                const late = tickedCandidates(busy, count)
+                kit.only = new Set(late)
+                kit.unindexed = new Set(late)
+                kit.busy = true
+
+                const work = quietly(() => center.publish())
+                await later.waits()
+                const waitsBefore = waits.length
+                const namedBefore = kit.named ?? 0
+                time.ms += MINUTE
+                later.fire()
+                await work
+
+                // No more wait, and no more question, than for one late note.
+                expect(waits.length).toBe(waitsBefore)
+                named.push((kit.named ?? 0) - namedBefore)
+                const { report } = center.state
+                if (report?.kind !== 'publication') throw new Error('no report')
+                expect(report.report.published).toEqual([NOTE])
+                expect(report.leftOut?.toSorted()).toEqual(late.map(notReadyText).toSorted())
+            }
+            // The same for 30 notes as for 1: the one busy answer that starts the listing.
+            expect(named).toEqual([1, 1])
+        }, 120_000)
+
+        test('a note that the index calls indexed and the Starter Kit calls busy is left out one at a time, with a cap of three (issue 264)', async () => {
+            await using stores = await makeMemoryStores()
+            const busy = await setUpBusy(stores, false)
+            const { center, kit, later, time } = busy
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+            const late = tickedCandidates(busy, 4)
+            // The index names none of them.
+            kit.unindexed = new Set()
+            kit.only = new Set(late.slice(0, 1))
+            kit.busy = true
+
+            const first = quietly(() => center.publish())
+            await later.waits()
+            time.ms += MINUTE
+            later.fire()
+            await first
+            expect(center.state.report?.kind).toBe('publication')
+            expect(
+                center.state.report?.kind === 'publication' && center.state.report.leftOut
+            ).toEqual(late.slice(0, 1).map(notReadyText))
+
+            // Four such notes: the third is the last one that a publication leaves out.
+            kit.only = new Set(late)
+            const second = quietly(() => center.publish())
+            await later.waits()
+            const namedBefore = kit.named ?? 0
+            time.ms += MINUTE
+            later.fire()
+            await second
+            // Three notes named, the fourth busy answer stops the publication (4 answers), and the
+            // check after the failure asks again once and retries 5 times (6 answers).
+            expect((kit.named ?? 0) - namedBefore).toBe(4 + 6)
+            expect(center.state.error).toContain('not ready')
+        }, 60_000)
+
         test('an agent publication whose note is not ready, with excluded note types, leaves it out and publishes the other (issue 264)', async () => {
             await using stores = await makeMemoryStores()
             const busy = await setUpBusy(stores, false)
@@ -904,6 +994,76 @@ describe('the publication center', () => {
 
             expect(JSON.parse(outcome?.output ?? '{}')).toMatchObject({ published: [NOTE] })
             expect(outcome?.notPublished).toEqual([{ path: SECOND, text: notReadyText(SECOND) }])
+        }, 60_000)
+
+        test('a second note that turns busy while the plan of an agent is made again is left out too (issue 264)', async () => {
+            await using stores = await makeMemoryStores()
+            const busy = await setUpBusy(stores, false)
+            const { center, kit, later, time } = busy
+            // A list of excluded types: the plan asks about every note.
+            await center.reviewOrChangeSetting({ action: 'type', path: 'vanished' })
+            const made = await center.serve({
+                tool: 'plan',
+                include: [NOTE, SECOND, RAIN],
+                hold: [],
+                remove: [],
+                pair: []
+            })
+            const id = (JSON.parse(made.output) as { id: string }).id
+            kit.only = new Set([SECOND, RAIN])
+            kit.busy = true
+
+            let outcome: Awaited<ReturnType<PublicationCenter['serve']>> | undefined
+            await quietly(async () => {
+                const answer = center.serve({ tool: 'publish', plan: id })
+                await later.waits()
+                time.ms += MINUTE
+                later.fire()
+                outcome = await answer
+            })
+
+            expect(outcome?.failure).toBeDefined()
+            expect(JSON.parse(outcome?.output ?? '{}')).toMatchObject({ published: [NOTE] })
+            expect(outcome?.notPublished?.map((one) => one.path)).toEqual([SECOND, RAIN])
+        }, 60_000)
+
+        // A canvas that links to a note that is not ready keeps the items of its stored entry.
+        test('no entry of a canvas gains a link to a note that is not ready (issue 264)', async () => {
+            await using stores = await makeMemoryStores()
+            const busy = await setUpBusy(stores, false)
+            const { center, kit, vault, copy } = busy
+            const board = 'Boards/Late.canvas'
+            const card = (text: string): string =>
+                JSON.stringify({
+                    nodes: [{ id: 'a', type: 'text', text, x: 0, y: 0, width: 200, height: 80 }],
+                    edges: []
+                })
+            await mkdir(join(vault, 'Boards'), { recursive: true })
+            await writeFile(join(vault, board), card('Nothing yet'))
+            // The type of the target: its notes are guarded, so no entry links to it.
+            await center.reviewOrChangeSetting({ action: 'type', path: 'maps-of-content' })
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, board))
+            await quietly(() => center.publish())
+            expect(center.state.report?.kind).toBe('publication')
+            // The canvas changes, and now names the note that will not get its type.
+            await writeFile(join(vault, board), card('See [[Compost basics]]'))
+            center.noteChanged(board)
+            await center.check()
+            center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+            kit.only = new Set([SECOND])
+            kit.busy = true
+
+            await afterAMinute(busy)
+
+            const { report } = center.state
+            if (report?.kind !== 'publication') {
+                throw new Error(`no report: ${center.state.error ?? ''}`)
+            }
+            expect(report.report.updated).toEqual([board])
+            const stored = await storeText(copy)
+            expect(stored).not.toContain('"link": "Compost basics"')
+            expect(stored).not.toContain('notes/10 Garden/Compost basics.md')
         }, 60_000)
 
         test('an agent publication whose every note is not ready still answers with the lines (issue 264)', async () => {
