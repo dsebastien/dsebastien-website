@@ -363,7 +363,7 @@ export async function noteTypesOf(
     port: NoteTypes,
     paths: readonly string[]
 ): Promise<Map<string, NoteType>> {
-    const question = askable(paths)
+    const question = askable(paths).filter((path) => port.notReady?.has(path) !== true)
     let answer: unknown
     try {
         answer = await port.recognize(question)
@@ -397,7 +397,8 @@ async function noteTypesWithRecords(
         return await noteTypesOf(port, paths)
     }
     const known = records.knownNoteTypes(matchingRules)
-    const wanted = askable(paths)
+    // A note that Obsidian has not indexed in time is not asked and keeps no record (R177).
+    const wanted = askable(paths).filter((path) => port.notReady?.has(path) !== true)
     const question = wanted.filter((path) => {
         const textHash = textHashOf(path)
         return textHash === undefined || known.get(path)?.textHash !== textHash
@@ -419,6 +420,14 @@ async function noteTypesWithRecords(
     }
     records.keepNoteTypes(matchingRules, kept)
     return noteTypes
+}
+
+/**
+ * The port with notes that a publication leaves out because Obsidian has not
+ * indexed them in time (issue 264, R177): see `NoteTypes.notReady`.
+ */
+export function withNotReady(port: NoteTypes, notReady: ReadonlySet<string>): NoteTypes {
+    return notReady.size === 0 ? port : { ...port, notReady }
 }
 
 /** The replacement character: it stands for bytes of a name that are not valid Unicode. */
@@ -764,6 +773,7 @@ export async function computeQueue(input: {
         underGuard: (path) =>
             guardOfPath(path, input.configuration) !== undefined || ignored.has(path),
         inVault: (path) => notes.has(path),
+        notReady: (path) => input.noteTypes.notReady?.has(path) === true,
         sourceHashAt: (path) => notes.get(path)?.sourceHash,
         twinOf: (path) => twins.get(path),
         isVaultName: (path) =>
@@ -1342,6 +1352,11 @@ export async function applyMoves(
         isVaultName: (path: string) => boolean
         /** The other file with the Obsidian path of this path, when there is one. */
         twinOf: (path: string) => string | undefined
+        /**
+         * True for a new path that Obsidian has not indexed in time (R177):
+         * the move waits, and the old address stays as it is.
+         */
+        notReady?: (path: string) => boolean
     },
     turns: Turns = WINDOW_TURNS
 ): Promise<{
@@ -1413,6 +1428,9 @@ export async function applyMoves(
             if (vault.inVault(to)) {
                 movedElsewhere.add(from)
             }
+            continue
+        }
+        if (vault.notReady?.(to) === true) {
             continue
         }
         const entry = entries.get(from)

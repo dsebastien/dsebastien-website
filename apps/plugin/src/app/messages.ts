@@ -201,6 +201,23 @@ const DETAILS = 'If it fails again, the console of Obsidian shows the details.'
  */
 export const LONG_WAIT_MINUTES = 10
 
+/**
+ * The seconds that a publication waits for the note types (issue 264, R177):
+ * after them, each ticked note that Obsidian has still not indexed is left
+ * out, and the others are published.
+ */
+export const PUBLICATION_WAIT_SECONDS = 60
+
+/** The line of a ticked note that a publication left out because Obsidian has not indexed it in time (issue 264). */
+export function notReadyText(path: string): string {
+    return `"${path}" was not published: Obsidian has not finished reading it. It stays ticked: try again in a moment.`
+}
+
+/** The line of a move that a publication left out whole, because Obsidian has not indexed one of its notes in time (issue 264). */
+export function notReadyMoveText(from: string, to: string): string {
+    return `"${to}" was not published as the new name of "${from}": Obsidian has not finished reading it. The old address stays live as it is, and the row stays ticked: try again in a moment.`
+}
+
 /** The line of a publication that waits for the index of Obsidian (issue 219, rule of issue 224). */
 export const PUBLICATION_WAITS =
     'Waiting for Obsidian to finish indexing the notes, then the publication continues.'

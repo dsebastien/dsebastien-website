@@ -632,15 +632,27 @@ export function outcomeOfEdit(event: EditEvent): ToolOutcome {
 }
 
 /** The outcome of a publication: it failed when a note of the plan was left out, as in Rust. */
-export function outcomeOfPublication(report: PublicationReport): ToolOutcome {
+export function outcomeOfPublication(
+    report: PublicationReport,
+    /**
+     * The notes that the publication left out because Obsidian had not
+     * indexed them in time, each with its line (issue 264, R177). Only the
+     * plugin has them: the command line program waits for no index.
+     */
+    notReady: readonly { readonly path: string; readonly text: string }[] = []
+): ToolOutcome {
     const output = toCanonicalJson(report)
-    const count = report.failed.length
+    const left = [
+        ...report.failed.map((one) => ({ path: one.path, text: one.reason })),
+        ...notReady
+    ]
+    const count = left.length
     if (count === 0) {
         return { output }
     }
     // The failure names each note with its reason, as in Rust: a client can
     // cut the middle of a long report.
-    const notes = listed(report.failed.map((one) => ({ path: one.path, text: one.reason })))
+    const notes = listed(left)
     return {
         output,
         failure:

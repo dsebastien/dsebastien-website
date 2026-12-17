@@ -94,7 +94,7 @@ import {
 } from '../publishing/mcp.ts'
 import type { ToolCall, ToolOutcome } from '../publishing/mcp.ts'
 import type { NoteType } from '../publishing/note-types.ts'
-import { noteTypesOf, noteTypesReady } from '../publishing/queue.ts'
+import { noteTypesOf, noteTypesReady, withNotReady } from '../publishing/queue.ts'
 import type {
     GuardedEntry,
     Move,
@@ -131,6 +131,7 @@ import {
     unpublish,
     lastKnownStatus,
     exclusionFacts,
+    storedPlanOf,
     writeExclusionProperty
 } from '../publishing/tool.ts'
 import type {
@@ -151,13 +152,16 @@ import {
     FailedRun,
     isolateName,
     LONG_WAIT_MINUTES,
+    notReadyMoveText,
+    notReadyText,
+    PUBLICATION_WAIT_SECONDS,
     PUBLICATION_WAITS,
     PUSH_WAITS,
     pushNotKnownText,
     starterKitText
 } from './messages.ts'
 import type { FailedStep, PushedRun } from './messages.ts'
-import { starterKitProblemOf } from './starter-kit.ts'
+import { busyNoteOfError, starterKitProblemOf } from './starter-kit.ts'
 import { forgetPath, obsidianNamesOf } from './note-paths.ts'
 import type { ObsidianNames } from './note-paths.ts'
 import { canonicalTime } from './rename-journal.ts'
@@ -3974,20 +3978,32 @@ export class PublicationCenter {
 
     /**
      * Waits for the index of Obsidian after a busy answer of a publication
-     * (issue 219, rule of issue 224): the publication does not stop, it shows
-     * a plain line and goes on after `NOT_READY_RETRY` milliseconds. False
-     * when it must stop: another error, no scheduler, the unload, or a wait
-     * of `LONG_WAIT_MINUTES` already.
+     * (issue 219, rule of issue 224, issue 264): the publication does not
+     * stop, it shows a plain line and goes on after `NOT_READY_RETRY`
+     * milliseconds, for `PUBLICATION_WAIT_SECONDS` at most from `since`.
+     * After that, the note that the busy answer names is left out (it goes
+     * into `notReady`) and the publication goes on at once with the others.
+     * False when it must stop: another error, no scheduler, the unload, a
+     * busy answer that names no note or a note left out already.
      */
-    async #waitForIndex(error: unknown): Promise<boolean> {
+    async #afterBusy(error: unknown, since: number, notReady: Set<string>): Promise<boolean> {
         const later = this.host.later?.bind(this.host)
         if (starterKitProblemOf(error) !== 'busy' || later === undefined || this.#stopped) {
             return false
         }
-        if (this.#plain(error, { kind: 'change' }).long) {
+        // The technical text goes to the console, once (business rule 23).
+        plainOf(error, { kind: 'change' })
+        const left = (this.host.ticks?.() ?? performance.now()) - since
+        const limit = PUBLICATION_WAIT_SECONDS * 1000
+        if (left < limit) {
+            return await this.#waitWith(PUBLICATION_WAITS, Math.min(NOT_READY_RETRY, limit - left))
+        }
+        const note = busyNoteOfError(error)
+        if (note === undefined || notReady.has(note)) {
             return false
         }
-        return await this.#waitWith(PUBLICATION_WAITS)
+        notReady.add(note)
+        return true
     }
 
     /**
@@ -3995,7 +4011,7 @@ export class PublicationCenter {
      * `NOT_READY_RETRY` milliseconds. False when the wait was stopped (the
      * unload) or there is no scheduler.
      */
-    async #waitWith(line: string): Promise<boolean> {
+    async #waitWith(line: string, ms = NOT_READY_RETRY): Promise<boolean> {
         const later = this.host.later?.bind(this.host)
         if (later === undefined || this.#stopped) {
             return false
@@ -4005,7 +4021,7 @@ export class PublicationCenter {
             this.#set({ notReady: line })
         }
         return await new Promise<boolean>((resolve) => {
-            const cancel = later(NOT_READY_RETRY, () => {
+            const cancel = later(ms, () => {
                 this.#wake = undefined
                 resolve(true)
             })
@@ -4496,6 +4512,10 @@ export class PublicationCenter {
                 // notes (issue 219): nothing was written before the question.
                 // The ticks of the removals stay during it: they keep the
                 // removed notes out of its plan.
+                // After a minute, the ticked notes that Obsidian has still not
+                // indexed are left out, and the others are published (issue 264).
+                const since = this.host.ticks?.() ?? performance.now()
+                const notReady = new Set<string>()
                 try {
                     for (;;) {
                         try {
@@ -4503,7 +4523,8 @@ export class PublicationCenter {
                                 done,
                                 clickedAt,
                                 removals === undefined && only === undefined ? undefined : clicked,
-                                only
+                                only,
+                                notReady
                             )
                             // The note types answered: the line of a wait goes (issue 232, S4).
                             if (this.#state.notReady === PUBLICATION_WAITS) {
@@ -4512,7 +4533,7 @@ export class PublicationCenter {
                             }
                             break
                         } catch (error) {
-                            if (!(await this.#waitForIndex(error))) {
+                            if (!(await this.#afterBusy(error, since, notReady))) {
                                 throw error
                             }
                         }
@@ -4683,7 +4704,8 @@ export class PublicationCenter {
         done: { pushed: boolean },
         clickedAt: number | undefined,
         atClick?: Choices,
-        only?: ChangedTicks
+        only?: ChangedTicks,
+        notReady: ReadonlySet<string> = new Set()
     ): Promise<void> {
         const { queue, edits, guardedEntries, openHashes } = this.#state
         if (queue === undefined) {
@@ -4700,21 +4722,42 @@ export class PublicationCenter {
         // facts of the other notes come from the index of facts, and each
         // ticked note is read once.
         const click = await this.#click(clicked, moved)
-        const device = click?.device ?? this.#device()
+        const opened = click?.device ?? this.#device()
+        // The notes that Obsidian has still not indexed after a minute are not
+        // asked for their type in this run (issue 264, R177).
+        const device: Device = { ...opened, noteTypes: withNotReady(opened.noteTypes, notReady) }
         // A ticked note whose properties the build cannot read at the click
         // is left out with one plain line; the others go (issue 224).
         const brokenAtClick = await this.#brokenTicks(queue, clicked, device.vault)
+        // A ticked note that is not ready is left out too, with its tick kept:
+        // the block is of this run only, and a move waits whole (issue 264).
+        const waiting = this.#notReadyTicked(queue, clicked, moved, notReady)
         const choices =
-            brokenAtClick.size === 0
+            brokenAtClick.size === 0 && notReady.size === 0
                 ? clicked
-                : withBlocked(clicked, new Map([...(clicked.blocked ?? []), ...brokenAtClick]))
+                : withBlocked(
+                      clicked,
+                      new Map([
+                          ...(clicked.blocked ?? []),
+                          ...brokenAtClick,
+                          ...[...waiting.blocked].map((path) => [path, ''] as const)
+                      ])
+                  )
         if (brokenAtClick.size > 0) {
-            this.#set({ choices: withBlocked(this.#state.choices, choices.blocked ?? new Map()) })
+            this.#set({
+                choices: withBlocked(
+                    this.#state.choices,
+                    new Map([...(clicked.blocked ?? []), ...brokenAtClick])
+                )
+            })
         }
-        const unreadable: LeftOut[] = [...brokenAtClick].map(([path, problem]) => ({
-            path,
-            text: `"${path}" was not published. ${problem}`
-        }))
+        const unreadable: LeftOut[] = [
+            ...[...brokenAtClick].map(([path, problem]) => ({
+                path,
+                text: `"${path}" was not published. ${problem}`
+            })),
+            ...waiting.lines
+        ]
         // A publication never runs from the last known lists (R121).
         if (this.#state.listsAsOf !== undefined) {
             throw new Error(STALE_LISTS)
@@ -4765,7 +4808,14 @@ export class PublicationCenter {
                 this.#log(`Publication: left out: ${line}`)
             }
             // When no ticked note can go, nothing is published: the lines say why.
-            if (leftOut.length > 0 && !keepsATick(stored.plan, ticked)) {
+            // A forced removal of another note goes on when the ticked notes
+            // that Obsidian has not indexed were all that was left out
+            // (issue 264): it needs no note type.
+            const removalGoesOn =
+                waiting.lines.length > 0 &&
+                waiting.lines.length === left.length &&
+                stored.plan.forcedRemove.length > 0
+            if (leftOut.length > 0 && !keepsATick(stored.plan, ticked) && !removalGoesOn) {
                 throw new Error(leftOut.join(' '))
             }
             if (isEmptyPlan(stored.plan) && !isEmptyPlan(expected)) {
@@ -4855,6 +4905,101 @@ export class PublicationCenter {
             await this.#published(device, report, queue, selection, stored, leftOut, destination)
             return
         }
+    }
+
+    /**
+     * The plan of an agent without the notes that Obsidian has still not
+     * indexed (issue 264, R177): the stored selection, with each such note out
+     * of `include`, each move that names one out of `pair`, and a changed note
+     * held. A removal of the selection goes on: it needs no type. The lines
+     * are for the answer of the tool. A note left out that the plan did not
+     * name has no line.
+     */
+    async #planWithout(
+        device: Device,
+        id: string,
+        notReady: ReadonlySet<string>,
+        run: Run
+    ): Promise<{ id: string; left: LeftOut[] }> {
+        const { selection, update } = await storedPlanOf(device, id)
+        const left: LeftOut[] = []
+        const named = new Set<string>()
+        const pair = selection.pair.filter((move) => {
+            if (!notReady.has(move.from) && !notReady.has(move.to)) {
+                return true
+            }
+            named.add(move.from)
+            named.add(move.to)
+            left.push({ path: move.to, text: notReadyMoveText(move.from, move.to) })
+            return false
+        })
+        const include = selection.include.filter((path) => {
+            if (!notReady.has(path)) {
+                return true
+            }
+            left.push({ path, text: notReadyText(path) })
+            return false
+        })
+        const held = update.filter((path) => notReady.has(path) && !named.has(path))
+        for (const path of held) {
+            left.push({ path, text: notReadyText(path) })
+        }
+        const hold = sortByCodePoint([...new Set([...selection.hold, ...held])])
+        const stored = await plan(
+            device,
+            { ...selection, include, hold, pair, accept: selection.accept },
+            run
+        )
+        return {
+            id: stored.id,
+            left: left.sort((one, two) => compareCodePoints(one.path, two.path))
+        }
+    }
+
+    /**
+     * The ticked notes that a publication leaves out because Obsidian has
+     * still not indexed them (issue 264, R177): one plain line for each note,
+     * or for each move, which waits whole. `blocked` holds the paths that
+     * this run never publishes; the ticks of the author are not changed.
+     */
+    #notReadyTicked(
+        queue: PublicationQueue,
+        choices: Choices,
+        moved: ReadonlyMap<string, MovedTicks>,
+        notReady: ReadonlySet<string>
+    ): { blocked: Set<string>; lines: LeftOut[] } {
+        const blocked = new Set<string>()
+        const lines: LeftOut[] = []
+        if (notReady.size === 0) {
+            return { blocked, lines }
+        }
+        const { edits, guardedEntries, openHashes } = this.#state
+        const selection = withMovedTicks(selectionOf(queue, choices), moved)
+        const wanted = tickedOf(
+            planOfChoices(queue, choices, edits ?? [], guardedEntries ?? [], openHashes),
+            selection,
+            moved
+        )
+        const named = new Set<string>()
+        for (const move of selection.pair) {
+            if (notReady.has(move.from) || notReady.has(move.to)) {
+                blocked.add(move.to)
+                named.add(move.from)
+                named.add(move.to)
+                lines.push({ path: move.to, text: notReadyMoveText(move.from, move.to) })
+            }
+        }
+        for (const path of sortByCodePoint([...wanted.notes])) {
+            if (notReady.has(path) && !named.has(path)) {
+                blocked.add(path)
+                lines.push({ path, text: notReadyText(path) })
+            }
+        }
+        // A note that is not ready and not ticked stays out of the plan as well.
+        for (const path of notReady) {
+            blocked.add(path)
+        }
+        return { blocked, lines }
     }
 
     /** The report of a publication of the view, and what follows its push. */
@@ -5206,25 +5351,64 @@ export class PublicationCenter {
                         : `Agent unpublish started: ${call.paths.map((path) => `"${path}"`).join(', ')}`
                 )
                 this.#fresh = false
-                const report = await this.#pushing(
-                    device,
-                    () =>
-                        call.tool === 'publish'
-                            ? publish(device, call.plan, run)
-                            : unpublish(device, call.paths, run, call.accept ?? []),
-                    () => {
-                        this.#served.pushed = true
-                    },
-                    call.tool === 'publish' ? 'publication' : 'unpublish'
-                )
+                // An agent waits for the index of Obsidian as a click does, and
+                // after a minute the notes that it has still not indexed are
+                // left out of the plan: the others go (issue 264, R177).
+                const since = this.host.ticks?.() ?? performance.now()
+                const notReady = new Set<string>()
+                let planId = call.tool === 'publish' ? call.plan : ''
+                let left: LeftOut[] = []
+                let report: PublicationReport
+                for (;;) {
+                    const used: Device = {
+                        ...device,
+                        noteTypes: withNotReady(device.noteTypes, notReady)
+                    }
+                    try {
+                        report = await this.#pushing(
+                            used,
+                            () =>
+                                call.tool === 'publish'
+                                    ? publish(used, planId, run)
+                                    : unpublish(used, call.paths, run, call.accept ?? []),
+                            () => {
+                                this.#served.pushed = true
+                            },
+                            call.tool === 'publish' ? 'publication' : 'unpublish'
+                        )
+                        break
+                    } catch (error) {
+                        const before = notReady.size
+                        if (
+                            call.tool !== 'publish' ||
+                            !(await this.#afterBusy(error, since, notReady))
+                        ) {
+                            throw error
+                        }
+                        if (notReady.size > before) {
+                            const next = await this.#planWithout(used, planId, notReady, run)
+                            planId = next.id
+                            left = next.left
+                        }
+                    }
+                }
+                if (this.#state.notReady === PUBLICATION_WAITS) {
+                    this.#ready()
+                    this.#set({})
+                }
                 await this.#wrote([...report.propertySet, ...report.propertyRemoved])
                 this.#set({
-                    report: { kind: 'publication', report, addresses: addressesOf(report) }
+                    report: {
+                        kind: 'publication',
+                        report,
+                        addresses: addressesOf(report),
+                        ...(left.length === 0 ? {} : { leftOut: left.map((one) => one.text) })
+                    }
                 })
                 this.#log(`Agent publication done: ${countsOf(report)}`)
                 this.#oweRefresh(device, report.propertySet, report.propertyRemoved)
                 this.#pushed({ kind: 'publication', report })
-                return outcomeOfPublication(report)
+                return outcomeOfPublication(report, left)
             }
             case 'takedown': {
                 this.#log(

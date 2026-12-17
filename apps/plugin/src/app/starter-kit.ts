@@ -79,6 +79,24 @@ export function starterKitProblemOf(error: unknown): StarterKitProblemKind | und
 }
 
 /**
+ * The note that a busy answer of the Starter Kit names, in this error or in
+ * its causes (issue 264): `undefined` for any other error, and for a busy
+ * answer that names no note.
+ */
+export function busyNoteOfError(error: unknown): string | undefined {
+    const seen = new Set<unknown>()
+    let current = error
+    while (current instanceof Error && !seen.has(current)) {
+        if (current instanceof StarterKitProblem) {
+            return current.kind === 'busy' ? current.note : undefined
+        }
+        seen.add(current)
+        current = current.cause
+    }
+    return undefined
+}
+
+/**
  * The answers of the Starter Kit that say "busy, ask again later" (issue
  * 219): a later question can succeed. Each one is the start of its error
  * text, as the plugin of the Starter Kit gives it. Every other error is final.

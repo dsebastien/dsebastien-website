@@ -2034,6 +2034,26 @@ function selectionOf(record: string, id: string): NormalSelection {
     throw new Error(`the stored plan ${id} cannot be read`)
 }
 
+/**
+ * The selection of a stored plan of this device, and the paths that it
+ * updates (issue 264): an agent whose publication leaves out the notes that
+ * Obsidian has not indexed in time makes a plan of the same selection without
+ * them. It throws when the device has no such plan.
+ */
+export async function storedPlanOf(
+    device: Device,
+    id: string
+): Promise<{ selection: NormalSelection; update: readonly string[] }> {
+    const record = await device.local.load(id)
+    if (record === undefined) {
+        throw new Error(`there is no plan with the id ${id} on this device`)
+    }
+    const value: unknown = parseJson(record)
+    const plan = isRecord(value) ? value['plan'] : undefined
+    const update = isRecord(plan) ? plan['update'] : undefined
+    return { selection: selectionOf(record, id), update: isTextList(update) ? update : [] }
+}
+
 /** One file of the content store to write, or to remove when it has no text. */
 interface StoreFile {
     readonly path: string

@@ -377,6 +377,14 @@ export interface NoteTypes {
      * give it: every note is asked. A port without it keeps no note type.
      */
     matchingRules?(): Promise<string | undefined>
+    /**
+     * The notes that a publication leaves out because Obsidian has not
+     * indexed them in time (issue 264, R177): no question names them, no
+     * stored state keeps a type for them, and a rename journal does not move
+     * them in this run. The note keeps what it is: it is no guarded note and
+     * it is never published in this run. A port without it leaves out none.
+     */
+    readonly notReady?: ReadonlySet<string>
 }
 
 /**
