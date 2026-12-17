@@ -210,8 +210,12 @@ _Avoid_: hidden folder, excluded folder
 The tags of the list `homeTopics` of the configuration of the content store (R153), in their order: the topics that the home page shows, each with its number of published notes and a link to its tag page. The author sets them in the Settings tab of the publication center. A tag is written as the vault writes it, without `#`. It is not a guard. The edits `topic` (add at the end), `untopic` (remove) and `raise` (move one place up) change the list. With no list, the home page shows its automatic topics, the maps of content that most notes link to.
 _Avoid_: featured tags, pinned topics, home tags
 
+**Excluded note type**:
+A note type on the list `excludedNoteTypes` of the configuration of the content store (R176), by its canonical name, such as `permanent-notes`. A note of that type is never published, as a note of the deny list is. The type is the one that the Starter Kit gives the note at the check, so a note that changes its type comes under the guard, or leaves it, at the next check. A note with no type is not under it, and a listed name that the Starter Kit no longer knows guards nothing. The author ticks and unticks the types in the card Note types of the Settings tab; the edits `type` (add) and `untype` (remove, always a proposal) change the list.
+_Avoid_: blocked type, hidden type
+
 **Guard**:
-A rule that says that a note or a canvas can never be published, whatever the author selects. There are four: the deny list, the name patterns, the ignore property, and the list of ignored vault paths in the configuration of the content store, for a file that has no properties, such as a canvas.
+A rule that says that a note or a canvas can never be published, whatever the author selects. There are five: the deny list, the name patterns, the ignore property, the list of excluded note types, and the list of ignored vault paths in the configuration of the content store, for a file that has no properties, such as a canvas.
 
 **Ignore property**:
 A property on a note that says that the publishing tool must never publish that note.
