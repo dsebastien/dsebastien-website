@@ -170,7 +170,7 @@ export function starterKitNoteTypes(
                 resolve()
             }),
         matchingRules: () => matchingRulesOf(app),
-        async recognize(paths) {
+        async recognize(paths, options) {
             const started = clock.now()
             let wait = NOTE_TYPES_RETRY_FIRST
             let asked = 0
@@ -186,7 +186,9 @@ export function starterKitNoteTypes(
                     throw new StarterKitProblem('failed', text)
                 }
                 const elapsed = clock.now() - started
-                if (elapsed + wait > NOTE_TYPES_RETRY_BOUND) {
+                // The bound of a publication that waits for a minute only (issue 264).
+                const bound = Math.min(NOTE_TYPES_RETRY_BOUND, options?.within ?? Infinity)
+                if (elapsed + wait > bound) {
                     throw new StarterKitProblem(
                         'busy',
                         `${text} (asked ${String(asked)} times in ${String(Math.round(elapsed / 1000))} s)`,

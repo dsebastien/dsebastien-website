@@ -23,7 +23,16 @@ import { STARTER_KIT_ID, starterKitNoteTypes } from './starter-kit.ts'
 import type { RetryClock } from './starter-kit.ts'
 import type { Vault } from '../publishing/ports.ts'
 import { CheckStop, CheckStopped } from './stoppable.ts'
-import { NOTE, RAIN, SECOND, planOfAgent, setUp, countsOf, storeText } from './center-test-setup.ts'
+import {
+    PLAN,
+    NOTE,
+    RAIN,
+    SECOND,
+    planOfAgent,
+    setUp,
+    countsOf,
+    storeText
+} from './center-test-setup.ts'
 
 // The controller of the publication center (issue 39, R67): a check: its steps, its pace, its
 // lists, the lock, the settings of the device, and the wait while Obsidian indexes the notes. It
@@ -254,6 +263,8 @@ describe('the publication center', () => {
         interface Kit {
             busy: boolean
             asked: number
+            /** The busy answers that named a note (issue 264). */
+            named?: number
             /** With a set, only a question that names one of these notes is busy, and the answer names it (issue 264). */
             only?: Set<string>
         }
@@ -265,6 +276,8 @@ describe('the publication center', () => {
             cancelled: number
             open: boolean
             fire(): void
+            /** Resolves when the center waits: at once when it waits already. */
+            waits(): Promise<void>
         }
 
         interface Busy {
@@ -308,6 +321,7 @@ describe('the publication center', () => {
                     const hit =
                         kit.only === undefined ? undefined : paths.find((p) => kit.only?.has(p))
                     if (kit.busy && kit.only !== undefined && hit !== undefined) {
+                        kit.named = (kit.named ?? 0) + 1
                         return {
                             success: false,
                             error: `Obsidian has not indexed the note yet: "${hit}" (no metadata after 10 s). Try again once Obsidian has indexed the vault`
@@ -323,6 +337,7 @@ describe('the publication center', () => {
                 undefined,
                 clock
             )
+            const arrivals: (() => void)[] = []
             const later: Later = {
                 asked: [],
                 pending: undefined,
@@ -332,6 +347,13 @@ describe('the publication center', () => {
                     const run = later.pending
                     later.pending = undefined
                     run?.()
+                },
+                waits() {
+                    return later.pending === undefined
+                        ? new Promise<void>((resolve) => {
+                              arrivals.push(resolve)
+                          })
+                        : Promise.resolve()
                 }
             }
             const time = { ms: 0 }
@@ -345,6 +367,7 @@ describe('the publication center', () => {
                     later: (ms, run) => {
                         later.asked.push(ms)
                         later.pending = run
+                        for (const arrive of arrivals.splice(0)) arrive()
                         return () => {
                             if (later.pending === run) {
                                 later.pending = undefined
@@ -744,9 +767,7 @@ describe('the publication center', () => {
         /** Starts the publication, lets it wait once, then lets the minute pass and wakes it. */
         async function afterAMinute({ center, later, time }: Busy): Promise<void> {
             const work = quietly(() => center.publish())
-            while (later.pending === undefined) {
-                await new Promise((resolve) => setTimeout(resolve, 10))
-            }
+            await later.waits()
             expect(center.state.notReady).toBe(PUBLICATION_WAITS)
             time.ms += MINUTE
             later.fire()
@@ -766,7 +787,7 @@ describe('the publication center', () => {
             expect(report.report.published).toEqual([NOTE])
             // One plain line for the note, with the action, and no technical text (rule 23).
             expect(report.leftOut).toEqual([notReadyText(SECOND)])
-            expect(report.leftOut?.[0]).toContain('try again')
+            expect(report.leftOut?.[0]).toContain('Try again')
             expect(center.state.error).toBeUndefined()
             expect(center.state.notReady).toBeUndefined()
             // The tick stays for the next publication, and the note is still a candidate.
@@ -780,16 +801,12 @@ describe('the publication center', () => {
             const busy = await ticked(stores, [SECOND])
             const { center, later, time } = busy
             const work = quietly(() => center.publish())
-            while (later.pending === undefined) {
-                await new Promise((resolve) => setTimeout(resolve, 10))
-            }
+            await later.waits()
             expect(later.asked).toEqual([PUBLICATION_WAIT_SECONDS * 500])
 
             time.ms = (PUBLICATION_WAIT_SECONDS - 1) * 1000
             later.fire()
-            while (later.asked.length < 2) {
-                await new Promise((resolve) => setTimeout(resolve, 10))
-            }
+            await later.waits()
             // One second of the minute is left: nothing is left out yet.
             expect(later.asked.at(-1)).toBe(1000)
             expect(center.state.report).toBeUndefined()
@@ -819,9 +836,7 @@ describe('the publication center', () => {
             let outcome: Awaited<ReturnType<PublicationCenter['serve']>> | undefined
             await quietly(async () => {
                 const answer = center.serve({ tool: 'publish', plan: id })
-                while (later.pending === undefined) {
-                    await new Promise((resolve) => setTimeout(resolve, 10))
-                }
+                await later.waits()
                 time.ms += MINUTE
                 later.fire()
                 outcome = await answer
@@ -836,7 +851,138 @@ describe('the publication center', () => {
             expect(report.leftOut).toEqual([notReadyText(SECOND)])
         }, 60_000)
 
-        test('a link of a published note to a left-out note leads to no page, as for any unpublished target, until the target is published (issue 264)', async () => {
+        test('after the minute each question is asked once: three late notes cost three questions and no wait (issue 264)', async () => {
+            await using stores = await makeMemoryStores()
+            const late = [SECOND, RAIN, PLAN]
+            const busy = await ticked(stores, late, [NOTE, ...late])
+            const { center, kit, later, time, waits } = busy
+
+            const work = quietly(() => center.publish())
+            await later.waits()
+            const waitsBefore = waits.length
+            const namedBefore = kit.named ?? 0
+            time.ms += MINUTE
+            later.fire()
+            await work
+
+            // No retry of the Starter Kit and no wait of the center after the minute.
+            expect(waits.length).toBe(waitsBefore)
+            expect(later.asked).toEqual([PUBLICATION_WAIT_SECONDS * 500])
+            // One busy answer for each late note: no question is asked again for the same note.
+            expect((kit.named ?? 0) - namedBefore).toBe(late.length)
+            const { report } = center.state
+            if (report?.kind !== 'publication') throw new Error('no report')
+            expect(report.report.published).toEqual([NOTE])
+            expect(report.leftOut?.toSorted()).toEqual(late.map(notReadyText).toSorted())
+        }, 60_000)
+
+        test('an agent publication whose note is not ready, with excluded note types, leaves it out and publishes the other (issue 264)', async () => {
+            await using stores = await makeMemoryStores()
+            const busy = await setUpBusy(stores, false)
+            const { center, kit, later, time } = busy
+            await center.reviewOrChangeSetting({ action: 'type', path: 'vanished' })
+            const made = await center.serve({
+                tool: 'plan',
+                include: [NOTE, SECOND],
+                hold: [],
+                remove: [],
+                pair: []
+            })
+            const id = (JSON.parse(made.output) as { id: string }).id
+            // With a list of excluded types, every note is asked, also at the plan of the left-out note.
+            kit.only = new Set([SECOND])
+            kit.busy = true
+
+            let outcome: Awaited<ReturnType<PublicationCenter['serve']>> | undefined
+            await quietly(async () => {
+                const answer = center.serve({ tool: 'publish', plan: id })
+                await later.waits()
+                time.ms += MINUTE
+                later.fire()
+                outcome = await answer
+            })
+
+            expect(JSON.parse(outcome?.output ?? '{}')).toMatchObject({ published: [NOTE] })
+            expect(outcome?.notPublished).toEqual([{ path: SECOND, text: notReadyText(SECOND) }])
+        }, 60_000)
+
+        test('an agent publication whose every note is not ready still answers with the lines (issue 264)', async () => {
+            await using stores = await makeMemoryStores()
+            const busy = await setUpBusy(stores, false)
+            const { center, kit, later, time } = busy
+            const made = await center.serve({
+                tool: 'plan',
+                include: [SECOND],
+                hold: [],
+                remove: [],
+                pair: []
+            })
+            const id = (JSON.parse(made.output) as { id: string }).id
+            kit.only = new Set([SECOND])
+            kit.busy = true
+
+            let outcome: Awaited<ReturnType<PublicationCenter['serve']>> | undefined
+            await quietly(async () => {
+                const answer = center.serve({ tool: 'publish', plan: id })
+                await later.waits()
+                time.ms += MINUTE
+                later.fire()
+                outcome = await answer
+            })
+
+            expect(JSON.parse(outcome?.output ?? '{}')).toMatchObject({ published: [] })
+            expect(outcome?.failure).toBe(
+                `1 note of the plan was left out: "${SECOND}": ${notReadyText(SECOND)}`
+            )
+            expect(outcome?.notPublished).toEqual([{ path: SECOND, text: notReadyText(SECOND) }])
+        }, 60_000)
+
+        // With a list of excluded types, a published note must not gain the link to a note
+        // that is not ready: that note could be of an excluded type (R176).
+        test('no entry gains a link to a note that is not ready, with excluded note types or without (issue 264)', async () => {
+            for (const excluding of [true, false]) {
+                await using stores = await makeMemoryStores()
+                const busy = await setUpBusy(stores, false)
+                const { center, kit, vault, copy } = busy
+                if (excluding) {
+                    // The type of the target: its notes are guarded, so no entry links to it.
+                    await center.reviewOrChangeSetting({
+                        action: 'type',
+                        path: 'maps-of-content'
+                    })
+                }
+                await center.check()
+                center.choose((queue, choices) => toggleRow(queue, choices, LINKER))
+                await quietly(() => center.publish())
+                // The first entry: no item for a guarded target, the item for another one.
+                expect(await storeText(copy)).toContain(
+                    excluding ? '"links": []' : '"link": "Compost basics"'
+                )
+                // The linking note changes, so its entry is written again.
+                const text = await Bun.file(join(vault, LINKER)).text()
+                await writeFile(join(vault, LINKER), `${text}\nOne more line.\n`)
+                center.noteChanged(LINKER)
+                await center.check()
+                center.choose((queue, choices) => toggleRow(queue, choices, SECOND))
+                kit.only = new Set([SECOND])
+                kit.busy = true
+
+                await afterAMinute(busy)
+
+                const { report } = center.state
+                if (report?.kind !== 'publication') {
+                    throw new Error(`no report: ${center.state.error ?? ''}`)
+                }
+                expect(report.report.updated).toEqual([LINKER])
+                expect(report.report.published).toEqual([])
+                // The entry keeps what it had: no item gained, none lost, and no page for the note.
+                const stored = await storeText(copy)
+                expect(stored.includes('"link": "Compost basics"')).toBe(!excluding)
+                expect(stored).not.toContain('notes/10 Garden/Compost basics.md')
+            }
+        }, 120_000)
+
+        test('a link of a published note to a left-out note is plain text, and the linking note becomes a technical update when the target is published later (issue 264)', async () => {
             await using stores = await makeMemoryStores()
             const busy = await ticked(stores, [SECOND], [LINKER, SECOND])
             const { center, kit, copy } = busy
@@ -850,15 +996,21 @@ describe('the publication center', () => {
             expect(text).toContain('notes/50 Field guide/Links/Link to a note.md')
             expect(text).not.toContain('notes/10 Garden/Compost basics.md')
 
-            // The manifest entry of the linking note lists the link as for any target; the
-            // site draws it as plain text while the target has no page (rule 5).
-            expect(text).toContain('"link": "Compost basics"')
+            // The entry of the linking note has no item for the note that is not ready (R177):
+            // the link is plain text, whatever type that note turns out to have.
+            expect(text).toContain('"links": []')
 
             kit.busy = false
             await center.check()
             expect(center.state.choices.include).toContain(SECOND)
             await quietly(() => center.publish())
             expect(await storeText(copy)).toContain('notes/10 Garden/Compost basics.md')
+            // The target is published: the linking note is a technical update of the same
+            // publication, and gets its item.
+            const { report } = center.state
+            if (report?.kind !== 'publication') throw new Error('no report')
+            expect(report.report.updated).toEqual([LINKER])
+            expect(await storeText(copy)).toContain('"link": "Compost basics"')
         }, 60_000)
 
         test('a move of a published note waits whole: the old address stays live, the new path is not published and the row stays ticked (issue 264)', async () => {

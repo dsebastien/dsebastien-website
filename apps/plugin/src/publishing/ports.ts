@@ -359,7 +359,7 @@ export interface NoteTypes {
      * "The note type of a note"). The logic reads it strictly. It throws when
      * the Starter Kit is missing or fails.
      */
-    recognize(paths: readonly string[]): Promise<unknown>
+    recognize(paths: readonly string[], options?: { readonly within?: number }): Promise<unknown>
     /**
      * Tests that the Starter Kit can be asked, without a question: a scan
      * calls it before it reads the vault, so a missing Starter Kit stops the
@@ -385,6 +385,13 @@ export interface NoteTypes {
      * it is never published in this run. A port without it leaves out none.
      */
     readonly notReady?: ReadonlySet<string>
+    /**
+     * The milliseconds that a question may still spend on asking again after a
+     * busy answer, now (issue 264, R177): a publication gives what is left of
+     * its minute, so that its wait for the note types has an end. 0 asks once.
+     * A port without it asks again for the time of the Starter Kit.
+     */
+    readonly retryBudget?: () => number
 }
 
 /**

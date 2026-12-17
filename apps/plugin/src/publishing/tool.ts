@@ -12,7 +12,7 @@ import {
     withoutGoneCards
 } from './canvas.ts'
 import type { CanvasContext } from './canvas.ts'
-import { linksOf, linksOfPaths } from './links.ts'
+import { linksOf, linksOfPaths, pinNotReadyLinks } from './links.ts'
 import type { CanonicalValue } from './canonical.ts'
 import {
     CONFIGURATION_FILE,
@@ -1301,7 +1301,10 @@ async function readNotes(
             throw new Error(`"${path}" does not exist in the vault any more`)
         }
         const source = sourceOf(text)
-        const { links, files } = linksOf(source, path, scan.index, scan.guarded)
+        const targets = linksOf(source, path, scan.index, scan.guarded)
+        const { files } = targets
+        // A note that is not ready gives no new item and takes none away (issue 264, R177).
+        const links = pinNotReadyLinks(targets.links, scan.notReady, scan.manifest.get(path)?.links)
         // The files of a note that a plan reads are read whole, never taken
         // from the stored state of a check (R121).
         const attachments = await attachmentsOf(files, scan.files, 'full')

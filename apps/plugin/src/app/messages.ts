@@ -208,14 +208,21 @@ export const LONG_WAIT_MINUTES = 10
  */
 export const PUBLICATION_WAIT_SECONDS = 60
 
-/** The line of a ticked note that a publication left out because Obsidian has not indexed it in time (issue 264). */
+/** Why a note is left out when Obsidian has not indexed it in time (issue 264). */
+export const NOT_READY_REASON = 'Obsidian has not finished reading it.'
+
+/**
+ * The line of a note that a publication left out because Obsidian has not
+ * indexed it in time (issue 264). True for the click, where the tick stays,
+ * and for an agent, which has no tick.
+ */
 export function notReadyText(path: string): string {
-    return `"${path}" was not published: Obsidian has not finished reading it. It stays ticked: try again in a moment.`
+    return `"${path}" was not published: ${NOT_READY_REASON} Try again in a moment.`
 }
 
 /** The line of a move that a publication left out whole, because Obsidian has not indexed one of its notes in time (issue 264). */
 export function notReadyMoveText(from: string, to: string): string {
-    return `"${to}" was not published as the new name of "${from}": Obsidian has not finished reading it. The old address stays live as it is, and the row stays ticked: try again in a moment.`
+    return `"${to}" was not published as the new name of "${from}": ${NOT_READY_REASON} The old address stays live as it is. Try again in a moment.`
 }
 
 /** The line of a publication that waits for the index of Obsidian (issue 219, rule of issue 224). */

@@ -20,7 +20,14 @@ import type { Configuration } from './configuration.ts'
 import { openProposals } from './edits.ts'
 import type { EditEvent, EditsLog } from './edits.ts'
 import { guardOfPath } from './guards.ts'
-import { isCanvasPath, LinkIndex, linkPathsOf, linksOfPaths, sameLinks } from './links.ts'
+import {
+    isCanvasPath,
+    LinkIndex,
+    linkPathsOf,
+    linksOfPaths,
+    pinNotReadyLinks,
+    sameLinks
+} from './links.ts'
 import type { Targets } from './links.ts'
 import { isPublishedFingerprint, keepsOlderFingerprint } from './manifest.ts'
 import type { ManifestEntry } from './manifest.ts'
@@ -198,6 +205,11 @@ export interface Scan {
     /** The files that a guard excludes: a link to one of them gives no item. */
     readonly guarded: ReadonlySet<string>
     /**
+     * The notes that Obsidian has not indexed in time (issue 264, R177): the
+     * links to them are the links of the stored entries (`pinNotReadyLinks`).
+     */
+    readonly notReady: ReadonlySet<string>
+    /**
      * The files of the folders of the deny list that Obsidian shows, by their
      * paths. Obsidian can take a note of the scan for one of them when the
      * two have one Obsidian path (R72): a twin is computed over both.
@@ -366,7 +378,8 @@ export async function noteTypesOf(
     const question = askable(paths).filter((path) => port.notReady?.has(path) !== true)
     let answer: unknown
     try {
-        answer = await port.recognize(question)
+        const within = port.retryBudget?.()
+        answer = await port.recognize(question, within === undefined ? undefined : { within })
     } catch (error) {
         throw noteTypesError(error)
     }
@@ -426,8 +439,14 @@ async function noteTypesWithRecords(
  * The port with notes that a publication leaves out because Obsidian has not
  * indexed them in time (issue 264, R177): see `NoteTypes.notReady`.
  */
-export function withNotReady(port: NoteTypes, notReady: ReadonlySet<string>): NoteTypes {
-    return notReady.size === 0 ? port : { ...port, notReady }
+export function withNotReady(
+    port: NoteTypes,
+    notReady: ReadonlySet<string>,
+    retryBudget?: () => number
+): NoteTypes {
+    return notReady.size === 0 && retryBudget === undefined
+        ? port
+        : { ...port, notReady, ...(retryBudget === undefined ? {} : { retryBudget }) }
 }
 
 /** The replacement character: it stands for bytes of a name that are not valid Unicode. */
@@ -780,6 +799,7 @@ export async function computeQueue(input: {
             !path.split('/').some((part) => part.startsWith('.') || part.includes(REPLACEMENT))
     })
     const manifest = moves.manifest
+    const notReady = input.noteTypes.notReady ?? new Set<string>()
     // In parts: about 0.5 s in one block in Obsidian on 33,000 files (R124).
     const index = await LinkIndex.inParts([...notes.keys(), ...scanned.others, ...denied])
     // A file that is not a note and that has a twin gives no item either:
@@ -812,6 +832,14 @@ export async function computeQueue(input: {
                   records
               )
             : new Map([...typedNotes].filter(([path]) => publishedNotQuestioned(path)))
+    // A published note that is not ready keeps its stored type for this run: it
+    // is no change, and no technical update (issue 264, R177).
+    for (const path of input.noteTypes.notReady ?? []) {
+        const stored = manifest.get(path)
+        if (stored?.state === 'published' && stored.noteType !== undefined) {
+            noteTypes.set(path, stored.noteType)
+        }
+    }
     // A note has the published text when it has its source, or when it
     // differs from it only in the properties that the fingerprint leaves out:
     // a plugin that rewrites a date makes no change (R108, issue 230).
@@ -879,7 +907,13 @@ export async function computeQueue(input: {
                 ? { links: [], files: [] }
                 : canvasTargets(read, path, canvasContext)
         }
-        return linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
+        const targets = linksOfPaths(linkPaths.get(path) ?? [], path, index, guarded)
+        return notReady.size === 0
+            ? targets
+            : {
+                  ...targets,
+                  links: pinNotReadyLinks(targets.links, notReady, manifest.get(path)?.links)
+              }
     }
     for (const path of shownNow) {
         targetsOf.set(path, targetsAt(path))
@@ -1162,6 +1196,7 @@ export async function computeQueue(input: {
         typeUnknown,
         index,
         guarded,
+        notReady,
         denied,
         twins,
         files,

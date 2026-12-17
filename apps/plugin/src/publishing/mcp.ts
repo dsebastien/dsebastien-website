@@ -89,6 +89,20 @@ export interface ToolOutcome {
     readonly output: string
     readonly failure?: string
     readonly deploy?: string
+    /**
+     * The notes of a plan that a publication left out because Obsidian had not
+     * indexed them in time (issue 264, R177), as data next to the text of the
+     * failure: a block `{"notPublished":[{"path":…,"reason":…}]}` after the
+     * output. Only the plugin has them: the report bytes that the two
+     * implementations share do not change.
+     */
+    readonly notPublished?: readonly LeftOut[]
+}
+
+/** A note that a publication leaves out, with its plain line for the author (issue 223, issue 264). */
+export interface LeftOut {
+    readonly path: string
+    readonly text: string
 }
 
 /** Runs the call of a tool. A failure throws with the message for the agent. */
@@ -498,6 +512,16 @@ async function callResult(id: Id, params: unknown, operations: Operations): Prom
         const texts = [
             outcome.output,
             ...(outcome.failure === undefined ? [] : [outcome.failure]),
+            ...(outcome.notPublished === undefined || outcome.notPublished.length === 0
+                ? []
+                : [
+                      toCanonicalJson({
+                          notPublished: outcome.notPublished.map((one) => ({
+                              path: one.path,
+                              reason: one.text
+                          }))
+                      })
+                  ]),
             ...(outcome.deploy === undefined ? [] : [outcome.deploy])
         ]
         return resultAnswer(id, toolResult(texts, outcome.failure !== undefined))
@@ -639,10 +663,10 @@ export function outcomeOfPublication(
      * indexed them in time, each with its line (issue 264, R177). Only the
      * plugin has them: the command line program waits for no index.
      */
-    notReady: readonly { readonly path: string; readonly text: string }[] = []
+    notReady: readonly LeftOut[] = []
 ): ToolOutcome {
     const output = toCanonicalJson(report)
-    const left = [
+    const left: LeftOut[] = [
         ...report.failed.map((one) => ({ path: one.path, text: one.reason })),
         ...notReady
     ]
@@ -658,7 +682,8 @@ export function outcomeOfPublication(
         failure:
             count === 1
                 ? `1 note of the plan was left out: ${notes}`
-                : `${String(count)} notes of the plan were left out: ${notes}`
+                : `${String(count)} notes of the plan were left out: ${notes}`,
+        ...(notReady.length === 0 ? {} : { notPublished: notReady })
     }
 }
 

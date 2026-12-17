@@ -100,6 +100,35 @@ describe('the shared cases of the MCP server', () => {
     })
 })
 
+describe('the notes that a publication left out for the index of Obsidian (issue 264)', () => {
+    test('come as data after the failure, and the shared answers have none', async () => {
+        const request = JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'publish', arguments: { plan: '0123456789abcdef' } }
+        })
+        const response = await answer(request, INFO, () =>
+            Promise.resolve({
+                output: '{}',
+                failure: '1 note of the plan was left out: "A.md": text',
+                notPublished: [{ path: 'A.md', text: 'text' }]
+            })
+        )
+
+        const result = JSON.parse(response ?? '{}') as {
+            result: { isError: boolean; content: { text: string }[] }
+        }
+        expect(result.result.isError).toBe(true)
+        const texts = result.result.content.map((one) => one.text)
+        expect(texts.slice(0, 2)).toEqual(['{}', '1 note of the plan was left out: "A.md": text'])
+        expect(JSON.parse(texts[2] ?? '')).toEqual({
+            notPublished: [{ path: 'A.md', reason: 'text' }]
+        })
+        expect(texts).toHaveLength(3)
+    })
+})
+
 describe('the error of a run that meets the lock (issue 107)', () => {
     test('says that unlock comes only after a restart, as the Rust face', () => {
         expect(lockMessage(shared.lockError.lock)).toBe(shared.lockError.message)

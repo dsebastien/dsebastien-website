@@ -461,6 +461,27 @@ export function linksOfPaths(
     return { links, files }
 }
 
+/**
+ * The links of a note when a note is not ready (issue 264, R177): an item
+ * whose target Obsidian has not indexed in time is the item of the stored
+ * entry or none, so that no entry gains, loses or changes an item because of
+ * that note, whatever type it turns out to have.
+ */
+export function pinNotReadyLinks(
+    links: readonly NoteLink[],
+    notReady: ReadonlySet<string>,
+    stored: readonly NoteLink[] | undefined
+): NoteLink[] {
+    if (notReady.size === 0) {
+        return [...links]
+    }
+    return links.filter(
+        (item) =>
+            !notReady.has(item.path) ||
+            (stored ?? []).some((one) => one.link === item.link && one.path === item.path)
+    )
+}
+
 /** True when two lists of links say the same. */
 export function sameLinks(one: readonly NoteLink[], two: readonly NoteLink[]): boolean {
     return (
