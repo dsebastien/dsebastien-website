@@ -37,6 +37,10 @@ export const THIRD_PARTY_PAGE_MARK = './'
 
 /** The value of `pages` for a file, with the mark of its class. */
 export function pageValueOf(file: string, contentClass: ContentClass): string {
+    // A real name never starts with the mark: a name that does would read as marked.
+    if (file.startsWith(THIRD_PARTY_PAGE_MARK)) {
+        throw new Error(`the file name of a page starts with "${THIRD_PARTY_PAGE_MARK}"`)
+    }
     return contentClass === 'third-party' ? `${THIRD_PARTY_PAGE_MARK}${file}` : file
 }
 

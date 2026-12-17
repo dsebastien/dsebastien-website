@@ -1522,6 +1522,12 @@ describe('the Content Signals', () => {
         expect(await response.text()).toBe('file page/Verses/Ode.md.html')
     })
 
+    test('refuse to build a page whose file name starts with the mark', () => {
+        expect(() =>
+            resolverMapOf([{ path: 'A.md', aliases: [] }], { ...FILES, page: () => './x.html' })
+        ).toThrow('starts with "./"')
+    })
+
     test('give the reader of an older Worker a map it serves: the mark is a part of the path that a URL drops', () => {
         const old = (name: string): string =>
             `/${name.split('/').map(encodeURIComponent).join('/')}`

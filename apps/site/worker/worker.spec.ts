@@ -591,6 +591,16 @@ describe('the Worker', () => {
         expect(await signal('/Nothing/here', { accept: 'text/markdown' })).toBeNull()
     })
 
+    // R179: the Worker of before the marks (main 59e90bee), its `pathOfFile` copied,
+    // asks the static files for the plain file of a marked page value.
+    test('serves a marked page value as the Worker before the marks does: the same plain path', () => {
+        const STATIC_ORIGIN = 'https://static.invalid'
+        const oldPathOfFile = (name: string): string =>
+            `/${name.split('/').map(encodeURIComponent).join('/')}`
+        const request = new Request(`${STATIC_ORIGIN}${oldPathOfFile('./-/note/x.html')}`)
+        expect(new URL(request.url).pathname).toBe('/-/note/x.html')
+    })
+
     // R179: the mark of a third-party page is a part of the path that a URL drops.
     test('reads the file of a third-party page by its plain path, and says ai-train=no for it', async () => {
         const page = `/-/note/${String(ODD.length)}.html`

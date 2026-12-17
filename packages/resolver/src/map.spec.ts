@@ -80,6 +80,20 @@ describe('the reader of a resolver map', () => {
         ).toThrow()
     })
 
+    // The reader of main before the marks (59e90bee), copied: it must take an entry with the extra key.
+    test('is taken by the reader of before the marks, which ignores the key contentClass', () => {
+        const oldIsSiteFile = (value: unknown): boolean =>
+            typeof value === 'object' &&
+            value !== null &&
+            typeof (value as Record<string, unknown>)['file'] === 'string' &&
+            ['markdown', 'text', 'icon', 'xml', 'worker', 'manifest', 'canvas'].includes(
+                String((value as Record<string, unknown>)['type'])
+            )
+        expect(
+            oldIsSiteFile({ file: '-/md/Ode.md', type: 'markdown', contentClass: 'third-party' })
+        ).toBe(true)
+    })
+
     test('takes a map with its pages only', () => {
         expect(resolverMapFrom({ pages: {} })).toEqual({ pages: {} })
     })
