@@ -671,6 +671,7 @@ describe('the MCP server of the plugin', () => {
                 edits: [],
                 homeTopics: [],
                 ignoredPaths: [],
+                namePatterns: [],
                 noindexFolders: [],
                 proposals: []
             })
