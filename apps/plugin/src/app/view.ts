@@ -4,7 +4,9 @@ import {
     bulkScope,
     bulkText,
     filterRows,
+    liveOnSite,
     pairByHand,
+    previewOfGuard,
     rowsOf,
     setTicks,
     summaryOf,
@@ -46,6 +48,7 @@ import {
     treeLines
 } from '../publishing/folder-tree.ts'
 import type { FolderLine, FolderTree, NoteLine, TreeLine } from '../publishing/folder-tree.ts'
+import { isNamePattern, patternOfPath } from '../publishing/glob.ts'
 import { sortByCodePoint } from '../publishing/order.ts'
 import type { ProposalReview, StoreSettingReview, WithheldCards } from '../publishing/tool.ts'
 import type { StoreSettingAction } from '../publishing/tool.ts'
@@ -445,6 +448,8 @@ export class PublicationCenterView extends ItemView {
     #logPage!: HTMLElement
     /** The panel of the Settings tab. */
     #settingsPage!: HTMLElement
+    /** What the author typed in the field of the name patterns: it stays through a render (issue 262). */
+    #patternDraft = ''
     /** The line of the counts of the settings in Publish: it opens the Settings tab. */
     #settingsLine!: HTMLElement
     /** What the Log tab showed at its last render: the same log keeps its text, so a selection stays. */
@@ -2460,6 +2465,7 @@ export class PublicationCenterView extends ItemView {
             pick: 'Add a folder to the deny list…',
             candidates: folderPaths
         })
+        this.#renderNamePatterns(box, settings.namePatterns, busy)
         card({
             title: 'Not indexed',
             text: 'Their notes stay published; the next deploy asks search engines not to index them.',
@@ -2491,6 +2497,145 @@ export class PublicationCenterView extends ItemView {
                     )
         })
         this.#renderTopics(box, settings.homeTopics, busy)
+    }
+
+    /**
+     * The name patterns (issue 262, R175), in a card of the Settings tab: the
+     * patterns, and a field with its Add button. While the author types, the
+     * card says how many notes and canvases the pattern matches and lists
+     * their paths, the live ones first with a mark, at most 50, then "and N
+     * more". Add saves the pattern at once when no published note leaves;
+     * else it opens the review of the notes that leave. A remove asks for the
+     * dialog: a removal of a pattern is always a proposal that the author
+     * confirms.
+     */
+    #renderNamePatterns(box: HTMLElement, patterns: readonly string[], busy: boolean): void {
+        const { center } = this.host
+        const title = 'Name patterns'
+        const element = box.createDiv({ cls: 'vault-publish-card vault-publish-patterns' })
+        const head = element.createDiv({ cls: 'vault-publish-card-head' })
+        head.createSpan({ cls: 'vault-publish-card-title', text: title })
+        head.createSpan({ cls: 'vault-publish-chip', text: patterns.length.toLocaleString() })
+        element.createDiv({
+            cls: 'vault-publish-card-text',
+            text: 'A note or a canvas whose name matches one of these patterns is never published, in any folder. A published one leaves the site at the next publication. The name is the name of the file, with no folder and no .md or .canvas. * stands for any characters, ? for one character, and the letter case counts.'
+        })
+        const composed = new Set(patterns.map((pattern) => pattern.normalize('NFC')))
+        // A pattern that the list holds now is no draft any more.
+        if (composed.has(this.#patternDraft.normalize('NFC'))) {
+            this.#patternDraft = ''
+        }
+        const adding = element.createDiv({ cls: 'vault-publish-topic-add' })
+        const input = adding.createEl('input', {
+            type: 'text',
+            placeholder: 'Draft *',
+            attr: { 'aria-label': 'A name pattern', 'data-focus': 'pattern input' }
+        })
+        input.value = this.#patternDraft
+        input.disabled = busy
+        const button = adding.createEl('button', {
+            cls: 'vault-publish-card-add',
+            text: '+ Add a pattern',
+            attr: { 'data-focus': 'pattern\n' }
+        })
+        const preview = element.createDiv({
+            cls: 'vault-publish-pattern-preview',
+            attr: { 'aria-live': 'polite' }
+        })
+        const note = (text: string): void => {
+            preview.createDiv({ cls: 'vault-publish-card-text', text })
+        }
+        const show = (): void => {
+            const pattern = input.value
+            preview.empty()
+            const valid = pattern !== '' && isNamePattern(pattern)
+            const listed = composed.has(pattern.normalize('NFC'))
+            button.disabled = busy || !valid || listed
+            if (pattern === '') {
+                return
+            }
+            if (!valid) {
+                note('A pattern reads the name alone: leave out the folder.')
+                return
+            }
+            if (listed) {
+                note('This pattern is on the list already.')
+                return
+            }
+            const live =
+                center.state.queue === undefined
+                    ? new Set<string>()
+                    : liveOnSite(center.state.queue)
+            const found = previewOfGuard(
+                this.app.vault.getFiles().map((file) => file.path),
+                (path) => patternOfPath(path, [pattern]) !== undefined,
+                (path) => live.has(path)
+            )
+            note(
+                found.total === 0
+                    ? 'No note or canvas matches.'
+                    : found.total === 1
+                      ? '1 note or canvas matches:'
+                      : `${found.total.toLocaleString()} notes and canvases match:`
+            )
+            const rows = preview.createDiv({ cls: 'vault-publish-moves vault-publish-dialog-list' })
+            for (const { path, live: isLive } of found.shown) {
+                const row = rows.createDiv({ cls: 'vault-publish-card-row' })
+                row.createSpan({
+                    cls: 'vault-publish-card-path',
+                    text: path,
+                    attr: { dir: 'auto', title: path }
+                })
+                if (isLive) {
+                    row.createSpan({ cls: 'vault-publish-chip', text: 'live' })
+                }
+            }
+            if (found.more > 0) {
+                note(`and ${found.more.toLocaleString()} more`)
+            }
+        }
+        input.addEventListener('input', () => {
+            this.#patternDraft = input.value
+            show()
+        })
+        const add = (): void => {
+            if (!button.disabled) {
+                confirmSetting(
+                    this.app,
+                    center,
+                    center.reviewOrChangeSetting({ action: 'pattern', path: input.value })
+                )
+            }
+        }
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                add()
+            }
+        })
+        button.addEventListener('click', add)
+        show()
+        if (patterns.length === 0) {
+            element.createDiv({ cls: 'vault-publish-card-empty', text: 'None.' })
+        }
+        for (const pattern of sortedForView(patterns)) {
+            const row = element.createDiv({ cls: 'vault-publish-card-row' })
+            row.createSpan({
+                cls: 'vault-publish-card-path',
+                attr: { dir: 'auto', title: pattern }
+            }).createSpan({ cls: 'vault-publish-card-leaf', text: pattern })
+            const remove = row.createEl('button', {
+                cls: 'clickable-icon vault-publish-card-remove',
+                attr: {
+                    'aria-label': `Remove ${isolated(pattern)} from ${title}`,
+                    'data-focus': `unpattern\n${pattern}`
+                }
+            })
+            setIcon(remove, 'x')
+            remove.disabled = busy
+            remove.addEventListener('click', () => {
+                this.#changeSetting('unpattern', pattern)
+            })
+        }
     }
 
     /**
@@ -3361,6 +3506,19 @@ export class ConfirmProposalModal extends Modal {
         if ('proposal' in this.review) {
             this.setTitle('Confirm this edit of the guards?')
             eventLine(contentEl.createEl('p'), this.review.proposal)
+        } else if (action === 'pattern' || action === 'unpattern') {
+            // A name pattern: plain words, no mention of the content store (rule 23).
+            this.setTitle(
+                action === 'pattern'
+                    ? 'Never publish the notes with this name pattern?'
+                    : 'Publish the notes with this name pattern again?'
+            )
+            const line = contentEl.createEl('p', { text: 'Name pattern ' })
+            line.createSpan({
+                cls: 'vault-publish-name',
+                text: this.review.path,
+                attr: { dir: 'auto' }
+            })
         } else {
             this.setTitle('Change this setting of the content store?')
             const line = contentEl.createEl('p', {
@@ -3406,6 +3564,10 @@ export class ConfirmProposalModal extends Modal {
                 })
                 this.#paths(linkingCandidates)
             }
+        } else if (action === 'unpattern') {
+            contentEl.createEl('p', {
+                text: 'The notes and canvases with a name that matches it can be published again: they show in the list New, and a new note is published only when a plan includes it. Nothing is published now.'
+            })
         } else if (action === 'unignore' && 'proposal' in this.review) {
             contentEl.createEl('p', {
                 text: isCanvasFile(this.review.proposal.path)
@@ -3428,7 +3590,15 @@ export class ConfirmProposalModal extends Modal {
                 text: 'No entry of the content store leaves with this edit now, and no published note loses an attachment.'
             })
         }
-        if (removes.length > 0) {
+        if (removes.length > 0 && action === 'pattern') {
+            contentEl.createEl('p', {
+                text: `${removes.length === 1 ? 'This published note or canvas leaves' : `These ${removes.length.toLocaleString()} published notes and canvases leave`} the site at the next publication, and no plan can keep ${removes.length === 1 ? 'it' : 'them'}:`
+            })
+            this.#paths(removes)
+            contentEl.createEl('p', {
+                text: 'When more notes would leave when you confirm, nothing is applied: open this dialog again.'
+            })
+        } else if (removes.length > 0) {
             contentEl.createEl('p', {
                 text: `${removes.length === 1 ? 'This entry leaves' : `These ${removes.length.toLocaleString()} entries leave`} the content store at the next publication, as forced removals that no plan can hold. After the next build, the address of a published note answers 404, with no redirect, and the address of an unpublished note goes from 410 to 404:`
             })
@@ -3440,7 +3610,7 @@ export class ConfirmProposalModal extends Modal {
             })
             this.#paths(affects)
         }
-        if (removes.length > 0 || affects.length > 0) {
+        if ((removes.length > 0 && action !== 'pattern') || affects.length > 0) {
             contentEl.createEl('p', {
                 text: 'When the edit would take other entries or attachments away when you confirm, nothing is applied: open this dialog again.'
             })
@@ -3449,11 +3619,13 @@ export class ConfirmProposalModal extends Modal {
         new Setting(contentEl).addButton((button) => {
             button
                 .setButtonText(
-                    removes.length > 0
-                        ? `Confirm: ${removes.length.toLocaleString()} ${removes.length === 1 ? 'entry leaves' : 'entries leave'}`
-                        : affects.length > 0
-                          ? `Confirm: ${affects.length.toLocaleString()} ${affects.length === 1 ? 'note loses' : 'notes lose'} an attachment`
-                          : 'Confirm'
+                    removes.length > 0 && action === 'pattern'
+                        ? `Never publish: ${removes.length.toLocaleString()} ${removes.length === 1 ? 'note leaves' : 'notes leave'} the site`
+                        : removes.length > 0
+                          ? `Confirm: ${removes.length.toLocaleString()} ${removes.length === 1 ? 'entry leaves' : 'entries leave'}`
+                          : affects.length > 0
+                            ? `Confirm: ${affects.length.toLocaleString()} ${affects.length === 1 ? 'note loses' : 'notes lose'} an attachment`
+                            : 'Confirm'
                 )
                 .setCta()
                 .onClick(() => {

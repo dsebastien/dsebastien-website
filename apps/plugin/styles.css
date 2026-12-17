@@ -707,6 +707,15 @@
     min-width: 0;
 }
 
+/* What a name pattern matches while the author types (issue 262): the count, then the paths, the live ones first. */
+.vault-publish-pattern-preview {
+    margin-block: var(--size-4-1);
+}
+
+.vault-publish-pattern-preview .vault-publish-card-row {
+    justify-content: space-between;
+}
+
 /* "This publication" (issue 231): one row per ticked note, then the step that runs. */
 .vault-publish-publication-rows {
     max-height: 12em;

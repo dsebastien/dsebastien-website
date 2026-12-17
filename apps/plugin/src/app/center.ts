@@ -5291,6 +5291,26 @@ export class PublicationCenter {
     }
 
     /**
+     * A change of a setting that needs the word of the author only when it
+     * takes something away (issue 262, R175): its review, then the change at
+     * once when no entry leaves and no published note loses an attachment.
+     * Else the review comes back, for the dialog. `undefined` when the change
+     * is made, or when the review failed (the error says why). A second list
+     * of guards uses it as it is.
+     */
+    async reviewOrChangeSetting(request: EditRequest): Promise<StoreSettingReview | undefined> {
+        const review = await this.reviewSetting(request)
+        if (review === undefined) {
+            return undefined
+        }
+        if (review.removes.length > 0 || review.affects.length > 0) {
+            return review
+        }
+        await this.changeSetting(review)
+        return undefined
+    }
+
+    /**
      * What a change of a setting of the content store takes from the index of
      * facts (issue 220), as a click with no tick: every note with facts in the
      * index is taken with no stat, and the folders are listed from the file

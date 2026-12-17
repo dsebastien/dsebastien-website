@@ -154,7 +154,7 @@ class ItemView {
             getFileByPath: (path: string) => (CHIP_CACHE.has(path) ? { path } : null),
             getMarkdownFiles: () => [...CHIP_CACHE.keys()].map((path) => ({ path })),
             getAllFolders: () => [{ path: 'Garden' }, { path: 'Garden/Herbs' }, { path: 'Shed' }],
-            getFiles: () => [{ path: 'Garden/Plan.canvas' }, { path: 'Garden/Alpha.md' }],
+            getFiles: () => VAULT_FILES.map((path) => ({ path })),
             getFolderByPath: (path: string) => ({ path })
         },
         loadLocalStorage: (key: string): unknown => localValues.get(key) ?? null,
@@ -181,6 +181,9 @@ class ItemView {
     }
     registerEvent(): void {}
 }
+
+/** The files of the fake vault: the tests of the name patterns change them (issue 262). */
+const VAULT_FILES = ['Garden/Plan.canvas', 'Garden/Alpha.md']
 
 /** What the metadata cache of the fake Obsidian holds, by path: set by the tests of the filter chips. */
 const CHIP_CACHE = new Map<
@@ -467,6 +470,12 @@ class FakeCenter {
     changeHomeTopic(action: string, tag: string): Promise<void> {
         this.topics.push({ action, tag })
         return Promise.resolve()
+    }
+    /** The requests of the name patterns that the author adds, in order (issue 262). */
+    readonly patterns: { action: string; path: string }[] = []
+    reviewOrChangeSetting(request: { action: string; path: string }): Promise<undefined> {
+        this.patterns.push(request)
+        return Promise.resolve(undefined)
     }
     /** The requests of the dialog of a change of a setting, in order. */
     readonly reviewed: { action: string; path: string }[] = []
@@ -1067,7 +1076,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         // The settings are still in their tab, with their add buttons.
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card-add').length
-        ).toBe(4)
+        ).toBe(5)
     })
 
     test('before the first check, with no settings read, there is no line', async () => {
@@ -1084,10 +1093,22 @@ describe('the Settings tab and the count line (issue 243)', () => {
         const cards = Array.from(page.querySelectorAll('.vault-publish-card'))
         expect(
             cards.map((card) => card.querySelector('.vault-publish-card-title')?.textContent)
-        ).toEqual(['Never published', 'Not indexed', 'Ignored canvases', 'Topics of the home page'])
+        ).toEqual([
+            'Never published',
+            'Name patterns',
+            'Not indexed',
+            'Ignored canvases',
+            'Topics of the home page'
+        ])
         expect(
             cards.map((card) => card.querySelector('.vault-publish-card-add')?.textContent)
-        ).toEqual(['+ Add a folder', '+ Add a folder', '+ Add a canvas', '+ Add a tag'])
+        ).toEqual([
+            '+ Add a folder',
+            '+ Add a pattern',
+            '+ Add a folder',
+            '+ Add a canvas',
+            '+ Add a tag'
+        ])
         // The paths are sorted for the eye.
         expect(
             Array.from(cards[0]?.querySelectorAll('.vault-publish-card-path') ?? []).map(
@@ -1115,7 +1136,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
                 '.vault-publish-page-settings .vault-publish-card button'
             )
         )
-        expect(buttons.length).toBe(8)
+        expect(buttons.length).toBe(9)
         expect(buttons.every((button) => button.disabled)).toBe(true)
     })
 
@@ -1194,6 +1215,111 @@ describe('the Settings tab and the count line (issue 243)', () => {
         expect(field?.getSuggestions('')).toEqual(['Vélo'])
     })
 
+    // Issue 262, R175: the name patterns, with what the pattern matches while the author types.
+    describe('the card of the name patterns', () => {
+        const typed = (text: string): HTMLInputElement => {
+            const input = one('.vault-publish-patterns input') as HTMLInputElement
+            input.value = text
+            input.dispatchEvent(new window.Event('input') as unknown as Event)
+            return input
+        }
+
+        test('lists the matches while the author types: the count, the live ones first with a mark, at most 50, then and N more', async () => {
+            const drafts = Array.from(
+                { length: 60 },
+                (_, at) => `Drafts/Draft ${String(at).padStart(2, '0')}.md`
+            )
+            VAULT_FILES.splice(
+                0,
+                VAULT_FILES.length,
+                ...drafts,
+                'Boards/Draft board.canvas',
+                'Garden/Alpha.md'
+            )
+            try {
+                await openView({
+                    settings: { ...SETTINGS, namePatterns: ['Never *'] },
+                    queue: queueOf({
+                        unchanged: ['Drafts/Draft 59.md', 'Boards/Draft board.canvas']
+                    })
+                })
+                expect(one('.vault-publish-pattern-preview').textContent).toBe('')
+                typed('Draft *')
+                const preview = one('.vault-publish-pattern-preview')
+                expect(preview.querySelector('.vault-publish-card-text')?.textContent).toBe(
+                    '61 notes and canvases match:'
+                )
+                const rows = Array.from(preview.querySelectorAll('.vault-publish-card-row'))
+                expect(rows.length).toBe(50)
+                // The live ones first, each group in the order of the code points.
+                expect(rows[0]?.querySelector('.vault-publish-card-path')?.textContent).toBe(
+                    'Boards/Draft board.canvas'
+                )
+                expect(rows[0]?.querySelector('.vault-publish-chip')?.textContent).toBe('live')
+                expect(rows[1]?.querySelector('.vault-publish-card-path')?.textContent).toBe(
+                    'Drafts/Draft 59.md'
+                )
+                expect(rows[2]?.querySelector('.vault-publish-chip')).toBeNull()
+                expect(preview.textContent).toContain('and 11 more')
+                // A pattern that matches nothing says so.
+                typed('Nothing *')
+                expect(one('.vault-publish-pattern-preview').textContent).toBe(
+                    'No note or canvas matches.'
+                )
+            } finally {
+                VAULT_FILES.splice(0, VAULT_FILES.length, 'Garden/Plan.canvas', 'Garden/Alpha.md')
+            }
+        })
+
+        test('a pattern with a slash, and a pattern that the list holds, say so and cannot be added', async () => {
+            await openView({ settings: { ...SETTINGS, namePatterns: ['Never *'] } })
+            const add = one('.vault-publish-patterns .vault-publish-card-add') as HTMLButtonElement
+            expect(add.disabled).toBe(true)
+            typed('Garden/Alpha')
+            expect(one('.vault-publish-pattern-preview').textContent).toBe(
+                'A pattern reads the name alone: leave out the folder.'
+            )
+            expect(add.disabled).toBe(true)
+            typed('Never *')
+            expect(one('.vault-publish-pattern-preview').textContent).toBe(
+                'This pattern is on the list already.'
+            )
+            expect(add.disabled).toBe(true)
+            typed('Alpha')
+            expect(add.disabled).toBe(false)
+        })
+
+        test('Add and Enter ask the center to review the pattern, with no dialog of the view', async () => {
+            const { center } = await openView({ settings: SETTINGS })
+            const input = typed('Alpha')
+            one('.vault-publish-patterns .vault-publish-card-add').click()
+            input.dispatchEvent(
+                new window.KeyboardEvent('keydown', { key: 'Enter' }) as unknown as Event
+            )
+            expect(center.patterns).toEqual([
+                { action: 'pattern', path: 'Alpha' },
+                { action: 'pattern', path: 'Alpha' }
+            ])
+            expect(openedModal).toBeUndefined()
+        })
+
+        test('a remove asks for the review of the removal, and the typed text stays through a render', async () => {
+            const { center } = await openView({
+                settings: { ...SETTINGS, namePatterns: ['Never *', 'Old *'] }
+            })
+            const paths = Array.from(
+                document.querySelectorAll('.vault-publish-patterns .vault-publish-card-path')
+            ).map((path) => path.textContent)
+            expect(paths).toEqual(['Never *', 'Old *'])
+            typed('Alpha')
+            center.set({ activity: 'idle' })
+            await nextFrame()
+            expect((one('.vault-publish-patterns input') as HTMLInputElement).value).toBe('Alpha')
+            one('.vault-publish-patterns .vault-publish-card-remove').click()
+            expect(center.reviewed).toEqual([{ action: 'unpattern', path: 'Never *' }])
+        })
+    })
+
     test('a change of the settings shows in the line and in the tab at the next frame, and keeps the tab', async () => {
         const { center } = await openView({ settings: SETTINGS })
         tabOf('Settings').click()
@@ -1224,7 +1350,7 @@ describe('the Settings tab and the count line (issue 243)', () => {
         })
         expect(
             document.querySelectorAll('.vault-publish-page-settings .vault-publish-card').length
-        ).toBe(4)
+        ).toBe(5)
     })
 })
 

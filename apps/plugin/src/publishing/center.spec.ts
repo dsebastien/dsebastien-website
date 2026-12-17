@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
     bulkScope,
+    liveOnSite,
+    previewOfGuard,
     bulkText,
     describePlan,
     filterRows,
@@ -1645,5 +1647,80 @@ describe('the changes of a note (issue 213)', () => {
         // A moved note was published under its former path.
         expect(publishedPathOf(queue, 'New place.md')).toBe('Old place.md')
         expect(publishedPathOf(queue, 'Edited.md')).toBe('Edited.md')
+    })
+})
+
+describe('the preview of a guard while the author types (issue 262, R175)', () => {
+    const paths = [
+        'Notes/Draft 3.md',
+        'Notes/Draft 1.md',
+        'Boards/Draft board.canvas',
+        'Notes/Public.md',
+        'Notes/Draft 2.md'
+    ]
+    const matches = (path: string): boolean => path.includes('Draft')
+
+    test('counts the matches and lists the live ones first, each group in the order of the code points', () => {
+        const live = new Set(['Notes/Draft 2.md', 'Boards/Draft board.canvas'])
+        expect(previewOfGuard(paths, matches, (path) => live.has(path))).toEqual({
+            total: 4,
+            shown: [
+                { path: 'Boards/Draft board.canvas', live: true },
+                { path: 'Notes/Draft 2.md', live: true },
+                { path: 'Notes/Draft 1.md', live: false },
+                { path: 'Notes/Draft 3.md', live: false }
+            ],
+            more: 0
+        })
+    })
+
+    test('lists at most 50 paths, the live ones first, and says how many more there are', () => {
+        const many = Array.from(
+            { length: 120 },
+            (_, at) => `Notes/Draft ${String(at).padStart(3, '0')}.md`
+        )
+        const preview = previewOfGuard(
+            many,
+            () => true,
+            (path) => path.endsWith('119.md')
+        )
+        expect(preview.total).toBe(120)
+        expect(preview.shown.length).toBe(50)
+        expect(preview.shown[0]).toEqual({ path: 'Notes/Draft 119.md', live: true })
+        expect(preview.more).toBe(70)
+    })
+
+    test('has no path when nothing matches', () => {
+        expect(
+            previewOfGuard(
+                paths,
+                () => false,
+                () => false
+            )
+        ).toEqual({
+            total: 0,
+            shown: [],
+            more: 0
+        })
+    })
+
+    test('a note is live on the site while the queue holds its entry: changed, unchanged, to remove, moved', () => {
+        const queue = queueOf({
+            changed: ['A.md'],
+            unchanged: ['B.md'],
+            toRemove: ['C.md'],
+            missing: ['C.md'],
+            movedEdited: ['D.md'],
+            olderThanPublished: ['E.md'],
+            technicalUpdates: ['F.md'],
+            renamed: [{ from: 'G0.md', to: 'G.md' }],
+            new: ['H.md'],
+            unpublishedUnderGuard: ['I.md']
+        })
+        const onSite = liveOnSite(queue)
+        const live = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].filter((name) =>
+            onSite.has(`${name}.md`)
+        )
+        expect(live).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G'])
     })
 })

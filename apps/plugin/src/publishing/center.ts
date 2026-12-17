@@ -1500,3 +1500,67 @@ export function noteChanges(
     const body = lineDiff(before.body, after.body, { ...limit, changes: limit.changes - used })
     return body.kind === 'tooLarge' ? body : { kind: 'changes', properties, body: body.lines }
 }
+
+/** How many paths the preview of a guard lists (issue 262, R175). */
+export const GUARD_PREVIEW_LIMIT = 50
+
+/** One path of the preview of a guard, with its mark: it is live on the site now. */
+export interface GuardPreviewRow {
+    readonly path: string
+    readonly live: boolean
+}
+
+/**
+ * What a guard that the author types would match, for the editor of the
+ * settings (issue 262, R175): how many paths it matches, and the first
+ * `GUARD_PREVIEW_LIMIT` of them, the live ones first, each group in the order
+ * of the code points. A second guard list uses it with its own `matches`.
+ */
+export interface GuardPreview {
+    readonly total: number
+    readonly shown: readonly GuardPreviewRow[]
+    /** How many matches the list leaves out. */
+    readonly more: number
+}
+
+export function previewOfGuard(
+    paths: Iterable<string>,
+    matches: (path: string) => boolean,
+    isLive: (path: string) => boolean,
+    limit: number = GUARD_PREVIEW_LIMIT
+): GuardPreview {
+    const live: string[] = []
+    const other: string[] = []
+    for (const path of paths) {
+        if (matches(path)) {
+            ;(isLive(path) ? live : other).push(path)
+        }
+    }
+    const rows = [
+        ...sortByCodePoint(live).map((path) => ({ path, live: true })),
+        ...sortByCodePoint(other).map((path) => ({ path, live: false }))
+    ]
+    return {
+        total: rows.length,
+        shown: rows.slice(0, limit),
+        more: Math.max(0, rows.length - limit)
+    }
+}
+
+/**
+ * The notes and canvases that the site shows now, or still shows until the
+ * next publication: the paths with a published entry in the lists of the last
+ * check. A candidate and an unpublished entry are not in it. One set for many
+ * paths: a pattern such as `*` matches the whole vault.
+ */
+export function liveOnSite(queue: QueueLists): Set<string> {
+    return new Set([
+        ...queue.changed,
+        ...queue.unchanged,
+        ...queue.toRemove,
+        ...queue.movedEdited,
+        ...queue.olderThanPublished,
+        ...queue.technicalUpdates,
+        ...queue.renamed.map((move) => move.to)
+    ])
+}
