@@ -23,7 +23,7 @@ import {
     reportOfRun
 } from '../publishing/deploy.ts'
 import type { PublicationCenter } from './center.ts'
-import { CHANGES_NOT_SHOWN, deployNotSetText } from './center.ts'
+import { CHANGES_NOT_SHOWN, deployNotSetText, REPORT_LINK, runLineText } from './center.ts'
 import type { Destination } from './destination.ts'
 import type { Vault } from '../publishing/ports.ts'
 import {
@@ -46,6 +46,126 @@ import {
 // of the logic on a device with the content store in memory (`makeMemoryStores()`, issue 247): a
 // copy of the fixture vault, a copy of the content store and an attachment storage made for the
 // test. The set-up is in `center-test-setup.ts`.
+
+describe('the line of the last run (issue 265)', () => {
+    test('a publication leaves one line with its counts until the next check, and the report stays', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, toggleRow(queue, choices, NOTE), SECOND))
+
+        await center.publish()
+
+        expect(center.state.runLine).toBe(true)
+        expect(center.state.reportAt).toMatch(/^\d{4}-\d{2}-\d{2}T/u)
+        expect(runLineText(center.state)).toBe('Published 2 notes.')
+        expect(REPORT_LINK).toBe('See the report in the Log tab.')
+        const report = center.state.report
+        await center.check()
+        expect(center.state.runLine).toBeUndefined()
+        expect(center.state.report).toBe(report)
+        expect(center.state.reportAt).toBeDefined()
+    }, 60_000)
+
+    test('closing the report takes its line and its time with it', async () => {
+        await using stores = await makeMemoryStores()
+        const { center } = await setUp(stores)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+
+        center.closeReport()
+
+        expect(center.state.report).toBeUndefined()
+        expect(center.state.runLine).toBeUndefined()
+        expect(center.state.reportAt).toBeUndefined()
+    }, 60_000)
+})
+
+describe('the words of the line of a run (issue 265)', () => {
+    const none = {
+        attachmentsDeleted: [],
+        attachmentsRemoved: [],
+        attachmentsUploaded: [],
+        failed: [],
+        forcedRemoved: [],
+        moved: [],
+        originalsNotVerified: [],
+        propertyRemoved: [],
+        propertySet: [],
+        published: [],
+        removed: [],
+        skipped: [],
+        updated: [],
+        warnings: []
+    }
+
+    test('names each count that is not zero, in plain words', () => {
+        const published = Array.from({ length: 12 }, (_, index) => `Garden/N${String(index)}.md`)
+        expect(
+            runLineText({
+                report: {
+                    kind: 'publication',
+                    report: {
+                        ...none,
+                        published,
+                        updated: ['Garden/A.md', 'Garden/B.md', 'Garden/C.md'],
+                        removed: ['Garden/Old.md']
+                    },
+                    addresses: []
+                }
+            })
+        ).toBe('Published 12 notes, updated 3, removed 1.')
+        expect(
+            runLineText({
+                report: {
+                    kind: 'publication',
+                    report: { ...none, updated: ['Garden/A.md'] },
+                    addresses: []
+                }
+            })
+        ).toBe('Updated 1 note.')
+        expect(
+            runLineText({
+                report: { kind: 'publication', report: none, addresses: [] }
+            })
+        ).toBe('Nothing changed.')
+    })
+
+    test('says so when notes were left out, with their count', () => {
+        const line = (leftOut: string[]): string | undefined =>
+            runLineText({
+                report: {
+                    kind: 'publication',
+                    report: { ...none, published: ['Garden/A.md'] },
+                    addresses: [],
+                    leftOut
+                }
+            })
+        expect(line(['Garden/X.md'])).toBe('Published 1 note. 1 note was not published.')
+        expect(line(['Garden/X.md', 'Garden/Y.md'])).toBe(
+            'Published 1 note. 2 notes were not published.'
+        )
+        expect(line([])).toBe('Published 1 note.')
+    })
+
+    test('a takedown and a deploy with no publication have their own words', () => {
+        expect(
+            runLineText({
+                report: {
+                    kind: 'takedown',
+                    report: {
+                        takenDown: ['Garden/A.md', 'Garden/B.md'],
+                        warnings: []
+                    } as never,
+                    addresses: []
+                }
+            })
+        ).toBe('Removed 2 notes from the site.')
+        expect(runLineText({})).toBeUndefined()
+        expect(runLineText({ deployment: { running: true } })).toBeUndefined()
+    })
+})
 
 describe('the publication center', () => {
     test('publishes the ticked notes, reports them with their addresses, and checks again', async () => {

@@ -880,6 +880,18 @@ export interface CenterState {
      */
     readonly failure?: string
     readonly report?: Report
+    /**
+     * The time of the run that the report (or a deploy with no publication)
+     * tells, in the canonical form (issue 265): the title of its group in
+     * the Log tab.
+     */
+    readonly reportAt?: string
+    /**
+     * True from the end of a run until the next check (issue 265): the
+     * Publish tab shows one plain line with the counts, and a link to the
+     * report in the Log tab.
+     */
+    readonly runLine?: true
     /** The deploy after the last push, apart from the report of the publication. */
     readonly deployment?: DeploymentState
     /** The step of the deploy that runs, with its count, the time left and the slow step (issue 231). */
@@ -1281,6 +1293,63 @@ function deployDetail(report: DeployReport): string | undefined {
     ]
     return lines.length === 0 ? undefined : lines.join('\n')
 }
+
+/** One count with its noun: "1 note", "2 notes". */
+function notes(count: number): string {
+    return `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`
+}
+
+/**
+ * The plain line of the Publish tab after a run (issue 265, decision of the
+ * author): the counts, what was left out, and where the report is. The link
+ * to the Log tab is `REPORT_LINK`, which the view adds. Never a technical
+ * message (rule 23). `undefined` when no run has a report.
+ */
+export function runLineText(state: {
+    readonly report?: Report | undefined
+    readonly deployment?: DeploymentState | undefined
+}): string | undefined {
+    const { report, deployment } = state
+    if (report === undefined) {
+        if (deployment === undefined || deployment.running) {
+            return undefined
+        }
+        const done = succeeded(deployment.report) && deployment.report.live
+        return done ? 'Deployed the site: it is live.' : 'The deploy ended.'
+    }
+    if (report.kind === 'takedown') {
+        const gone = report.report.takenDown.length
+        return gone === 0 ? 'No note was taken down.' : `Removed ${notes(gone)} from the site.`
+    }
+    const done = report.report
+    const parts = [
+        [done.published.length, 'published'],
+        [done.updated.length, 'updated'],
+        [done.moved.length, 'moved'],
+        [
+            done.removed.length +
+                done.forcedRemoved.length +
+                (report.removals?.takenDown.length ?? 0),
+            'removed'
+        ],
+        [done.failed.length, 'failed']
+    ] as const
+    const shown = parts.filter(([count]) => count > 0)
+    const counts = shown.map(([count, word], index) =>
+        index === 0
+            ? `${word[0]?.toUpperCase() ?? ''}${word.slice(1)} ${notes(count)}`
+            : `${word} ${count.toLocaleString()}`
+    )
+    const left = report.leftOut?.length ?? 0
+    const sentences = [counts.length === 0 ? 'Nothing changed.' : `${counts.join(', ')}.`]
+    if (left > 0) {
+        sentences.push(`${notes(left)} ${left === 1 ? 'was' : 'were'} not published.`)
+    }
+    return sentences.join(' ')
+}
+
+/** The link of the line of a run, and of the notice at its end (issue 265). */
+export const REPORT_LINK = 'See the report in the Log tab.'
 
 /** The counts of a publication, for the log. */
 function countsOf(report: PublicationReport): string {
@@ -1882,6 +1951,15 @@ export class PublicationCenter {
         if (change.queue !== undefined) {
             this.#askedTypes.clear()
             this.#typeGeneration += 1
+        }
+        // A report of a new run replaces the last one, with its time and its line (issue 265).
+        // The refresh after the run and the removals of the same click keep the same run.
+        if (change.report !== undefined && change.report.report !== this.#state.report?.report) {
+            change = {
+                ...change,
+                reportAt: canonicalTime(this.host.now()),
+                runLine: true
+            }
         }
         this.#state = { ...this.#state, ...change }
         for (const listener of this.#listeners) {
@@ -2740,6 +2818,11 @@ export class PublicationCenter {
     closeReport(): void {
         const { report: _closed, ...rest } = this.#state
         this.#state = rest
+        // A deploy that stays keeps its group and its time (issue 265).
+        if (rest.deployment === undefined) {
+            this.#drop('reportAt', 'runLine')
+            return
+        }
         this.#set({})
     }
 
@@ -2750,6 +2833,10 @@ export class PublicationCenter {
         }
         const { deployment: _closed, ...rest } = this.#state
         this.#state = rest
+        if (rest.report === undefined) {
+            this.#drop('reportAt', 'runLine')
+            return
+        }
         this.#set({})
     }
 
@@ -3325,6 +3412,10 @@ export class PublicationCenter {
         this.#stopStats()
         this.#log(kind.takedown ? 'Deploy started, after a takedown' : 'Deploy started')
         this.#drop('stopNote', 'deployProgress')
+        // A deploy with no publication is a run of its own: the report of the run before goes (issue 265).
+        if (kind.push === 'skipped') {
+            this.#drop('report')
+        }
         this.#set({ deployment: { running: true } })
         this.#stopRequested = false
         // The deploy builds the copy as it is at its start: every push of this load so far.
@@ -3342,6 +3433,9 @@ export class PublicationCenter {
             }
             const asked = this.#stopRequested
             await this.#deployEnded(deployment, asked, holds)
+            if (kind.push === 'skipped' && this.#state.deployment?.running === false) {
+                this.#set({ reportAt: canonicalTime(this.host.now()), runLine: true })
+            }
             return deployment
         })()
         this.#deploying = running
@@ -4561,6 +4655,10 @@ export class PublicationCenter {
     }
 
     #startCheck(full: boolean): Promise<RunResult> {
+        // The line of the last run goes at the next check of the author (issue 265).
+        if (!this.#quiet && this.#state.runLine !== undefined) {
+            this.#drop('runLine')
+        }
         const started = this.#run('checking', full ? 'Full check' : 'Check', () =>
             this.#check(false, full)
         )

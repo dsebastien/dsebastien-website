@@ -447,6 +447,33 @@
     font-size: var(--font-ui-smaller);
 }
 
+/* The line of the last run in Publish, and the group of its report in the Log tab (issue 265). */
+.vault-publish-run-line {
+    flex: 0 1 auto;
+    padding: var(--size-4-2);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-s);
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.vault-publish-run-line-link {
+    display: inline;
+    height: auto;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-accent);
+    text-decoration: underline;
+    white-space: normal;
+}
+
+.vault-publish-log-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-2);
+}
+
 .vault-publish-log-line {
     overflow-wrap: anywhere;
 }

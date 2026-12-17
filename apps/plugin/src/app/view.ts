@@ -74,7 +74,9 @@ import {
     onlyDeployProgressChanged,
     onlyProgressChanged,
     refreshingText,
+    REPORT_LINK,
     rowFolderTitle,
+    runLineText,
     shownWarnings,
     sortedForView
 } from './center.ts'
@@ -478,6 +480,10 @@ export class PublicationCenterView extends ItemView {
     #settingsLine!: HTMLElement
     /** What the Log tab showed at its last render: the same log keeps its text, so a selection stays. */
     #logOf: readonly unknown[] | undefined
+    /** The group of the last run in the Log tab, and what it showed (issue 265). */
+    #logGroup: HTMLElement | undefined
+    #logLines: HTMLElement | undefined
+    #groupOf: readonly unknown[] | undefined
     /** The tab that is open (issues 242 and 243). Obsidian keeps it with the state of the view. */
     #page: Page = 'publish'
     readonly #pageTabs = new Map<Page, HTMLElement>()
@@ -731,6 +737,11 @@ export class PublicationCenterView extends ItemView {
      */
     showSettings(): void {
         this.#showPage('settings', true)
+    }
+
+    /** Opens the Log tab (issue 265): the report of the last run. */
+    showLog(): void {
+        this.#showPage('log', true)
     }
 
     #allRows(): Record<ViewList, Row[]> | undefined {
@@ -3063,35 +3074,48 @@ export class PublicationCenterView extends ItemView {
         }
     }
 
+    /**
+     * Publish after a run (issue 265): one plain line with the counts and a
+     * link to the report in the Log tab. The line goes at the next check.
+     * The report itself, and the deploy report, are in the Log tab.
+     */
     #renderPanels(): void {
-        const { center } = this.host
-        const { report, deployment, refreshing, destination } = center.state
-        // The panels change only when what they show changes (issue 196): a
-        // check after a run renders the view again, and the author can be
-        // selecting the text of the report then.
-        const shown = [report, deployment, refreshing, destination]
+        const { report, deployment, runLine } = this.host.center.state
+        // The line changes only when what it shows changes (issue 196).
+        const shown = [report, deployment, runLine]
         const before = this.#panelsOf
         if (before !== undefined && shown.every((one, index) => one === before[index])) {
             return
         }
         this.#panelsOf = shown
         this.#panels.empty()
-        if (report !== undefined) {
-            this.#renderReport(report)
+        const text = runLine === undefined ? undefined : runLineText({ report, deployment })
+        if (text === undefined) {
+            return
         }
-        this.#renderDeployment()
+        const line = this.#panels.createDiv({
+            cls: 'vault-publish-run-line',
+            attr: { role: 'status' }
+        })
+        line.createSpan({ text: `${isolateNames(text)} ` })
+        const link = line.createEl('button', {
+            cls: 'vault-publish-run-line-link',
+            text: REPORT_LINK,
+            type: 'button'
+        })
+        link.addEventListener('click', () => {
+            this.#showPage('log', true)
+        })
     }
 
-    /** The report of the last run (PUB-43). */
-    #renderReport(report: Report): void {
+    /** The report of the last run (PUB-43), in the group of the Log tab (issue 265). */
+    #renderReport(parent: HTMLElement, report: Report, title: string): void {
         const { center } = this.host
-        const panel = this.#panels.createDiv({
+        const panel = parent.createDiv({
             cls: 'vault-publish-panel vault-publish-report vault-publish-copyable'
         })
         const head = panel.createDiv({ cls: 'vault-publish-section-title' })
-        head.createSpan({
-            text: 'Publication report'
-        })
+        head.createSpan({ text: title })
         const actions = head.createDiv({ cls: 'vault-publish-panel-actions' })
         // The whole text of the report, as it shows (issue 196).
         addCopyButton(actions, { what: 'the report', text: () => plainText(panel) }, panel)
@@ -3214,13 +3238,13 @@ export class PublicationCenterView extends ItemView {
      * the push, the build and the deploy apart, live with the URL, the
      * warnings, the error, and the whole output of the deploy on demand.
      */
-    #renderDeployment(): void {
+    #renderDeployment(parent: HTMLElement, title = 'Deploy report', copy = false): void {
         const { center } = this.host
         const { deployment } = center.state
         if (deployment === undefined) {
             return
         }
-        const panel = this.#panels.createDiv({
+        const panel = parent.createDiv({
             cls: 'vault-publish-panel vault-publish-deployment vault-publish-copyable'
         })
         const head = panel.createDiv({ cls: 'vault-publish-section-title' })
@@ -3233,7 +3257,11 @@ export class PublicationCenterView extends ItemView {
             return
         }
         const { report, output } = deployment
-        head.createSpan({ text: 'Deploy report' })
+        head.createSpan({ text: title })
+        // A deploy with no publication is the whole group: its text can be copied (issue 196).
+        if (copy) {
+            addCopyButton(head, { what: 'the report', text: () => plainText(panel) }, panel)
+        }
         // A deploy that is not set on this device is a state, not a failure
         // (issue 154): what to set and where, in the style of information.
         const notSet = deployNotSetText(report)
@@ -3310,22 +3338,60 @@ export class PublicationCenterView extends ItemView {
     }
 
     /**
-     * The Log tab (issue 242): the lines of the run log, newest first, with
-     * their time, and a Copy button. A render with the same log leaves the
-     * text as it is, so a selection stays.
+     * The Log tab (issues 242 and 265): the report of the last run as one
+     * group, with its time and its title, then the lines of the run log,
+     * newest first, with their time, and a Copy button. A render with the
+     * same report, deploy or log leaves the text as it is, so a selection
+     * stays.
      */
     #renderLog(): void {
+        if (this.#logGroup?.isConnected !== true || this.#logLines?.isConnected !== true) {
+            this.#logPage.empty()
+            this.#logGroup = this.#logPage.createDiv({ cls: 'vault-publish-log-group' })
+            this.#logLines = this.#logPage.createDiv()
+            this.#groupOf = undefined
+            this.#logOf = undefined
+        }
+        this.#renderGroup(this.#logGroup)
+        this.#renderRunLog(this.#logLines)
+    }
+
+    /** The report of the last run, as one group (issue 265): a publication, a takedown, or a deploy with no publication. */
+    #renderGroup(group: HTMLElement): void {
+        const { report, deployment, refreshing, destination, reportAt } = this.host.center.state
+        const shown = [report, deployment, refreshing, destination, reportAt]
+        const before = this.#groupOf
+        if (before !== undefined && shown.every((one, index) => one === before[index])) {
+            return
+        }
+        this.#groupOf = shown
+        group.empty()
+        if (report === undefined && deployment === undefined) {
+            return
+        }
+        const when = reportAt === undefined ? '' : `, ${shownTime(reportAt)}`
+        if (report !== undefined) {
+            const kind = report.kind === 'publication' ? 'Publication' : 'Takedown'
+            this.#renderReport(group, report, `${kind}${when}`)
+            this.#renderDeployment(group)
+        } else {
+            this.#renderDeployment(group, `Deploy${when}`, true)
+        }
+        group.createEl('hr')
+    }
+
+    #renderRunLog(page: HTMLElement): void {
         const { log } = this.host.center.state
         if (this.#logOf === log) {
             return
         }
         this.#logOf = log
-        this.#logPage.empty()
-        const page = this.#logPage.createDiv({ cls: 'vault-publish-log vault-publish-copyable' })
-        const head = page.createDiv({ cls: 'vault-publish-section-title' })
+        page.empty()
+        const box = page.createDiv({ cls: 'vault-publish-log vault-publish-copyable' })
+        const head = box.createDiv({ cls: 'vault-publish-section-title' })
         head.createSpan({ text: 'Run log' })
-        const lines = page.createDiv({ cls: 'vault-publish-log-lines' })
-        addCopyButton(head, { what: 'the run log', text: () => plainText(lines) }, page)
+        const lines = box.createDiv({ cls: 'vault-publish-log-lines' })
+        addCopyButton(head, { what: 'the run log', text: () => plainText(lines) }, box)
         if (log.length === 0) {
             lines.createDiv({ cls: 'vault-publish-log-empty', text: 'Nothing ran yet.' })
         }

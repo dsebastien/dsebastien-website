@@ -28,6 +28,7 @@ import {
     shownWarnings,
     PublicationCenter,
     CANCEL_TOO_LATE,
+    runLineText,
     FALLBACK,
     isTechnical,
     PULL_FAILED
@@ -735,6 +736,28 @@ describe('the deploy after a push (issue 32, PUB-42)', () => {
         expect(center.state.log.map((line) => line.text)).toContain(
             `Deploy failed: ${DEPLOY_FAILED}`
         )
+    }, 60_000)
+
+    test('a deploy with no publication is a run of its own: it takes the place of the report and sets the line (issue 265)', async () => {
+        await using stores = await makeMemoryStores()
+        const fake = fakeDeploy(live)
+        const { center } = await setUp(stores, true, fake.deploy)
+        await center.check()
+        center.choose((queue, choices) => toggleRow(queue, choices, NOTE))
+        await center.publish()
+        await deployEnd(center)
+        expect(center.state.report?.kind).toBe('publication')
+        await center.check()
+        expect(center.state.runLine).toBeUndefined()
+
+        await center.deploy()
+        await deployEnd(center)
+
+        expect(center.state.report).toBeUndefined()
+        expect(center.state.deployment?.running).toBe(false)
+        expect(center.state.runLine).toBe(true)
+        expect(center.state.reportAt).toBeDefined()
+        expect(runLineText(center.state)).toBe('Deployed the site: it is live.')
     }, 60_000)
 
     test('a takedown never waits for a deploy, and its deploy follows with --takedown', async () => {

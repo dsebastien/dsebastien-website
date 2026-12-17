@@ -44,7 +44,8 @@ import {
     deployText,
     exclusionTitle,
     folderMenuTitle,
-    PublicationCenter
+    PublicationCenter,
+    REPORT_LINK
 } from './center.ts'
 import type { FileStat, PropertyWrite } from './center.ts'
 import { editorWrites, rereadFromDisk, saveUnsavedEditors } from './editor-writes.ts'
@@ -582,7 +583,7 @@ export class VaultPublishPlugin extends Plugin {
         }
     }
 
-    async #openView(path?: string, settings = false): Promise<void> {
+    async #openView(path?: string, settings = false, log = false): Promise<void> {
         this.#openStart = performance.now()
         const { workspace } = this.app
         let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0]
@@ -597,6 +598,10 @@ export class VaultPublishPlugin extends Plugin {
         // The settings of the content store, opened and in sight (issue 207).
         if (settings && leaf.view instanceof PublicationCenterView) {
             leaf.view.showSettings()
+        }
+        // The report of the last run, in the Log tab (issue 265).
+        if (log && leaf.view instanceof PublicationCenterView) {
+            leaf.view.showLog()
         }
         // The lists show the last check at once, and a new check runs in the
         // background (PERF-01, R67).
@@ -1192,6 +1197,28 @@ export class VaultPublishPlugin extends Plugin {
         update()
     }
 
+    /**
+     * A notice that links to the report of the run (issue 265): the link opens
+     * the Log tab. A run with no report, and an error, get the text alone.
+     */
+    #notifyWithReport(text: string, link: boolean): void {
+        if (!link || this.center.state.runLine === undefined) {
+            notify(text)
+            return
+        }
+        const fragment = document.createDocumentFragment()
+        fragment.append(`${isolateNames(text)} `)
+        const open = document.createElement('a')
+        open.textContent = REPORT_LINK
+        open.setAttribute('href', '#')
+        open.addEventListener('click', (event) => {
+            event.preventDefault()
+            void this.#openView(undefined, false, true)
+        })
+        fragment.append(open)
+        new Notice(fragment)
+    }
+
     /** A notice at the end of a run and of a deploy, also when the view is closed (PERF-11). */
     #watchRuns(): void {
         let before = this.center.state.activity
@@ -1205,10 +1232,11 @@ export class VaultPublishPlugin extends Plugin {
                     deployment?.running === false &&
                     this.app.workspace.getLeavesOfType(VIEW_TYPE).length === 0
                 ) {
-                    notify(
+                    this.#notifyWithReport(
                         succeeded(deployment.report) && deployment.report.live
                             ? `Vault Publish: ${onlineNotice(deployment.report.url)}`
-                            : `Vault Publish: ${deployNotice(deployment.report)}`
+                            : `Vault Publish: ${deployNotice(deployment.report)}`,
+                        true
                     )
                 }
                 deploying = deployment?.running === true
@@ -1223,7 +1251,10 @@ export class VaultPublishPlugin extends Plugin {
                     before !== 'answering' &&
                     activity === 'idle'
                 ) {
-                    notify(`Vault Publish: ${error ?? outcome ?? 'done'}`)
+                    this.#notifyWithReport(
+                        `Vault Publish: ${error ?? outcome ?? 'done'}`,
+                        error === undefined
+                    )
                 }
                 before = activity
             })

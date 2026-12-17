@@ -630,7 +630,7 @@ describe('the copy of the report of a run (issue 196)', () => {
         await settled()
         expect(clipboard.written).toEqual([
             [
-                'Publication report',
+                'Publication',
                 'Published, updated and moved: 1 (live after the next build)',
                 'Garden/Alpha.md',
                 'Removed: 1',
@@ -2711,5 +2711,138 @@ describe('the changes of a note in its row (issue 213)', () => {
         toggleOf('Garden/Moved.md')?.click()
         await settled()
         expect(foldText()).toEqual([CHANGES_NOT_SHOWN])
+    })
+})
+
+describe('the report of the last run in the Log tab (issue 265)', () => {
+    const LEFT_OUT: Report = {
+        ...REPORT,
+        kind: 'publication',
+        leftOut: ['Garden/Delta.md is not ready', 'Garden/Echo.md is not ready']
+    }
+
+    test('Publish keeps one plain line with the counts and no report, and the Log tab has the report', async () => {
+        await openView({ report: REPORT, runLine: true, reportAt: '2026-12-17T10:22:00Z' })
+        const publish = one('.vault-publish-page-publish')
+        const line = one('.vault-publish-page-publish .vault-publish-run-line')
+        expect(line.textContent).toBe('Published 1 note, removed 1. See the report in the Log tab.')
+        expect(publish.querySelector('.vault-publish-report')).toBeNull()
+        const log = one('.vault-publish-page-log')
+        expect(log.querySelector('.vault-publish-report')).not.toBeNull()
+        expect(log.textContent).toContain('Garden/Alpha.md')
+        expect(log.textContent).toContain('Garden/Gamma.md: an image is missing')
+    })
+
+    test('the link opens the Log tab, and the center stays on Publish until then', async () => {
+        await openView({ report: REPORT, runLine: true })
+        expect(tabOf('Publish').getAttribute('aria-selected')).toBe('true')
+        const link = one('.vault-publish-run-line-link')
+        expect(link.tagName).toBe('BUTTON')
+        expect(link.textContent).toBe('See the report in the Log tab.')
+        link.click()
+        expect(tabOf('Log').getAttribute('aria-selected')).toBe('true')
+        expect(one('.vault-publish-page-log').hasAttribute('hidden')).toBe(false)
+    })
+
+    test('the line goes at the next check, the report stays in the Log tab', async () => {
+        const { center } = await openView({ report: REPORT, runLine: true })
+        const { runLine: _gone, ...rest } = center.state
+        center.state = rest
+        center.set({})
+        await nextFrame()
+        expect(document.querySelector('.vault-publish-run-line')).toBeNull()
+        expect(one('.vault-publish-page-log').querySelector('.vault-publish-report')).not.toBeNull()
+    })
+
+    test('the line says that notes were left out, and the Log tab lists them under "Not published"', async () => {
+        await openView({ report: LEFT_OUT, runLine: true })
+        expect(one('.vault-publish-run-line').textContent).toBe(
+            'Published 1 note, removed 1. 2 notes were not published. See the report in the Log tab.'
+        )
+        const log = one('.vault-publish-page-log').textContent
+        expect(log).toContain('Not published: 2')
+        expect(log).toContain('Garden/Delta.md is not ready')
+    })
+
+    test('the group has a title with its time, the live addresses as links, and the copy button', async () => {
+        await openView({ report: REPORT, reportAt: '2026-12-17T10:22:00Z' })
+        const title = one('.vault-publish-log-group .vault-publish-section-title span').textContent
+        expect(title).toMatch(/^Publication, 2026-12-17 /u)
+        const link = one('.vault-publish-log-group .vault-publish-report a')
+        expect(link.getAttribute('href')).toBe('https://notes.example/Garden/Alpha')
+        expect(
+            one('.vault-publish-log-group .vault-publish-report button.vault-publish-copy')
+        ).toBeDefined()
+    })
+
+    test('a takedown shows in the same place, with its own title and line', async () => {
+        const takedown: Report = {
+            kind: 'takedown',
+            report: { takenDown: ['Garden/Alpha.md'], warnings: [] } as never,
+            addresses: []
+        }
+        await openView({ report: takedown, runLine: true, reportAt: '2026-12-17T11:00:00Z' })
+        expect(one('.vault-publish-run-line').textContent).toBe(
+            'Removed 1 note from the site. See the report in the Log tab.'
+        )
+        expect(
+            one('.vault-publish-log-group .vault-publish-section-title span').textContent
+        ).toMatch(/^Takedown, /u)
+        expect(one('.vault-publish-log-group').textContent).toContain('Removed from the site: 1')
+    })
+
+    test('a deploy with no publication is the group, with a copy button', async () => {
+        await openView({
+            deployment: {
+                running: false,
+                report: {
+                    push: 'skipped',
+                    build: 'ok',
+                    deploy: 'ok',
+                    uploaded: 3,
+                    deleted: 0,
+                    live: true,
+                    url: 'https://notes.example',
+                    warnings: []
+                } as never,
+                output: ''
+            },
+            runLine: true,
+            reportAt: '2026-12-17T12:00:00Z'
+        })
+        expect(one('.vault-publish-run-line').textContent).toBe(
+            'Deployed the site: it is live. See the report in the Log tab.'
+        )
+        const group = one('.vault-publish-log-group')
+        expect(group.querySelector('.vault-publish-section-title span')?.textContent).toMatch(
+            /^Deploy, /u
+        )
+        expect(group.querySelector('button.vault-publish-copy')).not.toBeNull()
+        expect(group.querySelector('a')?.getAttribute('href')).toBe('https://notes.example')
+    })
+
+    test('a new run replaces the group, and a render with the same run keeps it', async () => {
+        const { center } = await openView({ report: REPORT, reportAt: '2026-12-17T10:22:00Z' })
+        const before = one('.vault-publish-log-group .vault-publish-report')
+        center.set({ checkedAt: new Date(0) })
+        await nextFrame()
+        expect(one('.vault-publish-log-group .vault-publish-report')).toBe(before)
+        center.set({
+            report: { ...LEFT_OUT, report: { ...NO_REPORT }, addresses: [] },
+            reportAt: '2026-12-17T13:00:00Z'
+        })
+        await nextFrame()
+        expect(
+            document.querySelectorAll('.vault-publish-log-group .vault-publish-report').length
+        ).toBe(1)
+        expect(one('.vault-publish-log-group').textContent).not.toContain('Garden/Alpha.md')
+        expect(one('.vault-publish-log-group').textContent).toContain('Garden/Delta.md')
+    })
+
+    test('the run log stays below the group', async () => {
+        await openView({ report: REPORT, log: LOG })
+        const page = one('.vault-publish-page-log')
+        expect(page.querySelectorAll('.vault-publish-log-line').length).toBe(3)
+        expect(page.textContent).toContain('Run log')
     })
 })
