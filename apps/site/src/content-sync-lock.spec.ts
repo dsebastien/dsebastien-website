@@ -7,6 +7,7 @@ import {
     contentSyncLock,
     GENERATED_FILES_MISSING,
     processRuns,
+    recordBuild,
     syncLockFolder,
     takeLock,
     type Lock
@@ -317,6 +318,47 @@ describe('the integration of the lock', () => {
         await mkdir(join(site, '.astro'), { recursive: true })
         await writeFile(join(site, '.astro', 'content-modules.mjs'), 'export default new Map()')
         expect(await syncOf(site)).toEqual([])
+    })
+
+    // Issue 271: Astro checks that `.astro/content-modules.mjs` exists, and the bundler reads
+    // the file later. A removal of the generated files between the two (the lock of the sync
+    // ended at `astro:build:start`) stopped the build: `Could not load .astro/content-modules.mjs`.
+    test('a step that removes the generated files waits for the builds past their sync', async () => {
+        const site = join(folder, 'past-sync')
+        await mkdir(site, { recursive: true })
+        const lockFolder = join(site, 'lock')
+        const integration = contentSyncLock(lockFolder, true)
+        const hook = (name: string): ((options?: unknown) => Promise<void> | void) =>
+            integration.hooks[name as 'astro:build:start'] as unknown as (
+                options?: unknown
+            ) => Promise<void> | void
+        await hook('astro:config:done')({
+            config: { root: pathToFileURL(`${site}/`) },
+            logger: { info: () => undefined }
+        })
+        // The sync ended: the build holds no lock, and its bundler has not read the files yet.
+        await hook('astro:build:start')()
+        let removing = false
+        const remover = takeLock(lockFolder, { exclusive: true }).then((lock) => {
+            removing = true
+            return lock
+        })
+        await new Promise((done) => setTimeout(done, 400))
+        expect(removing).toBe(false)
+        // The build ends: the removal may go on, and it holds the lock.
+        await hook('astro:build:done')()
+        const lock = await remover
+        expect(removing).toBe(true)
+        lock.release()
+    })
+
+    test('a step that removes the generated files never waits for a build that ended', async () => {
+        const site = join(folder, 'ended-build')
+        const lockFolder = join(site, 'lock')
+        const end = recordBuild(lockFolder, 2 ** 22 + 12_345)
+        const lock = await takeLock(lockFolder, { exclusive: true, waitMs: 5000 })
+        lock.release()
+        end()
     })
 
     test('the folder of the lock is in the packages of the site', () => {

@@ -23,12 +23,12 @@ import { startSiteBuild } from './test-build.ts'
 // The builds of other test files run meanwhile. The test removes the folder
 // while it holds the lock of the content sync, as a build holds it while it
 // writes there: no sync writes the folder during the removal. A build past
-// its sync reads only `content-modules.mjs` and `content-assets.mjs` from
-// it, when it resolves their modules: a file that is missing then gives an
-// empty list, as the file itself does here (the site has no content modules
-// and no content assets). Only a removal between the check and the read of
-// one file, in the same step of the bundle, would fail such a build: removals
-// every 5 ms under the lock during 24 builds never did.
+// its sync reads `content-modules.mjs` and `content-assets.mjs` when it
+// resolves and loads their modules, and the bundler loads each file some time
+// after Astro checked that it exists: a removal between the two stops that
+// build (`Could not load .astro/content-modules.mjs`, issue 271). So the test
+// takes the lock as `exclusive`: it waits, holding the lock, until no build of
+// another test file is past its sync and still running (`recordBuild`).
 //
 // The check that exactly one build of a round finds the files missing rests
 // on Astro: its content sync writes `.astro/content-modules.mjs` before the
@@ -86,7 +86,7 @@ beforeAll(async () => {
     folder = await mkdtemp(join(cache, 'parallel-builds-'))
     for (let round = 1; round <= ROUNDS; round += 1) {
         const token = `parallel-builds-${String(process.pid)}-${String(round)}`
-        const lock = await takeLock(syncLockFolder(SITE))
+        const lock = await takeLock(syncLockFolder(SITE), { exclusive: true })
         try {
             await rm(join(SITE, '.astro'), { recursive: true, force: true })
             lock.handOff(token)

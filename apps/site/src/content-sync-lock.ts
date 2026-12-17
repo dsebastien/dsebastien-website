@@ -39,6 +39,17 @@ import type { AstroIntegration } from 'astro'
 // a release (`handed <pid> <token>`): only a build with that token takes it
 // next, unless the holder releases it or ends. A build of real notes (no
 // SITE_CACHE_FOLDER) takes no lock.
+//
+// The lock ends at `astro:build:start`, but the build reads the generated
+// files later: Astro checks that `content-modules.mjs` exists when it
+// resolves the module, and the bundler reads the file when it loads it, with
+// a gap between the two that a busy machine stretches (issue 271: `Could not
+// load .astro/content-modules.mjs`, `No such file or directory`). A step that
+// removes the generated files (`parallel-builds.spec.ts`) must therefore wait
+// for the builds that are past their sync: each build records itself in the
+// folder `active/` of the lock folder from its sync until its end, and a
+// holder that asks for the lock as `exclusive` gets it only when no recorded
+// build still runs. New builds wait behind that holder meanwhile.
 
 /** The folder of the lock of the content sync of the site in a folder (`apps/site`). */
 export function syncLockFolder(site: string): string {
@@ -51,6 +62,37 @@ export function syncLockFolder(site: string): string {
  */
 export const GENERATED_FILES_MISSING =
     'the generated files of .astro/ are missing: this content sync writes them'
+
+/** The folder of the builds that run, in the lock folder: one file per build (`<pid>-<random>`). */
+const ACTIVE_FOLDER = 'active'
+
+/** The process ids of the recorded builds that still run. */
+function activeBuilds(folder: string, runs: (pid: number) => boolean): number[] {
+    let names: string[]
+    try {
+        names = readdirSync(join(folder, ACTIVE_FOLDER))
+    } catch {
+        return []
+    }
+    return names
+        .map((name) => Number.parseInt(name, 10))
+        .filter((pid) => Number.isSafeInteger(pid) && pid > 0 && runs(pid))
+}
+
+/**
+ * Records a build that runs, from its sync until the returned function is
+ * called (once) or its process ends. A file of a process that ended is
+ * ignored by `takeLock({ exclusive: true })`, and removed here later.
+ */
+export function recordBuild(folder: string, pid = process.pid): () => void {
+    const active = join(folder, ACTIVE_FOLDER)
+    mkdirSync(active, { recursive: true })
+    const file = join(active, `${String(pid)}-${Math.random().toString(36).slice(2)}`)
+    writeFileSync(file, '')
+    return () => {
+        rmSync(file, { force: true })
+    }
+}
 
 /** How long a build waits for the lock before it fails. */
 const LOCK_WAIT_MS = 300_000
@@ -170,6 +212,12 @@ export async function takeLock(
         runs?: (pid: number) => boolean
         /** The token of the build: it takes a lock handed to that token. */
         token?: string | undefined
+        /**
+         * Also waits, once the lock is taken, until no recorded build runs
+         * (`recordBuild`): for a step that removes the generated files of
+         * `.astro/`, which a build reads after its sync.
+         */
+        exclusive?: boolean
         /** Runs between the check of the owner and the write of the own lock file (a test acts there). */
         beforeRewrite?: (file: string) => void
     } = {}
@@ -213,7 +261,7 @@ export async function takeLock(
                 let held = true
                 let released = false
                 const own = (): boolean => holderOf(ownerOf(mine)) === pid
-                return {
+                const lock: Lock = {
                     release: () => {
                         if (released) return
                         held = false
@@ -230,6 +278,18 @@ export async function takeLock(
                         if (own()) rewrite(mine, `handed ${String(pid)} ${token}\n`)
                     }
                 }
+                // The builds past their sync still read `.astro/`: wait for them,
+                // holding the lock, so that no new build starts meanwhile.
+                while (options.exclusive === true && activeBuilds(folder, runs).length > 0) {
+                    if (Date.now() > until) {
+                        lock.release()
+                        throw new Error(
+                            `the content sync waited ${String(Math.round(waitMs / 1000))} s for the builds of ${folder} to end`
+                        )
+                    }
+                    await new Promise((done) => setTimeout(done, 50))
+                }
+                return lock
             }
         }
         if (Date.now() > until) {
@@ -248,9 +308,14 @@ export async function takeLock(
 /** The integration: the lock around the content sync of a build that a test starts. */
 export function contentSyncLock(folder: string, enabled: boolean): AstroIntegration {
     let lock: Lock | undefined
+    let endBuild: (() => void) | undefined
     const release = (): void => {
         lock?.release()
         lock = undefined
+    }
+    const end = (): void => {
+        endBuild?.()
+        endBuild = undefined
     }
     return {
         name: 'content-sync-lock',
@@ -258,13 +323,19 @@ export function contentSyncLock(folder: string, enabled: boolean): AstroIntegrat
             'astro:config:done': async ({ config, logger }) => {
                 if (!enabled) return
                 lock = await takeLock(folder, { token: process.env[SYNC_TOKEN_VARIABLE] })
+                // Recorded under the lock, so a step that waits for the builds sees it.
+                endBuild = recordBuild(folder)
                 process.once('exit', release)
+                process.once('exit', end)
                 if (!existsSync(new URL('.astro/content-modules.mjs', config.root))) {
                     logger.info(GENERATED_FILES_MISSING)
                 }
             },
             'astro:build:start': () => {
                 release()
+            },
+            'astro:build:done': () => {
+                end()
             }
         }
     }
