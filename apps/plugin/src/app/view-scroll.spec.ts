@@ -49,6 +49,7 @@ interface FakeApp {
         getFolderByPath(path: string): { path: string }
         getAllFolders(): never[]
         getFiles(): never[]
+        on(): object
     }
     readonly metadataCache: { getFileCache(): undefined; on(): object }
     loadLocalStorage(key: string): null
@@ -197,7 +198,8 @@ function mount(notes: readonly string[]): Promise<void> {
             getFileByPath: (): null => null,
             getFolderByPath: (path: string) => ({ path }),
             getAllFolders: (): never[] => [],
-            getFiles: (): never[] => []
+            getFiles: (): never[] => [],
+            on: () => ({})
         },
         metadataCache: { getFileCache: (): undefined => undefined, on: () => ({}) },
         loadLocalStorage: (): null => null,
