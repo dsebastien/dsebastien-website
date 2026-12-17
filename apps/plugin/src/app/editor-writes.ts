@@ -96,12 +96,23 @@ export function editorWrites<File>(
                 if (!write.ran) {
                     write.stopped = true
                     throw new Error(
-                        `Obsidian was busy with other writes for ${seconds} s and did not reach "${path}": the note was not written, so try again`
+                        `Obsidian did not reach the write of "${path}" within ${seconds} s (its writes wait in one queue, and the disk can be slow): the note was not written, so try again`
                     )
+                }
+                // The note changed since the tool read it: nothing is written.
+                if (!write.wrote) {
+                    return false
                 }
                 // Obsidian ran the change: its write to the disk is under way.
                 if (!(await endsWithin(step, limit))) {
-                    if (write.wrote && (await textOnDisk(vault, path)) === text) {
+                    if ((await textOnDisk(vault, path)) === text) {
+                        // The end of the write of Obsidian can still fail: the console says so.
+                        step.catch((error: unknown) => {
+                            console.warn(
+                                `Vault Publish: Obsidian ended the write of "${path}" late, with an error; the note on disk has the new text`,
+                                error
+                            )
+                        })
                         return true
                     }
                     throw new Error(

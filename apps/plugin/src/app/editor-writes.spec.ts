@@ -260,6 +260,21 @@ describe('the time limit of the writes through Obsidian', () => {
         expect(await vault.write('A.md', 'new\n', 'old\n')).toBe(true)
     })
 
+    test('a change that Obsidian runs in time on a note that changed writes nothing, with no second wait', async () => {
+        const note: Note = { text: 'edited\n' }
+        const editor: EditorVault<Note> = {
+            ...obsidian(new Map([['A.md', note]]), []),
+            process(file, change) {
+                file.text = change(file.text)
+                return never()
+            }
+        }
+        const vault = editorWrites(logicVault(new Map([['A.md', 'edited\n']]), []), editor, 30)
+
+        expect(await vault.write('A.md', 'new\n', 'old\n')).toBe(false)
+        expect(note.text).toBe('edited\n')
+    })
+
     test('a write that Obsidian started and that does not reach the disk stops the run', async () => {
         const note: Note = { text: 'old\n' }
         const editor: EditorVault<Note> = {
